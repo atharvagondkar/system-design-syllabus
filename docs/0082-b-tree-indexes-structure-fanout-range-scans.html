@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,64 @@
 </aside>
 <main><article><h1 id="b-tree-indexes-structure-fanout-range-scans">B-tree indexes: structure, fanout, range scans</h1>
 <blockquote>5.1 Relational internals · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>B-tree indexes: structure, fanout, range scans is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Why B+trees suit disk/page storage, clustered vs secondary indexes, covering indexes. The most probed DB internal.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Why B+trees suit disk/page storage</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Clustered vs secondary indexes, covering indexes. The most probed DB internal</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break B-tree indexes: structure, fanout, range scans into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A B-tree index — in practice almost always a B+tree — is a balanced, high-fanout search tree stored in fixed-size pages (defaults: 8 KB in Postgres, 16 KB in InnoDB; both configurable) that maps sorted keys to row locations. Internal pages hold separator keys and child pointers; leaf pages hold the actual index entries in key order, linked left-to-right so range scans walk the leaves sequentially. Fanout of hundreds means even billions of rows need only 3–4 levels, so a point lookup costs 3–4 page reads, most of them cached. It is the default index because it serves equality, range, ordering, and prefix queries with one structure.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Think of a phone book engineered for disk: each page does not list one name but hundreds of guideposts telling you which section to open next, so you narrow down in a few page turns instead of flipping linearly. The fanout is the whole trick — because a page holds hundreds of keys, tree height grows logarithmically with a huge base, and the top levels stay permanently in the buffer pool. The linked leaves are the second trick: once you find the first key of a range, the rest are neighbours, so <code>WHERE created_at BETWEEN ...</code> or <code>ORDER BY created_at LIMIT 50</code> reads sequentially instead of hopping around.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>B+tree index (pages, high fanout):
+              [ 50 | 100 ]
+             /     |      \
+       [10|30]  [60|80]  [120|150]     &lt;- internal: separator keys
+          |        |          |
+       leaf pages linked left-to-right: range scan = walk leaves
+Lookup: root -&gt; leaf in ~3-4 page reads; fanout hundreds per page.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Structure and fanout.</strong> For a page of size P with key+pointer entries of size E, fanout f ≈ P/E. With 8 KB pages and ~16-byte entries, f ≈ 500. Height h satisfies f^h ≥ N entries: 500^3 = 125 million, 500^4 = 62.5 billion. So a 100-million-row index is about 3 levels deep; the root and internal pages are tiny and cached, making a lookup effectively one or two real I/Os, often zero if the leaf is cached too.</p>
+<pre><code>lookup(key):
+  page = root
+  while page is internal:
+      page = child chosen by binary search over separator keys
+  binary-search leaf page for key -&gt; row pointer (heap TID / PK)
+range scan: find first leaf, then follow leaf links until key &gt; upper bound</code></pre>
+<p><strong>Clustered vs secondary.</strong> In InnoDB, the primary-key B+tree is clustered: leaf pages contain the whole row, so PK lookup is one tree descent and PK range scans read rows in order. Secondary indexes store the PK in their leaves, so a secondary lookup descends the secondary tree then the clustered tree — the "double lookup" — unless the index is covering. Postgres uses a heap plus separate indexes storing tuple IDs; all indexes are secondary in that sense, and heap fetches can dominate cost when visibility checks force them.</p>
+<p><strong>Covering and composite indexes.</strong> A covering index includes every column a query needs (<code>INCLUDE</code> columns in Postgres), enabling index-only scans that skip the heap/table entirely. Composite index column order follows the leftmost-prefix rule: index on <code>(a, b, c)</code> serves queries filtering on <code>a</code>, <code>a+b</code>, or <code>a+b+c</code>, and ordering by those prefixes, but not a filter on <code>b</code> alone. Equality columns first, then the range/order column, is the standard arrangement: <code>(status, created_at)</code> serves <code>status = ? ORDER BY created_at</code>.</p>
+<p><strong>Write cost.</strong> Every index must be maintained on insert/update: a table with 6 indexes does roughly 6 extra B-tree insertions per row write, plus WAL and page-split costs when a full leaf splits in two. Random-key inserts (UUIDv4 primary keys) scatter across leaves, causing splits and poor cache locality; time-ordered keys (sequences, UUIDv7, ULID) append at the right edge and keep the working set hot.</p>
+<p><strong>Selectivity.</strong> An index helps when it filters to a small fraction of rows. Low-cardinality columns (boolean, status with 3 values) often lose to a sequential scan unless combined with other columns or used as a partial index (<code>WHERE status = 'pending'</code>).</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply B-tree indexes: structure, fanout, range scans under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether B-tree indexes: structure, fanout, range scans is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: an orders table with 200 million rows, 8 KB pages, index entry ~24 bytes including overhead, so fanout ≈ 340 and height = 4 (340^3 ≈ 39M &lt; 200M ≤ 340^4). Root plus level-2 pages: about 200M/340^2 ≈ 1,730 pages at the second level — trivially cached. A point lookup by order ID touches ~1 uncached leaf page. Query <code>WHERE customer_id = ? ORDER BY created_at DESC LIMIT 20</code> with a composite index <code>(customer_id, created_at DESC)</code> descends once, then reads 20 leaf entries in order — no sort, no scan. Without that index, the planner either scans 200M rows or uses a customer index then sorts; both are orders of magnitude slower. The cost side: adding this index to a table taking 5,000 inserts/sec adds 5,000 index insertions/sec and maybe 200M x 24B ≈ 4.8 GB of index — worth it for the query, but you would not add five more speculative ones.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Structure</th><th>Point lookup</th><th>Range/order</th><th>Write cost</th><th>Notes</th></tr></thead><tbody>
+<tr><td>B+tree</td><td>O(log_f N), ~3–4 pages</td><td>Excellent, linked leaves</td><td>Page splits, per-index upkeep</td><td>Default choice</td></tr>
+<tr><td>Hash index</td><td>O(1) average</td><td>None</td><td>Similar upkeep</td><td>Equality only</td></tr>
+<tr><td>LSM tree</td><td>Bloom + few SSTables</td><td>Good, merged runs</td><td>Sequential, compaction later</td><td>Write-optimised</td></tr>
+<tr><td>BRIN (Postgres)</td><td>Block-range summary</td><td>Coarse ranges on correlated data</td><td>Tiny index</td><td>Huge append-only tables</td></tr>
+<tr><td>Full table scan</td><td>O(N)</td><td>Sorted only if stored so</td><td>None</td><td>Wins at low selectivity</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain B-tree indexes: structure, fanout, range scans in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Indexing everything:</strong> write amplification, bloated storage, planner confusion; each index must earn its keep from a real query.</li>
+<li><strong>Wrong composite order:</strong> <code>(created_at, customer_id)</code> does not serve per-customer history queries efficiently.</li>
+<li><strong>Function-wrapped columns:</strong> <code>WHERE lower(email) = ?</code> cannot use a plain index on email; index the expression instead.</li>
+<li><strong>Random UUID primary keys in clustered indexes:</strong> scattered inserts, page splits, fragmented leaves; prefer time-ordered IDs.</li>
+<li><strong>Ignoring bloat:</strong> updates/deletes leave dead entries; vacuum/maintenance keeps index size and scan cost sane.</li>
+<li><strong>Assuming index = fast:</strong> if the query returns 30% of the table, the planner correctly prefers a sequential scan.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why B+tree over binary search tree?</strong> A: Fanout matched to page size minimises I/Os: height 3–4 for billions of rows versus ~30 levels for a binary tree, each level a potential disk read.</p>
+<p><strong>Q: Clustered vs secondary index?</strong> A: Clustered stores the row in the leaf (InnoDB PK), secondary stores a pointer/PK and needs a second descent unless covering; Postgres heap+indexes makes every index secondary.</p>
+<p><strong>Q: How do you design an index for <code>WHERE a=? AND b&gt;? ORDER BY b</code>?</strong> A: Composite <code>(a, b)</code> — equality column first, then range/order column — so one descent plus an ordered leaf walk answers it.</p>
+<p><strong>Q: When does an index hurt?</strong> A: Write-heavy tables (maintenance per index), low-selectivity queries, and oversized indexes evicting useful pages from the buffer pool.</p>
+<p><strong>Q: Why are time-ordered IDs index-friendly?</strong> A: Inserts append at the right edge, keeping hot pages cached and avoiding random page splits that UUIDv4 keys cause.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Fanout ~hundreds/page → height 3–4 for 10^8–10^10 rows; top levels always cached.</li>
+<li>Leaves sorted + linked: range scans and ORDER BY ... LIMIT are sequential walks.</li>
+<li>Composite order: equality columns, then range/order; leftmost-prefix rule.</li>
+<li>Covering indexes skip the heap; every extra index taxes writes.</li>
 </ul></article><nav class='pager'><a href='0081-sql-vs-nosql-decision-framework.html'>&larr; SQL vs NoSQL decision framework</a><a class='next' href='0083-lsm-trees-memtable-sstables-compaction.html'>LSM trees: memtable, SSTables, compaction &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

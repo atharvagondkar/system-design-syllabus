@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,70 @@
 </aside>
 <main><article><h1 id="sql-vs-nosql-decision-framework">SQL vs NoSQL decision framework</h1>
 <blockquote>5.1 Relational internals · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>SQL vs NoSQL decision framework is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Schema rigidity, joins, transactions, access patterns, scale shape. Justify the choice from access patterns, not fashion.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Schema rigidity</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Access patterns, scale shape. Justify the choice from access patterns, not fashion</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
+<h2 id="definition">Definition</h2>
+<p>The SQL vs NoSQL decision is choosing a data model and consistency/scaling profile that matches your access patterns, not picking a fashionable product. Relational databases (Postgres, MySQL) store normalised tables, enforce schema and constraints, and answer ad-hoc queries with joins and ACID transactions on a single node (or a carefully sharded cluster). NoSQL is an umbrella for key–value, document, wide-column, and graph stores that typically trade joins and multi-row transactions for horizontal write scaling, flexible schema, and predictable single-key or single-partition access. The framework: start from queries and invariants, then let scale shape and consistency needs eliminate options.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Ask what questions the data must answer. If the questions are known in advance and always fetch by one key or one partition — get user by ID, get messages by conversation, get orders by customer — a NoSQL store shaped exactly around those questions is fast and scales by adding nodes. If the questions are open-ended — finance wants revenue by region by product category by month, with filters nobody predicted — you need a query engine that can compose joins and aggregations at read time, which is what relational databases (and warehouses) are for. Schema rigidity cuts the same way: enforced schema is a liability when the shape genuinely varies per record, and an asset when ten services must agree on what an order is.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Access pattern + consistency + scale shape
+   |                    |                     |
+   v                    v                     v
+Relational (SQL)   Document/wide-column   Key-value/search/vector
+joins, txns,       partition-key access,  single-key, inverted
+constraints        high write scale       index, ANN
+Hybrid is normal: Postgres record + Redis cache + search index.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Decision axes, in the order that usually decides:</strong></p>
 <ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break SQL vs NoSQL decision framework into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
+<li><strong>Access patterns.</strong> List the top queries with their keys, selectivity, and latency budget. Single-key/partition lookups favour key–value/wide-column/document; multi-entity joins, ad-hoc filters, and aggregations favour SQL.</li>
+<li><strong>Invariants and transactions.</strong> Must two rows change atomically (debit + credit, seat + payment)? Single-node SQL gives ACID cheaply. Most NoSQL stores give atomicity within one item/partition/document; cross-partition atomicity needs sagas or compensation.</li>
+<li><strong>Scale shape.</strong> Estimate data volume, write rate, and growth. A well-indexed Postgres on suitable hardware can reach tens of thousands of simple transactions/sec and terabyte scale (workload-dependent — benchmark, do not assume); beyond sustained write rates or data sizes that force sharding, wide-column/key–value stores scale writes linearly by partition — at the cost of query flexibility.</li>
+<li><strong>Consistency needs.</strong> Strong consistency on one node is SQL's home turf. Geo-distributed multi-writer with tunable consistency points to Cassandra/Dynamo-style systems, accepting eventual consistency and conflict resolution.</li>
+<li><strong>Schema evolution.</strong> Heterogeneous, rapidly changing record shapes suit documents; stable, shared, integrity-critical shapes suit enforced relational schema with migrations.</li>
+<li><strong>Operability and team skill.</strong> Managed services, backup/restore, observability, and whether the team can actually run the thing at 3 a.m. routinely outweigh theoretical fit.</li>
 </ol>
+<pre><code>rough capacity sanity check (hypothetical):
+  writes/day = 50M  -&gt; ~580/sec avg, ~3,000/sec peak
+  -&gt; single Postgres primary is fine; NoSQL scale argument is moot
+  writes/day = 5B   -&gt; ~58,000/sec avg, hot partitions likely
+  -&gt; sharding or wide-column design becomes a real discussion</code></pre>
+<p><strong>The hybrid reality.</strong> Mature systems commonly use both: Postgres as system of record for orders and billing, Redis for cache/sessions, Elasticsearch for search, Cassandra/DynamoDB for high-volume event/message data, and a warehouse for analytics. Polyglot persistence is normal; the interview skill is assigning each dataset to the store whose strengths match its access pattern, and naming the synchronisation cost (CDC, dual writes, outbox) between them.</p>
+<p><strong>Scaling SQL honestly.</strong> Before declaring SQL cannot scale: indexes, connection pooling, read replicas, partitioning, archiving cold data, and vertical scaling carry most products very far. Sharding Postgres (or Vitess/CockroachDB/Spanner) exists but reintroduces cross-shard query and transaction pain — the same pain NoSQL accepted from day one.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply SQL vs NoSQL decision framework under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether SQL vs NoSQL decision framework is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a food-delivery platform. Orders, payments, and restaurant menus have rich relationships and money invariants; order volume is 2 million/day (~23/sec average). That is comfortably relational: Postgres with ACID transactions for order+payment, joins for support tooling, constraints preventing negative totals. Driver location pings are different: 50,000 drivers pinging every 5 seconds = 10,000 writes/sec of append-only, query-by-driver-and-time data with a 7-day retention. That fits a wide-column or time-series store partitioned by driver ID, where nobody needs joins and eventual consistency is fine. Search over restaurants goes to Elasticsearch, fed by CDC from Postgres. One product, three stores, each justified by its access pattern — that is the reasoning interviewers want, with the sync mechanism named.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>SQL (Postgres/MySQL)</th><th>NoSQL (by family)</th></tr></thead><tbody>
+<tr><td>Query model</td><td>Joins, ad-hoc SQL, aggregations</td><td>Pre-designed key/partition access</td></tr>
+<tr><td>Transactions</td><td>ACID, multi-row</td><td>Usually single item/partition</td></tr>
+<tr><td>Schema</td><td>Enforced, migrations</td><td>Flexible per record</td></tr>
+<tr><td>Write scaling</td><td>Vertical, then painful sharding</td><td>Horizontal by partition</td></tr>
+<tr><td>Consistency</td><td>Strong on primary</td><td>Tunable, often eventual</td></tr>
+<tr><td>Best fit</td><td>Invariants, reporting, relationships</td><td>Huge write volume, known queries</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain SQL vs NoSQL decision framework in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Choosing NoSQL for "scale" you do not have</strong>, then reimplementing joins and transactions badly in application code.</li>
+<li><strong>Choosing SQL then sharding by hand</strong> without realising cross-shard queries and foreign keys disappear — you have built a worse NoSQL store.</li>
+<li><strong>Modelling NoSQL like SQL:</strong> normalised tables in DynamoDB/Cassandra produce scatter-gather reads and hot partitions; design tables per query.</li>
+<li><strong>Ignoring the sync cost</strong> in polyglot designs: dual writes without an outbox/CDC drift silently.</li>
+<li><strong>Schema-flexibility as an excuse</strong> for no validation anywhere; flexible storage still needs application-level contracts.</li>
+<li><strong>Benchmark theatre:</strong> comparing stores on operations your workload never performs.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: When does Postgres stop being enough?</strong> A: When sustained write throughput or data volume exceeds a large single primary despite indexing/partitioning, or when multi-region active-active writes are required — then discuss sharding or a partitioned store with eyes open about lost joins.</p>
+<p><strong>Q: How do you decide in the first five minutes?</strong> A: Enumerate access patterns and invariants, estimate write/read rates and data size, then check whether single-node ACID plus replicas covers it; only reach for NoSQL when a specific axis demands it.</p>
+<p><strong>Q: Can NoSQL do transactions?</strong> A: Modern stores offer single-partition and sometimes limited multi-item transactions (DynamoDB, MongoDB), but with cost/latency constraints; cross-partition atomicity at scale still usually means sagas.</p>
+<p><strong>Q: What about schema changes in SQL?</strong> A: Expand–contract migrations with backward-compatible steps handle most evolution online; rigidity is a real cost mainly for genuinely heterogeneous records.</p>
+<p><strong>Q: One database for everything — defend or attack?</strong> A: Attack gently: different datasets have different access patterns; but each extra store adds sync and ops burden, so add stores only when a dataset's pattern clearly mismatches the primary.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Decide from access patterns + invariants + scale shape, in that order.</li>
+<li>Known key/partition queries + huge writes → wide-column/KV; joins/ad-hoc/ACID → SQL.</li>
+<li>Postgres goes far: indexes, pooling, replicas, partitioning before sharding.</li>
+<li>Polyglot is normal; name the CDC/outbox sync between stores.</li>
 </ul></article><nav class='pager'><a href='0080-negative-caching-and-bloom-filter-guard.html'>&larr; Negative caching and bloom-filter guard</a><a class='next' href='0082-b-tree-indexes-structure-fanout-range-scans.html'>B-tree indexes: structure, fanout, range scans &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

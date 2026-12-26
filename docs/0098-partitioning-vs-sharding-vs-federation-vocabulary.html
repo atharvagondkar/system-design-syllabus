@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,60 @@
 </aside>
 <main><article><h1 id="partitioning-vs-sharding-vs-federation-vocabulary">Partitioning vs sharding vs federation vocabulary</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P2</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Partitioning vs sharding vs federation vocabulary is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Precise terms: vertical/horizontal partitioning, federation by function. Avoids hand-waving in interviews.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Precise terms</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Vertical/horizontal partitioning, federation by function. Avoids hand-waving in interviews</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Partitioning vs sharding vs federation vocabulary into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Partitioning, sharding, and federation are three distinct ways to split data, and using the words precisely signals whether a design is thought through. Partitioning splits a table into pieces (partitions) managed as one logical table, usually within one database — by range, list, or hash — for manageability, pruning, and maintenance. Sharding splits data across independent database nodes, each a separate database holding a subset, to scale storage and writes beyond one machine. Federation splits by function: different databases for different domains (users DB, orders DB, billing DB), each independently owned and scaled. The three compose: a federated orders database can itself be sharded, and each shard's tables partitioned by month.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Partitioning is organising one filing cabinet with labelled drawers: still one cabinet, but you open only the drawer you need and can discard old drawers wholesale. Sharding is buying more cabinets and deciding which files go in which — now finding a file requires knowing the rule, and questions spanning cabinets get complicated. Federation is giving each department its own cabinet room: accounting's files, HR's files, each managed by its owners, with cross-department questions answered by asking around rather than opening one drawer. Same verb "split", three different axes: within a table, across nodes for scale, across domains for ownership.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Partitioning: one DB, table split into partitions (pruning, lifecycle)
+Sharding:     many DBs, each owns a key subset (scale-out writes)
+Federation:   split by function/tenant across DBs (orders DB, users DB)
+Same word family, different blast radius and query capability.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Partitioning (within one database).</strong> Postgres declarative partitioning, MySQL partitioning: one logical table, physical partitions by range (monthly), list (region), or hash. Benefits: partition pruning (queries filtering on the partition key scan only relevant partitions), fast retention (drop/detach old partitions instead of mass DELETE), per-partition indexes and vacuum, and bulk loading into a new partition. Limits: everything still lives on one node (unless partitions are foreign tables), so it does not scale writes beyond that node; unique constraints must include the partition key in Postgres, a real design constraint.</p>
+<p><strong>Sharding (across nodes).</strong> Each shard is an independent database; routing by shard key happens in the application, a proxy (Vitess, ProxySQL), or a distributed layer. Benefits: linear-ish scaling of storage and write throughput, fault isolation per shard. Costs: cross-shard queries/transactions, rebalancing, multiplied operations. Sharding is a scaling decision; partitioning is a data-management decision.</p>
+<p><strong>Federation (by function/domain).</strong> Separate databases per bounded context, aligned with service ownership: the payments service owns its database, orders owns its own. Benefits: independent scaling, schema evolution, technology choice, and blast-radius isolation; teams deploy without coordinating one giant schema. Costs: no cross-domain joins or transactions — integration via APIs, events, and read models; referential integrity across databases is application-enforced. Federation is an ownership/architecture decision, often called database-per-service in microservices vocabulary.</p>
+<p><strong>Vertical vs horizontal.</strong> Horizontal splitting divides rows (partitioning/sharding by key). Vertical partitioning divides columns: hot narrow columns in one table, bulky rarely-read columns (blobs, JSON) in another, or splitting a wide table by access pattern. Vertical federation is the domain split above. Naming the axis prevents the common interview muddle where "partition by user" could mean three different designs.</p>
+<pre><code>one database, table split by month        -&gt; partitioning (manageability)
+same table split across 16 DB nodes       -&gt; sharding (scale)
+users/orders/billing in separate DBs      -&gt; federation (ownership)
+wide table split into hot/cold columns    -&gt; vertical partitioning</code></pre>
+<p><strong>Choosing and composing.</strong> Start federated by domain if services exist; partition large tables by time for retention/pruning; shard only the domains whose write volume or size exceeds one node. A time-series metrics store might federate metrics away from OLTP, shard by tenant, and partition each shard by day — all three splits at once, each for its own reason.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Partitioning vs sharding vs federation vocabulary under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Partitioning vs sharding vs federation vocabulary is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a logistics platform. Orders, tracking events, and billing start in one Postgres. Tracking events (GPS pings) grow to 500 million rows/month and swamp backups and vacuum: first partition the events table by month (pruning for recent queries, drop partitions after retention) — still one node. Ping write rate then exceeds the node's capacity: federate tracking into its own store (time-series/wide-column) owned by the tracking service, integrated via events. Orders later exceed single-node writes during peak season: shard orders by customer_id across 8 nodes, each shard's orders table partitioned by month for retention. At each step the split axis matches the problem: manageability → partitioning, domain isolation → federation, node capacity → sharding. Interviewers listen for exactly that mapping instead of "we shard everything".</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Partitioning</th><th>Sharding</th><th>Federation</th></tr></thead><tbody>
+<tr><td>Split axis</td><td>Within a table, one DB</td><td>Across DB nodes</td><td>Across domains/services</td></tr>
+<tr><td>Primary purpose</td><td>Pruning, retention, maintenance</td><td>Scale storage/writes</td><td>Ownership, isolation</td></tr>
+<tr><td>Cross-piece queries</td><td>Transparent, planner-handled</td><td>Scatter–gather/application</td><td>APIs/events/read models</td></tr>
+<tr><td>Transactions</td><td>Full ACID</td><td>Per shard only</td><td>Per database only</td></tr>
+<tr><td>Scaling ceiling</td><td>One node</td><td>Many nodes</td><td>Per-domain, then shard</td></tr>
+<tr><td>Operational cost</td><td>Low</td><td>High</td><td>Medium (many databases)</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Partitioning vs sharding vs federation vocabulary in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Calling partitioning sharding</strong> and expecting write scaling one node cannot give.</li>
+<li><strong>Sharding to solve an ownership problem</strong> — federation was the answer; shards multiply ops without isolating domains.</li>
+<li><strong>Federating prematurely</strong> into dozens of databases whose data must constantly be joined in application code.</li>
+<li><strong>Partition key not in queries:</strong> no pruning, every query scans all partitions — partitioning as pure overhead.</li>
+<li><strong>Unique constraints vs partition key</strong> surprises (Postgres requires the partition key in unique indexes).</li>
+<li><strong>Cross-domain integrity by hope:</strong> federated databases need explicit reconciliation for references between them.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Partitioning vs sharding in one line each?</strong> A: Partitioning splits a table within one database for management/pruning; sharding splits data across independent nodes to scale beyond one machine.</p>
+<p><strong>Q: What is federation and when is it right?</strong> A: Separate databases per domain/service for ownership and isolation; right when domains evolve/scale independently and cross-domain joins can become APIs/events.</p>
+<p><strong>Q: Can you combine all three?</strong> A: Yes — federate by domain, shard the hot domain, partition each shard's tables by time; each split solves a different problem.</p>
+<p><strong>Q: Vertical vs horizontal partitioning?</strong> A: Horizontal splits rows by key; vertical splits columns by access pattern (hot narrow vs bulky cold).</p>
+<p><strong>Q: Does partitioning scale writes?</strong> A: Only marginally (index/vacuum locality); the node is still the ceiling — write scaling needs sharding or a different store.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Partitioning = drawers in one cabinet (manageability); sharding = more cabinets (scale); federation = department rooms (ownership).</li>
+<li>Match split axis to problem; compose all three when each earns its place.</li>
+<li>Cross-piece cost rises: transparent → scatter–gather → APIs/events.</li>
+<li>Partition key must appear in queries for pruning to help.</li>
 </ul></article><nav class='pager'><a href='0097-cross-shard-queries-joins-and-scatter-gather.html'>&larr; Cross-shard queries, joins and scatter–gather</a><a class='next' href='0099-consistent-hashing-for-data-placement.html'>Consistent hashing for data placement &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

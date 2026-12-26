@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,56 +533,61 @@
 </aside>
 <main><article><h1 id="negative-caching-and-bloom-filter-guard">Negative caching and bloom-filter guard</h1>
 <blockquote>4.2 Cache failure modes &amp; Redis · Priority P2</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Negative caching and bloom-filter guard is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Caching absence and using bloom filters to block penetration attacks on the DB.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Caching absence and using bloom filters to block penetration attacks on the DB</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Negative caching and bloom-filter guard into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Negative caching means caching the absence of data: when a lookup finds nothing — no such user, product, or row — you store a sentinel "not found" entry with a short TTL so repeated lookups for the same missing key stop at the cache instead of hitting the database every time. A bloom-filter guard is the complementary defence: a compact probabilistic set of all keys that do exist, checked before the database, so requests for keys that definitely do not exist are rejected without a database query. Both exist to stop cache penetration — traffic for non-existent keys bypassing the cache entirely and landing on the database.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A normal cache only helps for things that exist. An attacker, a buggy client retrying a deleted ID, or a crawler walking sequential IDs can generate unlimited distinct missing keys, each one a guaranteed cache miss and a database query. It is like a bouncer with a guest list: negative caching remembers "this specific person was already turned away", while a bloom filter is the bouncer glancing at a compact summary of the guest list and saying "definitely not on it" for most strangers, occasionally waving through someone who then gets checked properly at the door.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Request key --&gt; Cache hit? --yes--&gt; return
+                  | no
+                  v
+             Bloom filter: definitely absent --&gt; return not-found
+                           maybe present -----&gt; DB query
+Negative cache entry (short TTL) absorbs repeat probes for absent keys.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Negative caching mechanics.</strong> On a database miss, write a sentinel value (e.g. empty string or a typed NULL marker) under the key with a shorter TTL than positive entries — commonly 30–300 seconds. The short TTL bounds the damage when the entity is created moments later: until expiry, reads wrongly report absence. Mitigate by explicitly deleting/overwriting the negative entry on creation, which most write paths can do since they know the key. Distinguish "not found" from "error": never negative-cache timeouts or 5xx responses, or a transient outage becomes a self-inflicted denial of service for its TTL.</p>
+<p><strong>Bloom filter mechanics.</strong> A bloom filter is a bit array of m bits with k hash functions. Adding a key sets k bits; checking a key tests those k bits. If any is 0, the key was definitely never added. If all are 1, the key is probably present, with false-positive probability:</p>
+<pre><code>p ≈ (1 - e^(-k*n/m))^k        n = inserted keys, m = bits
+optimal k = (m/n) * ln 2
+~10 bits per key -&gt; p ≈ 0.8% at optimal k (≈7)
+~16 bits per key -&gt; p ≈ 0.05%</code></pre>
+<p>So 100 million existing keys need about 125 MB at 10 bits/key — small enough to hold in memory per service or in Redis Bloom (<code>BF.ADD</code>/<code>BF.EXISTS</code>; availability depends on Redis version/edition). False positives merely cost one database query that returns nothing (then negative-cache it); false negatives never happen for keys that were inserted — which is why the filter must be built from a complete snapshot and updated on every creation, or a real key gets wrongly rejected.</p>
+<p><strong>Keeping the guard current.</strong> Build the filter from a database scan, then maintain it via the write path or change-data-capture stream. Deletions are the awkward part: plain bloom filters cannot delete, so deleted keys linger as false positives (harmless, one wasted query) until a periodic rebuild; counting bloom filters or quotient/cuckoo filters support deletion at extra memory cost. Rebuild strategy: construct a fresh filter beside the live one, replay recent writes into it, then swap atomically.</p>
+<p><strong>Layering.</strong> Typical request path: local/Redis cache (positive and negative entries) → bloom check → database → populate cache (positive or negative). The bloom layer specifically absorbs high-cardinality random-ID probing that negative caching cannot, because each probed key is new and has no negative entry yet.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Negative caching and bloom-filter guard under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Negative caching and bloom-filter guard is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a URL-shortener resolves 30,000 redirects/sec; legitimate codes hit cache at 98%. A scraper starts probing random 6-character codes at 20,000/sec, essentially all non-existent. Without protection, the database absorbs 20,000 pointless point queries/sec and legitimate latency degrades. Add a bloom filter over 500 million existing codes: at 10 bits/code that is ~625 MB — large but feasible sharded in Redis, or accept ~0.8% false positives. Now ~99.2% of probes die at the filter; about 160/sec slip through as false positives, get negative-cached for 60s, and the database sees negligible extra load. Note the honest trade-off: the filter itself becomes infrastructure to build, replicate, and keep in sync with code creation — worth it only because penetration traffic is real.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Defence</th><th>Stops</th><th>Weakness</th></tr></thead><tbody>
+<tr><td>Negative caching</td><td>Repeated lookups of same missing key</td><td>Useless vs random distinct keys; stale-absence window</td></tr>
+<tr><td>Bloom filter</td><td>Random non-existent keys at scale</td><td>False positives; sync/rebuild burden; no deletions</td></tr>
+<tr><td>Rate limiting</td><td>Volume from abusive clients</td><td>Does not distinguish legit misses</td></tr>
+<tr><td>Signed/unguessable IDs</td><td>Enumeration probing</td><td>Does not help buggy-client misses</td></tr>
+<tr><td>DB index + cheap miss</td><td>Makes penetration survivable</td><td>Still consumes connections/CPU</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Negative caching and bloom-filter guard in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Negative-caching errors:</strong> caching a timeout as "not found" converts a blip into minutes of false 404s.</li>
+<li><strong>Long negative TTL:</strong> a newly created resource stays invisible; keep TTL short and invalidate on create.</li>
+<li><strong>Bloom filter not updated on writes:</strong> new keys get rejected as definitely-absent — the one unforgivable bloom bug, since the design promises no false negatives.</li>
+<li><strong>Undersized filter:</strong> as n grows past design capacity, false-positive rate climbs steeply and the guard quietly stops guarding; monitor fill ratio and rebuild bigger.</li>
+<li><strong>Memory blow-up from negative entries:</strong> attackers minting distinct missing keys fill the cache with sentinels and evict real data; cap negative entries, use a separate pool, or lean on the bloom layer.</li>
+<li><strong>Leaking existence:</strong> in security-sensitive systems, distinguishable "definitely absent" responses can aid enumeration; consider uniform responses where that matters.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Cache penetration vs breakdown vs avalanche?</strong> A: Penetration is queries for non-existent keys bypassing cache; breakdown is a hot key expiring under load; avalanche is many keys expiring together. Negative caching/bloom filters address penetration specifically.</p>
+<p><strong>Q: Why not just negative-cache everything?</strong> A: It only helps repeated missing keys; random-ID probing creates a fresh key each time, so every request still reaches the database — that is the bloom filter's job.</p>
+<p><strong>Q: Bloom filter says present but DB says absent — bug?</strong> A: No, that is a false positive by design; handle it by returning not-found and negative-caching. The dangerous direction is filter says absent for a real key, which means the filter was not maintained.</p>
+<p><strong>Q: How do you size a bloom filter?</strong> A: Choose acceptable false-positive rate, derive bits per key (~10 bits for ~1%), multiply by expected key count with growth headroom, and plan rebuilds before saturation.</p>
+<p><strong>Q: What TTL for negative entries?</strong> A: Short — tens of seconds to a few minutes — balancing database protection against hiding newly created entities; always invalidate explicitly on creation.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Penetration = non-existent keys reaching DB; negative cache for repeats, bloom for random probing.</li>
+<li>Bloom: no false negatives, ~10 bits/key ≈ 0.8% false positives; must sync on every insert.</li>
+<li>Negative TTL short (30–300s), invalidate on create, never cache errors as absence.</li>
+<li>Watch filter fill and negative-entry memory; rebuild/swap filters atomically.</li>
 </ul></article><nav class='pager'><a href='0079-cache-sizing-and-hit-ratio-estimation.html'>&larr; Cache sizing and hit-ratio estimation</a><a class='next' href='0081-sql-vs-nosql-decision-framework.html'>SQL vs NoSQL decision framework &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,67 @@
 </aside>
 <main><article><h1 id="hot-partitions-and-shard-key-pitfalls">Hot partitions and shard-key pitfalls</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Hot partitions and shard-key pitfalls is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Celebrity keys, time-based keys creating write hotspots, key salting and write sharding mitigations.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>A hot partition is a shard or partition receiving disproportionately more traffic or data than its peers, becoming the system's bottleneck while other nodes sit underused. It arises from shard-key pitfalls: low-cardinality keys, skewed popularity (the celebrity problem), time-based keys concentrating current writes, or a single tenant outgrowing its shard. Because throughput of the whole system is capped by the hottest partition, hot partitions quietly negate the scaling sharding was supposed to provide, and they must be designed against, detected, and mitigated.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Sharding divides a highway into lanes, but traffic chooses lanes by destination, not by your lane markings. If one destination — a celebrity account, today's date, the biggest tenant — attracts half the traffic, its lane gridlocks while others flow freely. Adding more lanes does not help the gridlocked one. The fixes all amount to splitting the popular destination across lanes (salting, sub-sharding), diverting its traffic to a cache or replica set, or choosing lane markings (shard keys) that destinations cannot concentrate on.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Shard key = celebrity_id / today's date / single tenant
+  All hot traffic --&gt; Shard 7 (saturated)   Shards 1-6,8 idle
+Fixes: higher-cardinality key, write sharding (key#bucket + merge),
+       cache hot reads, split hot partition, rate-limit the tenant.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Sources of hotness.</strong> (1) Popularity skew: one key (celebrity user, viral post) receives orders of magnitude more reads/writes than median keys. (2) Temporal concentration: shard key includes date/time, so all current writes land on the newest partition; similarly auto-increment keys with range sharding. (3) Low cardinality: sharding by country/status/type yields few, uneven partitions. (4) Tenant skew: one enterprise tenant is 40% of load. (5) Monotonic keys in range-partitioned stores (timestamp primary keys in Cassandra/DynamoDB) — writes always target the same range/partition.</p>
+<p><strong>Detection.</strong> Per-partition metrics: request rate, throttling events, partition size, CPU/IO per node, and key-level sampling of top keys by traffic. Managed stores surface this (DynamoDB Contributor Insights, Cassandra partition histograms); self-hosted systems need explicit instrumentation. Alert on max/mean partition load ratio, not just averages — averages hide hot spots by construction.</p>
+<p><strong>Mitigations, by mechanism:</strong></p>
 <ul>
-<li><strong>Celebrity keys</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Time-based keys creating write hotspots</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Key salting and write sharding mitigations</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>Key salting / write sharding:</strong> append a random or hashed suffix bucket to the hot key (<code>post:123#0</code> … <code>post:123#15</code>), spreading writes across 16 partitions; reads aggregate across buckets, paying read amplification for write spread. Choose bucket count from the hot key's rate divided by per-partition capacity.</li>
+<li><strong>Sub-sharding the entity:</strong> split a mega-conversation/tenant by time window or member subset so no single partition holds its whole traffic.</li>
+<li><strong>Caching the hot key:</strong> read-hot celebrities belong in CDN/Redis with request coalescing; the partition then sees only cache misses.</li>
+<li><strong>Adaptive / on-demand capacity and burst allowances</strong> (managed stores) absorb short spikes but not sustained skew.</li>
+<li><strong>Better shard key:</strong> include a high-cardinality component (user_id within tenant, device_id within fleet) so natural traffic spreads; composite keys <code>(tenant_id, user_id)</code> hashed together balance while retaining tenant locality options.</li>
+<li><strong>Isolation:</strong> move the giant tenant to dedicated shards (directory-based routing), protecting everyone else — noisy-neighbour containment.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Hot partitions and shard-key pitfalls into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<pre><code>salting maths (hypothetical):
+  hot key writes = 40,000/sec; per-partition sustainable = 5,000/sec
+  buckets needed &gt;= 40,000 / 5,000 = 8  -&gt; use 16 for headroom
+  read cost: aggregate 16 buckets (or maintain a rolled-up counter async)</code></pre>
+<p><strong>Read vs write hotness differ.</strong> Read-hot keys are cacheable and replicable; write-hot keys are the hard case because every write must land somewhere authoritative and ordering/atomicity per key may matter (counters, inventory). For counters, approximate/async aggregation or sharded counters with periodic rollup trade exactness for spread. For ordered streams (one conversation), sub-sharding by time preserves order within windows while spreading load.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Hot partitions and shard-key pitfalls under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Hot partitions and shard-key pitfalls is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a live-streaming chat, messages sharded by channel_id. A championship final channel generates 60,000 messages/sec while median channels do 5/sec; its partition throttles, messages drop, and the node hosting it saturates CPU, degrading co-located channels. Short-term: salt the hot channel into 32 write buckets by hash of message_id, readers merge buckets by timestamp — chat tolerates slight reordering, and a sequencing service can assign order if needed. Read side: the channel's recent-messages view is cached and fanned out via pub/sub rather than read from the partition per viewer. Long-term: detect channels crossing a rate threshold and automatically switch them to salted mode, and cap per-partition load by placing fewer virtual buckets on nodes hosting known-hot partitions. The generalisable answer: measure per-partition, split the hot key, cache the read path, automate the switch.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mitigation</th><th>Spreads writes</th><th>Read cost</th><th>Complexity</th><th>Best for</th></tr></thead><tbody>
+<tr><td>Salting/write sharding</td><td>Yes, by bucket count</td><td>Aggregate N buckets</td><td>Medium</td><td>Hot counters, channels</td></tr>
+<tr><td>Caching hot key</td><td>No (reads only)</td><td>Lower</td><td>Low</td><td>Celebrity reads</td></tr>
+<tr><td>Sub-shard by time/subset</td><td>Yes</td><td>Windowed queries</td><td>Medium</td><td>Mega-tenants, streams</td></tr>
+<tr><td>Dedicated shard isolation</td><td>Contains blast radius</td><td>Unchanged</td><td>Medium</td><td>Giant tenant</td></tr>
+<tr><td>Better composite key</td><td>Prevents recurrence</td><td>Unchanged</td><td>Design-time only</td><td>New systems</td></tr>
+<tr><td>Async aggregation</td><td>Yes, via queue</td><td>Stale totals</td><td>Medium</td><td>Counts, metrics</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Hot partitions and shard-key pitfalls in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Averages hiding hot spots:</strong> cluster CPU at 40% while one node is at 100% and throttling.</li>
+<li><strong>Salting everything pre-emptively:</strong> paying read aggregation costs on keys that were never hot.</li>
+<li><strong>Timestamp/sequence shard keys</strong> guaranteeing a permanent write hot spot at the newest partition.</li>
+<li><strong>Cache stampede on the celebrity key</strong> when its cache entry expires — coalesce and stagger TTLs.</li>
+<li><strong>Fixing reads, ignoring writes:</strong> CDN solves celebrity reads; comment/like writes to the same key still melt one partition.</li>
+<li><strong>Noisy-neighbour coupling:</strong> hot partition's node degradation hurting unrelated tenants sharing it.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: What causes hot partitions?</strong> A: Popularity skew, temporal/monotonic keys, low-cardinality shard keys, and giant tenants — any key distribution where traffic concentrates instead of spreading.</p>
+<p><strong>Q: How do you fix a write-hot key?</strong> A: Salt/sub-shard it across buckets and aggregate on read, or queue and aggregate asynchronously if exactness can lag; caching alone does not spread writes.</p>
+<p><strong>Q: Celebrity read problem?</strong> A: Cache aggressively with coalescing and possibly replicate the hot object; keep the origin partition out of the per-request path.</p>
+<p><strong>Q: How do you detect hot partitions?</strong> A: Per-partition request/throttle/size metrics and top-key sampling; alert on max-to-mean ratios.</p>
+<p><strong>Q: Shard-key design rules to avoid this?</strong> A: High cardinality, present in dominant queries, no monotonic/time-only component, and modelled against skewed — not uniform — access.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>System throughput = hottest partition's capacity; averages lie.</li>
+<li>Read-hot → cache/replicate; write-hot → salt, sub-shard, or async-aggregate.</li>
+<li>Avoid time-only/low-cardinality shard keys; composite high-cardinality keys spread load.</li>
+<li>Instrument per-partition load and top keys; automate hot-key handling.</li>
 </ul></article><nav class='pager'><a href='0094-sharding-strategies-range-hash-directory-based.html'>&larr; Sharding strategies: range, hash, directory-based</a><a class='next' href='0096-resharding-and-online-data-migration.html'>Resharding and online data migration &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

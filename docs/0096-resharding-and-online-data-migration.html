@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,56 +533,67 @@
 </aside>
 <main><article><h1 id="resharding-and-online-data-migration">Resharding and online data migration</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Resharding and online data migration is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Dual writes, backfill, cutover, consistent hashing to minimise movement. How systems grow past initial shard count.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Cutover, consistent hashing to minimise movement. How systems grow past initial shard count</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
+<h2 id="definition">Definition</h2>
+<p>Resharding is changing how data maps to shards — adding shards, splitting hot ones, or moving tenants — while the system stays online. Online data migration is the general discipline: copying data from old layout to new, keeping both in sync during the transition, verifying correctness, and cutting traffic over without downtime or data loss. It is where sharding decisions come home to roost: systems that pre-partitioned into virtual buckets or used consistent hashing move a fraction of data; systems that hashed modulo N face moving almost everything.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Renovating a shop while it stays open: you build the new shelving, copy stock across aisle by aisle while customers keep shopping, track every sale made from the old shelves so the new shelves stay accurate, then redirect customers and only then demolish the old layout. The hard parts are never the copying — they are the changes happening during the copy, proving the copy is complete, and switching over in a way that can be reversed when something looks wrong at 2 a.m.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Old shards [A][B] --backfill copy--&gt; New shards [A][B][C][D]
+Dual-write / CDC stream keeps new shards current during copy
+Verify counts/checksums --&gt; cut reads over --&gt; retire old
+Online migration: no downtime, rollback path until cutover.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Why movement amount depends on scheme.</strong> Hash-modulo-N: going from 10 to 11 shards remaps roughly 10/11 of keys. Consistent hashing: adding a node moves about 1/(N+1) of keys. Virtual buckets (fixed 1,024 buckets assigned to shards): adding shards reassigns whole buckets, moving only the data in reassigned buckets, in controllable units. Range splitting: only the split range moves. This is the concrete payoff of designing for movement before you need it.</p>
+<p><strong>The standard online migration sequence:</strong></p>
 <ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Resharding and online data migration into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
+<li><strong>Backfill:</strong> bulk-copy existing data to the new layout, throttled to avoid saturating source/target, resumable and idempotent (upserts keyed by primary key).</li>
+<li><strong>Catch-up:</strong> stream changes that occurred during backfill — via CDC from the source log, dual writes from the application, or both — until the target is near-current. CDC is usually safer than dual writes because it captures every writer, including batch jobs someone forgot.</li>
+<li><strong>Verify:</strong> row counts, checksums per bucket/range, sampled record comparison, and invariant checks; shadow reads comparing old vs new responses on live traffic without serving them.</li>
+<li><strong>Cutover:</strong> flip routing (directory entry, bucket assignment, feature flag) — ideally per bucket/tenant in waves, not big-bang — while keeping the old copy readable for rollback.</li>
+<li><strong>Cleanup:</strong> after a bake period, stop syncing and decommission old shards; keep backups until confidence is high.</li>
 </ol>
+<pre><code>migration state per bucket: COPYING -&gt; CATCHING_UP -&gt; VERIFIED -&gt; CUT_OVER -&gt; DONE
+rollback = flip routing back (old copy kept current until bake period ends)
+dual-write hazard: write succeeds on old, fails on new (or vice versa)
+  -&gt; prefer CDC from one source of truth during transition</code></pre>
+<p><strong>Consistency during transition.</strong> Decide the source of truth at each phase. Common pattern: old layout remains authoritative; new layout is a replica built by backfill+CDC; at cutover, briefly pause writes for the migrating bucket (seconds) or use versioned records so late-arriving changes apply in order. Dual writes from application code risk partial failure divergence and miss writers outside the app; if used, pair with reconciliation.</p>
+<p><strong>Throttling and safety.</strong> Copy traffic competes with production: rate-limit backfill, monitor source lag/replication and target compaction, migrate during low-traffic windows where possible, and automate abort criteria (error rate, lag, latency) that pause migration without human intervention.</p>
+<p><strong>Schema and code compatibility.</strong> During migration, old and new code versions coexist; data format changes need expand–contract discipline so both layouts remain readable by both code versions until cutover completes.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Resharding and online data migration under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Resharding and online data migration is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a SaaS platform outgrows 8 shards; target 24 shards, data 40 TB, pre-partitioned into 1,024 virtual buckets. Adding 16 shards means reassigning about 2/3 of buckets so each shard ends with ~43 buckets; data moved ≈ 27 TB. At a throttled aggregate copy rate of 2 GB/sec (chosen to keep source p99 latency flat), backfill takes ~3.75 hours, run in waves per bucket group. CDC streams changes throughout; per-bucket verification compares counts and rolling checksums; shadow reads run for a day. Cutover flips bucket routing in waves of 64 buckets with automated rollback on error-budget burn. Total elapsed: days, with zero planned downtime and per-wave blast radius. Contrast with hash-modulo-8 and no buckets: nearly all 40 TB moves and routing logic changes globally — same destination, far riskier journey.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Data moved on growth</th><th>Downtime</th><th>Risk profile</th></tr></thead><tbody>
+<tr><td>Hash mod N</td><td>~all keys</td><td>Often required</td><td>Simple start, painful growth</td></tr>
+<tr><td>Consistent hashing</td><td>~1/(N+1) of keys</td><td>None</td><td>Ring/vnode management</td></tr>
+<tr><td>Virtual buckets</td><td>Reassigned buckets only</td><td>None</td><td>Upfront bucket design</td></tr>
+<tr><td>Range split</td><td>Split range only</td><td>None</td><td>Hot-range management</td></tr>
+<tr><td>Directory remap</td><td>Per-tenant, controlled</td><td>None</td><td>Directory on critical path</td></tr>
+<tr><td>Offline dump/restore</td><td>Everything</td><td>Yes</td><td>Simplest, only for small systems</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Resharding and online data migration in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Dual-write divergence:</strong> partial failures and forgotten writers desynchronise layouts silently; prefer CDC plus reconciliation.</li>
+<li><strong>Backfill without throttling</strong> saturating source I/O and causing the outage the migration was meant to prevent.</li>
+<li><strong>Cutover big-bang:</strong> flipping everything at once maximises blast radius; wave by bucket/tenant with rollback.</li>
+<li><strong>Deleting the old copy too early:</strong> no rollback path when verification missed a class of records.</li>
+<li><strong>Verification by row count only:</strong> equal counts with different contents pass; use checksums and sampled deep comparison.</li>
+<li><strong>Forgetting secondary systems:</strong> indexes, caches, analytics pipelines, and backups keyed to the old layout.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you reshard without downtime?</strong> A: Backfill to the new layout, catch up via CDC, verify with checksums/shadow reads, cut over routing in waves, keep old copy for rollback, then clean up.</p>
+<p><strong>Q: Why virtual buckets or consistent hashing?</strong> A: They bound data movement when shard count changes — buckets reassign wholesale, ring moves ~1/(N+1) of keys — versus near-total remapping with modulo hashing.</p>
+<p><strong>Q: Dual writes vs CDC for catch-up?</strong> A: CDC captures all writers from the source log and avoids partial dual-write divergence; dual writes are simpler to start but need reconciliation to be trustworthy.</p>
+<p><strong>Q: How do you verify a migration?</strong> A: Per-bucket counts plus checksums, sampled record diffs, invariant checks, and shadow-read comparison before serving traffic from the new layout.</p>
+<p><strong>Q: What is the rollback plan?</strong> A: Routing flip back to the old layout, kept current until a bake period passes; never delete the source before rollback is no longer needed.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Design for movement early: virtual buckets / consistent hashing / directory.</li>
+<li>Sequence: backfill → CDC catch-up → verify → wave cutover → bake → cleanup.</li>
+<li>One source of truth per phase; throttle copies; automate abort criteria.</li>
+<li>Rollback is a routing flip, kept possible until confidence is earned.</li>
 </ul></article><nav class='pager'><a href='0095-hot-partitions-and-shard-key-pitfalls.html'>&larr; Hot partitions and shard-key pitfalls</a><a class='next' href='0097-cross-shard-queries-joins-and-scatter-gather.html'>Cross-shard queries, joins and scatter–gather &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

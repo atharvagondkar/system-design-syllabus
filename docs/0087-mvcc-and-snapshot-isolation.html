@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,61 @@
 </aside>
 <main><article><h1 id="mvcc-and-snapshot-isolation">MVCC and snapshot isolation</h1>
 <blockquote>5.1 Relational internals · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>MVCC and snapshot isolation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Version chains, snapshot reads without blocking writers, vacuum/GC of old versions. How Postgres/MySQL InnoDB really work.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Version chains</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Snapshot reads without blocking writers, vacuum/GC of old versions. How Postgres/MySQL InnoDB really work</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break MVCC and snapshot isolation into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Multi-version concurrency control (MVCC) keeps multiple versions of each row so that readers can see a consistent snapshot as of a point in time without blocking writers, and writers do not block readers. Snapshot isolation is the transaction semantics MVCC commonly implements: each transaction reads from the snapshot of data committed before it started (or before its first statement), and write-write conflicts are detected at write/commit time. Postgres, MySQL InnoDB, and Oracle all use MVCC variants, differing in where old versions live and how they are cleaned up.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Instead of editing the one copy of a document while others are reading it, MVCC photocopies: a writer creates a new version, readers keep reading the version that was current when they started, and old photocopies are shredded once nobody needs them. That is why a long analytical query and a stream of updates coexist without locking each other out — they are literally looking at different versions. The costs move elsewhere: storage for version chains, bookkeeping to decide which version each transaction may see, and garbage collection of versions no snapshot can still need.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Row versions: v1 (xmin=10) -&gt; v2 (xmin=25) -&gt; v3 (xmin=40)
+Reader snapshot at txn 30 sees v2; writer creates v3, no read lock.
+Old versions reclaimed by vacuum/GC once no snapshot needs them.
+Long-running txn pins old versions: bloat grows.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Version chains and visibility.</strong> Each row version carries transaction IDs: Postgres stores <code>xmin</code> (creating transaction) and <code>xmax</code> (deleting/updating transaction) in the tuple header; InnoDB stores a roll pointer to undo-log records reconstructing older versions. A transaction with snapshot timestamp/ID S sees the newest version whose creator committed before S and whose deleter had not committed before S. Visibility checks consult the commit-status log (Postgres <code>pg_xact</code> / clog, in-memory transaction status) to decide whether a given transaction ID committed, aborted, or is still running.</p>
+<pre><code>version chain for row 42:
+  v3: balance=70   xmin=tx900 (committed)   xmax=-
+  v2: balance=100  xmin=tx850 (committed)   xmax=tx900
+  v1: balance=150  xmin=tx800 (committed)   xmax=tx850
+snapshot at tx880 sees v2; snapshot at tx950 sees v3</code></pre>
+<p><strong>Write conflicts.</strong> If two concurrent transactions update the same row, the second typically waits (Postgres read committed re-evaluates the newest version after the first commits; repeatable read aborts with a serialization error — first-committer-wins / first-updater-wins). Readers never wait for writers, which removes the classic reader-writer deadlock class, though writer-writer deadlocks remain possible.</p>
+<p><strong>Garbage collection.</strong> Old versions must be reclaimed once no active snapshot can see them. Postgres vacuum scans tables, removes dead tuples, updates visibility maps and free-space maps; autovacuum triggers based on dead-tuple thresholds. InnoDB purge removes undo records no longer needed by any read view. The failure mode is a long-running transaction pinning an old snapshot: vacuum cannot remove versions newer transactions have superseded, tables and indexes bloat, and in Postgres, transaction-ID wraparound protection eventually forces aggressive vacuuming or, in the extreme, read-only shutdown to prevent data loss.</p>
+<p><strong>Update mechanics differ.</strong> Postgres updates create a whole new tuple version (HOT — heap-only tuple — optimisation avoids index updates when indexed columns are unchanged and space exists on the page). InnoDB updates in place in the clustered index and writes the before-image to undo. Both pay write amplification under update-heavy loads; Postgres additionally pays index-entry churn for non-HOT updates.</p>
+<p><strong>Snapshot isolation semantics.</strong> A transaction's reads are repeatable and free of dirty/non-repeatable/phantom anomalies as observed through its snapshot. What snapshot isolation does not prevent is write skew, because disjoint writes never conflict. Serializable Snapshot Isolation (SSI) layers dependency tracking on top to detect dangerous structures and abort one participant.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply MVCC and snapshot isolation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether MVCC and snapshot isolation is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a reporting query aggregates 50 million orders over 3 minutes while the application commits 2,000 order updates/sec. Under locking-based read committed with shared locks, either the report blocks writers or sees a shifting, inconsistent mixture. Under MVCC, the report's snapshot is fixed at start; updates create new versions alongside; the report reads a coherent as-of view and writers proceed unimpeded. The bill: 3 minutes x 2,000 updates/sec = 360,000 superseded row versions that vacuum cannot reclaim until the report finishes, plus index entries pointing at them. If reports like this run continuously, bloat grows and vacuum must work harder; mitigations include running analytics on a replica, shortening report transactions, and tuning autovacuum aggressiveness for hot tables. That trade — reader/writer non-blocking in exchange for version storage and GC — is MVCC in one paragraph.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>MVCC</th><th>Lock-based (2PL)</th></tr></thead><tbody>
+<tr><td>Readers vs writers</td><td>Never block each other</td><td>Shared/exclusive lock conflicts</td></tr>
+<tr><td>Read consistency</td><td>Snapshot as of start</td><td>Depends on lock duration/level</td></tr>
+<tr><td>Storage</td><td>Version chains, bloat risk</td><td>Single version + undo</td></tr>
+<tr><td>Cleanup</td><td>Vacuum/purge, wraparound care</td><td>Lock release only</td></tr>
+<tr><td>Deadlocks</td><td>Writer-writer only</td><td>Reader-writer too</td></tr>
+<tr><td>Long transactions</td><td>Pin versions, bloat</td><td>Hold locks, block others</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain MVCC and snapshot isolation in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Long-running transactions</strong> (idle-in-transaction sessions, forgotten analytics) pinning snapshots and causing table/index bloat.</li>
+<li><strong>Autovacuum falling behind</strong> on update-heavy tables: dead tuples accumulate, scans slow, disk fills; tune per-table thresholds.</li>
+<li><strong>Transaction ID wraparound</strong> in Postgres when vacuum is neglected — an availability cliff, not a gradual degradation.</li>
+<li><strong>Assuming MVCC equals serializable:</strong> snapshot isolation permits write skew; correctness-critical invariants need SSI, locking, or constraints.</li>
+<li><strong>Update-heavy wide rows:</strong> every update versions the whole tuple in Postgres; narrow hot tables or HOT-friendly layouts help.</li>
+<li><strong>Replica snapshot conflicts:</strong> queries on a hot-standby replica can be cancelled when replay needs to remove versions they are reading.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How does MVCC let readers and writers not block?</strong> A: Writers create new versions; readers follow version chains to the version visible in their snapshot, so neither waits for the other's locks.</p>
+<p><strong>Q: What decides version visibility?</strong> A: Creator/deleter transaction IDs compared against the reader's snapshot and the commit-status of those transactions.</p>
+<p><strong>Q: What is vacuum/purge for, and what blocks it?</strong> A: Reclaiming versions no snapshot can see; the oldest active transaction sets the horizon, so long transactions block reclamation and cause bloat.</p>
+<p><strong>Q: Two transactions update the same row — what happens?</strong> A: One wins; the other waits and re-evaluates (read committed) or aborts (repeatable read/snapshot), never silently overwriting.</p>
+<p><strong>Q: MVCC vs locking — when prefer locking?</strong> A: When invariants span rows and must be enforced by serialising access (or use SSI); MVCC alone gives snapshot reads, not serializability.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Versions + snapshots: readers see as-of state, writers create new versions.</li>
+<li>Visibility from xmin/xmax (or undo chain) vs snapshot + commit status.</li>
+<li>GC (vacuum/purge) bounded by oldest active snapshot; long txns = bloat.</li>
+<li>Snapshot isolation ≠ serializable: write skew remains.</li>
 </ul></article><nav class='pager'><a href='0086-transaction-isolation-levels-and-anomalies.html'>&larr; Transaction isolation levels and anomalies</a><a class='next' href='0088-locking-row-page-table-locks-deadlocks-optimistic-vs-pessimistic.html'>Locking: row/page/table locks, deadlocks, optimistic vs pessimistic &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

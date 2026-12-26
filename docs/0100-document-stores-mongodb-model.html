@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,59 @@
 </aside>
 <main><article><h1 id="document-stores-mongodb-model">Document stores (MongoDB model)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Document stores (MongoDB model) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Embedded vs referenced documents, aggregation pipelines, when document shape beats tables.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Embedded vs referenced documents</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Aggregation pipelines, when document shape beats tables</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Document stores (MongoDB model) into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A document store persists self-describing, semi-structured documents — typically JSON/BSON objects with nested fields and arrays — as the unit of storage and retrieval, indexed by fields within documents. MongoDB is the archetype: collections of documents, each up to 16 MB, with secondary indexes, an aggregation pipeline for analytics-style queries, replica sets for high availability, and sharding for horizontal scale. The model suits data that is naturally aggregate-shaped: an entity and its closely-owned sub-entities fetched and updated together, with shape varying somewhat between records.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Relational modelling shreds an order into rows across orders, items, addresses, and payments tables, then reassembles it with joins on every read. A document store keeps the order as one nested object, the way the application already thinks about it: fetch one document, get the whole aggregate, no joins. The trade is the mirror image: questions that cut across aggregates — all items sold last week grouped by product — were natural joins and become aggregation pipelines or application work. Document modelling is therefore aggregate design: deciding what lives together in one document, knowing that whatever you embed is cheap to read together and awkward to query separately.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Document: { _id, name, attrs: {...}, tags: [...] }  (nested, varied)
+  Index fields inside documents; shard by key for scale
+  Embed: read together, bounded growth. Reference: shared/unbounded.
+MongoDB model: flexible schema, aggregation pipeline, multi-doc txns exist</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Embed vs reference.</strong> The central modelling decision. Embed sub-entities when they are owned by the parent, bounded in count, and read together (order items inside an order, addresses inside a user). Reference by ID when the sub-entity is shared, unbounded, or queried independently (products referenced by orders; comments on a viral post, which would blow past document size and create a hot document). Unbounded arrays inside documents are the classic anti-pattern: document growth causes rewrites/moves, updates contend on one document, and the 16 MB limit arrives as a production incident.</p>
+<pre><code>{ _id: ObjectId("..."), customer_id: 42, status: "paid",
+  items: [ {sku: "A1", qty: 2, price: 499}, {sku: "B7", qty: 1, price: 1299} ],
+  shipping: { city: "Pune", pin: "411001" },
+  total: 2297, created_at: ISODate("2026-12-26T09:00:00Z") }</code></pre>
+<p><strong>Indexes and queries.</strong> B-tree indexes on fields, including nested/array fields (multikey indexes index each array element), compound indexes with the same leftmost-prefix logic as relational, plus text and geospatial indexes. Queries filter on document fields; <code>$lookup</code> performs a left-outer join to another collection but is comparatively expensive and unsharded-friendly — a signal the model may want embedding or a read model instead. Aggregation pipeline stages (<code>$match</code>, <code>$group</code>, <code>$sort</code>, <code>$project</code>) compose analytics queries; <code>$match</code> early with index support decides whether the pipeline is fast or a collection scan.</p>
+<p><strong>Consistency and transactions.</strong> Single-document updates are atomic — a major reason to embed an aggregate. Replica sets provide failover with majority-committed writes (<code>w: "majority"</code>) and read preferences trading freshness for locality. Multi-document ACID transactions exist in modern MongoDB but carry performance and operational costs; needing them pervasively suggests the aggregate boundaries or the store choice deserve re-examination.</p>
+<p><strong>Sharding.</strong> Shard key choice mirrors general sharding: hashed keys spread load, ranged keys preserve range locality, and a poorly chosen key creates hot shards (monotonic <code>_id</code> with range sharding sends all inserts to one shard). Queries including the shard key route to one shard; others scatter-gather. Schema flexibility is per-document, so validation rules (JSON Schema validators) and application contracts replace DDL discipline — flexibility without validation becomes data archaeology.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Document stores (MongoDB model) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Document stores (MongoDB model) is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a product catalogue, 5 million products, attributes varying wildly by category — laptops have RAM/CPU, shoes have size charts, books have ISBN/authors. Relational modelling needs either sparse columns, EAV tables (entity-attribute-value, painful to query), or per-category tables. Document model: one product document per item with category-specific attribute subdocuments, indexes on <code>(category, price)</code> and multikey on tags, text index on title. Read path fetches whole product in one lookup. Inventory counts, however, update constantly and are queried across products, so they live in a separate collection (or Redis) referenced by SKU — embedding them would make every stock change rewrite a large product document and contend with catalogue reads. Reviews are referenced, not embedded, because a popular product accumulates unbounded reviews; the product document stores only <code>review_count</code> and <code>avg_rating</code> aggregates maintained asynchronously.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Document (MongoDB)</th><th>Relational</th><th>Wide-column</th></tr></thead><tbody>
+<tr><td>Unit</td><td>Nested document/aggregate</td><td>Row, joined at read</td><td>Partition of rows</td></tr>
+<tr><td>Schema</td><td>Flexible per document</td><td>Enforced, migrations</td><td>Flexible columns, key-designed</td></tr>
+<tr><td>Joins</td><td><code>$lookup</code>, costly</td><td>Native, optimised</td><td>None by design</td></tr>
+<tr><td>Atomicity</td><td>Single document (+ multi-doc txns)</td><td>Full ACID</td><td>Single partition</td></tr>
+<tr><td>Scaling</td><td>Sharding by key</td><td>Vertical, then sharding</td><td>Horizontal by partition</td></tr>
+<tr><td>Best fit</td><td>Aggregate-shaped, variable schema</td><td>Relationships, invariants</td><td>Massive known-pattern access</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Document stores (MongoDB model) in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Unbounded embedded arrays</strong> (comments, events, history) growing documents into rewrites, contention, and the 16 MB ceiling.</li>
+<li><strong>Relational modelling in documents:</strong> normalised collections joined via <code>$lookup</code> everywhere — worst of both worlds.</li>
+<li><strong>Hot shard from monotonic shard key</strong> or low-cardinality key like status.</li>
+<li><strong>No schema validation:</strong> five spellings of a field name across documents, discovered by analytics.</li>
+<li><strong>Large documents for small updates:</strong> rewriting megabytes to flip a status flag; split hot fields out.</li>
+<li><strong>Multi-document transactions as default</strong> instead of fixing aggregate boundaries.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Embed or reference?</strong> A: Embed owned, bounded, read-together sub-entities; reference shared, unbounded, or independently queried ones. Unbounded arrays are the red flag.</p>
+<p><strong>Q: When is a document store the wrong choice?</strong> A: Heavy cross-entity joins, strict multi-row invariants, or ad-hoc relational reporting as the primary workload.</p>
+<p><strong>Q: How does atomicity work?</strong> A: Single-document updates are atomic; multi-document transactions exist but cost more — design aggregates so common updates stay within one document.</p>
+<p><strong>Q: Shard key pitfalls in MongoDB?</strong> A: Monotonic keys hotspot inserts under range sharding; low-cardinality keys unbalance shards; queries without the shard key scatter-gather.</p>
+<p><strong>Q: Schema flexibility — how governed?</strong> A: Validators, application contracts, and versioned document shapes with migration-on-read or background backfills.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Document = aggregate; embed bounded owned data, reference the rest.</li>
+<li>Single-document atomicity is the prize; <code>$lookup</code> everywhere means wrong model.</li>
+<li>Indexes mirror B-tree rules, including multikey for arrays.</li>
+<li>Watch document growth, 16 MB limit, and shard-key hot spots.</li>
 </ul></article><nav class='pager'><a href='0099-consistent-hashing-for-data-placement.html'>&larr; Consistent hashing for data placement</a><a class='next' href='0101-wide-column-stores-cassandra-dynamodb-model.html'>Wide-column stores (Cassandra/DynamoDB model) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

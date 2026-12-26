@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,61 @@
 </aside>
 <main><article><h1 id="locking-row-page-table-locks-deadlocks-optimistic-vs-pessimistic">Locking: row/page/table locks, deadlocks, optimistic vs pessimistic</h1>
 <blockquote>5.1 Relational internals · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Locking: row/page/table locks, deadlocks, optimistic vs pessimistic is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Two-phase locking, deadlock detection, version-column optimistic concurrency. Matters for booking/inventory designs.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Two-phase locking</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Deadlock detection, version-column optimistic concurrency. Matters for booking/inventory designs</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Locking: row/page/table locks, deadlocks, optimistic vs pessimistic into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Locking is the concurrency-control mechanism that grants transactions exclusive or shared access to data items — rows, pages, or whole tables — for a duration, so conflicting operations serialise instead of corrupting each other. Pessimistic concurrency assumes conflicts are likely and locks before acting; optimistic concurrency assumes conflicts are rare, proceeds without locks, and validates at commit (typically with a version column), aborting or retrying if the data changed underneath. Deadlocks — cycles of transactions each waiting for a lock another holds — are the characteristic failure of locking and must be detected and broken by aborting a victim.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Pessimistic locking is reserving the meeting room before preparing your presentation: guaranteed access, but the room sits idle if you are slow, and two people reserving rooms in opposite orders can block each other forever. Optimistic concurrency is preparing without reserving and checking at the door whether someone took the room; usually fine, occasionally you redo your work. The right choice depends on contention: when many transactions fight over the same hot row (the last concert seat), optimistic retries thrash and pessimistic queuing wins; when conflicts are rare (editing different user profiles), pessimistic locks are pure overhead and risk.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Txn A locks row 1, wants row 2     Txn B locks row 2, wants row 1
+              \________ deadlock ________/
+              detector aborts one; app retries
+Optimistic: version check at write, abort on conflict (low contention).
+Pessimistic: lock first (high contention, hot rows).</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Lock granularity and modes.</strong> Row locks maximise concurrency but cost memory/bookkeeping per lock; page locks (some engines) lock neighbours unintentionally; table locks suit DDL and bulk operations but serialise everything. Modes form a compatibility matrix: shared (S) locks coexist with each other but conflict with exclusive (X); update (U) locks signal intent to write and prevent the classic two-readers-both-upgrade deadlock; intention locks (IS/IX) at table level advertise row locks below so table-level operations know to wait. Two-phase locking (2PL) — acquire locks in a growing phase, release in a shrinking phase, strict 2PL holding write locks to commit — guarantees serializability but at contention cost.</p>
+<p><strong>Deadlock handling.</strong> Engines build a wait-for graph and periodically check for cycles (or use timeouts); on detecting one, they abort a chosen victim (often the transaction that has done least work) with a deadlock error, releasing its locks so others proceed. Applications must retry deadlock victims — the transaction is safe to re-run if it had no external side effects. Prevention beats detection: acquire locks in a consistent global order (e.g. ascending account ID), keep transactions short, and touch hot rows late or in a fixed sequence.</p>
+<p><strong>Optimistic concurrency control.</strong> Each row carries a version (integer or timestamp). Update becomes compare-and-swap:</p>
+<pre><code>UPDATE inventory SET qty = qty - 1, version = version + 1
+WHERE sku = ? AND version = ?   -- version read earlier
+-- rowcount 0 =&gt; someone else won; re-read and retry (bounded)</code></pre>
+<p>No locks are held during think time, which suits web workflows where a user edits a form for minutes. The cost is wasted work and retry storms under high contention on the same row — exactly where pessimistic locking or atomic conditional updates shine.</p>
+<p><strong>Advisory and application locks.</strong> Postgres advisory locks, Redis-based distributed locks (with fencing-token caveats), and <code>SELECT ... FOR UPDATE SKIP LOCKED</code> for job queues are locking used as a coordination tool: SKIP LOCKED lets many workers pull distinct queue rows without blocking each other, a pattern worth naming in interviews.</p>
+<p><strong>Lock waits and timeouts.</strong> Every lock acquisition should have a timeout (<code>lock_timeout</code>, <code>innodb_lock_wait_timeout</code>) so a stuck transaction degrades into errors rather than an ever-growing queue of waiters consuming connections. Monitor lock wait queues; a single hot row can serialise an entire service (throughput = 1 / lock hold time).</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Locking: row/page/table locks, deadlocks, optimistic vs pessimistic under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Locking: row/page/table locks, deadlocks, optimistic vs pessimistic is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: flash sale, 500 units of a product, 20,000 buyers in the first minute. Optimistic version-check updates on the single inventory row: nearly every attempt conflicts, retries multiply load, and most buyers churn through repeated failures — throughput collapses despite abundant CPU. Pessimistic <code>SELECT ... FOR UPDATE</code> on the inventory row serialises buyers through the lock: if the transaction holds it for 5 ms, throughput caps at 200/sec, so 500 units sell in 2.5 seconds of lock time but 20,000 waiters queue, timing out and exhausting connections. Better designs reduce contention itself: atomic conditional decrement (<code>UPDATE ... SET qty = qty - 1 WHERE qty &gt; 0</code>) with minimal transaction scope, sharded inventory counters summed across N rows, or a queue/token admission system that only lets 500 buyers reach checkout. The interview point: locking strategy matters, but removing the hot spot beats tuning how you queue for it.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Pessimistic locking</th><th>Optimistic (version check)</th></tr></thead><tbody>
+<tr><td>Conflict assumption</td><td>Likely</td><td>Rare</td></tr>
+<tr><td>Locks held</td><td>During transaction/think time</td><td>None until commit</td></tr>
+<tr><td>Failure mode</td><td>Deadlocks, lock queues</td><td>Aborts, retry storms</td></tr>
+<tr><td>Hot-row throughput</td><td>Serialised but steady</td><td>Collapses under contention</td></tr>
+<tr><td>Long think time</td><td>Dangerous</td><td>Natural fit</td></tr>
+<tr><td>Typical use</td><td>Inventory, bookings, transfers</td><td>Profile edits, CMS, forms</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Locking: row/page/table locks, deadlocks, optimistic vs pessimistic in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Inconsistent lock ordering</strong> across code paths — the reliable recipe for production deadlocks.</li>
+<li><strong>Holding locks across network calls or user think time:</strong> lock hold time directly caps throughput on contended rows.</li>
+<li><strong>No retry on deadlock/serialization errors:</strong> the engine did its job; the application must re-run the transaction.</li>
+<li><strong>Optimistic retries without backoff or bounds</strong> turning contention into a self-inflicted DDoS.</li>
+<li><strong>Gap/next-key lock surprises</strong> (InnoDB repeatable read) where locking reads block inserts into ranges, not just existing rows.</li>
+<li><strong>Distributed locks without fencing:</strong> a paused lock holder can wake after expiry and write anyway; fencing tokens checked by the resource are the real protection.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do deadlocks happen and get resolved?</strong> A: Cyclic lock waits; the engine detects the cycle in the wait-for graph and aborts a victim, whose transaction the application retries. Consistent lock ordering prevents most.</p>
+<p><strong>Q: Optimistic vs pessimistic — decision rule?</strong> A: Estimate conflict probability and think time: rare conflicts or long think time → optimistic; hot rows and short transactions → pessimistic or atomic updates.</p>
+<p><strong>Q: Why does lock hold time cap throughput?</strong> A: Contenders serialise through the lock, so max throughput on that row is 1/hold-time regardless of fleet size.</p>
+<p><strong>Q: What is SKIP LOCKED for?</strong> A: Queue-style row claiming: workers lock the next available row, skipping rows others hold, avoiding contention without a separate broker.</p>
+<p><strong>Q: Row vs table locks?</strong> A: Row locks maximise concurrency at bookkeeping cost; table locks suit DDL/bulk ops but serialise all access — granularity is a concurrency/overhead trade.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Pessimistic = lock first (hot rows); optimistic = version-check at commit (rare conflicts).</li>
+<li>Deadlocks: consistent ordering to prevent, victim abort + app retry to cure.</li>
+<li>Hot-row throughput = 1 / lock hold time; shrink transactions, remove hot spots.</li>
+<li>Always set lock timeouts; SKIP LOCKED for DB-backed queues.</li>
 </ul></article><nav class='pager'><a href='0087-mvcc-and-snapshot-isolation.html'>&larr; MVCC and snapshot isolation</a><a class='next' href='0089-query-planning-indexes-and-n-1-in-app-code.html'>Query planning, indexes and N+1 in app code &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

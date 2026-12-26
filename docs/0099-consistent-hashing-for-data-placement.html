@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,60 @@
 </aside>
 <main><article><h1 id="consistent-hashing-for-data-placement">Consistent hashing for data placement</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Consistent hashing for data placement is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Ring ownership, replication to next N nodes, hinted handoff and read repair in Dynamo-style stores.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Ring ownership, replication to next N nodes</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Hinted handoff and read repair in Dynamo-style stores</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Consistent hashing for data placement into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Consistent hashing maps both nodes and keys onto a hash ring (a circular keyspace, e.g. 0 to 2^128), assigning each key to the first node encountered clockwise from the key's position. Its defining property: when a node joins or leaves, only keys in the affected arcs move — roughly 1/N of the keyspace — instead of nearly all keys remapping as with hash-modulo-N. With virtual nodes (each physical node owning many ring positions) and replication to the next distinct nodes clockwise, it is the data-placement backbone of Dynamo-style stores (Cassandra, Riak, DynamoDB's original design) and of distributed caches.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Modulo hashing is numbering seats and reassigning everyone when a chair is added: almost every key's <code>hash mod N</code> changes, so caches empty and data stampedes to new homes. Consistent hashing is a round table where each person owns the arc of table in front of them; when someone sits down, only neighbours shuffle their plates to make room, and when someone leaves, their arc passes to the next person. Everyone else's place is untouched. Virtual nodes fix the unfairness of one big arc per person: each person sits in many small spots around the table, so arcs average out and a departure spreads its load across many successors instead of dumping it on one neighbour.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Hash ring: nodes + keys on circle; key -&gt; next node clockwise
+  Add node: takes arcs from neighbours only (~1/N keys move)
+  Vnodes: many tokens per node smooth load (Cassandra default now 16,
+  legacy 256); replicas = next distinct nodes clockwise</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Ring mechanics.</strong> Hash node identifiers and keys with the same function (MD5/SHA/murmur in various systems) into the ring space. Key ownership: walk clockwise from hash(key) to the first node token; that node is primary. Replication factor RF: the next RF−1 distinct physical nodes clockwise hold replicas, giving a preference list per key. Reads/writes contact quorums of that list. Because ownership is determined by position, any node/client with the ring membership can route a key without a central directory.</p>
+<p><strong>Virtual nodes (vnodes).</strong> Each physical node claims many tokens (legacy Cassandra used 256 tokens/node; current Cassandra defaults to <code>num_tokens: 16</code> plus token allocation — <a href="https://cassandra.apache.org/doc/4.0/cassandra/configuration/cass_yaml_file.html">Cassandra configuration docs</a>). Benefits: load balance by law of large numbers (arc sizes average out), heterogeneous node capacities via token counts, and failure load spreading — a dead node's arcs pass to many different successors. Costs: more metadata, and repair/streaming complexity when nodes join (data streams from many sources).</p>
+<p><strong>Membership and failure handling.</strong> Nodes gossip ring membership and health. When a node is down, hinted handoff stores its writes on another node with a hint for later delivery; sloppy quorums let writes proceed to the next healthy nodes. Read repair and anti-entropy (Merkle-tree comparison) fix replicas that missed writes. These mechanisms exist because the ring assumes churn: nodes joining, leaving, and failing are normal events, not exceptions.</p>
+<pre><code>ownership(key): first token clockwise from hash(key)
+preference list: next RF distinct physical nodes clockwise
+node joins: takes over arcs before its tokens  -&gt; ~1/(N+1) of keys move
+node leaves: its arcs pass to successors       -&gt; ~1/N of keys move
+vs hash mod N: ~ (N-1)/N of keys remap on any membership change</code></pre>
+<p><strong>Balance caveats.</strong> Consistent hashing balances keyspace, not traffic: a hot key still lands on one node (celebrity problem unchanged), and skewed key popularity makes arc load uneven despite even arcs. Bounded-load variants (Google's consistent hashing with bounded loads) spill keys to the next node when one exceeds average load by a factor. Token assignment can also be optimised (deterministic token allocation) to even out ownership precisely.</p>
+<p><strong>Cache application.</strong> In distributed caches (memcached client hashing, Ketama), consistent hashing minimises cache invalidation on node changes: adding a cache node remaps only ~1/(N+1) of keys, so hit ratio dips slightly instead of collapsing — the original motivating use case at Akamai.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Consistent hashing for data placement under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Consistent hashing for data placement is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a session store on 20 cache nodes, 2 million keys, 95% hit ratio. With modulo hashing, adding a 21st node remaps ~95% of keys: hit ratio craters toward ~5% initially, and the database absorbs a refill storm of nearly the full read rate. With consistent hashing and 150 vnodes per node, adding the node moves ~1/21 ≈ 4.8% of keys; hit ratio dips to roughly 90% and recovers as moved keys refill. Same hardware change, radically different blast radius. For a Dynamo-style store with RF=3, the joining node also streams replica data for arcs it now co-owns, throttled to avoid saturating the cluster, while quorum reads/writes continue throughout. The numbers to quote: fraction moved ≈ 1/(N+1) versus ≈ N/(N+1) for modulo.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Scheme</th><th>Keys moved on node add</th><th>Balance</th><th>Routing state</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Hash mod N</td><td>~(N−1)/N... nearly all</td><td>Even for uniform keys</td><td>Just N</td><td>Catastrophic remapping</td></tr>
+<tr><td>Consistent hashing</td><td>~1/(N+1)</td><td>Needs vnodes to even out</td><td>Ring membership</td><td>Dynamo/cache standard</td></tr>
+<tr><td>Virtual buckets</td><td>Reassigned buckets only</td><td>Controllable</td><td>Bucket→node map</td><td>Fixed bucket count upfront</td></tr>
+<tr><td>Range partitioning</td><td>Split range only</td><td>Skew-prone</td><td>Range table</td><td>Ordered scans preserved</td></tr>
+<tr><td>Directory lookup</td><td>Per-entry control</td><td>Fully controllable</td><td>Lookup service</td><td>Critical-path dependency</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Consistent hashing for data placement in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Too few vnodes:</strong> arc sizes vary wildly, some nodes hold 2x others' data/load.</li>
+<li><strong>Hot key on one arc:</strong> ring balance is about keyspace, not popularity; salting/caching still needed.</li>
+<li><strong>Replica placement ignoring racks/AZs:</strong> preference list nodes must be failure-domain aware, or one rack loss takes all replicas of an arc.</li>
+<li><strong>Membership inconsistency:</strong> nodes disagreeing on the ring route keys differently during churn; gossip convergence and versioned membership matter.</li>
+<li><strong>Streaming storms on join:</strong> a new node pulling its arcs unthrottled saturates donors; rate-limit bootstrap.</li>
+<li><strong>Assuming movement-free:</strong> 1/(N+1) of a huge dataset is still a lot of bytes; plan bandwidth and time.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: What problem does consistent hashing solve?</strong> A: Minimising key remapping when nodes join/leave — ~1/N move instead of nearly all with modulo hashing — critical for caches and elastic stores.</p>
+<p><strong>Q: Why virtual nodes?</strong> A: Many small arcs per node average out load, spread failure impact across successors, and allow capacity-weighted placement.</p>
+<p><strong>Q: How does replication work on the ring?</strong> A: A key's preference list is the next RF distinct physical nodes clockwise; quorums of that list serve reads/writes.</p>
+<p><strong>Q: Does consistent hashing fix hot keys?</strong> A: No — it balances keyspace ownership, not per-key traffic; hot keys need caching, salting, or bounded-load spillover.</p>
+<p><strong>Q: Consistent hashing vs virtual buckets?</strong> A: Both bound movement; buckets use a fixed partition count with an explicit assignment map, the ring derives ownership from token positions and membership.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Ring ownership: first token clockwise; replicas are next distinct nodes.</li>
+<li>Membership change moves ~1/N of keys, not ~all — the whole point.</li>
+<li>Vnodes (100+) for balance and failure spreading; place replicas across failure domains.</li>
+<li>Balances keyspace, not hot-key traffic; pair with caching/salting.</li>
 </ul></article><nav class='pager'><a href='0098-partitioning-vs-sharding-vs-federation-vocabulary.html'>&larr; Partitioning vs sharding vs federation vocabulary</a><a class='next' href='0100-document-stores-mongodb-model.html'>Document stores (MongoDB model) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

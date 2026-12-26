@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,59 @@
 </aside>
 <main><article><h1 id="read-replicas-and-read-scaling">Read replicas and read scaling</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Read replicas and read scaling is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Routing reads to replicas, replica lag handling, when replicas stop helping (write-bound systems).</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Routing reads to replicas</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Replica lag handling, when replicas stop helping (write-bound systems)</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Read replicas and read scaling into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Read replicas are follower copies of a database that serve read queries, spreading read load across multiple nodes while writes continue to go to the single leader. Read scaling via replicas works when the workload is read-heavy, reads tolerate replication lag, and the leader's write capacity is not the bottleneck. It is usually the first scaling lever after indexing and caching because it requires no application data-model change — but it has firm limits: replicas do not increase write throughput, each replica adds lag and operational surface, and routing reads safely is an application responsibility.</p>
+<h2 id="intuition">Intuition</h2>
+<p>If one librarian both writes new catalogue entries and answers all questions, the queue is mostly question-askers. Adding assistant librarians who receive copies of every new entry lets questions spread out, while entries still go through the head librarian to keep the catalogue coherent. Assistants are always slightly behind on the newest entries, so questions about something just added must go to the head. And if the bottleneck is actually the rate of new entries, hiring more assistants does nothing — you need more head librarians, each owning part of the catalogue, which is sharding.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Writes --&gt; Primary --replication--&gt; Replica 1 --+
+                              --&gt; Replica 2 --+--&gt; read traffic
+                              --&gt; Replica 3 --+
+Cache in front absorbs hot reads; replicas scale cache-miss reads.
+Watch lag: stale reads, and failover promotes a replica (fencing).</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>The scaling arithmetic.</strong> Suppose reads:writes = 20:1 and one node handles 10,000 operations/sec mixed. Moving reads to k replicas gives roughly k x (per-replica read capacity) total read throughput, minus replication apply load each replica must also perform. The leader still executes all writes plus the cost of shipping WAL to k followers. Diminishing returns arrive via leader network/CPU for replication, connection counts, and the fact that hot data fits in cache everywhere while cold reads still hit disk on whichever replica serves them.</p>
+<pre><code>total_read_capacity ≈ k x replica_read_capacity x (1 - apply_overhead)
+write_capacity      ≈ leader only, unchanged by k
+useful while: reads &gt;&gt; writes AND lag tolerance &gt; typical lag</code></pre>
+<p><strong>Routing.</strong> The application or a proxy (PgBouncer in transaction mode does not split reads by itself; ProxySQL, RDS endpoints, or app-level routing do) decides per query: writes and read-your-writes-sensitive reads to leader, tolerant reads to replicas. Routing must also handle replica health and lag: a replica 60 seconds behind should leave the user-facing pool automatically. Load balancing across replicas should account for cache warmth — round-robin spreads working set across all replicas, while consistent hashing of query keys can improve per-replica cache hit rates.</p>
+<p><strong>Lag-aware patterns.</strong> Session stickiness after writes, LSN-token waits, and "read from leader if the data was written in the last N seconds" are the standard correctness tools. Alternatively, design reads to be lag-tolerant: feeds, search results, recommendations, and analytics rarely need the freshest milliseconds. The failure to classify reads by freshness need is what produces "I posted and it disappeared" bugs.</p>
+<p><strong>Replica purposes beyond reads.</strong> Dedicated replicas for analytics (isolating heavy queries from OLTP), for backups (snapshot without loading the leader), for cross-region read locality (users read from a nearby region, accepting larger lag), and as failover candidates. Each purpose argues for different sizing and lag tolerance; an analytics replica running 20-minute queries will lag and must not silently join the user read pool.</p>
+<p><strong>When replicas stop helping.</strong> Write-bound systems (leader saturated by writes), read workloads dominated by a few hot rows that a cache would serve better, queries needing strong consistency, and working sets so large that every replica needs leader-sized storage anyway (replicas do not shard data — each holds everything). At that point the levers are caching, partitioning/sharding, or a different store for the hot path.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Read replicas and read scaling under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Read replicas and read scaling is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a content platform, 40,000 reads/sec and 1,500 writes/sec against Postgres. One leader handles writes plus ~8,000 reads/sec before CPU saturates. Add four replicas: each absorbs ~9,000 reads/sec after apply overhead, total read capacity ~36,000 plus leader headroom — enough, with lag typically under 300 ms. Article pages and feeds read from replicas; the author's own just-published article reads from the leader for 10 seconds post-publish (read-your-writes); payment and account pages always read from the leader. A fifth replica in another region serves local readers there with 1–2 seconds lag, acceptable for articles. Cost check: five full copies of a 2 TB database = 10 TB storage plus replication bandwidth of the write stream to five destinations. If writes grow to 15,000/sec and saturate the leader, replicas no longer help — the conversation becomes partitioning the write path.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Lever</th><th>Scales reads</th><th>Scales writes</th><th>Freshness</th><th>Complexity</th></tr></thead><tbody>
+<tr><td>Read replicas</td><td>Linearly-ish with k</td><td>No</td><td>Lag on replica reads</td><td>Routing, lag handling</td></tr>
+<tr><td>Cache (Redis/local)</td><td>Massively for hot keys</td><td>No (can absorb)</td><td>TTL staleness</td><td>Invalidation</td></tr>
+<tr><td>Vertical scaling</td><td>Some</td><td>Some</td><td>Strong</td><td>Cost ceiling</td></tr>
+<tr><td>Sharding</td><td>Yes</td><td>Yes</td><td>Strong per shard</td><td>Cross-shard queries, rebalancing</td></tr>
+<tr><td>CDN</td><td>Static/edge reads</td><td>No</td><td>TTL staleness</td><td>Cache key design</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Read replicas and read scaling in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Replica lag routed into user reads</strong> without freshness classification — disappearing posts, stale balances.</li>
+<li><strong>Analytics queries on user-facing replicas</strong> inflating lag and evicting cache for everyone.</li>
+<li><strong>Connection storms:</strong> app fleet x pool size x replicas overwhelming connection limits; pool per replica and cap totals.</li>
+<li><strong>Replica as silent single point for a region</strong> with no health-based removal from the pool.</li>
+<li><strong>Assuming replicas reduce leader load from writes:</strong> replication shipping adds leader work; write-bound leaders get worse, not better.</li>
+<li><strong>Failover amnesia:</strong> promoting a replica changes which node is leader; routing config and connection strings must follow automatically.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: When do read replicas stop helping?</strong> A: When writes saturate the leader, when reads need strong freshness, or when a cache serves the hot set better; replicas scale reads only, each holding full data.</p>
+<p><strong>Q: How do you route reads safely?</strong> A: Classify by freshness: writes and read-your-writes to leader, tolerant reads to lag-checked replicas, with automatic removal of lagging/unhealthy replicas.</p>
+<p><strong>Q: Replica vs cache for read scaling?</strong> A: Cache wins for hot-key, high-repeat reads and cuts latency most; replicas serve arbitrary queries over full data with SQL flexibility but lag.</p>
+<p><strong>Q: Why dedicate an analytics replica?</strong> A: Heavy scans would evict cache and inflate lag on user-facing replicas; isolation protects OLTP latency, accepting large lag on the analytics copy.</p>
+<p><strong>Q: How many replicas is too many?</strong> A: When replication shipping load, connection management, and full-copy storage costs outweigh read gains — diminishing returns typically after a handful per leader.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Replicas scale reads, never writes; each holds the full dataset.</li>
+<li>Classify reads by freshness; leader for read-your-writes, replicas for tolerant reads.</li>
+<li>Remove lagging replicas from the pool automatically.</li>
+<li>Write-bound → cache the hot path, shard, or change store; more replicas will not save you.</li>
 </ul></article><nav class='pager'><a href='0092-multi-leader-and-leaderless-replication.html'>&larr; Multi-leader and leaderless replication</a><a class='next' href='0094-sharding-strategies-range-hash-directory-based.html'>Sharding strategies: range, hash, directory-based &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

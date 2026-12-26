@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,58 @@
 </aside>
 <main><article><h1 id="leader-follower-replication-and-replication-lag">Leader–follower replication and replication lag</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Leader–follower replication and replication lag is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Sync vs async replication, read-your-writes anomalies from lag, lag monitoring. The default scaling story and its cracks.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Sync vs async replication</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Read-your-writes anomalies from lag, lag monitoring. The default scaling story and its cracks</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Leader–follower replication and replication lag into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Leader–follower replication (also primary–replica or master–slave) designates one node, the leader, to accept all writes, and streams its change log to follower nodes that apply the same changes and serve reads. Replication lag is the delay between a write committing on the leader and becoming visible on a follower — milliseconds in healthy same-datacentre setups, seconds to minutes under load, network trouble, or long-running transactions on the follower. The model is the default scaling story for relational databases because it preserves a single write order and strong consistency on the leader, while its cracks all come from lag and failover.</p>
+<h2 id="intuition">Intuition</h2>
+<p>One author writes the book; printing presses elsewhere reproduce each new page as it arrives. Readers at a press see the book as of the last page that press received. Usually that is moments behind the author, so nobody notices. But a reader who just handed the author a correction and then checks at a press may not see their own correction — read-your-writes violated — and during a busy period the presses fall pages behind. If the author disappears, a press must be promoted to author, and any pages that never reached it are lost or must be reconciled.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Writes --&gt; Leader --WAL/binlog stream--&gt; Follower A (lag ms-s)
+                      |---------------&gt; Follower B (lag varies)
+Reads: leader (fresh) or followers (stale by lag)
+Lag causes read-your-writes violations; route sensitive reads to leader.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Mechanics.</strong> The leader appends changes to its WAL/binlog; followers stream and replay them. Physical replication ships page-level changes (Postgres streaming replication); logical replication ships row-level changes, enabling selective tables and cross-version upgrades. Followers apply changes in leader order, preserving transactional consistency at each replay point — a follower is always at some past consistent state of the leader, never a torn mixture (assuming correct implementation).</p>
+<p><strong>Synchronous vs asynchronous.</strong> Asynchronous replication acknowledges commits without waiting for followers: lowest latency, but a leader crash can lose the last unreplicated commits. Synchronous replication waits for at least one follower to confirm receipt (or apply, depending on level) before acknowledging: no committed-data loss on failover, at the cost of commit latency tied to follower round trip and availability coupling — if the synchronous follower dies, writes stall or degrade to async by policy. Semi-synchronous and quorum variants (wait for k of n) split the difference.</p>
+<pre><code>commit latency (async)  ≈ local WAL fsync
+commit latency (sync)   ≈ local fsync + RTT to follower + follower fsync
+lag under load: follower apply rate &lt; leader write rate =&gt; lag grows unboundedly</code></pre>
+<p><strong>Lag causes and measurement.</strong> Follower apply is often single-threaded per database (parallel apply helps), so a write burst, a huge transaction, DDL, or a follower busy serving heavy reads all inflate lag. Measure lag in time and bytes/transactions behind; alert on both. Long-running read queries on followers can also block replay of conflicting changes (Postgres hot standby conflicts), forcing a choice: cancel the query or delay replay.</p>
+<p><strong>Read routing consequences.</strong> Sending reads to followers scales read throughput but exposes staleness. Standard mitigations: read-your-writes routing (after a write, read from leader or wait for follower to reach the write's LSN — "monotonic reads" via session stickiness or LSN tokens), routing latency-tolerant reads (analytics, recommendations) to followers and correctness-critical reads (balance after payment) to the leader, and showing users their own just-written data from the write response rather than re-reading.</p>
+<p><strong>Failover.</strong> Promoting a follower requires fencing the old leader (so it cannot accept writes as a zombie), choosing the most up-to-date follower, and redirecting clients. Managed services automate this; hand-rolled failover is where split-brain and data loss live. Replication slots/connections also create operational coupling: a dead follower can cause WAL to accumulate on the leader until disk pressure forces action.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Leader–follower replication and replication lag under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Leader–follower replication and replication lag is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a SaaS app, leader handling 3,000 writes/sec, three followers serving 30,000 reads/sec. Normal lag is 50–200 ms. A user updates their profile picture, the app writes to the leader, then the next page load reads from a follower 150 ms behind and shows the old picture; the user re-uploads, confused. Fix: after writes, pin that session's reads to the leader for, say, 5 seconds, or pass the commit LSN and have the read wait/retry until the follower's replay LSN passes it (bounded wait, then fall back to leader). Cost: a small fraction of reads hit the leader. Separately, a nightly analytics job on one follower runs 20-minute queries; replay conflicts push that follower's lag to 90 seconds, so the router must exclude followers whose lag exceeds a threshold (e.g. 2 seconds) from user-facing reads. Both fixes are standard; naming them is the interview differentiator.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Async replication</th><th>Sync replication</th></tr></thead><tbody>
+<tr><td>Commit latency</td><td>Local only</td><td>+ follower RTT and fsync</td></tr>
+<tr><td>Data loss on leader crash</td><td>Last unreplicated commits</td><td>None (for acked commits)</td></tr>
+<tr><td>Availability coupling</td><td>Leader independent</td><td>Follower outage can stall writes</td></tr>
+<tr><td>Read staleness</td><td>Lag-dependent</td><td>Still lag on non-sync followers</td></tr>
+<tr><td>Typical use</td><td>Read scaling, cross-region</td><td>HA pair in one region</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Leader–follower replication and replication lag in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Read-your-writes violations</strong> after writes routed to lagging followers — the most user-visible lag bug.</li>
+<li><strong>Unbounded lag under write bursts</strong> when follower apply throughput is lower than leader write rate; lag is a queue, and queues grow.</li>
+<li><strong>Failover data loss</strong> with async replication, plus split-brain if the old leader is not fenced.</li>
+<li><strong>WAL accumulation</strong> from dead followers/replication slots filling the leader's disk.</li>
+<li><strong>Heavy reads on followers</strong> starving replay and inflating the very lag that makes follower reads wrong.</li>
+<li><strong>Assuming followers fix write scaling:</strong> all writes still serialise through one leader; followers scale reads only.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you guarantee read-your-writes with followers?</strong> A: Route post-write reads to the leader briefly, or track commit LSN and wait for follower replay to pass it before serving the read from a follower.</p>
+<p><strong>Q: Sync vs async replication trade-off?</strong> A: Sync removes committed-data loss on failover but couples commit latency and availability to the follower; async is faster and decoupled but can lose recent commits.</p>
+<p><strong>Q: What causes replication lag to spike?</strong> A: Write bursts exceeding apply throughput, large transactions, DDL, follower read load, network issues, and replay conflicts with long queries.</p>
+<p><strong>Q: What must failover get right?</strong> A: Fence the old leader, promote the most current follower, redirect clients, and handle the possibility that async commits were lost.</p>
+<p><strong>Q: Do followers help a write-bound system?</strong> A: No — writes still go through one leader; write scaling needs partitioning/sharding or a different replication model.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>One writer, many readers; followers are past-consistent snapshots of the leader.</li>
+<li>Lag breaks read-your-writes; fix with leader pinning or LSN waits.</li>
+<li>Async = fast, possible loss; sync = safe, coupled latency/availability.</li>
+<li>Exclude lagging followers from user reads; fence on failover.</li>
 </ul></article><nav class='pager'><a href='0090-normalisation-vs-denormalisation.html'>&larr; Normalisation vs denormalisation</a><a class='next' href='0092-multi-leader-and-leaderless-replication.html'>Multi-leader and leaderless replication &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

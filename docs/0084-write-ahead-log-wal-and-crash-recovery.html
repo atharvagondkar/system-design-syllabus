@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,67 @@
 </aside>
 <main><article><h1 id="write-ahead-log-wal-and-crash-recovery">Write-ahead log (WAL) and crash recovery</h1>
 <blockquote>5.1 Relational internals · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Write-ahead log (WAL) and crash recovery is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Durability via log-before-apply, checkpointing, replay. Explains how databases survive crashes without losing commits.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Durability via log-before-apply</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Checkpointing, replay. Explains how databases survive crashes without losing commits</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Write-ahead log (WAL) and crash recovery into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A write-ahead log (WAL) is an append-only record of changes that a database writes and flushes to durable storage before applying those changes to its main data files — or, more precisely, before acknowledging the transaction as committed. On crash, the database replays the log to redo committed changes that had not yet reached the data files and undo uncommitted ones, restoring a consistent state. The WAL is the mechanism behind the D in ACID, and the same idea appears as the redo log in MySQL/InnoDB, the journal in filesystems, and the commit log in Kafka-style systems.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Imagine updating a ledger book with a pen: if power fails mid-page, you cannot tell which entries were finished. Instead, first write every intended change into a bound diary, in order, and only then copy changes into the ledger at leisure. After a crash, read the diary: anything recorded there is re-applied to the ledger; anything not in the diary never officially happened. The diary is append-only, so writing it is fast sequential I/O, while the expensive random updates to the ledger can be batched, reordered, and done lazily. The rule that makes it work is in the name: the log record reaches disk before the data change it describes is allowed to.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Txn --&gt; append WAL record --&gt; fsync WAL --&gt; ack commit
+              |                                |
+              v                                v
+        apply to data pages later        crash? replay WAL
+Rule: log reaches durable storage before the change is acknowledged.
+Checkpoint bounds replay; archive WAL for point-in-time recovery.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>The protocol.</strong> For each transaction, the engine appends log records describing its changes (in Postgres, physical page-level redo records identified by log sequence number, LSN; in other systems, logical row changes). Commit means: the commit record is flushed to durable storage (<code>fsync</code>) — only then is success reported to the client. Data pages in the buffer pool may be written back to the data files much later, in any order, because the WAL can reconstruct them.</p>
+<pre><code>commit path:
+  append change records to WAL buffer
+  append COMMIT record; fsync WAL        &lt;- durability point
+  acknowledge client
+  (later, lazily) flush dirty data pages to data files
+
+recovery:
+  start from last checkpoint LSN
+  replay records forward (redo), restoring committed changes
+  roll back transactions with no commit record (undo / ignore)</code></pre>
+<p><strong>Checkpoints.</strong> Replaying an unbounded log would make recovery arbitrarily slow, so periodically the engine checkpoints: flush all dirty pages up to a known LSN, record that position, and allow WAL segments before it to be recycled or archived. Recovery then replays only from the last checkpoint. Checkpoint frequency trades steady-state I/O (frequent checkpoints flush more pages) against recovery time (infrequent checkpoints mean longer replay).</p>
+<p><strong>Group commit.</strong> An <code>fsync</code> per transaction caps commit rate at disk flush latency — historically ~100–1,000/sec on spinning disk, far better on NVMe but still a serialisation point. Group commit batches several transactions' records into one flush, amortising the cost: throughput rises sharply, at the price of each commit waiting for the batch window (often a few hundred microseconds to milliseconds).</p>
+<p><strong>Beyond crash recovery.</strong> The WAL doubles as a replication and integration stream: Postgres physical replication ships WAL to replicas; logical decoding turns WAL into row-change events for CDC (Debezium); archiving WAL segments enables point-in-time recovery — restore a base backup, replay WAL up to any timestamp. This is why WAL retention and archiving health are operationally critical: a broken archiver fills the disk with unrecyclable segments and eventually halts the database.</p>
+<p><strong>Durability knobs and their honesty.</strong> <code>synchronous_commit = off</code> in Postgres acknowledges before the WAL flush, risking loss of the last ~milliseconds of commits on crash for higher throughput. Similar knobs exist everywhere (MySQL <code>innodb_flush_log_at_trx_commit</code>, Redis AOF <code>appendfsync</code>). Also, <code>fsync</code> is only as honest as the storage stack: volatile write caches in disks/controllers without battery/flash backup can acknowledge flushes that a power loss then erases.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Write-ahead log (WAL) and crash recovery under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Write-ahead log (WAL) and crash recovery is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a payments database commits 3,000 transactions/sec, each generating ~2 KB of WAL. WAL volume = 6 MB/sec ≈ 520 GB/day — the number that sizes archive storage and replica bandwidth. With group commit batching ~30 transactions per flush, the disk sees ~100 fsyncs/sec, trivial for NVMe, while commit latency stays around the batch delay plus flush, say 1–2 ms. Checkpoints every 5 minutes bound crash replay to at most 5 minutes of WAL (1.8 GB), replayable in well under a minute at sequential read speeds. If the same system set <code>synchronous_commit = off</code> to chase throughput, a crash could silently lose the last few hundred milliseconds of acknowledged payments — a trade-off that must be a conscious product decision, never a default.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Durability</th><th>Commit latency</th><th>Notes</th></tr></thead><tbody>
+<tr><td>WAL + fsync per commit</td><td>No committed loss</td><td>Flush-bound</td><td>Safest, slowest naive form</td></tr>
+<tr><td>WAL + group commit</td><td>No committed loss</td><td>Batch delay + flush</td><td>Standard production answer</td></tr>
+<tr><td>WAL, async flush</td><td>Lose last ms–s of commits</td><td>Very low</td><td>Only if loss is acceptable</td></tr>
+<tr><td>No WAL, write data directly</td><td>Torn/corrupt pages on crash</td><td>Random I/O per commit</td><td>Not viable for real databases</td></tr>
+<tr><td>Shadow paging / copy-on-write</td><td>Atomic via root pointer swap</td><td>Copy cost per update</td><td>LMDB/SQLite-style alternative</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Write-ahead log (WAL) and crash recovery in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Acknowledging before fsync</strong> while claiming durability — the classic silent data-loss bug, often via a mis-set config knob.</li>
+<li><strong>WAL disk full:</strong> archiving or a lagging replica prevents segment recycling; the database stops accepting writes. Monitor WAL directory growth and replication slots.</li>
+<li><strong>Checkpoint storms:</strong> overly aggressive checkpoints cause periodic I/O spikes and latency tails; spread checkpoint writes over the interval.</li>
+<li><strong>Trusting lying storage:</strong> consumer drives and some cloud volumes cache writes; verify flush semantics end-to-end for serious durability needs.</li>
+<li><strong>Confusing WAL with backup:</strong> WAL replay needs a base backup; the log alone, without a starting snapshot, restores nothing.</li>
+<li><strong>Long transactions pinning WAL:</strong> an open transaction or replication slot can prevent recycling gigabytes of segments.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why write the log before the data?</strong> A: So that any change visible in data files is guaranteed reconstructible, and any committed change not yet in data files can be redone; reversing the order leaves crash windows with unrecoverable partial updates.</p>
+<p><strong>Q: What exactly does commit wait for?</strong> A: The commit record flushed to durable storage — not the data pages. Data-page flushing happens lazily and is covered by redo.</p>
+<p><strong>Q: How does recovery know what to undo?</strong> A: Transactions without a commit record in the replayed log are treated as aborted; their changes are rolled back or simply never made visible, depending on engine design.</p>
+<p><strong>Q: What is group commit buying?</strong> A: Amortising one fsync across many transactions, raising commit throughput by orders of magnitude for a small latency increase.</p>
+<p><strong>Q: How does WAL enable point-in-time recovery and CDC?</strong> A: Archived WAL plus a base backup replays to any chosen timestamp; logical decoding of the same stream yields row-level change events for downstream systems.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Rule: log record durable before data change / before commit ack.</li>
+<li>Commit = WAL fsync; data pages flush lazily; checkpoints bound replay.</li>
+<li>Group commit amortises fsync; async commit trades durability for speed — say so explicitly.</li>
+<li>WAL also powers replication, CDC, and PITR; a full WAL disk halts writes.</li>
 </ul></article><nav class='pager'><a href='0083-lsm-trees-memtable-sstables-compaction.html'>&larr; LSM trees: memtable, SSTables, compaction</a><a class='next' href='0085-acid-properties-in-depth.html'>ACID properties in depth &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

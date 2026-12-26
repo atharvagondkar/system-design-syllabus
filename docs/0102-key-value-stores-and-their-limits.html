@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,62 @@
 </aside>
 <main><article><h1 id="key-value-stores-and-their-limits">Key–value stores and their limits</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Key–value stores and their limits is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Simple get/put semantics, no secondary queries, use as cache/session/feature store.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Simple get/put semantics</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>No secondary queries, use as cache/session/feature store</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Key–value stores and their limits into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A key–value store maps opaque keys to opaque values with get/put/delete semantics and, typically, no query capability beyond the key itself. Redis, Memcached, DynamoDB in simple mode, etcd, and embedded engines like RocksDB/LevelDB all occupy this space at different points of durability and distribution. The model's power is its narrowness: with only point lookups to support, implementations achieve extreme throughput, predictable latency, and simple scaling by key partitioning. Its limit is the same narrowness — any question not phrased as "value for this exact key" must be answered by the application, a secondary index you maintain, or another system.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A key–value store is a coat-check: hand over a ticket (key), get exactly your coat (value). It does not know what a coat is, cannot find "all red coats", and does not care. That ignorance is why it is fast and scalable — and why every feature beyond coat-check (search, filtering, aggregation, relationships) must be built in the layers around it, usually by encoding answers into keys at write time. Designing with key–value stores is largely key design: choosing keys so that the questions you will ask become exact lookups or short prefix scans.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Client --GET/PUT/DELETE key--&gt; KV store (opaque value)
+  No secondary query: access pattern must be known by key design
+  Conditional writes (CAS / SET NX), TTLs, ordered scans in some engines
+Range: volatile cache (Memcached) to Raft-linearizable (etcd).</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Core operations and guarantees.</strong> <code>GET</code>, <code>PUT</code>/<code>SET</code>, <code>DELETE</code>, often compare-and-swap or conditional writes (<code>SET NX</code>, version checks), TTL expiry, and sometimes range/prefix scans if keys are ordered (RocksDB, etcd, DynamoDB sort keys). Consistency ranges from eventual (distributed caches) to linearizable (etcd via Raft, single-node Redis by serial execution). Durability ranges from none (Memcached) to WAL-backed (RocksDB, Redis AOF). Naming where a given store sits on those two axes matters more than the family label.</p>
+<p><strong>Key design as schema.</strong> Because queries are key-shaped, structure is encoded in keys:</p>
+<pre><code>session:{session_id}            -&gt; session blob, TTL 30m
+user:{id}:profile               -&gt; profile JSON
+user:{id}:cart                  -&gt; cart JSON
+ratelimit:{user_id}:{minute}    -&gt; counter, TTL 120s
+feature:{flag}:{user_id}        -&gt; "on"/"off" (or hash locally)</code></pre>
+<p>Prefix conventions enable scans/debugging in ordered stores and keyspace notifications; hash-tag conventions (<code>{user:42}:cart</code>) co-locate related keys on one cluster slot when multi-key operations need atomicity.</p>
+<p><strong>Scaling.</strong> Partition by key hash across nodes (consistent hashing, slots, ranges); each partition is independent, so throughput scales near-linearly for uniform key access. Replication per partition provides availability. The failure mode is always key skew: one hot key cannot be split by adding nodes, only by splitting the key itself (salting) or caching/replicating its value.</p>
+<p><strong>What applications build on top.</strong> Sessions, caches, feature flags, rate-limit counters, idempotency keys, distributed locks (with fencing caveats), shopping carts, leaderboards (sorted sets where supported), and materialised views keyed for exact reads. Secondary access paths mean maintaining additional key mappings at write time (<code>email:{email} -&gt; user_id</code>), with the consistency burden that implies — the mapping and the primary record can diverge without transactions or reconciliation.</p>
+<p><strong>Value size and shape.</strong> Values are blobs: serialised JSON/protobuf, often compressed. Large values (megabytes) hurt network, memory, and replication; store large payloads in object storage and keep pointers in the KV store. Partial updates require read-modify-write of the whole value unless the store offers typed structures (Redis hashes) — a real cost for large, frequently-patched objects.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Key–value stores and their limits under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Key–value stores and their limits is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: an API platform needs rate limiting at 50,000 requests/sec across 200 API keys, limit 1,000 requests/minute/key. Design: Redis counters keyed <code>rl:{api_key}:{minute_epoch}</code> with atomic <code>INCR</code> and TTL set on first increment; each request does one increment (~0.3 ms) and compares to the limit. Memory: 200 keys x small integers — trivial; the hot-key concern is per-key request rate (a single API key at 20,000 req/sec concentrates on one Redis slot/thread), mitigated by local token-bucket pre-filtering in each gateway instance syncing periodically, accepting approximate limits. Contrast with a relational counter table: 50,000 row updates/sec on 200 hot rows serialises on row locks and bloats WAL — the KV store wins because the access pattern is exactly its shape. If product then asks "show usage by endpoint by hour for billing", that is not a KV query; emit usage events to a stream/warehouse and aggregate there.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Key–value</th><th>Document</th><th>Relational</th></tr></thead><tbody>
+<tr><td>Query</td><td>Exact key (+ prefix scan if ordered)</td><td>Field filters, indexes</td><td>Full SQL, joins</td></tr>
+<tr><td>Schema</td><td>In key naming + value blob</td><td>Flexible documents</td><td>Enforced tables</td></tr>
+<tr><td>Scaling</td><td>Partition by key, near-linear</td><td>Sharding</td><td>Vertical, then sharding</td></tr>
+<tr><td>Atomicity</td><td>Single key (CAS/multi-key if co-located)</td><td>Single document</td><td>Multi-row ACID</td></tr>
+<tr><td>Latency</td><td>Sub-ms to few ms</td><td>Few ms</td><td>ms, query-dependent</td></tr>
+<tr><td>Best fit</td><td>Cache, session, counters, flags</td><td>Aggregates</td><td>Invariants, ad-hoc queries</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Key–value stores and their limits in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Building queries the store cannot answer,</strong> then scanning the keyspace in production (<code>KEYS *</code> on Redis blocks the server).</li>
+<li><strong>Hot keys</strong> concentrating traffic on one node/slot with no salting or local pre-aggregation.</li>
+<li><strong>Secondary mappings drifting</strong> from primary records without reconciliation.</li>
+<li><strong>Giant values</strong> rewritten wholesale for tiny updates; split fields or use typed structures.</li>
+<li><strong>Treating a cache-grade store as durable</strong> (no persistence/replication) for data that must survive.</li>
+<li><strong>No TTL discipline:</strong> session/idempotency keys accumulating forever until memory pressure evicts live data.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: When is key–value the right store?</strong> A: Access is exact-key by nature — sessions, caches, counters, flags, idempotency — and scale/latency matter more than query flexibility.</p>
+<p><strong>Q: How do you query by a secondary attribute?</strong> A: Maintain a mapping key at write time (with reconciliation), or use a store with secondary indexes; accept the consistency cost explicitly.</p>
+<p><strong>Q: How does it scale, and what breaks first?</strong> A: Partition by key hash for near-linear throughput; hot keys break first because one key lives on one node.</p>
+<p><strong>Q: Consistency/durability range in this family?</strong> A: From volatile eventual caches to Raft-linearizable etcd and WAL-durable RocksDB; name the specific store's guarantees, not the family's.</p>
+<p><strong>Q: Large values?</strong> A: Keep blobs in object storage, pointers in KV; large values punish memory, replication, and read-modify-write updates.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Get/put/delete by exact key; key design is the schema.</li>
+<li>Scales by key partitioning; hot keys are the ceiling.</li>
+<li>Secondary access = maintained mappings + reconciliation, or another system.</li>
+<li>Pin down durability/consistency per store; family label guarantees neither.</li>
 </ul></article><nav class='pager'><a href='0101-wide-column-stores-cassandra-dynamodb-model.html'>&larr; Wide-column stores (Cassandra/DynamoDB model)</a><a class='next' href='0103-search-indexes-and-inverted-indexes-elasticsearch.html'>Search indexes and inverted indexes (Elasticsearch) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

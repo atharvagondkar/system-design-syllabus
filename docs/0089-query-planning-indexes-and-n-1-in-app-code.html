@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,64 @@
 </aside>
 <main><article><h1 id="query-planning-indexes-and-n-1-in-app-code">Query planning, indexes and N+1 in app code</h1>
 <blockquote>5.1 Relational internals · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Query planning, indexes and N+1 in app code is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>EXPLAIN intuition, index selectivity, composite index column order, ORM N+1 traps.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>EXPLAIN intuition</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Index selectivity</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Composite index column order, ORM N+1 traps</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Query planning, indexes and N+1 in app code into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Query planning is the database choosing how to execute a SQL statement — which indexes to use, join order and algorithm (nested loop, hash, merge), scan types, and sort strategies — based on cost estimates derived from table statistics. Index selectivity (the fraction of rows a predicate matches) drives those choices. The N+1 problem is the application-side counterpart: an ORM or naive loop issues one query to fetch a list, then one extra query per item for related data, turning a single join or batched fetch into hundreds of round trips. Both topics are about the same skill: predicting how many rows and round trips a data access pattern really costs.</p>
+<h2 id="intuition">Intuition</h2>
+<p>The planner is a route planner with imperfect traffic data. It estimates each route's cost from statistics — row counts, distinct values, histograms — and picks the cheapest-looking plan. When statistics are stale or predicates are correlated in ways it cannot see, it confidently picks a terrible route: a sequential scan where an index was needed, or nested loops over a million rows. N+1 is the application equivalent of driving to the shop separately for every item on the list: each trip is fast, the total is absurd, and the fix is one trip with a list — a join, an <code>IN</code> query, or eager loading.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Query --&gt; Planner (stats: selectivity, histograms) --&gt; Plan
+             index scan vs seq scan, join order/method, sort
+N+1 trap: 1 query for 100 orders + 100 lazy customer queries
+Fix: join / batch fetch (IN list) / eager loading; check EXPLAIN.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Reading EXPLAIN.</strong> <code>EXPLAIN</code> shows the planned tree with estimated rows and cost; <code>EXPLAIN ANALYZE</code> executes and shows actual rows and time per node. The diagnostic gold is estimate-vs-actual divergence: estimated 10 rows, actual 500,000 means statistics or selectivity assumptions are wrong, and every decision above that node is suspect. Watch for sequential scans on large tables in OLTP paths, nested loops with huge inner-loop counts, sorts spilling to disk, and index scans returning a large fraction of the table (random heap fetches usually lose to a sequential scan beyond roughly 5–20% of rows, depending on caching and correlation).</p>
+<p><strong>Selectivity and statistics.</strong> Selectivity of <code>col = value</code> ≈ 1 / distinct values, refined by histograms and most-common-value lists. Composite-index usefulness follows column order and predicate shape. Correlated columns (city and postcode) fool the planner's independence assumption, underestimating combined selectivity; extended statistics (Postgres) or index redesign fix it. <code>ANALYZE</code> refreshes statistics; after bulk loads, stale stats are a top cause of sudden plan regressions. Parameterised queries add another wrinkle: generic plans chosen without seeing parameter values can be wrong for skewed distributions.</p>
+<p><strong>Join algorithms.</strong> Nested loop: for each outer row, probe inner via index — great when outer is small and inner indexed. Hash join: build a hash table on the smaller side, probe with the larger — great for large unsorted equi-joins, memory-hungry. Merge join: both sides sorted, single pass — great when indexes provide order or data is huge. The planner picks based on estimated sizes, which is why bad estimates cascade.</p>
+<p><strong>N+1 mechanics and fixes.</strong> Classic shape: fetch 100 orders (1 query), then lazily load each order's customer (100 queries). At 1 ms per round trip that is 100 ms of pure latency, plus connection-pool occupancy; across a service boundary it is far worse. Fixes: eager loading / <code>JOIN FETCH</code>, batched <code>WHERE id IN (...)</code> loading (DataLoader pattern in GraphQL), or a deliberate denormalised read model. Detection: log query counts per request in development, set a budget (e.g. alert above 20 queries/request), and use ORM strict-loading modes that raise on lazy access.</p>
+<pre><code>-- N+1: 1 + 100 queries
+SELECT * FROM orders WHERE status='open' LIMIT 100;
+SELECT * FROM customers WHERE id = ?;   -- x100
+
+-- batched: 2 queries
+SELECT * FROM orders WHERE status='open' LIMIT 100;
+SELECT * FROM customers WHERE id IN (/* 100 ids */);</code></pre>
+<p><strong>Pagination trap.</strong> <code>LIMIT 20 OFFSET 100000</code> forces the database to produce and discard 100,000 rows. Keyset (cursor) pagination — <code>WHERE (created_at, id) &lt; (?, ?) ORDER BY created_at DESC, id DESC LIMIT 20</code> — seeks directly via index and stays fast at any depth.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Query planning, indexes and N+1 in app code under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Query planning, indexes and N+1 in app code is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: an orders API lists 50 orders with customer names and item counts. The ORM lazy-loads customer and items per order: 1 + 50 + 50 = 101 queries. At a measured 0.8 ms average per query including pool checkout, that is ~80 ms added latency and 101x the database round trips; at 500 requests/sec the database fields 50,500 queries/sec for this endpoint alone. Fix with one query joining customers and a grouped count of items, or two batched queries: latency drops to ~2–3 ms and query volume to 1,000/sec. Separately, EXPLAIN ANALYZE on the orders filter shows a sequential scan estimating 200 rows but returning 2 million because statistics predate a bulk import; running ANALYZE flips the planner to the <code>(status, created_at)</code> index and the query drops from 900 ms to 4 ms. Both fixes are diagnosis, not hardware.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Pattern</th><th>Round trips</th><th>DB work</th><th>Risk</th></tr></thead><tbody>
+<tr><td>Lazy N+1</td><td>1 + N (+N per relation)</td><td>Tiny queries, huge count</td><td>Latency, pool exhaustion</td></tr>
+<tr><td>Join / eager load</td><td>1</td><td>One planned query</td><td>Row duplication, wide rows</td></tr>
+<tr><td>Batched IN / DataLoader</td><td>2–3</td><td>Few indexed lookups</td><td>Manual assembly code</td></tr>
+<tr><td>Denormalised read model</td><td>1</td><td>Precomputed</td><td>Sync lag, storage duplication</td></tr>
+<tr><td>Keyset pagination</td><td>1 per page</td><td>Index seek</td><td>No random page access</td></tr>
+<tr><td>OFFSET pagination</td><td>1 per page</td><td>Scan + discard offset</td><td>Degrades with depth</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Query planning, indexes and N+1 in app code in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Stale statistics after bulk loads</strong> flipping plans to sequential scans in production.</li>
+<li><strong>Estimate-vs-actual blindness:</strong> reading EXPLAIN without ANALYZE, or ignoring row-estimate divergence.</li>
+<li><strong>ORM lazy loading in loops and serializers</strong> — N+1 often hides in template/JSON rendering, not explicit code.</li>
+<li><strong>Over-eager loading:</strong> joining five collections multiplies rows cartesian-style; batch instead.</li>
+<li><strong>Functions on indexed columns</strong> (<code>date(created_at) = ...</code>) defeating index use; rewrite as range predicates.</li>
+<li><strong>Missing index on foreign keys</strong> making joins and cascade deletes scan; Postgres does not auto-create FK indexes.</li>
+<li><strong>OFFSET pagination</strong> on deep pages quietly becoming the slowest query in the system.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you diagnose a slow query?</strong> A: EXPLAIN ANALYZE, compare estimated vs actual rows per node, find the first big divergence, then check statistics, indexes, and predicate shape before touching hardware.</p>
+<p><strong>Q: What is N+1 and how do you fix it?</strong> A: One list query plus per-item relation queries; fix with joins/eager loading or batched IN/DataLoader, and guard with per-request query budgets.</p>
+<p><strong>Q: When does the planner choose a sequential scan over an index?</strong> A: When the predicate matches a large fraction of the table, making random heap fetches more expensive than one sequential pass — often the correct choice.</p>
+<p><strong>Q: Nested loop vs hash join?</strong> A: Nested loop for small outer side with indexed inner; hash join for large equi-joins where building a hash table beats repeated probes.</p>
+<p><strong>Q: Why is deep OFFSET slow and what replaces it?</strong> A: The database must generate and discard offset rows; keyset/cursor pagination seeks by last-seen key values instead.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>EXPLAIN ANALYZE: hunt estimate-vs-actual row divergence first.</li>
+<li>Selectivity decides index vs scan; refresh stats after bulk changes.</li>
+<li>N+1 = 1+N round trips; batch with IN/DataLoader or join; budget queries/request.</li>
+<li>Keyset pagination over OFFSET for deep pages.</li>
 </ul></article><nav class='pager'><a href='0088-locking-row-page-table-locks-deadlocks-optimistic-vs-pessimistic.html'>&larr; Locking: row/page/table locks, deadlocks, optimistic vs pessimistic</a><a class='next' href='0090-normalisation-vs-denormalisation.html'>Normalisation vs denormalisation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

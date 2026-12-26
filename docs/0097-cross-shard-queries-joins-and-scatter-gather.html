@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,59 @@
 </aside>
 <main><article><h1 id="cross-shard-queries-joins-and-scatter-gather">Cross-shard queries, joins and scatter–gather</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Cross-shard queries, joins and scatter–gather is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Fan-out query cost, secondary indexes across shards, avoiding cross-shard transactions by design.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Fan-out query cost</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Secondary indexes across shards, avoiding cross-shard transactions by design</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Cross-shard queries, joins and scatter–gather into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A cross-shard query is any query whose data lives on more than one shard: joins between entities sharded by different keys, aggregations over all tenants, or lookups by a non-shard-key attribute. Scatter–gather is the execution pattern: fan the query out to all (or many) shards in parallel, then merge partial results at a coordinator. It works, but its cost, latency, and failure behaviour differ fundamentally from single-shard queries, so mature sharded designs minimise cross-shard operations by key choice, denormalisation, and pushing global queries to purpose-built systems.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Asking one branch office a question is a phone call. Asking every branch and combining answers is a conference call where the slowest branch sets the pace, one branch being closed means an incomplete answer, and sorting the combined results means collecting everyone's list first. Scatter–gather is exactly that conference call, repeated per query. Occasionally necessary — a global leaderboard, an admin search — but if every user request convenes all shards, you have paid distributed-systems costs to build something slower than the single database you started with.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Query (no shard key) --&gt; Coordinator --scatter--&gt; Shard 1..N
+                                            &lt;--gather-- partial results
+Coordinator merges/sorts/limits; slowest shard sets latency (tail).
+Cross-shard join: denormalise, replicate small table, or join in app.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Latency maths.</strong> Scatter–gather latency is the maximum over shards, so tail latency compounds: if each shard has p99 = 50 ms and you query 32 shards, the probability at least one exceeds 50 ms is 1 − 0.99^32 ≈ 27%. The p99 of the fan-out is far worse than per-shard p99, and grows with shard count. Mitigations: hedged requests, partial results with deadlines, caching, and keeping fan-out off the user-facing hot path.</p>
+<pre><code>P(at least one shard slow) = 1 - (1 - p)^k    k = shards queried
+k=32, p=1%  -&gt; 27.5% of queries hit a &gt;p99 shard
+k=100, p=1% -&gt; 63.4%</code></pre>
+<p><strong>Merging semantics.</strong> Global ORDER BY ... LIMIT n requires each shard to return its top n, then merge — correct but transfers k*n rows. Global aggregates (SUM, COUNT) merge trivially; AVG needs sum+count pairs; percentiles and distinct counts need sketches (t-digest, HyperLogLog) or approximation. Joins across shards mean shipping one side's rows to the coordinator or to the other shards — feasible for small dimension tables (broadcast join), ruinous for large-large joins.</p>
+<p><strong>Secondary indexes across shards.</strong> Looking up by email when sharded by user_id requires either scatter-gather (query every shard's local index) or a global secondary index: a separate sharded-by-email mapping table maintained via CDC/dual write, with its own consistency lag. DynamoDB global secondary indexes and Vitess lookup tables are this pattern productised. Every global index is another distributed system to keep in sync.</p>
+<p><strong>Avoidance by design.</strong> Co-locate data joined together under one shard key (orders and items under customer_id; messages under conversation_id). Denormalise the joined attributes onto the row (author name on post). Maintain materialised read models for global queries (search index, analytics warehouse, leaderboard service). Reserve scatter–gather for admin, batch, and low-QPS paths where its cost is acceptable, with timeouts and partial-result semantics stated explicitly.</p>
+<p><strong>Transactions across shards.</strong> Atomic multi-shard writes need 2PC (blocking, coordinator failure modes) or sagas (eventual, compensations). Most sharded designs structure aggregates so one business transaction touches one shard; cross-shard flows become asynchronous with idempotent steps.</p>
+<p><strong>Partial failure semantics.</strong> With k shards, some shard is often slow or down. Decide per query: fail the whole request, return partial results flagged incomplete, or serve from replicas/cache. Silent partial results are a correctness bug; labelled partial results are a product decision.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Cross-shard queries, joins and scatter–gather under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Cross-shard queries, joins and scatter–gather is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: an e-commerce platform sharded by customer_id across 64 shards. "My orders" is single-shard and fast. Then product asks for a seller dashboard: orders by seller, sharded by customer — a 64-way scatter–gather per dashboard load. At 200 dashboard loads/sec, that is 12,800 shard queries/sec of pure fan-out, with p99 set by the slowest of 64 shards. Better: stream order changes via CDC into a seller-keyed read model (another table/store partitioned by seller_id), so the dashboard reads one partition; accept seconds of lag, displayed honestly. Admin global search by order_id goes to a lookup index mapping order_id → customer_id → shard. The pattern to state in interviews: identify the cross-shard query, then either re-key, denormalise, build a read model, or explicitly budget scatter–gather with deadlines and partial-result rules.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Latency</th><th>Freshness</th><th>Cost</th><th>Best for</th></tr></thead><tbody>
+<tr><td>Scatter–gather</td><td>Max of k shards</td><td>Current</td><td>k queries per request</td><td>Rare admin/global queries</td></tr>
+<tr><td>Global secondary index</td><td>Single lookup + fetch</td><td>Lagged by sync</td><td>Index storage + sync</td><td>Lookup by alternate key</td></tr>
+<tr><td>Read model (CDC-fed)</td><td>Single partition</td><td>Seconds lag</td><td>Duplicate store + pipeline</td><td>Dashboards, search, feeds</td></tr>
+<tr><td>Denormalised columns</td><td>Single shard</td><td>Write-maintained</td><td>Storage + update fan-out</td><td>Joined attributes on hot path</td></tr>
+<tr><td>Co-location by key</td><td>Single shard</td><td>Current</td><td>Constrains key choice</td><td>Naturally grouped entities</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Cross-shard queries, joins and scatter–gather in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Fan-out on the hot path:</strong> every user request querying all shards; latency and load scale with shard count.</li>
+<li><strong>Tail-latency blindness:</strong> quoting per-shard p99 while users experience max-of-k.</li>
+<li><strong>Silent partial results</strong> when shards time out, presented as complete answers.</li>
+<li><strong>Global ORDER BY/LIMIT done naively</strong> transferring huge intermediate results to the coordinator.</li>
+<li><strong>Cross-shard joins of large tables</strong> shipping gigabytes to merge in application memory.</li>
+<li><strong>Global index sync lag ignored:</strong> lookups missing newly created records with no fallback path.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why is scatter–gather latency worse than per-shard latency?</strong> A: It is the maximum over k shards; with k=32 and per-shard p99, ~27% of queries include a beyond-p99 shard, so tails compound with fan-out.</p>
+<p><strong>Q: How do you support lookup by a non-shard key?</strong> A: Global secondary index/lookup table maintained via CDC, or scatter-gather if rare; the index trades sync lag and storage for single-shard routing.</p>
+<p><strong>Q: Cross-shard join options?</strong> A: Co-locate by key design, denormalise attributes, broadcast small dimension tables, or move the query to a read model/warehouse; large-large online joins are the thing to avoid.</p>
+<p><strong>Q: Partial results when a shard is down?</strong> A: Decide explicitly per query — fail, degrade with labelled incompleteness, or serve cached/replica data; never silently pretend completeness.</p>
+<p><strong>Q: Global top-10 across shards?</strong> A: Each shard returns its top 10, coordinator merges; correct because any global top-10 row is in its shard's top 10, at k*10 rows transferred.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Cross-shard = conference call: latency is max-of-k, failures are partial.</li>
+<li>Avoid by co-location, denormalisation, CDC read models, global indexes.</li>
+<li>Budget scatter–gather explicitly: deadlines, partial-result semantics, low QPS.</li>
+<li>Aggregates merge with sketches for percentiles/distinct counts.</li>
 </ul></article><nav class='pager'><a href='0096-resharding-and-online-data-migration.html'>&larr; Resharding and online data migration</a><a class='next' href='0098-partitioning-vs-sharding-vs-federation-vocabulary.html'>Partitioning vs sharding vs federation vocabulary &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
