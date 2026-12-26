@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,59 +532,55 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="distance-ranking-trade-offs-in-local-search">Distance/ranking trade-offs in local search</h1>
-<blockquote>9.2 Geospatial &amp; location · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Distance/ranking trade-offs in local search is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Blending distance, rating, availability; index structures for filtered proximity.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Blending distance</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Rating, availability</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Index structures for filtered proximity</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Distance/ranking trade-offs in local search into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Distance/ranking trade-offs in local search under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Distance/ranking trade-offs in local search is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Distance/ranking trade-offs in local search concern how a system orders nearby results — restaurants, drivers, stores, listings — when the closest option is rarely the best option. Ranking blends distance or travel time with relevance, quality, price, availability, and personalisation, while retrieval must first find candidates efficiently from a spatial index. The core tension is that pure distance sorting is cheap and explainable but often wrong for users, whereas rich scoring over too many candidates is expensive and can bury genuinely nearby options under promoted or merely popular distant ones.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Nobody wants the nearest coffee shop if it is closed, terrible, or across a river with no bridge; nobody wants the best coffee shop in the city if it is forty minutes away. Local ranking is a negotiation between geography and merit, and the exchange rate depends on intent: 'coffee near me' walking means distance dominates, 'best biryani in the city' for delivery means quality can outbid several extra kilometres. Systems encode that exchange rate explicitly instead of pretending distance alone is neutral.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Candidates in radius] --&gt; [Score: distance, ETA, rating, price]
+                                  |
+                                  v
+                    [Ranked results]  (trade distance vs quality)</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Retrieval comes first: a spatial index (geohash/S2/H3 cells, R-tree, or a search engine's geo fields) returns candidates within a radius or the k nearest, expanding the radius until enough candidates exist — sparse areas search wider, dense areas narrower. Straight-line distance is a filter, not the truth: road-network travel time, barriers, and one-way systems can make the geographically nearest option the slowest to reach, so top candidates may be re-scored with routing or ETA calls, budgeted because matrix computations cost money and latency.</p>
+<pre><code>score = w_q·quality + w_r·relevance − w_d·distance_decay(d) − w_p·price_penalty
+distance_decay often exp(−d/λ) or 1/(1+d); λ encodes intent (walk vs drive vs delivery)
+candidate generation: radius expand until N candidates or max radius hit</code></pre>
+<p>Scoring combines normalised signals: rating with Bayesian shrinkage so a 5.0 from three reviews does not beat 4.7 from three thousand, review count, open-now status, price band, fulfilment time, and personalisation. Learning-to-rank models train on clicks and orders, but position bias contaminates labels — results shown first get clicked because they were first — so training needs bias correction or interleaving experiments.</p>
+<p>Guardrails keep ranking honest and useful: hard filters for closed/unavailable, diversity so ten near-identical listings do not fill page one, sponsored slots labelled and capped, and distance displayed truthfully even when ranking demotes the nearest. Freshness matters: a restaurant that just closed or a driver who just went offline must leave the candidate set within seconds, tying ranking to the same TTL discipline as location ingestion.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a food-delivery search at 19:30 returns 400 restaurants within 5 km. Scoring all 400 with live ETA matrix calls is wasteful; the system pre-scores with straight-line distance and quality, takes the top 40, then fetches road ETAs for those. Restaurant A is 800 m away, rated 3.9, ETA 35 minutes because its kitchen is slammed; B is 2.5 km away, rated 4.6, ETA 25 minutes. With delivery-intent weights, B ranks first and A appears lower with its honest ETA shown. In walking mode with a small λ, A would win. Same candidates, different exchange rate between distance and merit — that parameter choice is the product decision.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Strengths</th><th>Costs / when it loses</th></tr></thead><tbody>
+<tr><td>Pure distance sort</td><td>Explainable, cheap, matches 'nearest' intent literally</td><td>Ignores quality, openness, barriers; nearest can be worst</td></tr>
+<tr><td>Weighted score blend</td><td>Tunable intent via λ and signal weights; transparent</td><td>Weight tuning is fiddly; signals must be normalised carefully</td></tr>
+<tr><td>Learning-to-rank model</td><td>Captures interactions humans miss; optimises real outcomes</td><td>Position bias, cold start, explainability and debugging cost</td></tr>
+<tr><td>ETA-based ranking</td><td>Ranks by what users feel: time, not kilometres</td><td>Routing calls cost latency/money; ETA errors become ranking errors</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Distance/ranking trade-offs in local search in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Ranking by straight-line distance across a river, highway, or gated area where the nearest pin is a long detour away.</li>
+<li>Letting tiny-sample 5.0 ratings outrank proven 4.7s by skipping Bayesian shrinkage or a minimum-review threshold.</li>
+<li>Training learning-to-rank on raw clicks without position-bias correction, teaching the model that whatever ranked first deserves to rank first.</li>
+<li>Fixed search radius in sparse areas returning zero results instead of expanding until a minimum candidate count is met.</li>
+<li>Stale availability: closed restaurants or offline drivers ranking highly because open-now and status signals lag reality.</li>
+<li>Sponsored results silently outranking better nearby options until users learn the list cannot be trusted and stop scrolling.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q1. How do you generate candidates efficiently?</strong> Spatial index lookup over covering cells with radius expansion until enough candidates exist, then exact distance filtering and scoring on that bounded set.</p>
+<p><strong>Q2. Distance or ETA for ranking?</strong> Distance for filtering and walking intent; ETA re-scoring for top candidates when fulfilment time is what users experience, budgeted to a shortlist.</p>
+<p><strong>Q3. How do you stop rating noise dominating?</strong> Bayesian shrinkage toward the mean by review count, plus recency weighting so old glory does not mask recent decline.</p>
+<p><strong>Q4. How do you evaluate ranking changes?</strong> Offline relevance judgements plus online A/B tests on orders/conversion and time-to-decision, watching distance distribution of chosen results for sanity.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Retrieve with spatial index + expanding radius; score a bounded candidate set.</li>
+<li>score = quality/relevance terms − distance decay; λ encodes walk vs drive vs delivery intent.</li>
+<li>Straight-line distance filters; road ETA re-scores the shortlist.</li>
+<li>Bayesian-shrink ratings by review count; hard-filter closed/unavailable.</li>
+<li>Correct position bias before learning-to-rank on clicks.</li>
 </ul></article><nav class='pager'><a href='0195-spatial-sharding-and-hot-region-handling.html'>&larr; Spatial sharding and hot-region handling</a><a class='next' href='index.html'>Home &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

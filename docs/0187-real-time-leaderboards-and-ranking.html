@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,62 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="real-time-leaderboards-and-ranking">Real-time leaderboards and ranking</h1>
-<blockquote>9.1 Real-time systems · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Real-time leaderboards and ranking is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Redis sorted sets, sharded ranking merge, approximate top-K with sketches.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>A real-time leaderboard maintains players'/items' scores and serves top-N lists and individual rank queries with low latency as scores update continuously. The canonical structure is a sorted set (Redis ZSET: skiplist + hash) supporting score update and rank lookup in O(log N), with sharding, time-windowed boards, and approximate ranking as scale or scope grows.</p>
+<h2 id="intuition">Intuition</h2>
+<p>"Where do I rank?" is the hard query: top 100 is easy to cache, but rank of an arbitrary user among 100 million, updated every second, needs an order-statistics structure. Sorted sets answer both from one structure. The design tension is scope — global vs friends vs regional vs weekly boards multiply the number of sets — and write rate when every game event updates scores.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Score updates] --&gt; [Redis sorted set: ZADD] --&gt; [ZREVRANK / top-K]
+                          |  shard by board/region when hot
+                          v
+                    [Durable scores DB: rebuild source]</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Redis ZADD updates a member's score O(log N); ZREVRANGE gets top N; ZREVRANK gets a member's rank O(log N); ZCOUNT counts members in a score range. Memory is roughly 100+ bytes per member in Redis, so 100M members is 10+ GB — shard by board (region/league) or accept a dedicated cluster. Score design encodes tie-breaking: composite scores pack primary score and tie-breaker (earlier achievement time ranks higher) into one float/integer carefully, since float64 has 53 bits of integer precision.</p>
+<pre><code>rank query: ZREVRANK board user        O(log N)
+top-N:      ZREVRANGE board 0 99 WITHSCORES
+around-me:  rank r -&gt; ZREVRANGE board r-5 r+5
+percentile: 1 - rank / ZCARD board</code></pre>
+<p>Time-windowed boards (daily/weekly) use separate keys per window with expiry, or sliding-window buckets summed on read. Friends leaderboards filter global scores to a friend set at read time (fetch friends' scores, sort in app) rather than maintaining per-user boards. Anti-cheat validation must precede score writes; leaderboard integrity is a product feature. Approximate rank via score histograms/buckets serves percentile displays when exact rank is unnecessary. Persistent storage of scores in a database with the sorted set as a rebuildable index protects against cache loss.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a game with 30 million monthly players, scores updating 20k/sec at peak. One Redis sorted set of 30M members uses roughly 3–4 GB and handles 20k ZADD/sec plus rank queries easily on one node, with replicas for reads. Weekly board is a separate key expiring after 8 days; season board persists. Top-100 is cached at the API layer for 1 second during peak events. A player's profile shows global rank (ZREVRANK), percentile, and friends rank computed by fetching 200 friends' scores and sorting. Score packing: score = points × 10^7 + (10^7 − seconds_since_season_start mod 10^7) so earlier achievers win ties — checked against float64 precision at maximum points. On Redis failover, the board rebuilds from the scores table in the database.</p>
+<p>Season resets and league promotion/relegation add batch jobs around the real-time core: snapshot final standings, award prizes from the persisted scores table, seed new boards. Designing reset as a key rotation — new board key, old key archived — avoids clearing a huge sorted set in place during peak play.</p>
+<p>Read scaling for top-N during viral moments is a caching problem: the top 100 changes constantly but can be served a second stale to millions of viewers. Cache at the API/CDN layer with short TTLs, while individual rank queries — personalised and lower volume — go to the sorted set directly.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Rank query</th><th>Update cost</th><th>Scale</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Redis sorted set</td><td>O(log N) exact</td><td>O(log N)</td><td>10s of millions/board</td><td>Canonical choice</td></tr>
+<tr><td>DB index on score</td><td>O(N) count above</td><td>Index maintenance</td><td>Write-heavy pain</td><td>Rank = COUNT(score &gt; mine) is slow</td></tr>
+<tr><td>Sharded boards + merge</td><td>Approximate global</td><td>Spread</td><td>Very large</td><td>Top-N merge; exact rank hard</td></tr>
+<tr><td>Score histogram</td><td>Approximate percentile</td><td>O(1) bucket increment</td><td>Huge</td><td>Good enough for percentile UI</td></tr>
+<tr><td>Precomputed snapshots</td><td>Stale</td><td>Batch</td><td>Huge</td><td>Hourly/daily boards</td></tr>
+</tbody></table></div>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li><strong>Redis sorted sets</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Sharded ranking merge, approximate top-K with sketches</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li>Rank via SQL COUNT over millions of rows per profile view.</li>
+<li>Float score packing overflowing precision, corrupting tie-breaks at high scores.</li>
+<li>One global board key as a hot spot for writes and memory without sharding plan.</li>
+<li>Cheated scores written directly; validate server-side before ZADD.</li>
+<li>Weekly boards without expiry accumulating memory forever.</li>
+<li>Friends leaderboard implemented as per-user sorted sets updated on every score change.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Real-time leaderboards and ranking into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Real-time leaderboards and ranking under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q1: Design a global leaderboard for 100M players.</strong> Redis sorted set cluster sharded by board/league, scores persisted in DB, top-N cached, rank via ZREVRANK; discuss memory per member.</p>
+<p><strong>Q2: Exact rank vs percentile at huge scale?</strong> Percentile from histograms is cheaper and often sufficient UX; exact rank needs the sorted set.</p>
+<p><strong>Q3: How do ties rank?</strong> Decide product rule (shared rank, earlier-first) and encode in score packing or secondary sort.</p>
+<p><strong>Q4: Daily/weekly/all-time boards together?</strong> Separate keys per window with TTLs; writes update each active board.</p>
 <ul>
-<li>How would you measure whether Real-time leaderboards and ranking is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
+<li>Board keys include window and scope (global/weekly/region) to avoid collisions.</li>
 </ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
-</tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
 <ul>
-<li>Explain Real-time leaderboards and ranking in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Redis ZSET: ZADD/ZREVRANK/ZREVRANGE all O(log N).</li>
+<li>~100+ bytes/member; 30M members ≈ 3–4 GB.</li>
+<li>Pack tie-breakers into scores within float64 precision.</li>
+<li>Windowed boards = separate keys with expiry.</li>
+<li>Friends rank computed at read from friends' scores.</li>
+<li>Persist scores in DB; sorted set is a rebuildable index.</li>
 </ul></article><nav class='pager'><a href='0186-live-counters-and-approximate-counting.html'>&larr; Live counters and approximate counting</a><a class='next' href='0188-collaborative-editing-ot-vs-crdt.html'>Collaborative editing: OT vs CRDT &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

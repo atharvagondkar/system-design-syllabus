@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,54 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="location-update-ingestion-at-scale">Location update ingestion at scale</h1>
-<blockquote>9.2 Geospatial &amp; location · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Location update ingestion at scale is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>High-frequency GPS writes, write coalescing, in-memory geo store vs DB, TTL expiry. Ride-hailing staple.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>High-frequency GPS writes</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Write coalescing, in-memory geo store vs DB, TTL expiry. Ride-hailing staple</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Location update ingestion at scale into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Location update ingestion at scale under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Location update ingestion at scale is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Location update ingestion is the write path that accepts frequent position reports from phones, vehicles, or trackers, validates and deduplicates them, and maintains a queryable latest-position view plus, where needed, a historical trace. Each report typically carries device or driver ID, latitude, longitude, timestamp, accuracy radius, speed, heading, and a client sequence number. The defining tension is volume versus freshness: a fleet reporting every few seconds produces far more writes than reads, yet dispatch decisions need positions only seconds old. The system therefore separates ephemeral current state from durable history and treats most updates as replaceable rather than precious.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Think of a whiteboard showing where every courier is now, next to a filing cabinet of where they have been. The whiteboard is rewritten constantly and nobody mourns an erased intermediate scribble; the cabinet is append-only and consulted rarely for disputes, billing, or route replay. Ingestion design follows that split. If you force every GPS ping through the same durable, indexed, transactional store that serves history, you pay archival prices for data whose value decays in seconds. Coalescing, sampling, and TTL expiry are not optimisations bolted on later; they are the product semantics.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Devices: GPS updates] --&gt; [Gateway: auth, rate-limit] --&gt; [Hot store]
+                                  |  coalesce to latest      (by cell)
+                                  +--&gt; [Stream/history: Kafka]</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Clients adapt reporting rate to state: stationary devices report rarely or on significant-change events, moving vehicles every 3–10 seconds, and devices on an active trip more often than idle ones. The gateway authenticates, rate-limits per device, rejects impossible coordinates, and stamps server receive time because device clocks drift and can be spoofed. A stream processor or partitioned queue keyed by device ID preserves per-device ordering while allowing parallelism across devices.</p>
+<p>Write coalescing collapses bursts: if three updates for one driver arrive within a window, only the newest reaches the hot store, because an older position can never again be the latest. The hot store is usually in-memory or a low-latency key-value/geo store (Redis GEO, a sharded in-memory map, DynamoDB with TTL) keyed by driver ID with a geohash or S2 cell for radius queries. Entries expire after, say, 30–120 seconds without refresh, so crashed apps disappear from dispatch automatically.</p>
+<pre><code>write_qps = active_devices / report_interval_seconds
+hot_state_bytes ≈ active_devices × (id + lat/lon + ts + metadata)
+staleness = now − last_update_ts   (dispatch usually needs &lt; 10–30 s)</code></pre>
+<p>History takes a sampled or batched path: updates are appended to Kafka/Kinesis, then written in bulk to object storage or a time-series store, often downsampled to one point per 15–60 seconds. Sequence numbers plus timestamps resolve reordering from mobile retries; last-writer-wins by device timestamp, bounded by a sanity window against server time, is usually correct because positions are observations, not transactions. Backpressure policy matters: under overload, shed or coalesce location writes before shedding trip-state writes, and tell clients to lengthen intervals via a server-driven config or 429 with retry guidance.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: 200,000 active drivers report every 5 seconds, giving 40,000 writes/second. At roughly 100 bytes per compact update that is 4 MB/s ingress before overhead — trivial bandwidth, but 40,000 individual durable database writes per second with geo-index maintenance is not trivial. Hot state is tiny: 200,000 × ~150 bytes ≈ 30 MB plus index overhead, easily held in memory sharded by city or geohash prefix. If history keeps one point per driver per 30 seconds, archival writes fall to ~6,700/second, batchable into object storage. Dispatch reads, by contrast, might be a few thousand radius queries per second against the in-memory geo index. The arithmetic shows the design centre: absorb writes cheaply, keep current state in RAM, archive lazily.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Strengths</th><th>Costs / when it loses</th></tr></thead><tbody>
+<tr><td>In-memory geo store + TTL</td><td>Microsecond–millisecond radius queries; expiry is free</td><td>State lost on restart until devices re-report; needs sharding</td></tr>
+<tr><td>Relational DB with PostGIS</td><td>Durable, rich spatial queries, familiar ops</td><td>Write amplification and index churn at tens of thousands of updates/s</td></tr>
+<tr><td>Kafka + stream processor front door</td><td>Absorbs bursts, replayable, decouples consumers</td><td>Adds seconds of latency if misconfigured; ordering only per partition key</td></tr>
+<tr><td>Client-side adaptive sampling</td><td>Cuts volume at source, saves battery</td><td>Stale positions for slow movers; logic duplicated across app versions</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Location update ingestion at scale in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Treating every ping as durable truth, then discovering the primary database is the bottleneck for a data stream whose value expires in seconds.</li>
+<li>Trusting device timestamps for ordering, so a phone with a clock set an hour ahead wins last-writer-wins forever; bound device time against server receive time.</li>
+<li>No TTL on latest position, so drivers whose apps crashed hours ago still appear available for dispatch.</li>
+<li>Partitioning the stream by city instead of device, creating a hot partition for the largest metro and breaking per-device ordering during rebalancing.</li>
+<li>Ignoring accuracy radius: a 500 m-accuracy fix in a dense downtown grid is nearly useless for pickup matching and should be filtered or down-weighted.</li>
+<li>Retry storms after a tunnel or outage, when thousands of buffered updates arrive at once and are processed as if current; coalesce by timestamp on arrival.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q1. How do you handle out-of-order updates?</strong> Per-device sequence numbers and device timestamps, applied as last-writer-wins only if newer than stored state and within a sanity window of server time; older arrivals update history but never the hot view.</p>
+<p><strong>Q2. What happens when the hot store restarts?</strong> Positions rebuild within one or two reporting intervals as devices re-report; dispatch degrades briefly rather than reading stale durable data, which is the right failure shape for ephemeral state.</p>
+<p><strong>Q3. How do you cut write volume without hurting dispatch?</strong> Adaptive intervals by speed and trip state, significant-change triggers, server-driven interval config, and coalescing bursts so only the newest update per device is applied.</p>
+<p><strong>Q4. Where does history live and why separate it?</strong> Sampled appends to object storage or a time-series store via a stream, because replay, billing, and dispute queries are rare, scan-shaped, and latency-tolerant, unlike dispatch reads.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>write_qps = active_devices / interval; 200k drivers @ 5 s = 40k writes/s.</li>
+<li>Hot latest-position state is small (tens of MB per 200k devices); keep it in memory with 30–120 s TTL.</li>
+<li>Coalesce bursts per device; only the newest position can be current.</li>
+<li>Order by device sequence/timestamp bounded against server time; never trust device clocks unbounded.</li>
+<li>Archive sampled history (e.g. 1 point/30 s) to object storage via Kafka/Kinesis.</li>
 </ul></article><nav class='pager'><a href='0190-proximity-search-design-nearby-places-drivers.html'>&larr; Proximity search design (nearby places/drivers)</a><a class='next' href='0192-maps-tiles-raster-vector-tiles-tile-cdn-caching.html'>Maps tiles: raster/vector tiles, tile CDN caching &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
