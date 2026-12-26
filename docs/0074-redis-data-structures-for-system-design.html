@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,67 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="redis-data-structures-for-system-design">Redis data structures for system design</h1>
-<blockquote>4.2 Cache failure modes &amp; Redis · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Redis data structures for system design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Strings, hashes, sorted sets, lists, streams, bitmaps/HyperLogLog, geospatial — mapping features (leaderboards, feeds, presence) to structures.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Streams, bitmaps/HyperLogLog, geospatial — mapping features (leaderboards</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Feeds, presence) to structures</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Redis data structures for system design into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Redis data structures for system design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Redis data structures for system design is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Redis is an in-memory data-structure server: beyond string key-value pairs it offers hashes, lists, sets, sorted sets, bitmaps, HyperLogLog, streams, and geospatial indexes, each with atomic operations executed server-side. For system design, the value is choosing the structure that makes the operation O(1) or O(log N) in one round-trip instead of shipping data to the application: sorted sets for leaderboards, streams for event logs with consumer groups, bitmaps for presence, HyperLogLog for approximate unique counts.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Redis is less a cache than a toolbox of shared, atomic data structures with network access. The design question shifts from 'where do I store this' to 'which structure makes my operation a single atomic step'. Counting unique visitors exactly needs a set per day; approximately needs 12 KB of HyperLogLog. A leaderboard maintained by application-side sorting is a race condition; a sorted set makes rank queries trivial and atomic.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>App --&gt; Redis (atomic ops, one round trip)
+  String: INCR counter        Hash: session fields
+  Sorted set: ZINCRBY board   List/Stream: queue, event log
+  Set: unique visitors        Bitmap/HLL: approx counts
+  Lua/Functions: check-and-set atomically server-side</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Core structures and design uses: Strings (counters with INCR, cached blobs, distributed locks with SET NX PX); Hashes (objects with field-level updates, session data); Lists (queues with LPUSH/BRPOP, recent-activity feeds capped with LTRIM); Sets (unique members, set algebra SINTER/SUNION for mutual friends, tag indexes); Sorted sets (leaderboards ZADD/ZRANK/ZREVRANGE, priority queues, rate-limit sliding windows with timestamps as scores, delayed jobs); Bitmaps (daily active users per day as bits over user IDs, 1M users = 125 KB/day, BITOP for cohort intersections); HyperLogLog (unique counts with ~0.81% standard error in 12 KB regardless of cardinality); Streams (append-only log with consumer groups, pending-entry tracking, trimming — a lightweight Kafka for moderate scale); Geospatial (GEOADD/GEOSEARCH radius queries over sorted-set internals).</p>
+<p>Atomicity and scripting: single commands are atomic; MULTI/EXEC transactions queue commands without rollback; Lua scripts (EVAL) and Redis Functions execute atomically server-side for check-and-set patterns like token-bucket rate limiting or lock release with ownership verification. In Cluster mode, multi-key operations require keys in the same hash slot — hash tags {user:123} force co-location. Complexity awareness matters: O(N) commands (KEYS, SMEMBERS on huge sets, SUNION of large sets) block the single-threaded executor and stall all clients; use SCAN, SSCAN, and bounded ranges instead.</p>
+<p>Memory economics: Redis stores everything in RAM with per-key overhead (often tens of bytes plus value; encoding- and version-dependent — measure with <code>MEMORY USAGE</code>), so design includes key naming, TTLs on everything cache-like, and encoding awareness (small hashes/lists use compact listpack encoding; hash-max-listpack-entries thresholds). Eviction policy and maxmemory must be set deliberately. Persistence and replication make Redis usable beyond caching, but durability guarantees are weaker than a database's unless configured and replicated carefully.</p>
+<pre><code>leaderboard: ZADD board score user; ZRANK/ZREVRANGE O(log N)
+bitmap DAU: 1M users = 125KB/day; HyperLogLog: 12KB, ~0.81% error
+sliding-window limit: ZADD timestamps, ZREMRANGEBYSCORE, ZCARD (Lua atomic)</code></pre>
+<pre><code>App ─▶ Redis: ZINCRBY leaderboard 10 user:42   (atomic, one round-trip)
+App ─▶ Redis: SET lock NX PX 5000 / Lua release-if-owner</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a gaming platform needs a global leaderboard for 5 million players, updated 20,000 times/s, with rank queries at 50,000/s. A sorted set holds 5M members in roughly 400–500 MB RAM; ZINCRBY and ZRANK are O(log 5M) ≈ 23 steps, easily sustaining the rates on one node, though sharding by region is planned for headroom. Daily-active tracking uses bitmaps: 5M users = 625 KB per day, BITOP AND across 7 days computes weekly-retained cohorts in milliseconds. Unique visitors per campaign use HyperLogLog at 12 KB each instead of exact sets that would cost gigabytes. The same features in a relational DB would need indexes, aggregation queries, and careful concurrency control — the structure choice is the design.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Structure</th><th>Operations</th><th>System-design uses</th><th>Watch out</th></tr></thead><tbody>
+<tr><td>String</td><td>GET/SET/INCR, SET NX PX</td><td>Cache, counters, locks</td><td>Large values, hot keys</td></tr>
+<tr><td>Hash</td><td>HSET/HGETALL field ops</td><td>Objects, sessions</td><td>Huge hashes, encoding thresholds</td></tr>
+<tr><td>List</td><td>LPUSH/BRPOP, LTRIM</td><td>Queues, recent feeds</td><td>No consumer groups/acks</td></tr>
+<tr><td>Set</td><td>SADD, SINTER/SUNION</td><td>Uniqueness, tag indexes, friends</td><td>O(N) algebra on big sets</td></tr>
+<tr><td>Sorted set</td><td>ZADD/ZRANK/ZRANGEBYSCORE</td><td>Leaderboards, rate limits, delayed jobs</td><td>Memory per member</td></tr>
+<tr><td>Bitmap/HyperLogLog</td><td>SETBIT/BITOP, PFADD/PFCOUNT</td><td>DAU cohorts, approx uniques</td><td>HLL error ~0.81%, no membership</td></tr>
+<tr><td>Stream</td><td>XADD/XREADGROUP/XACK</td><td>Event log, job queues with acks</td><td>Trimming, pending management</td></tr>
+<tr><td>Geo</td><td>GEOADD/GEOSEARCH</td><td>Nearby search</td><td>Precision, hot regions</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Redis data structures for system design in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Using Redis as a plain string cache while reimplementing leaderboards/queues in application code with races.</li>
+<li>O(N) commands (KEYS, SMEMBERS, HGETALL on giant structures) blocking the single-threaded executor for all clients.</li>
+<li>Multi-key transactions in Cluster mode without hash tags, failing with CROSSSLOT errors.</li>
+<li>No TTLs or maxmemory policy, so memory grows until OOM instead of evicting cache-like data.</li>
+<li>Treating Redis durability as database-grade without persistence/replication configuration to match.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Leaderboard at 100M players — still one sorted set?</strong></p>
+<p>Memory (~8–10 GB) and single-node throughput become limits; shard by region/league, or use tiered designs (exact top-K plus approximate ranks). Sorted set remains the core primitive.</p>
+<p><strong>Q: Streams vs lists for job queues?</strong></p>
+<p>Streams give consumer groups, acknowledgements, pending-entry recovery, and replay; lists are simpler but lose jobs on consumer crash. Choose by delivery guarantee needed.</p>
+<p><strong>Q: When is HyperLogLog acceptable?</strong></p>
+<p>Analytics uniques where ~1% error is fine and memory matters. Not for billing, quotas, or membership tests.</p>
+<p><strong>Q: How do you implement a safe distributed lock in Redis?</strong></p>
+<p>SET key token NX PX ttl; release via Lua comparing token; use fencing tokens downstream. Understand Redlock debate and clock/pause assumptions for correctness-critical locks.</p>
+<p><strong>Q: What blocks Redis and how do you avoid it?</strong></p>
+<p>Big O(N) commands, huge values, fork during persistence, and slow Lua scripts. Use SCAN family, bound ranges, monitor slowlog and latency doctor.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Pick the structure that makes the operation atomic and O(1)/O(log N).</li>
+<li>Sorted sets: leaderboards, sliding-window limits, delayed jobs.</li>
+<li>Bitmaps for cohorts, HyperLogLog for approximate uniques (12 KB).</li>
+<li>Lua/Functions for atomic check-and-set; hash tags for cluster multi-key.</li>
+<li>Avoid O(N) commands; set TTLs, maxmemory, eviction deliberately.</li>
 </ul></article><nav class='pager'><a href='0073-hot-keys-in-distributed-caches.html'>&larr; Hot keys in distributed caches</a><a class='next' href='0075-redis-persistence-rdb-vs-aof-and-eviction-config.html'>Redis persistence: RDB vs AOF and eviction config &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

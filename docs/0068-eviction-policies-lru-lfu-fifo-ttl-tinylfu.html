@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,65 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="eviction-policies-lru-lfu-fifo-ttl-tinylfu">Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU</h1>
-<blockquote>4.1 Cache placement &amp; policies · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Recency vs frequency, scan resistance, and why production caches blend policies. Interviewers probe LRU implementation too.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Recency vs frequency</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Scan resistance, and why production caches blend policies. Interviewers probe LRU implementation too</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Eviction policies decide which entries a full cache discards to make room for new ones. LRU evicts the least recently used; LFU evicts the least frequently used; FIFO evicts oldest inserted regardless of use; TTL expiry removes entries by age; TinyLFU and its Window-TinyLFU variant (used in Caffeine) approximate frequency with a compact sketch and admission control, achieving near-optimal hit ratios on skewed workloads. Policy choice matters because cache size is finite and working sets rarely fit entirely.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A small desk can hold only so many files. LRU keeps what you touched recently, betting you will touch it again soon — usually right. LFU keeps what you use most often overall, protecting perennial references but also hoarding files from last month's project. FIFO is a conveyor belt, indifferent to usefulness. Modern policies combine recency and frequency because real workloads have both: a hot set that persists and a shifting frontier of recent items.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Cache full -&gt; evict by policy:
+  LRU: least recently used    LFU/TinyLFU: least frequently used
+  FIFO: oldest inserted       TTL: expired first
+Scan of cold keys flushes LRU; LFU protects proven hot entries.
+Redis approximates LRU/LFU by sampling keys (default sample 5).</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Workload shape decides. Under Zipf-like popularity (a few hot keys, long tail), LFU-family policies protect hot entries from being flushed by one-hit wonders — a scan of many cold keys evicts the entire LRU cache (scan resistance problem), while TinyLFU admission rejects most scan entries because their estimated frequency is below incumbents'. Under shifting working sets (time-of-day patterns), pure LFU suffers cache pollution by formerly-hot entries; aging/decay of frequency counts (as in LFU with periodic halving, or W-TinyLFU's window) fixes this. LRU remains strong for recency-correlated workloads and is simple; segmented LRU and CLOCK approximations (used by operating systems and Redis's approximated LRU with sampled eviction) trade exactness for O(1) operation.</p>
+<p>Implementation realities: exact LRU needs a linked list updated on every access — contention under concurrency — so production systems approximate: Redis samples N random keys and evicts the idlest (maxmemory-samples, default 5), approaching true LRU quality as samples rise; Caffeine's W-TinyLFU uses a small recency window plus frequency sketch with admission filtering. Memory overhead per entry (key, value, TTL, metadata — often 50–100+ bytes in Redis) means eviction policy interacts with entry size: many tiny entries versus few large ones may warrant size-aware policies (evict by value density, GreedyDual-Size). TTL is orthogonal: expiry by freshness need, eviction by capacity pressure; both should be configured, with maxmemory policy chosen deliberately (allkeys-lru/lfu versus volatile-* variants that only evict TTL'd keys, versus noeviction which errors writes).</p>
+<p>Hit-ratio economics: moving from FIFO to W-TinyLFU on skewed workloads can raise hit ratio by several to tens of percent at the same cache size, which at scale is equivalent to large origin capacity savings. Conversely, if the working set fits comfortably, policy barely matters. Measure hit ratio by key class and simulate policies on access traces before committing fleet memory.</p>
+<pre><code>LRU: evict min(last_access)   LFU: evict min(count) with aging
+TinyLFU admission: admit candidate if freq(candidate) &gt; freq(victim)
+Redis approx-LRU: sample N keys, evict idlest (N=5 default)</code></pre>
+<pre><code>Cache full ─▶ policy picks victim: LRU oldest-touched | LFU rarest | TinyLFU admission test
+Scan of cold keys: LRU flushes hot set; TinyLFU rejects cold candidates</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a 10 GB Redis cache serves a catalogue with Zipf popularity; the top 1% of products take 60% of reads. Nightly, a batch job scans 5 million cold product keys through the same cache. Under plain LRU, the scan evicts most hot entries; morning traffic hit ratio drops from 94% to 55% for an hour, tripling database load. Switching to allkeys-lfu with aging, or adding TinyLFU-style admission, keeps hot entries resident: scan keys are mostly rejected or evicted quickly, hit ratio stays above 92%, and DB load is flat. The alternative fix — routing batch scans around the cache — is also valid; policy and access-pattern hygiene together are best.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Policy</th><th>Signal</th><th>Scan resistance</th><th>Shifting workload</th><th>Overhead</th><th>Used by</th></tr></thead><tbody>
+<tr><td>FIFO</td><td>Insertion order</td><td>None</td><td>Poor</td><td>Minimal</td><td>Simple queues</td></tr>
+<tr><td>LRU (exact/approx)</td><td>Recency</td><td>Poor</td><td>Good</td><td>List or sampling</td><td>Redis approx, OS page cache</td></tr>
+<tr><td>LFU with aging</td><td>Frequency, decayed</td><td>Good</td><td>Moderate</td><td>Counters</td><td>Redis allkeys-lfu</td></tr>
+<tr><td>TinyLFU/W-TinyLFU</td><td>Sketch frequency + window</td><td>Excellent</td><td>Good</td><td>Small sketch</td><td>Caffeine, high-hit-ratio libs</td></tr>
+<tr><td>TTL only</td><td>Age</td><td>N/A</td><td>N/A</td><td>Timers</td><td>Freshness-bounded data</td></tr>
+<tr><td>Random</td><td>None</td><td>Moderate</td><td>Moderate</td><td>Minimal</td><td>Surprisingly decent baseline</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>No maxmemory/eviction config, so Redis OOMs or the OS kills it instead of evicting.</li>
+<li>Volatile-* policies when few keys have TTLs, effectively becoming noeviction under pressure.</li>
+<li>LRU caches shared with scan/batch workloads that flush the hot set nightly.</li>
+<li>Pure LFU without aging hoarding last month's hot keys against today's working set.</li>
+<li>Ignoring per-entry overhead when sizing: 100M tiny keys may exceed memory in metadata alone.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: LRU or LFU for a typical web cache?</strong></p>
+<p>Start with LRU (or W-TinyLFU if the library offers it). Move to LFU-family when popularity is skewed and scans/one-hit wonders pollute the cache; measure hit ratio before and after.</p>
+<p><strong>Q: Why does Redis approximate LRU?</strong></p>
+<p>Exact LRU bookkeeping on every access costs memory and CPU; sampling a few keys and evicting the idlest gets most of the hit-ratio benefit at a fraction of the cost.</p>
+<p><strong>Q: How do TTL and eviction interact?</strong></p>
+<p>TTL enforces freshness; eviction enforces capacity. Configure both: TTLs from staleness budgets, maxmemory policy for pressure. Volatile policies only evict TTL'd keys — dangerous if most keys lack TTLs.</p>
+<p><strong>Q: What is admission control in TinyLFU?</strong></p>
+<p>New entries must prove higher estimated frequency than a victim to enter the main cache, filtering one-hit wonders and scans. A small recency window still captures burst locality.</p>
+<p><strong>Q: When does policy not matter?</strong></p>
+<p>When the working set fits in cache with headroom, or access is uniform random. Spend effort on sizing and key design first, policy second.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>LRU = recency, LFU = frequency (needs aging), TinyLFU = sketch + admission.</li>
+<li>Scans flush LRU; frequency admission protects hot sets.</li>
+<li>Redis approximates LRU/LFU by sampling; set maxmemory policy deliberately.</li>
+<li>TTL for freshness, eviction for capacity — configure both.</li>
+<li>Hit-ratio gains from policy equal origin capacity at scale; measure on traces.</li>
 </ul></article><nav class='pager'><a href='0067-read-through-and-refresh-ahead-caches.html'>&larr; Read-through and refresh-ahead caches</a><a class='next' href='0069-ttl-strategy-and-staleness-budgets.html'>TTL strategy and staleness budgets &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

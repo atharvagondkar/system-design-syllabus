@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,57 +532,65 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="cache-stampede-dogpile-and-mitigations">Cache stampede / dogpile and mitigations</h1>
-<blockquote>4.2 Cache failure modes &amp; Redis · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Cache stampede / dogpile and mitigations is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Locking, request coalescing, probabilistic early refresh (PER), stale-while-revalidate. Explicitly expected micro-topic.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Request coalescing, probabilistic early refresh (PER), stale-while-revalidate. Explicitly expected micro-topic</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Cache stampede / dogpile and mitigations into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Cache stampede / dogpile and mitigations under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Cache stampede / dogpile and mitigations is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>A cache stampede (dogpile) occurs when a popular cached entry expires or is evicted and many concurrent requests miss simultaneously, all querying the backend for the same data and overwhelming it — potentially causing timeouts that prevent the cache from ever repopulating, sustaining the outage. Mitigations include request coalescing/single-flight, locking with stale serving, stale-while-revalidate, probabilistic early refresh, and TTL jitter. It is the cache-specific form of the thundering herd, focused on hot keys.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A single door into a shop with a queue outside: when the 'closed' sign flips, everyone pushes through at once and jams the doorway, so nobody gets in — including the person who would reopen the shop properly. The backend query that would repopulate the cache is that person. Stampede protection ensures one request does the repopulation work while others wait briefly or use the slightly stale copy already in hand.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Hot key TTL expires
+  Req1 --miss--&gt; DB fetch (slow) --+
+  Req2 --miss--&gt; DB fetch ---------+--&gt; DB stampede
+  ReqN --miss--&gt; DB fetch ---------+
+Fix: lock/coalesce to 1 fetch, serve stale meanwhile, TTL jitter,
+     refresh-ahead before expiry, probabilistic early refresh.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>The arithmetic is brutal for hot keys: a key read 20,000 times/s whose regeneration query takes 200 ms will, on expiry without protection, launch up to 20,000 × 0.2 = 4,000 concurrent identical queries before the first completes — enough to saturate a database shard, slow the regeneration query itself, and cascade. Locking approaches (only lock holder regenerates, others wait or serve stale) must handle lock-holder death with lock TTLs, and waiters need timeouts with stale fallback. Single-flight coalescing achieves the same within a process; across instances, per-instance coalescing plus an origin shield or distributed lock bounds total regeneration concurrency.</p>
+<p>Probabilistic early expiration (PER algorithm) refreshes before expiry with probability increasing as expiry nears and scaled by regeneration cost: a request recomputes early if now − delta × beta × ln(random) ≥ expiry, where delta is regeneration time. This spreads refreshes and makes stampede probability negligible for hot keys at the cost of occasional early regeneration. Stale-while-revalidate is the HTTP-native equivalent: serve stale, one background revalidation. Both require tolerating bounded staleness, which is usually the right trade for hot display data.</p>
+<p>Prevention also includes not creating stampede conditions: jitter TTLs set in bulk, warm caches before traffic shifts, avoid flushing entire caches in production (flushall is an outage button), and set eviction policies so hot keys are not evicted under memory pressure in the first place. Detection: origin query rate spikes correlated with key expiry, cache miss rate alarms per hot key, and regeneration concurrency metrics.</p>
+<pre><code>concurrent_regenerations ≈ read_rate x regeneration_time (unprotected)
+PER: refresh early if now - delta*beta*ln(rand) &gt;= expiry_time
+protected: 1 regeneration per key per instance (or globally via shield/lock)</code></pre>
+<pre><code>Hot key expires ─▶ 4,000 concurrent DB queries (stampede) vs 1 leader + waiters/stale
+SWR/PER: refresh before/at expiry in background; readers never block</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a celebrity profile cache entry is read 15,000 times/s, TTL 60 s, regeneration joins three tables taking 150 ms. Unprotected expiry launches roughly 15,000 × 0.15 = 2,250 concurrent identical joins; DB CPU saturates, join latency rises to 3 s, application threads pile up waiting, and the entry cannot repopulate because every regeneration attempt times out — a 60-second TTL has created a multi-minute outage. With single-flight per instance (40 instances) plus stale-while-revalidate, regeneration concurrency is at most 40, readers serve the stale profile for under a second, and DB load for the key is negligible. Adding PER-style early refresh makes even the stale window rare.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mitigation</th><th>Mechanism</th><th>Staleness</th><th>Scope</th><th>Risk</th></tr></thead><tbody>
+<tr><td>Single-flight/coalescing</td><td>Leader regenerates, waiters share</td><td>None (waiters wait)</td><td>Per instance</td><td>Waiter timeout handling</td></tr>
+<tr><td>Lock + serve stale</td><td>Holder refreshes, others stale</td><td>Bounded stale</td><td>Distributed via lock</td><td>Lock holder death, TTL needed</td></tr>
+<tr><td>Stale-while-revalidate</td><td>Background refresh on expiry</td><td>SWR window</td><td>CDN/app layer</td><td>Budget must allow staleness</td></tr>
+<tr><td>Probabilistic early refresh</td><td>Refresh before expiry randomly</td><td>Minimal</td><td>Per instance</td><td>Extra regenerations</td></tr>
+<tr><td>TTL jitter + warming</td><td>Desynchronise expiry</td><td>None</td><td>Fleet</td><td>Does not protect single hot key alone</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Cache stampede / dogpile and mitigations in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Hot keys with expensive regeneration and no coalescing — the exact stampede recipe.</li>
+<li>Lock-based regeneration where waiters block with no timeout or stale fallback, converting stampede into queueing collapse.</li>
+<li>Flushing caches (flushall, full redeploy with cold local caches) into full production traffic.</li>
+<li>Identical TTLs across hot keys set during warming, synchronising multiple stampedes.</li>
+<li>Eviction pressure removing hot keys, creating stampedes unrelated to TTL expiry.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Single-flight or distributed lock?</strong></p>
+<p>Single-flight per instance is simpler and usually enough (origin sees instance-count regenerations). Distributed locks/shields cut it to one globally but add lock failure modes.</p>
+<p><strong>Q: How does probabilistic early refresh work?</strong></p>
+<p>Each read may trigger regeneration before expiry with probability rising as expiry approaches, scaled by regeneration cost, so some request refreshes early and expiry never finds a cold key.</p>
+<p><strong>Q: What should waiters do during regeneration?</strong></p>
+<p>Serve stale if available; else wait with a short timeout then regenerate independently or fail fast. Never wait unboundedly behind one leader.</p>
+<p><strong>Q: How do you test stampede protection?</strong></p>
+<p>Load-test hot-key expiry: prime the key, let it expire under load, and measure origin concurrency and p99. Also test cache-flush and cold-start scenarios.</p>
+<p><strong>Q: Does a longer TTL fix stampedes?</strong></p>
+<p>It makes them rarer, not smaller, and increases staleness. Coalescing/SWR fix the mechanism; TTL choice remains a freshness decision.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Stampede load ≈ read rate × regeneration time concurrent duplicates.</li>
+<li>Coalesce regeneration; waiters serve stale or wait briefly.</li>
+<li>SWR and probabilistic early refresh remove the expiry cliff.</li>
+<li>Jitter TTLs, warm caches, never flush into live traffic.</li>
+<li>Protect hot keys from eviction as well as expiry.</li>
 </ul></article><nav class='pager'><a href='0070-cache-invalidation-strategies.html'>&larr; Cache invalidation strategies</a><a class='next' href='0072-cache-penetration-breakdown-and-avalanche.html'>Cache penetration, breakdown and avalanche &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

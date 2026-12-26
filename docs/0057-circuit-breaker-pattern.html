@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,62 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="circuit-breaker-pattern">Circuit breaker pattern</h1>
-<blockquote>3.3 Traffic protection patterns · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Circuit breaker pattern is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Closed/open/half-open states, failure thresholds, fallback behaviour. Stops cascading failures from a sick dependency.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Closed/open/half-open states</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Failure thresholds, fallback behaviour. Stops cascading failures from a sick dependency</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Circuit breaker pattern into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Circuit breaker pattern under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Circuit breaker pattern is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>A circuit breaker wraps calls to a dependency and tracks failures; when the failure rate crosses a threshold over a rolling window, the breaker opens and subsequent calls fail fast (or return a fallback) without touching the dependency, for a cooldown period. After the cooldown it enters half-open, allowing a small probe volume; success closes it, failure reopens it. Named for the electrical device, it prevents a sick dependency from consuming caller threads, connections, and latency budget, and gives the dependency room to recover instead of being hammered by retries.</p>
+<h2 id="intuition">Intuition</h2>
+<p>When a fuse blows at home, the circuit is cut instantly rather than letting wires heat until something melts; you fix the fault, then reset. Software breakers do the same for call graphs: a dependency timing out at 5 s per call will otherwise fill every caller's thread pool with waiting threads, turning one service's outage into a fleet-wide cascade. Failing fast in microseconds preserves caller capacity for work that can still succeed, and the half-open probe is the cautious test of whether the fault has cleared.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Caller --&gt; Circuit breaker --&gt; Dependency
+             CLOSED: calls pass, count errors/slow calls
+             OPEN:   fail fast / fallback, no calls for cooldown
+             HALF-OPEN: probe few calls; success closes, failure reopens</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Mechanics: the breaker maintains counts over a sliding window (e.g., last 20 calls or last 10 s, with a minimum volume before tripping so 2 failures out of 2 early calls do not open it). Trip conditions combine error percentage (commonly 50%) and slow-call percentage (calls exceeding a duration threshold count as failures even if they eventually succeed, because latency is the resource being protected). Libraries such as Resilience4j, Polly, and Envoy's outlier detection implement variants; Envoy ejects individual hosts rather than breaking the whole dependency, which composes with load balancing.</p>
+<p>Fallback design is where breakers earn or lose their value. Options: return cached/stale data, return a degraded default (empty recommendations), queue the work for later, or fail the request fast with a clear error. The right choice is per-dependency and product-aware: a recommendations breaker opening should never fail checkout; a payments breaker opening should fail checkout fast rather than queue charges ambiguously. Breakers also interact with retries: retrying through an open breaker is pointless, and retries should count toward breaker statistics or they mask failure rates. Timeouts must be shorter than breaker slow-call thresholds to be coherent.</p>
+<p>Recovery dynamics need care. Half-open probes should be few and representative; if the dependency recovered only partially (one of five instances healthy), probes may succeed and close the breaker into a still-sick pool — host-level ejection handles this better. Cooldown should back off on repeated reopening. Metrics and alerts on breaker state transitions are essential observability: an open breaker is a symptom, and dashboards should show which dependency, since when, and what fallback users are receiving.</p>
+<pre><code>trip if failures/window &gt;= 50% AND volume &gt;= min_calls (e.g. 20)
+closed --trip--&gt; open (fail fast, cooldown T) --probe--&gt; half-open --ok--&gt; closed
+protected capacity: threads freed = arrival_rate x (timeout - fail_fast_time)</code></pre>
+<pre><code>Caller ─▶ [Breaker: closed] ─▶ Dependency        failures 12/20 ─▶ OPEN: fail fast + fallback
+                                          cooldown 30s ─▶ half-open probe ─▶ close or reopen</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a checkout service calls a fraud-scoring dependency at 2,000 requests/s with a 2 s timeout and 200 threads dedicated to it. The dependency degrades to hanging until timeout. Without a breaker, throughput through that pool collapses to 200/2 = 100 requests/s, queues build, and checkout p99 exceeds 10 s even though the rest of checkout is healthy. With a breaker tripping at 50% failures over 20 calls, within a second calls fail fast in under 1 ms and checkout falls back to a rules-based score; thread pool utilisation drops to near zero, checkout p99 returns to 400 ms with slightly worse fraud decisions, and the dependency receives only occasional half-open probes instead of 2,000 requests/s of retry-amplified load while it recovers.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>State</th><th>Behaviour</th><th>Exit condition</th><th>User impact</th></tr></thead><tbody>
+<tr><td>Closed</td><td>Calls pass, stats recorded</td><td>Failure/slow rate over threshold</td><td>Normal</td></tr>
+<tr><td>Open</td><td>Fail fast or fallback, no calls</td><td>Cooldown expires</td><td>Degraded but fast</td></tr>
+<tr><td>Half-open</td><td>Limited probe calls</td><td>Probe success/failure</td><td>Testing recovery</td></tr>
+<tr><td>(Host ejection)</td><td>Sick hosts removed from LB pool</td><td>Ejection timeout, success probe</td><td>Capacity reduced, quality kept</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Circuit breaker pattern in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Breaker thresholds with no minimum volume, opening on the first two failures after a deploy and flapping thereafter.</li>
+<li>Fallbacks that return plausible-but-wrong data (zero balance, empty permissions) instead of an honest degraded state.</li>
+<li>Counting only exceptions, not slow calls, so a dependency hanging just under timeout never trips the breaker while eating all threads.</li>
+<li>Retries wrapping the breaker so each logical request makes multiple attempts against an open breaker, defeating fail-fast.</li>
+<li>One breaker for all dependencies or all tenants, so one sick integration degrades unrelated features.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Circuit breaker vs retries — how do they compose?</strong></p>
+<p>Retries handle transient blips inside the breaker; the breaker stops retries when failure is sustained. Order: breaker outside, limited retries with backoff inside, total budget bounded by deadline.</p>
+<p><strong>Q: How do you set trip thresholds?</strong></p>
+<p>From dependency SLOs: error rate clearly above normal (e.g. 50% over ≥20 calls in 10 s) plus slow-call threshold near the timeout. Tune with game days; too sensitive flaps, too lax protects nothing.</p>
+<p><strong>Q: What fallback for a payments dependency?</strong></p>
+<p>Fail fast with a clear, retryable error and preserve the order in a pending state. Never fabricate a payment result. For non-critical enrichments, stale/default fallbacks are appropriate.</p>
+<p><strong>Q: Breaker per dependency or per host?</strong></p>
+<p>Per dependency protects callers; per-host ejection (Envoy outlier detection) preserves capacity when one instance is sick. Mature setups use both layers.</p>
+<p><strong>Q: How do you avoid half-open thundering herd?</strong></p>
+<p>Allow only a few probe calls, ideally one at a time per instance, with jittered cooldowns so many callers do not probe simultaneously.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Closed → open on failure/slow rate over window with minimum volume; half-open probes recovery.</li>
+<li>Fail-fast frees threads: protected capacity = rate × (timeout − fail-fast).</li>
+<li>Fallback is a product decision per dependency; never fabricate critical results.</li>
+<li>Count slow calls as failures; compose retries inside the breaker.</li>
+<li>Alert on breaker state; open is a symptom pointing at the dependency.</li>
 </ul></article><nav class='pager'><a href='0056-distributed-rate-limiting-design.html'>&larr; Distributed rate limiting design</a><a class='next' href='0058-retries-with-exponential-backoff-and-jitter.html'>Retries with exponential backoff and jitter &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

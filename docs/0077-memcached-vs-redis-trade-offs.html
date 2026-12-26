@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,56 +533,64 @@
 </aside>
 <main><article><h1 id="memcached-vs-redis-trade-offs">Memcached vs Redis trade-offs</h1>
 <blockquote>4.2 Cache failure modes &amp; Redis · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Memcached vs Redis trade-offs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Multi-threading and simplicity vs data structures and persistence. A common either/or probe.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Multi-threading and simplicity vs data structures and persistence. A common either/or probe</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Memcached vs Redis trade-offs into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Memcached and Redis are both in-memory key–value caches reached over the network, but they optimise for different jobs. Memcached stores opaque byte blobs under a key, with a TTL and an optional CAS token, and nothing else: no data structures, no persistence, no replication built in. Redis stores typed values — strings, hashes, lists, sets, sorted sets, streams, bitmaps, HyperLogLogs — and executes operations on them server-side, with optional RDB/AOF persistence, replication, and clustering. Choosing between them is therefore not mainly a speed contest; it is a decision about whether the cache is a dumb, disposable blob store or a data-structure server that happens to live in RAM.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Picture Memcached as a warehouse of sealed boxes: you put a box in, you take the whole box out, and the warehouse never looks inside. Redis is a workshop bench: the material stays on the bench and you ask the bench to increment a counter, pop from a list, or rank members in a sorted set without hauling everything back to your application. If your access pattern is "fetch this rendered page / serialised object whole", the sealed box is enough and its simplicity is a feature. If your pattern is "update one field of a hash", "keep the top 100 scores", or "expire this session but read its fields selectively", shipping whole blobs back and forth wastes bandwidth and creates read-modify-write races that server-side operations avoid.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Memcached: multi-threaded, opaque blobs, client-side hashing,
+           no persistence/replication; dead node = cache misses
+Redis:     typed structures, atomic ops, RDB/AOF, replicas/Cluster;
+           command execution largely single-threaded per node
+Blob cache at huge scale vs shared data-structure toolbox.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Threading model.</strong> Memcached is multi-threaded: worker threads handle connections in parallel, so one node can saturate many cores and very high request rates for simple GET/SET of small values. Classic Redis executes commands on a single main thread (with I/O threads in newer versions for socket work), which makes every command atomic without locks but caps single-node throughput at roughly one core's worth of command execution — commonly on the order of 100k+ simple ops/sec, workload-dependent. That single-threaded atomicity is exactly why <code>INCR</code>, <code>LPUSH</code>+<code>LTRIM</code>, and Lua scripts are safe building blocks.</p>
+<p><strong>Memory management.</strong> Memcached allocates memory in slab classes: fixed-size chunks grouped by size class, LRU eviction within a class. This avoids fragmentation for uniform values but wastes space when value sizes straddle classes, and a hot slab class can evict while other classes sit idle. Redis uses a general allocator (jemalloc) and offers eviction policies such as <code>allkeys-lru</code>, <code>volatile-ttl</code>, and approximated LFU, plus per-key expiry.</p>
+<p><strong>Scaling and failure.</strong> Memcached has no built-in replication or sharding; clients (or a proxy such as mcrouter) consistent-hash keys across nodes, and a dead node simply means its keys miss and refill from the database. Redis offers primary–replica replication, Sentinel failover, and Redis Cluster with 16,384 hash slots. That buys availability and data-structure operations across a cluster, at the cost of operating failover, slot migration, and multi-key restrictions (keys in one command must share a hash slot, via hash tags like <code>{user:42}:cart</code>).</p>
+<p><strong>Persistence.</strong> Memcached data is gone on restart — acceptable when it is purely a cache in front of a database. Redis can snapshot (RDB) or append every write (AOF, with <code>appendfsync everysec</code> losing at most about a second), which lets it serve as a primary store for sessions, queues, or rate-limit counters where total loss would hurt.</p>
+<pre><code>cache-aside read (either system):
+  v = GET key
+  if v is null: v = DB.query(); SET key v TTL=300+jitter
+  return v
+
+Redis-only atomic counter with window:
+  n = INCR rl:{user:42}:2026-12-26T09
+  if n == 1: EXPIRE rl:{user:42}:2026-12-26T09 3600
+  allow = n &lt;= 1000</code></pre>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Memcached vs Redis trade-offs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Memcached vs Redis trade-offs is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Suppose a product page receives 40,000 reads/sec, each rendering a 20 KB serialised blob, and a leaderboard sidebar needs the top 50 sellers updated on every order (200 orders/sec). Hypothetical sizing: the page cache is pure blob fetch, so Memcached nodes with 64 GB RAM each, client-side consistent hashing, and a 120-second TTL absorb it; a node loss causes a refill spike of roughly 1/N of keys, softened by request coalescing. The leaderboard, by contrast, belongs in a Redis sorted set: <code>ZINCRBY board 1 seller_id</code> per order and <code>ZREVRANGE board 0 49 WITHSCORES</code> per render. Doing that in Memcached would mean read-modify-write of the whole board blob 200 times/sec with lost updates under concurrency. Many real systems run both, or standardise on Redis and accept operating it.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Memcached</th><th>Redis</th></tr></thead><tbody>
+<tr><td>Value model</td><td>Opaque blobs, ≤1 MB default item limit</td><td>Typed structures, up to 512 MB per value</td></tr>
+<tr><td>Threading</td><td>Multi-threaded workers</td><td>Single main thread, atomic commands</td></tr>
+<tr><td>Persistence</td><td>None</td><td>RDB snapshots, AOF log</td></tr>
+<tr><td>Replication/cluster</td><td>Client-side hashing only</td><td>Replicas, Sentinel, Cluster slots</td></tr>
+<tr><td>Server-side logic</td><td>CAS only</td><td>Lua scripts, transactions (MULTI/EXEC)</td></tr>
+<tr><td>Best fit</td><td>Huge simple blob cache</td><td>Counters, queues, rankings, sessions</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Memcached vs Redis trade-offs in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Treating Redis as a database by accident:</strong> enabling persistence and then depending on it without testing restore time; a large RDB reload can take minutes while the node serves nothing.</li>
+<li><strong>Big-key and hot-key pain in Redis:</strong> one 50 MB hash or a celebrity key concentrates load on one slot/thread; Memcached spreads blobs but cannot fix a single hot key either — replicate or split it.</li>
+<li><strong>Slab-class waste in Memcached:</strong> mixed value sizes inflate memory use; measure slab stats before assuming you need more nodes.</li>
+<li><strong>Cache stampede after node loss:</strong> either system needs TTL jitter, request coalescing, or stale-while-revalidate so thousands of misses do not hit the database simultaneously.</li>
+<li><strong>Assuming eviction equals expiry:</strong> under memory pressure both systems evict live keys; correctness must never depend on a cached key still being present.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: When would you still pick Memcached today?</strong> A: Very large, simple, read-heavy blob caching where multi-threaded throughput per node and operational simplicity matter, the database is the source of truth, and no server-side structures are needed.</p>
+<p><strong>Q: Why does Redis's single thread help correctness?</strong> A: Each command runs to completion without interleaving, so increments, list pushes, and Lua scripts are atomic without distributed locks; the cost is a per-node CPU ceiling you scale past with Cluster sharding.</p>
+<p><strong>Q: How do you scale Redis writes beyond one node?</strong> A: Redis Cluster shards keys across 16,384 slots; design keys so hot data spreads, use hash tags only where multi-key atomicity is truly required, and accept that cross-slot transactions are unavailable.</p>
+<p><strong>Q: What happens to each system when a node dies?</strong> A: Memcached keys on that node miss and refill from the database, risking a thundering herd. Redis with replicas promotes a replica via Sentinel/Cluster, with a brief window of possible write loss if replication was asynchronous.</p>
+<p><strong>Q: Can Redis replace your database for sessions?</strong> A: Often yes, with AOF persistence, replicas, and memory headroom, because session loss is tolerable and access is by key; it is a poor fit for relational queries, joins, or data that must never be evicted.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Memcached: multi-threaded, slab allocator, blobs only, no persistence/replication, client-side hashing.</li>
+<li>Redis: typed structures, atomic single-threaded commands, RDB+AOF, replicas/Sentinel/Cluster (16,384 slots).</li>
+<li>Need counters/rankings/queues/pub-sub → Redis. Need max simple blob throughput with minimal ops → Memcached.</li>
+<li>Either way: TTL jitter, coalescing, never depend on a key surviving eviction.</li>
 </ul></article><nav class='pager'><a href='0076-redis-cluster-hash-slots-and-resharding.html'>&larr; Redis Cluster: hash slots and resharding</a><a class='next' href='0078-local-in-process-caching-and-coherence.html'>Local (in-process) caching and coherence &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

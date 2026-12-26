@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,59 +532,63 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="cache-invalidation-strategies">Cache invalidation strategies</h1>
-<blockquote>4.1 Cache placement &amp; policies · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Cache invalidation strategies is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Delete-on-write vs update-on-write, versioned keys, pub/sub invalidation, and the races each leaves open. Famously one of the hard problems.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Delete-on-write vs update-on-write</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Versioned keys</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Pub/sub invalidation, and the races each leaves open. Famously one of the hard problems</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Cache invalidation strategies into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Cache invalidation strategies under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Cache invalidation strategies is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Cache invalidation is removing or updating cached copies when source data changes, so readers stop seeing stale values. Strategies include TTL expiry (passive), explicit delete/update on write, versioned keys (change the key instead of the value), tag-based purging (invalidate groups), and event-driven invalidation via change streams or pub/sub. The famous difficulty is not the mechanism but completeness: every write path, every cache layer, and every replica must be covered, or some reader somewhere sees the old value.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Updating a phone number is easy; ensuring every printed directory, sticky note, and contact list reflects it is the hard part. Caches are sticky notes at scale. TTLs are agreeing sticky notes expire weekly. Explicit invalidation is phoning everyone who has a note. Versioned keys are issuing a new directory edition and telling people to use it. Each strategy trades freshness, complexity, and failure modes differently, and real systems layer several.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Write --&gt; DB updated --&gt; invalidate: delete key / purge tag / bump version
+Readers: next read repopulates (cache-aside) or sees new versioned key
+Layers to cover: local, Redis, CDN, search index, derived aggregates
+TTL is the safety net when an invalidation is missed.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Delete-on-write with cache-aside is the baseline: update DB, delete cache key, next read repopulates. Its gaps: other layers (CDN, local caches) need their own invalidation or short TTLs; derived/aggregated entries (lists containing the entity, search results, counts) must also be invalidated, which requires knowing dependencies — tag-based invalidation (surrogate keys in CDNs, tag sets in Redis) exists precisely for this: entries carry tags like product:123, and purging the tag evicts all entries containing it. The cost is tag-index memory and purge fan-out for popular tags.</p>
+<p>Versioned keys avoid invalidation races: key includes a version (product:123:v42) bumped on write, or content hash for immutable assets; old versions age out via TTL/eviction. This is how static assets and CDN objects achieve perfect freshness without purge propagation delays, at the cost of storing versions and updating pointers. Event-driven invalidation via CDC (Debezium streaming DB changes) or transactional outbox events decouples writers from cache topology: any write, from any path, emits a change event that invalidates all layers — the most complete approach, with eventual consistency bounded by stream lag (usually sub-second to seconds).</p>
+<p>Race conditions deserve respect: the cache-aside repopulation race can resurrect stale values after delete; delayed double-delete, versioned values with compare-and-set, or short TTL backstops bound it. Invalidation storms are the dual risk: a bulk update invalidating millions of keys causes a miss storm on origin; mitigate with rate-limited purges, SWR serving during repopulation, and warming. Measure invalidation lag and stale-read rate as product metrics, not just cache hit ratio.</p>
+<pre><code>delete-on-write: UPDATE db; DEL key (next read repopulates)
+versioned keys: key:vN, bump N on write; old versions expire by TTL
+tag purge: entries tagged product:123 evicted together; cost = tag fan-out</code></pre>
+<pre><code>Write ─▶ DB commit ─▶ outbox/CDC event ─▶ invalidate Redis + CDN tags + local pub/sub
+Fallback: TTL bounds staleness if any invalidation path fails</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a marketplace updates a product's price. The price appears in Redis product entry, CDN product page, category listing pages, search index, and app-local fragments. Delete-on-write handles the Redis entry; CDN tag purge (tag product:123) clears product and listing pages; search index updates via CDC stream with about 2 s lag; local fragments expire within 5 s TTL. Worst-case stale price display is about 5 s, and checkout revalidates synchronously so no order is placed at a stale price. A bulk price update touching 500,000 products is rate-limited to purge 5,000 tags/s with SWR enabled, avoiding a self-inflicted origin stampede while still converging in 100 s.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Strategy</th><th>Freshness</th><th>Completeness</th><th>Cost/complexity</th><th>Fits</th></tr></thead><tbody>
+<tr><td>TTL only</td><td>Bounded by TTL</td><td>Automatic</td><td>Minimal</td><td>Display data, safety net</td></tr>
+<tr><td>Delete-on-write</td><td>Immediate (one layer)</td><td>Write paths must all comply</td><td>Low</td><td>Cache-aside CRUD</td></tr>
+<tr><td>Versioned keys</td><td>Immediate via pointer</td><td>Pointer must update</td><td>Storage of old versions</td><td>Assets, config, documents</td></tr>
+<tr><td>Tag purge</td><td>Seconds (propagation)</td><td>Groups/derived entries</td><td>Tag index, fan-out</td><td>CDN, listings, aggregates</td></tr>
+<tr><td>CDC/outbox events</td><td>Stream lag</td><td>All write paths covered</td><td>Pipeline to operate</td><td>Multi-layer, many writers</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Cache invalidation strategies in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Invalidating the entity key but not derived entries — lists, counts, search results — that embed it.</li>
+<li>Write paths that bypass the application (scripts, batch jobs, other services) skipping invalidation entirely.</li>
+<li>Assuming CDN purge is instant and global; propagation takes seconds and must fit the freshness budget.</li>
+<li>Bulk invalidation without rate limiting or SWR, stampeding origin with simultaneous misses.</li>
+<li>No TTL backstop, so one missed invalidation serves stale data forever.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Delete or update the cached value on write?</strong></p>
+<p>Delete, to avoid concurrent-writer races leaving older values cached. Update-in-place needs versioning/CAS and is rarely worth it outside write-through stores.</p>
+<p><strong>Q: How do you invalidate derived data like listings?</strong></p>
+<p>Tag entries with constituent entity IDs and purge by tag, or version listing keys by a generation counter bumped on relevant writes. Dependency tracking is the core design work.</p>
+<p><strong>Q: When is CDC-based invalidation worth it?</strong></p>
+<p>When many writers/layers exist and completeness matters more than sub-second freshness. It covers bypassing write paths that application-level invalidation misses.</p>
+<p><strong>Q: How do versioned keys help CDNs?</strong></p>
+<p>New content gets a new URL/key, so no purge propagation is needed and old copies are harmless. Requires pointer updates (HTML referencing new asset URLs) and storage for old versions.</p>
+<p><strong>Q: What freshness can you honestly promise?</strong></p>
+<p>Worst case = max over layers of (invalidation lag or TTL). State it as a budget, measure stale-read rate, and revalidate synchronously where correctness demands it.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Layer strategies: TTL backstop + delete-on-write + tags/versioning + CDC events.</li>
+<li>Derived entries need dependency tags; entity-only invalidation is incomplete.</li>
+<li>Versioned keys sidestep purge propagation; old versions expire naturally.</li>
+<li>Rate-limit bulk purges and serve stale during repopulation.</li>
+<li>Promise a staleness budget; revalidate synchronously for correctness.</li>
 </ul></article><nav class='pager'><a href='0069-ttl-strategy-and-staleness-budgets.html'>&larr; TTL strategy and staleness budgets</a><a class='next' href='0071-cache-stampede-dogpile-and-mitigations.html'>Cache stampede / dogpile and mitigations &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

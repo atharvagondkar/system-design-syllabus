@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,64 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="distributed-rate-limiting-design">Distributed rate limiting design</h1>
-<blockquote>3.3 Traffic protection patterns · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Distributed rate limiting design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Centralised counters in Redis vs local approximation, race conditions, per-user/IP/API-key dimensions, fail-open vs fail-closed.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Centralised counters in Redis vs local approximation</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Race conditions, per-user/IP/API-key dimensions, fail-open vs fail-closed</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Distributed rate limiting design into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Distributed rate limiting design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Distributed rate limiting design is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Distributed rate limiting enforces a limit consistently when requests for the same client land on many gateway/service instances. The naive centralised design — every request increments a counter in Redis — is accurate but adds a network round-trip and a hot-key bottleneck to the request path. Production designs trade exactness for latency and availability: local token buckets with periodic synchronisation, sharded counters, lease/token batching where instances borrow chunks of quota, or approximate algorithms that bound over-admission.</p>
+<h2 id="intuition">Intuition</h2>
+<p>The problem is a shared allowance with many spenders who cannot constantly phone home. If every purchase needs central approval, the approval desk becomes the bottleneck and its failure stops all spending. If each spender keeps a local ledger and reconciles periodically, spending is fast and survives desk outages, but the total can overshoot between reconciliations. Distributed rate limiting is choosing how much overshoot, for how long, in exchange for latency and availability.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Gateways xN --check--&gt; Central limiter (Redis Lua, sharded)
+   exact, but +latency and a hard dependency on every request
+Gateways xN --borrow token leases--&gt; Central limiter
+   local spend until lease runs out; approximate, survives blips
+Hot tenant key: shard/split counters, local aggregation.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Centralised counters: a Redis Lua script atomically refills and decrements a token bucket per key — exact, simple, and fine up to high rates if keys are sharded across a Redis cluster. Costs: +0.5–2 ms per request in-region, a hard dependency (fail open or closed?), and hot keys when one tenant is huge (a single key's operations serialise on one Redis shard; a tenant at 100,000 requests/s can saturate it). Mitigations include splitting hot keys into sub-counters summed approximately, or moving the hottest tenants to dedicated limiters.</p>
+<p>Local-with-sync designs bound error by sync interval and instance count. If 50 gateway instances each enforce a local limit of L/50, balance is perfect only if traffic distributes evenly; if one instance gets half the traffic, its clients are throttled early. Token leasing improves this: instances borrow batches of, say, 100 tokens from the central store and spend locally, returning unused tokens on expiry; central operations drop 100×, and worst-case over-admission is bounded by tokens leased but unused during a partition. Gossip/CRDT counters converge eventually with similar bounded error. The right error tolerance depends on purpose: billing quotas need accuracy, overload protection needs speed and fail-open behaviour.</p>
+<p>Failure policy must be explicit. If the limiter store is down: fail open (allow traffic, risk overload) for availability-critical paths with backend concurrency limits as backstop; fail closed (reject) for abuse-sensitive or costly endpoints. Also design key cardinality: per-IP limiting at internet scale means millions of keys with TTLs; memory = keys × state size, and eviction of idle keys must not reset an attacker's budget usefully. Clock handling for refill should use monotonic time locally and tolerate skew in shared state.</p>
+<pre><code>central_ops = request_rate (exact) vs request_rate / lease_batch (leasing)
+worst_over_admission ≈ instances x local_burst (unsynced) or leased_unused_tokens
+redis_state ≈ active_keys x ~100B; hot key throughput caps one shard</code></pre>
+<pre><code>Gateways (x50) ──borrow 100-token leases──▶ Redis buckets per tenant
+     └─ spend locally, refill by lease; sync error bounded by batch size</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: 60 gateway instances front an API doing 300,000 requests/s. A central Redis check per request means 300,000 Lua executions/s — feasible sharded, but adds about 1 ms p50 and makes Redis availability part of every request's availability; one hot tenant at 80,000 requests/s concentrates on a single shard. Switching to leases of 200 tokens: central operations fall to about 1,500/s, added latency drops to near zero for most requests, and worst-case over-admission during a network partition is bounded by outstanding leases — roughly 60 instances × 200 = 12,000 tokens for a hot tenant, about 0.15 s of its quota. For overload protection that error is irrelevant; for a billing-grade quota the team keeps centralised counting only on the small set of metered endpoints.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Design</th><th>Accuracy</th><th>Added latency</th><th>Store load</th><th>Failure behaviour</th></tr></thead><tbody>
+<tr><td>Central Redis per request</td><td>Exact</td><td>0.5–2 ms</td><td>= request rate</td><td>Fail open/closed decision critical</td></tr>
+<tr><td>Local buckets, static split</td><td>Poor under skew</td><td>~0</td><td>None</td><td>Fully available, unfair</td></tr>
+<tr><td>Token leasing/batching</td><td>Bounded error</td><td>~0 amortised</td><td>rate/batch</td><td>Degrades to local spending</td></tr>
+<tr><td>Gossip/CRDT counters</td><td>Eventual, bounded</td><td>~0</td><td>Background sync</td><td>Available, converges after heal</td></tr>
+<tr><td>Sharded hot-key counters</td><td>Approximate sum</td><td>0.5–2 ms</td><td>Spread across shards</td><td>Same as central, less hot-spotting</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Distributed rate limiting design in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Centralised check on every request with no fail-open/closed decision, discovered during the first Redis outage.</li>
+<li>Static per-instance limit splitting that throttles clients unlucky enough to land on a busy instance.</li>
+<li>Hot tenant keys serialising on one Redis shard while the rest of the cluster idles.</li>
+<li>Unbounded key cardinality (per-IP with no TTL) exhausting limiter memory during a bot flood — the attack disables the defence.</li>
+<li>Exactness theatre: paying latency for perfect counts on a safety limit where 5% error is harmless.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How accurate does a distributed limiter need to be?</strong></p>
+<p>Match the purpose: overload protection tolerates percent-level error and wants speed; contractual quotas and billing need near-exact counts and can pay a central round-trip on metered paths.</p>
+<p><strong>Q: Fail open or fail closed when the store is down?</strong></p>
+<p>Fail open with backend concurrency limits as backstop for availability paths; fail closed for expensive/abuse-prone endpoints. Decide per route in advance and alarm either way.</p>
+<p><strong>Q: How do you handle one tenant at 100k requests/s?</strong></p>
+<p>Lease tokens in batches to gateways, split the counter across shards with approximate summation, or give the tenant a dedicated limiter. A single hot key is the bottleneck to design around.</p>
+<p><strong>Q: Local buckets with periodic sync — how bad is the error?</strong></p>
+<p>Bounded by sync interval × aggregate rate and instance skew. With 1 s sync and even distribution, error is small; under skewed routing, fairness suffers more than total accuracy.</p>
+<p><strong>Q: How do you test limiter behaviour under partition?</strong></p>
+<p>Chaos-test store unavailability and instance isolation, measuring over-admission against the bound you designed for, and verify fail-open/closed behaviour per route.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Exact central counting costs latency, store load, and a hard dependency.</li>
+<li>Token leasing: central ops ÷ batch size, error bounded by outstanding leases.</li>
+<li>Hot keys serialise on one shard; split or lease around them.</li>
+<li>Fail open vs closed is a per-route product decision, made in advance.</li>
+<li>Bound key cardinality with TTLs or the defence becomes the outage.</li>
 </ul></article><nav class='pager'><a href='0055-rate-limiting-algorithms-token-bucket-leaky-bucket-fixed-sliding-window.html'>&larr; Rate limiting algorithms: token bucket, leaky bucket, fixed/sliding window</a><a class='next' href='0057-circuit-breaker-pattern.html'>Circuit breaker pattern &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

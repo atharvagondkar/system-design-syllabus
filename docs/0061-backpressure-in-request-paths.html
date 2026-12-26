@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,65 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="backpressure-in-request-paths">Backpressure in request paths</h1>
-<blockquote>3.3 Traffic protection patterns · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Backpressure in request paths is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Bounded queues, signalling producers to slow down, dropping vs buffering decisions.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Bounded queues</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Signalling producers to slow down, dropping vs buffering decisions</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Backpressure in request paths into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Backpressure in request paths under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Backpressure in request paths is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Backpressure is the mechanism by which a slow consumer signals producers to slow down, instead of silently buffering unboundedly or dropping work. In request paths it appears as bounded queues with blocking/rejecting producers, TCP flow control, HTTP/2 flow-control windows, reactive-streams demand signalling, and concurrency limits propagated upstream. The core principle: every buffer between producer and consumer is finite, and when it fills, something explicit must happen — slow the producer, shed load, or spill to durable storage with eyes open.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A garden hose with a kink: pressure builds backward to the tap. If the tap ignores it, something bursts — in software, memory. Unbounded queues are the burst: a fast producer and slow consumer convert a rate mismatch into gigabytes of buffered messages and minutes of latency, then an OOM kill. Backpressure makes the mismatch visible at the producer, where the cheapest responses live: slow down, batch, shed low-priority work, or scale consumers.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Producer --&gt; [bounded buffer] --&gt; Consumer (slower)
+                  | full
+                  v
+        Backpressure signal: slow down / block / drop / spill to log
+Unbounded buffer = memory growth + stale work + OOM. Policy per stream.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Mechanisms by layer: TCP receive windows stop a sender when the receiver's buffer fills (but application-level queues behind the socket can still grow unboundedly if the app reads eagerly into memory). HTTP/2 and gRPC flow control credit-based windows per stream/connection. Reactive streams (Project Reactor, RxJava, Akka Streams) formalise demand: consumers request(n) items, producers must not exceed demand. Queue-based systems use bounded queues with producer blocking, rejection, or spill-to-disk policies; Kafka consumer lag is backpressure made visible, and producer rate limiting or partition scaling is the response. In request/response services, concurrency limits and load shedding are the backpressure signal, returned as fast 429/503s.</p>
+<p>Sizing buffers is latency arithmetic: a buffer of B items at consumer rate μ adds up to B/μ delay for the last item. A 100,000-message queue draining at 1,000/s means 100 s of added latency at full buffer — if the freshness budget is 5 s, the buffer should hold at most ~5,000 or producers must be throttled earlier. Little's Law again: in-flight = rate × latency, so bounding latency means bounding in-flight work end-to-end, not per hop. End-to-end backpressure chains matter: if the database slows, the service must slow its intake, and the gateway must shed — a single unbounded queue anywhere breaks the chain and hides the signal until it bursts.</p>
+<p>Choosing the overflow policy is a product decision per stream: block (batch pipelines where completeness matters and producers can wait), drop oldest/newest (metrics, telemetry, location updates where freshness beats completeness), sample (high-volume logs), spill to durable log (orders, payments — effectively moving the buffer to Kafka with retention and lag alarms), or reject with retry guidance (interactive APIs). What is not acceptable is the default unbounded in-memory queue chosen by accident.</p>
+<pre><code>max_buffer_delay = buffer_size / consumer_rate
+bound in-flight end-to-end: in_flight = rate x latency_budget
+policies: block | drop | sample | spill to log | reject 429/503</code></pre>
+<pre><code>Producer ─▶ [bounded queue B] ─▶ Consumer (rate μ)   queue full ─▶ producer slows / sheds
+DB slows ─▶ service concurrency limit ─▶ gateway sheds ─▶ clients back off</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: an ingestion service accepts 20,000 events/s and writes to a database sustaining 12,000/s. An unbounded in-memory queue absorbs the 8,000/s deficit; after 10 minutes it holds 4.8 million events, roughly 5 GB at 1 KB each, event latency exceeds 6 minutes, and the process OOMs, losing everything buffered. Redesigned with a bounded queue of 60,000 (5 s of consumer rate) and producer backpressure: when the queue fills, the API returns 429 with Retry-After for low-priority event types and spills billing-critical events to a Kafka topic with lag alerting. Clients slow down, database load stays at its sustainable rate, latency for accepted events stays under 5 s, and scaling consumers to 25,000/s drains the spilled backlog in a controlled way.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mechanism</th><th>Signal</th><th>Producer response</th><th>Best for</th></tr></thead><tbody>
+<tr><td>TCP/HTTP2 flow control</td><td>Window exhausted</td><td>Kernel/framework pauses sending</td><td>Streaming, large transfers</td></tr>
+<tr><td>Reactive streams demand</td><td>request(n) credits</td><td>Emit only on demand</td><td>In-process async pipelines</td></tr>
+<tr><td>Bounded queue + block</td><td>Queue full</td><td>Producer thread waits</td><td>Batch, completeness-critical</td></tr>
+<tr><td>Bounded queue + reject</td><td>Queue full</td><td>429/503 + Retry-After</td><td>Interactive APIs</td></tr>
+<tr><td>Durable log + lag alarms</td><td>Consumer lag grows</td><td>Scale consumers, throttle producers</td><td>Event pipelines, orders</td></tr>
+<tr><td>Drop/sample</td><td>Buffer full</td><td>Discard oldest/sample</td><td>Telemetry, metrics, locations</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Backpressure in request paths in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Unbounded queues as the default, converting rate mismatches into memory exhaustion and data loss.</li>
+<li>Reading eagerly from sockets into application memory, defeating TCP flow control that would have applied backpressure for free.</li>
+<li>Buffers sized by count with no latency maths, so a 'safe' queue adds minutes of delay at drain rate.</li>
+<li>Backpressure that stops at one hop: service slows intake but gateway keeps accepting, moving the unbounded queue upstream.</li>
+<li>Dropping silently with no metrics, so data loss is discovered by customers instead of dashboards.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Backpressure vs load shedding — same thing?</strong></p>
+<p>Related: backpressure is the signal propagating upstream; shedding is one possible response at the edge. A well-designed path propagates pressure to where shedding or slowing is cheapest.</p>
+<p><strong>Q: How big should a buffer be?</strong></p>
+<p>From the latency budget: buffer ≤ consumer rate × acceptable added delay. Bigger buffers only delay the inevitable if sustained arrival exceeds service rate.</p>
+<p><strong>Q: When is dropping the right policy?</strong></p>
+<p>When freshness beats completeness — metrics, presence, location, telemetry. Drop oldest, count drops, and alarm on drop rate.</p>
+<p><strong>Q: How does Kafka change backpressure design?</strong></p>
+<p>The log is a durable, huge buffer, so producers rarely block; backpressure becomes consumer-lag management, retention sizing, and producer throttling when lag threatens freshness.</p>
+<p><strong>Q: What breaks backpressure chains in practice?</strong></p>
+<p>Thread pools with unbounded queues, fire-and-forget async calls, and retries that re-inject load. Audit every queue in the path for bounds and overflow policy.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Finite buffers everywhere; full buffer must trigger an explicit policy.</li>
+<li>Buffer delay = size / drain rate; size from latency budget.</li>
+<li>Propagate pressure end-to-end or the queue just moves upstream.</li>
+<li>Policies: block, reject, drop, sample, spill to durable log.</li>
+<li>Consumer lag and drop rates are first-class health signals.</li>
 </ul></article><nav class='pager'><a href='0060-load-shedding-and-admission-control.html'>&larr; Load shedding and admission control</a><a class='next' href='0062-thundering-herd-and-request-coalescing.html'>Thundering herd and request coalescing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

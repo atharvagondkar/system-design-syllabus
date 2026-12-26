@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,69 @@
 </aside>
 <main><article><h1 id="local-in-process-caching-and-coherence">Local (in-process) caching and coherence</h1>
 <blockquote>4.2 Cache failure modes &amp; Redis · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Local (in-process) caching and coherence is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Caffeine/Guava-style caches, invalidation broadcast, memory bounds. The fastest tier and its consistency cost.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Caffeine/Guava-style caches</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Invalidation broadcast, memory bounds. The fastest tier and its consistency cost</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
+<h2 id="definition">Definition</h2>
+<p>A local (in-process) cache stores data inside the application process itself — in heap memory managed by libraries such as Caffeine or Guava Cache on the JVM, or equivalent structures in Go, Python, or Node — instead of in a shared external service like Redis. Each application instance holds its own copy. That makes reads extremely fast (a hash-map lookup, tens of nanoseconds to a few microseconds, no network hop, no serialisation), but it creates a coherence problem: when data changes, every instance's copy is stale until it expires or is explicitly invalidated, and there is no single place to ask what the current value is.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Think of each server keeping a sticky note on its own monitor. Reading the note is instant, but when the underlying fact changes, someone must walk around updating every monitor — or you accept that notes may be wrong for a while and rewrite them on a timer. A shared cache is the whiteboard in the middle of the room: one place to update, but everyone walks to it for every read. Local caching wins when the data is read constantly, changes rarely, and a few seconds of staleness is harmless — feature flags, configuration, reference data, hot product metadata. It loses when correctness depends on all instances agreeing immediately, such as account balances or inventory counts.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>App instance [L1 local cache, TTL seconds] --&gt; Redis (L2) --&gt; DB
+  x60 instances: each holds a copy; coherence bounded by L1 TTL
+  or pub/sub invalidation on write (missed message = stale till TTL)
+Hot config/flags: L1 absorbs almost all reads, near-zero latency.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Mechanics.</strong> A local cache is typically a concurrent hash map with a maximum size, an eviction policy (Caffeine uses Window-TinyLFU admission with LRU-ish eviction, giving near-optimal hit rates), optional TTL expiry (<code>expireAfterWrite</code>) or refresh-ahead (<code>refreshAfterWrite</code>, which serves the stale value while one thread reloads asynchronously), and a loader function invoked on miss. Because values are live objects, there is no serialisation cost — but also a risk: if callers mutate a cached object, they corrupt it for everyone in that process, so cached values should be immutable.</p>
+<p><strong>Sizing bound.</strong> The cache competes with the application for heap. A common guardrail is capping it at a fixed entry count or a fraction of heap (say 5–15%) and watching GC pressure; an unbounded local cache is a slow memory leak that ends in long GC pauses or OOM kills. Per-entry overhead matters: a small object with map overhead can cost several hundred bytes, so 1 million entries is rarely "just the data".</p>
+<p><strong>Coherence strategies</strong>, in increasing strength:</p>
 <ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Local (in-process) caching and coherence into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
+<li><strong>TTL only</strong> — accept staleness bounded by the TTL; simplest and often sufficient.</li>
+<li><strong>Pub/sub invalidation</strong> — on write, publish the changed key to a topic (Redis pub/sub, Kafka, SNS); each instance evicts that key. Staleness shrinks to message-delivery time, but a missed message (instance down, reconnect gap) leaves a stale entry until TTL, so keep a TTL as backstop.</li>
+<li><strong>Versioned values</strong> — embed a version/timestamp and check it against a cheap shared source on read, trading some of the speed away.</li>
+<li><strong>Write-through to shared cache, local as L1</strong> — the classic two-level design: L1 local (very short TTL, e.g. 5–30s), L2 Redis, L3 database. Most reads stop at L1; coherence is bounded by the short L1 TTL.</li>
 </ol>
+<pre><code>read(key):
+  v = L1.get(key)                 # in-process, ~microseconds
+  if v: return v
+  v = L2.get(key)                 # Redis, ~0.5-1 ms
+  if v: L1.put(key, v, ttl=15s); return v
+  v = DB.query(key); L2.put(key, v, ttl=300s); L1.put(key, v, ttl=15s)
+  return v</code></pre>
+<p><strong>Fleet effect.</strong> With N instances, each caches independently, so the database sees up to N fills per key per TTL window, and a popular key occupies memory N times. Cold starts matter too: a freshly deployed instance has an empty cache, so rolling deploys temporarily shift load to L2/database — warm-up or gradual traffic shifting helps.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Local (in-process) caching and coherence under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Local (in-process) caching and coherence is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: 60 application instances each handle 2,000 requests/sec, and every request needs a feature-flag/config object that changes a few times a day. Without local caching, that is 120,000 Redis reads/sec for identical data. With a local cache at 30-second TTL, each instance reloads at most once per 30s: 60/30 = 2 loads/sec fleet-wide, and read latency drops from ~0.7 ms to negligible. The cost: a flag flip takes up to 30s to reach every instance. If the flag is a kill switch needing faster propagation, add pub/sub invalidation to cut that to under a second typically, keeping the 30s TTL as the safety net for missed messages. State that staleness budget explicitly — it is the real design decision.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Local cache</th><th>Shared cache (Redis)</th></tr></thead><tbody>
+<tr><td>Read latency</td><td>ns–µs, no network</td><td>~0.3–1 ms same-AZ</td></tr>
+<tr><td>Coherence</td><td>Per-instance, TTL/invalidation lag</td><td>Single copy, update once</td></tr>
+<tr><td>Memory</td><td>Duplicated across instances</td><td>Stored once (per replica)</td></tr>
+<tr><td>Capacity</td><td>Bounded by app heap</td><td>Dedicated, tens of GB+</td></tr>
+<tr><td>Failure blast radius</td><td>Dies with instance, cold on restart</td><td>Shared dependency for all</td></tr>
+<tr><td>Serialisation</td><td>None (live objects)</td><td>Required</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Local (in-process) caching and coherence in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Unbounded growth:</strong> no maximum size, so a key-space explosion (e.g. caching per-user data for millions of users) OOMs the process.</li>
+<li><strong>Mutable cached objects:</strong> one request mutates a cached list and every later request sees the corruption.</li>
+<li><strong>Stampede within the process:</strong> on expiry of a hot key, hundreds of threads reload simultaneously; use per-key load coalescing (Caffeine's <code>get(key, loader)</code> does this) or refresh-ahead.</li>
+<li><strong>Stale-forever via missed invalidation:</strong> pub/sub without a TTL backstop means one dropped message serves wrong data indefinitely.</li>
+<li><strong>Caching the wrong tier of data:</strong> per-user, fast-changing, or must-be-consistent data belongs in the shared tier; local caches shine on small, hot, slow-changing reference data.</li>
+<li><strong>Deploy cold-start surge:</strong> all instances restart, L1s empty, database absorbs full traffic; stagger deploys and keep L2 warm.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: When is a local cache the right call over Redis?</strong> A: Small, hot, read-mostly data where a bounded staleness window (seconds) is acceptable and the read rate would otherwise swamp a shared cache or add needless latency to every request.</p>
+<p><strong>Q: How do you keep N instances coherent?</strong> A: Bound staleness with a short TTL, optionally broadcast invalidations over pub/sub for near-real-time eviction, and keep the TTL as backstop; if you need strict coherence, do not cache locally.</p>
+<p><strong>Q: How do you size it?</strong> A: Cap entries or heap fraction, estimate per-entry overhead, measure hit rate and eviction rate, and confirm GC pause times stay within budget under peak load.</p>
+<p><strong>Q: What is refresh-ahead and why use it?</strong> A: After a refresh interval, the first reader triggers an asynchronous reload while everyone keeps using the current value, avoiding both expiry stampedes and latency spikes on the reload path.</p>
+<p><strong>Q: Why not cache everything locally and skip Redis?</strong> A: Memory duplication, incoherence, cold starts, and no shared view; large or per-user datasets and anything needing cross-instance consistency still need the shared tier.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Local = fastest read, weakest coherence; staleness budget is the design knob.</li>
+<li>Always bound size; cached objects immutable; coalesce loads per key.</li>
+<li>Two-level L1 (seconds TTL) + L2 Redis (minutes) + DB is the standard pattern.</li>
+<li>Pub/sub invalidation shrinks staleness; TTL remains the backstop.</li>
+<li>Best for config, flags, reference data; avoid for balances/inventory.</li>
 </ul></article><nav class='pager'><a href='0077-memcached-vs-redis-trade-offs.html'>&larr; Memcached vs Redis trade-offs</a><a class='next' href='0079-cache-sizing-and-hit-ratio-estimation.html'>Cache sizing and hit-ratio estimation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
