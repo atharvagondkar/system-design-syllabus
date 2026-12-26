@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,61 @@
 </aside>
 <main><article><h1 id="linearizability-vs-serializability">Linearizability vs serializability</h1>
 <blockquote>6.1 Consistency &amp; CAP · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Linearizability vs serializability is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Single-object real-time order vs multi-object transaction order; they are orthogonal guarantees.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Single-object real-time order vs multi-object transaction order</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>They are orthogonal guarantees</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Linearizability vs serializability into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p><strong>Linearizability</strong> is a property of operations on replicated objects: each operation appears to take effect atomically at some instant between invocation and response, equivalent to a sequential execution respecting real-time order. <strong>Serializability</strong> is a database transaction-isolation property: concurrent transactions execute equivalently to some serial order of those transactions, with no requirement that the order respect real time. One is about recency of individual operations, the other about atomicity of transaction groups. <strong>Strict serializability</strong> is both together.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Linearizability is the single-shared-notebook illusion: if my write finished before your read began, you see it. Serializability is the transactions-don't-interleave illusion: debit-A-credit-B appears atomic relative to other transactions, but a transaction committed a minute ago may be serialised after one that started later, so the database can present an internally consistent yet old state. Hence a serializable database with async replicas can serve stale reads: isolation intact, recency absent.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Linearizability: single-object ops appear in real-time order
+  write x=2 completes -&gt; later read must see 2 (or newer)
+Serializability: multi-object txn equivalent to some serial order
+  (order may differ from real time: not strict/externally consistent)
+Strict serializability = both. Spanner claims it; many DBs do not.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Linearizability (Herlihy–Wing, 1990) is a local property — per-object histories compose for free. Serializability is global: an execution is conflict-serializable iff its precedence graph is acyclic. Neither implies the other:</p>
+<pre><code>Linearizable, not serializable (write skew):
+  T1: read x=0, write y=1    T2: read y=1, write x=1
+  Each op atomic and real-time ordered; no serial order explains both reads.
+
+Serializable, not linearizable:
+  T1 writes x=1, commits t=10. T2 starts t=20 on a lagging replica, reads x=0.
+  Serial order T2-before-T1 is legal; linearizability forbids it.</code></pre>
+<p>Strict serializability (Spanner's "external consistency") requires the serial order to respect real-time commit order. Snapshot isolation is neither property: it permits write skew and its snapshot reads are deliberately stale.</p>
+<p>The distinction also explains database marketing that otherwise sounds contradictory. A distributed database can honestly advertise serializable transactions while its read replicas serve stale data, and a key-value store can offer linearizable single-key operations while multi-key invariants race. When evaluating a system, ask three separate questions: are single operations linearizable, are multi-operation transactions serializable, and does the serial order respect real time? The answers map to different mechanisms — consensus or quorum intersection for the first, locking/SSI/deterministic ordering for the second, and clock discipline such as TrueTime or hybrid logical clocks with commit-wait for the third.</p>
+<p>Performance follows the same split. Linearizability forces coordination into the read path unless a leader lease or read-index mechanism amortises it. Serializability costs contention-dependent aborts or locking, mostly on write-heavy overlapping transactions. Strict serializability adds global commit ordering, which is why its systems invest heavily in clock synchronisation and placement. Paying for all three when the workload needs one is a common and expensive over-specification.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Linearizability vs serializability under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Linearizability vs serializability is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: two doctors on call, invariant "at least one on call". Each transaction reads on-call count (=2), then sets itself off call. Under snapshot isolation both read 2, write different rows, both commit — nobody on call. The store may be perfectly linearizable per row; what is missing is serializability across rows. Fixes: serializable isolation (SSI aborts one), a shared counter row both write (creating a write-write conflict), or a database-enforced constraint. Contrast the password case: a committed password change, then a login check on a lagging replica reads the old hash and rejects the new password. Transactions were serializable; the missing property is linearizability, or at least read-your-writes, on that read path.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Property</th><th>Scope</th><th>Real-time order</th><th>Prevents</th><th>Implemented by</th></tr></thead><tbody>
+<tr><td>Linearizability</td><td>Operations</td><td>Yes</td><td>Stale reads</td><td>Consensus, quorum intersection</td></tr>
+<tr><td>Serializability</td><td>Transactions</td><td>No</td><td>Write skew, phantoms</td><td>2PL, SSI, deterministic ordering</td></tr>
+<tr><td>Strict serializability</td><td>Transactions</td><td>Yes</td><td>Both</td><td>Spanner, FoundationDB</td></tr>
+<tr><td>Snapshot isolation</td><td>Transactions</td><td>No</td><td>Read skew, lost update</td><td>MVCC snapshots</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Linearizability vs serializability in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Saying "strong consistency" when you mean one specific property; name it.</li>
+<li>Assuming a serializable database gives fresh replica reads — it does not.</li>
+<li>Assuming linearizable key-value ops make multi-key invariants safe — write skew survives.</li>
+<li>Calling snapshot isolation serializable; the classic trap.</li>
+<li>Paying strict-serializability global coordination when only one property is needed.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Which property does a distributed lock need?</strong> A: Linearizability on the lock object (atomic compare-and-swap); serializability is irrelevant for one key.</p>
+<p><strong>Q: A bank transfer?</strong> A: Serializability for atomic debit/credit; strict serializability if later-started transactions must observe it.</p>
+<p><strong>Q: Postgres SERIALIZABLE on one node?</strong> A: SSI gives true serializability, and single-node reads are current, so effectively strict for committed data.</p>
+<p><strong>Q: How does Spanner claim external consistency?</strong> A: TrueTime bounds clock uncertainty; commit-wait makes commit timestamps respect real-time order across Paxos groups.</p>
+<p><strong>Q: Why does linearizability compose but serializability not localise?</strong> A: Linearizability is defined per object; serializability is a property of the whole transaction history.</p>
+<p>A quick diagnostic when a bug report arrives: if a single value was stale, suspect linearizability or session guarantees; if two values were individually fresh but jointly impossible, suspect serializability. That split directs debugging toward replication lag and read routing in the first case, and toward isolation level and transaction boundaries in the second. Many production incidents waste hours because the team strengthens the wrong property — adding quorum reads to fix write skew, or raising isolation to fix stale replica reads — neither of which addresses the actual anomaly.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Linearizability = recency of operations, real-time order.</li>
+<li>Serializability = some serial transaction order, no recency promise.</li>
+<li>Strict = both (Spanner, FoundationDB). Snapshot isolation ≠ serializable.</li>
+<li>Locks need linearizability; multi-row invariants need serializability.</li>
 </ul></article><nav class='pager'><a href='0117-consistency-models-strong-eventual-causal-read-your-writes-monotonic-reads.html'>&larr; Consistency models: strong, eventual, causal, read-your-writes, monotonic reads</a><a class='next' href='0119-quorum-reads-writes-r-w-n.html'>Quorum reads/writes: R + W &gt; N &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

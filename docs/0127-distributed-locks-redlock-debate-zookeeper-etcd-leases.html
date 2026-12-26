@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,58 @@
 </aside>
 <main><article><h1 id="distributed-locks-redlock-debate-zookeeper-etcd-leases">Distributed locks: Redlock debate, ZooKeeper/etcd leases</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Distributed locks: Redlock debate, ZooKeeper/etcd leases is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Lock correctness under pauses and clock skew; fencing tokens as the real fix. A favourite trap topic.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Lock correctness under pauses and clock skew</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Fencing tokens as the real fix. A favourite trap topic</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Distributed locks: Redlock debate, ZooKeeper/etcd leases into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A distributed lock grants one holder at a time the right to perform an operation across machines — run a cron job once, update a shared resource, elect a singleton worker. Implementations: consensus-backed locks (ZooKeeper ephemeral nodes, etcd leases with keepalives), and Redis-based Redlock, which acquires locks on a majority of independent Redis instances with a validity window. The central debate: whether a lock without fencing is safe when holders can pause, clocks can skew, and networks can delay.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A lock is only as good as the resource's ability to reject a stale holder. If a process acquires a lock, pauses for a minute (GC, VM migration), and wakes after its lock expired and another holder took over, both may write concurrently. Kleppmann's critique of Redlock makes this concrete: timing assumptions about pauses and clock drift are exactly what distributed systems cannot guarantee. Martin's counter-position is that Redlock is adequate for efficiency locks (avoiding duplicate work) but not correctness locks (protecting invariants). That distinction — efficiency versus correctness — is the frame interviewers want.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Client --SET token NX PX ttl--&gt; Redis x5 (Redlock: majority &gt;=3)
+Holder pauses (GC) past TTL -&gt; second holder acquires -&gt; both write!
+Safety needs fencing token checked by the resource, or consensus lease
+(etcd/ZooKeeper). Redlock: efficiency lock, debated for correctness.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Redlock: generate a random token; try to <code>SET key token NX PX ttl</code> on N=5 independent Redis instances; succeed if a majority (≥3) acquired within a small fraction of the TTL; validity time = TTL − elapsed − clock-drift allowance. Release via Lua script deleting only if the token matches. etcd/ZooKeeper locks: create an ephemeral node / lease with TTL, keepalive to renew; lock loss is detected when the session/lease expires, and a monotonic revision/fencing token can be issued with the lock.</p>
+<pre><code>Safety requirement for correctness locks:
+  holder writes carry fencing token f (strictly increasing per acquisition)
+  resource rejects writes with f &lt;= highest f already seen
+  =&gt; paused ex-holder cannot corrupt state even if it wakes up
+Without fencing: safety depends on pause duration &lt; lock TTL and bounded clock skew.</code></pre>
+<p>Lease-based locks always face the same equation: TTL must exceed worst pause plus clock skew to be safe, yet short TTLs give fast failover. Fencing removes the timing dependence for writes to cooperating resources.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Distributed locks: Redlock debate, ZooKeeper/etcd leases under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Distributed locks: Redlock debate, ZooKeeper/etcd leases is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a nightly billing job must run once; lock TTL 30 seconds, renewed every 10 seconds, fencing token stored with each batch write. The holder pauses 45 seconds mid-run; its lease expires, a second instance acquires the lock with a higher fencing token and starts billing. The first instance wakes and attempts to write its next batch with the old token; the database rejects it because a higher token has been seen, so customers are not double-billed. Without fencing, both instances bill overlapping accounts. Contrast an efficiency use: a cache warmer lock expiring early causes duplicate warming — wasted CPU, no corruption — where a simple Redis lock is entirely adequate.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Safety basis</th><th>Availability</th><th>Fencing token</th><th>Fits</th></tr></thead><tbody>
+<tr><td>etcd lease lock</td><td>Consensus (Raft)</td><td>Majority of etcd cluster</td><td>Revision available</td><td>Correctness locks, leader election</td></tr>
+<tr><td>ZooKeeper ephemeral</td><td>Consensus (ZAB)</td><td>Majority of ensemble</td><td>zxid available</td><td>Correctness locks, coordination</td></tr>
+<tr><td>Redlock (5 Redis)</td><td>Majority + timing assumptions</td><td>Tolerates 2 Redis down</td><td>Not built in</td><td>Efficiency locks</td></tr>
+<tr><td>Single Redis SET NX</td><td>One node's state</td><td>Single point of failure</td><td>No</td><td>Best-effort dedupe</td></tr>
+<tr><td>Database row lock</td><td>DB transaction</td><td>DB availability</td><td>Version column possible</td><td>Locks near the data itself</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Distributed locks: Redlock debate, ZooKeeper/etcd leases in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Treating lock expiry as proof the holder stopped; expiry only means others may proceed.</li>
+<li>No fencing token checked at the resource — the paused-holder corruption path.</li>
+<li>Lock TTL shorter than worst-case GC/VM pause, or renewal thread starved by the work it protects.</li>
+<li>Releasing a lock you no longer own (token check omitted), deleting the successor's lock.</li>
+<li>Using a lock where a unique constraint, idempotency key or compare-and-swap would remove the need entirely.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Summarise the Redlock debate.</strong> A: Kleppmann: pauses and clock skew break its safety for correctness; Antirez: acceptable for efficiency. Resolution: classify the lock, add fencing for correctness.</p>
+<p><strong>Q: What is a fencing token and who checks it?</strong> A: A monotonically increasing number issued per acquisition, checked by the protected resource on every write; stale holders are rejected.</p>
+<p><strong>Q: Lock holder crashes — how long until progress?</strong> A: Until lease/session TTL expires; shorter TTL fails over faster but risks false expiry during pauses.</p>
+<p><strong>Q: Alternatives to distributed locks?</strong> A: Idempotent operations, unique constraints, CAS/version columns, queue-based single-consumer patterns, consensus-replicated state machines.</p>
+<p><strong>Q: Why majority of independent Redis in Redlock?</strong> A: So one instance crashing or being partitioned does not grant the lock to two holders; intersection of majorities is the safety argument, modulo timing.</p>
+<p>When a lock is unavoidable, document its class (efficiency or correctness), TTL, renewal mechanism, fencing-token check, and the behaviour when acquisition fails — queue, skip, or error. Load-test the contention path: a popular lock with naive retry creates a thundering herd against the coordination service. Fairness also matters for queued locks; ZooKeeper sequential nodes and etcd election recipes provide ordering that simple spin-retry locks do not, preventing starvation of unlucky contenders.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Efficiency lock (avoid duplicate work) ≠ correctness lock (protect invariant).</li>
+<li>Paused holders wake up dangerous; expiry does not stop them.</li>
+<li>Correctness needs fencing tokens checked at the resource.</li>
+<li>etcd/ZooKeeper: consensus-backed, tokens available. Redlock: timing assumptions.</li>
+<li>Prefer constraints/idempotency/CAS when they remove the lock.</li>
 </ul></article><nav class='pager'><a href='0126-leader-election-patterns-and-split-brain-prevention.html'>&larr; Leader election patterns and split-brain prevention</a><a class='next' href='0128-zookeeper-etcd-consul-coordination-services.html'>ZooKeeper/etcd/Consul: coordination services &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

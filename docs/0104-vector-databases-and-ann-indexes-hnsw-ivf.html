@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,60 @@
 </aside>
 <main><article><h1 id="vector-databases-and-ann-indexes-hnsw-ivf">Vector databases and ANN indexes (HNSW, IVF)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Vector databases and ANN indexes (HNSW, IVF) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Embedding storage, approximate nearest neighbour trade-offs, recall vs latency, metadata filtering. Essential for RAG system design.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Embedding storage</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Approximate nearest neighbour trade-offs</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Recall vs latency, metadata filtering. Essential for RAG system design</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Vector databases and ANN indexes (HNSW, IVF) into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A vector database stores high-dimensional embedding vectors — dense numeric representations of text, images, or other data produced by ML models — and answers approximate nearest neighbour (ANN) queries: given a query vector, find the k stored vectors most similar under cosine similarity, dot product, or Euclidean distance. Exact search over millions of vectors is too slow or expensive, so ANN indexes (HNSW graphs, IVF partitions, product quantisation) trade a small recall loss for orders-of-magnitude speed. Vector search underpins semantic search, recommendation, deduplication, and retrieval-augmented generation (RAG).</p>
+<h2 id="intuition">Intuition</h2>
+<p>Embeddings place items in a space where closeness means similarity of meaning: "king" near "queen", a photo of a beach near captions about beaches. Finding neighbours in 768 or 1,536 dimensions cannot use ordinary indexes — space is too vast and distances concentrate — so ANN structures organise the space for greedy navigation. HNSW builds a road network: highways connecting distant hubs for fast long jumps, local streets for fine search; you enter at a highway exit and greedily walk downhill toward the query. IVF divides the map into districts (Voronoi cells around centroids) and searches only the nearest few districts. Both can occasionally miss a true neighbour across a boundary — that is the recall you trade for speed.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Text/image --&gt; Embedding model --&gt; vector (e.g. 768 dims)
+Ingest: vectors --&gt; ANN index (HNSW graph / IVF clusters)
+Query vector --&gt; nearest neighbours (approx) --&gt; top-k + metadata filter
+Exact scan too slow at scale; recall vs latency/memory is the trade.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Similarity and normalisation.</strong> Cosine similarity measures angle, ignoring magnitude; for unit-normalised vectors it equals dot product, which is what most systems compute. Embedding model choice dominates quality: dimension (384–3,072), language/domain fit, and consistency — query and documents must use the same model/version, and changing models means re-embedding the corpus.</p>
+<p><strong>HNSW (hierarchical navigable small world).</strong> Multi-layer proximity graph: upper layers sparse with long links, bottom layer contains all vectors linked to M nearest neighbours (M ≈ 16–48). Search greedily descends layers, then beam-searches the bottom layer with candidate list size efSearch. Higher efSearch and M raise recall and cost. Memory: vectors plus graph links — 1M vectors x 768 dims x 4 bytes ≈ 3 GB raw, plus graph overhead; quantisation (scalar/product) compresses at some recall cost. HNSW excels at low-latency, high-recall queries and incremental inserts; deletes are typically tombstoned with periodic rebuilds.</p>
+<p><strong>IVF (inverted file).</strong> K-means clusters vectors into nlist cells; each vector stored in its nearest centroid's list. Query probes nprobe nearest cells and scans their vectors (often PQ-compressed). Recall rises with nprobe; latency rises linearly. IVF suits very large corpora and batch/GPU settings; it needs training data for centroids and rebalancing as data drifts. IVF-PQ compresses vectors to codes (e.g. 8–64 bytes/vector), enabling billions of vectors in RAM with lower recall.</p>
+<pre><code>recall@k = |ANN top-k ∩ exact top-k| / k     (target often 0.95-0.99)
+HNSW knobs: M (links), efConstruction (build quality), efSearch (query effort)
+IVF knobs:  nlist (cells), nprobe (cells searched), PQ code size
+memory ≈ N x dims x bytes/dim  (+ graph/index overhead)</code></pre>
+<p><strong>Metadata filtering.</strong> Real queries filter (tenant, date, category) plus similarity. Pre-filtering (restrict candidates then search) can starve ANN graphs of navigable paths; post-filtering (search then filter) can return fewer than k results. Production systems use filter-aware graph traversal, payload indexes, or partition-per-tenant designs. This interaction — not raw ANN speed — is where vector system design gets hard, especially multi-tenancy isolation.</p>
+<p><strong>System shape.</strong> Options: dedicated vector DB (Pinecone, Weaviate, Qdrant, Milvus), vector extension in existing stores (pgvector, Elasticsearch/OpenSearch kNN, Redis), or library (FAISS) embedded in a service. RAG pipeline: chunk documents, embed, index with metadata, retrieve top-k (often hybrid with BM25), rerank with a cross-encoder, stuff into LLM context with citations. Freshness: streaming upserts vs periodic rebuilds depending on churn.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Vector databases and ANN indexes (HNSW, IVF) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Vector databases and ANN indexes (HNSW, IVF) is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a support-knowledge RAG system, 2 million chunks, 768-dim embeddings, query load 200/sec, p95 latency budget 150 ms for retrieval. Memory: 2M x 768 x 4B ≈ 6.1 GB vectors; HNSW graph overhead maybe +30–50%; fits one large node, but replicate/shard for availability — say 3 shards by tenant hash with replicas. HNSW with M=16, efSearch=100 typically yields recall@10 around 0.97+ on such corpora (validate on your data with exact-search ground truth on a sample). Hybrid retrieval: BM25 for exact error codes and product names, vector for paraphrased questions, reciprocal-rank fusion, then cross-encoder rerank of top 50 to top 8 for the LLM. Tenant filtering via payload index plus per-tenant routing for large tenants. Evaluation: golden question set measuring recall@k and answer groundedness, re-run on every embedding-model or chunking change — chunking strategy often matters more than index tuning.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Index</th><th>Recall/latency</th><th>Memory</th><th>Updates</th><th>Best fit</th></tr></thead><tbody>
+<tr><td>Exact (flat)</td><td>Perfect, slow at scale</td><td>Vectors only</td><td>Trivial</td><td>Small corpora, ground truth</td></tr>
+<tr><td>HNSW</td><td>High recall, low latency</td><td>Vectors + graph</td><td>Incremental inserts</td><td>Online serving, RAG</td></tr>
+<tr><td>IVF (+PQ)</td><td>Tunable, scans cells</td><td>Compressed possible</td><td>Retrain/rebalance care</td><td>Huge corpora, batch</td></tr>
+<tr><td>DiskANN-style</td><td>High recall from SSD</td><td>Low RAM</td><td>Rebuild-oriented</td><td>Billion-scale, cost-sensitive</td></tr>
+<tr><td>pgvector in Postgres</td><td>Good to ~millions</td><td>In-DB</td><td>Transactional with data</td><td>Simplicity, existing Postgres</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Vector databases and ANN indexes (HNSW, IVF) in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Embedding model mismatch:</strong> documents and queries embedded by different models/versions — similarity becomes meaningless.</li>
+<li><strong>Recall unmeasured:</strong> tuning efSearch/nprobe by latency alone; measure recall@k against exact search on samples.</li>
+<li><strong>Filter starvation:</strong> post-filtering returning empty results for selective metadata filters.</li>
+<li><strong>Chunking neglect:</strong> chunks too large dilute meaning, too small lose context; retrieval quality is capped before indexing begins.</li>
+<li><strong>Memory underestimation:</strong> graph overhead and replicas multiply raw vector maths.</li>
+<li><strong>Stale index vs source:</strong> deleted/updated documents still retrieved; sync deletions and version metadata.</li>
+<li><strong>Pure vector search for exact identifiers:</strong> SKUs/error codes need lexical matching; hybrid retrieval covers both.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: HNSW vs IVF?</strong> A: HNSW is a navigable graph — low latency, high recall, memory-heavy, incremental. IVF partitions space into cells and scans probed cells — compressible, huge scale, needs training and nprobe tuning.</p>
+<p><strong>Q: What is recall@k and how do you tune it?</strong> A: Fraction of true top-k neighbours returned; raise efSearch (HNSW) or nprobe (IVF) to trade latency for recall, validated against exact search.</p>
+<p><strong>Q: How does metadata filtering complicate ANN?</strong> A: Pre-filtering can disconnect graph paths, post-filtering can return too few results; use filter-aware traversal, payload indexes, or tenant partitioning.</p>
+<p><strong>Q: Cosine vs dot product vs Euclidean?</strong> A: Cosine for direction/meaning with normalised vectors (equals dot product); Euclidean when magnitude matters; match the embedding model's training objective.</p>
+<p><strong>Q: Dedicated vector DB or pgvector?</strong> A: pgvector when corpus is modest and transactional co-location helps; dedicated/sharded systems when scale, latency, or filter complexity outgrow the relational node.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>ANN trades recall for speed; measure recall@k, tune efSearch/nprobe.</li>
+<li>HNSW = graph navigation; IVF = cell partitioning (+PQ compression).</li>
+<li>Same embedding model for docs/queries; re-embed on model change.</li>
+<li>Hybrid lexical+vector with reranking; filtering is the hard part.</li>
 </ul></article><nav class='pager'><a href='0103-search-indexes-and-inverted-indexes-elasticsearch.html'>&larr; Search indexes and inverted indexes (Elasticsearch)</a><a class='next' href='0105-time-series-databases-and-downsampling.html'>Time-series databases and downsampling &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

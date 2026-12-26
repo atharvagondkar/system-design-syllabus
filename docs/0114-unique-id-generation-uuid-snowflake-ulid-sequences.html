@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,60 @@
 </aside>
 <main><article><h1 id="unique-id-generation-uuid-snowflake-ulid-sequences">Unique ID generation: UUID, Snowflake, ULID, sequences</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Unique ID generation: UUID, Snowflake, ULID, sequences is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Sortability, collision space, coordination cost, index locality. Appears in almost every design; Snowflake bit layout is expected.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Collision space</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Coordination cost, index locality. Appears in almost every design</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Snowflake bit layout is expected</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Unique ID generation: UUID, Snowflake, ULID, sequences into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Unique ID generation assigns identifiers that never collide across records, nodes, and time, while balancing sortability, size, coordination cost, and information leakage. The main families: database sequences/auto-increment (centralised, monotonic, small), UUIDs (128-bit, coordination-free, random or time-ordered variants), Snowflake IDs (64-bit, time-ordered, node-partitioned), and ULIDs/KSUIDs (lexicographically sortable, timestamp-prefixed). The choice affects index locality, sharding, API exposure, and whether IDs themselves leak business information like order volume or creation order.</p>
+<h2 id="intuition">Intuition</h2>
+<p>An ID is a name tag issued under constraints. A central ticket dispenser (sequence) gives neat ascending numbers but everyone must queue at one machine, and the numbers reveal exactly how many tickets were issued. Letting everyone invent random 128-bit names (UUIDv4) needs no queue and collisions are astronomically unlikely, but the names are long and unordered, scattering database index inserts everywhere. Snowflake splits the name tag into fields — timestamp, machine number, local counter — so names sort by creation time, need no central queue, and fit in 64 bits, as long as machines agree on the time and their own numbers.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>UUIDv4: random 128-bit, no coordination, poor index locality
+UUIDv7/ULID: time-ordered prefix, sortable, still decentralised
+Snowflake: 41-bit ms | 10-bit worker | 12-bit seq = 64-bit ordered
+Sequence: central, gapless-ish, bottleneck + reveals volume</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Sequences.</strong> Database sequences/auto-increment: monotonic, compact (8 bytes), perfect index locality (appends at B-tree right edge). Costs: single-node coordination (sharding needs ranges/strides per shard — odd/even allocation, pre-allocated blocks cached by app servers), predictability (enumerable IDs leak volume and invite scraping/IDOR probing), and gaps from rollbacks/caching (normal; sequences guarantee uniqueness, not contiguity).</p>
+<p><strong>UUIDs.</strong> 128-bit. v4 is random (122 random bits): collision probability negligible — birthday bound reaches ~50% only around 2^61 IDs. Costs: 16 bytes (36 as text), random insert pattern fragmenting clustered indexes and hurting cache locality. v1/v6/v7 embed timestamps: UUIDv7 (RFC 9562) puts a 48-bit Unix millisecond timestamp first, then randomness — time-ordered, index-friendly, coordination-free, the modern default recommendation. ULID is similar: 48-bit ms timestamp + 80-bit randomness, Crockford base32, 26 chars, lexicographically sortable.</p>
+<p><strong>Snowflake.</strong> Twitter's 64-bit layout:</p>
+<pre><code>| 1 bit sign | 41 bits timestamp (ms since epoch) | 10 bits worker | 12 bits sequence |
+41 bits ms ≈ 69 years; 10 bits = 1,024 workers; 12 bits = 4,096 IDs/ms/worker
+max per worker ≈ 4.1M IDs/sec; roughly time-ordered across workers</code></pre>
+<p>Requirements: unique worker ID assignment (coordination at startup via ZooKeeper/etcd/config), clock discipline — if a worker's clock moves backwards (NTP correction), it must wait or refuse to issue IDs to avoid duplicates/disorder. IDs are compact, sortable, and shard-friendly; they leak creation time and approximate volume, and worker bits cap fleet size unless layout is customised (Discord, Instagram variants adjust bit allocations).</p>
+<p><strong>Collision and entropy maths.</strong> Random ID safety is birthday-bound: for b random bits, collisions become likely around 2^(b/2) IDs. 64-bit random IDs collide around ~4 billion IDs (2^32) at 50% — too risky at scale; 122-bit UUIDv4 is safe for any realistic count. Short IDs (URL shorteners, 6–8 chars base62 ≈ 36–48 bits) need collision checks/retries or structured allocation, not blind randomness.</p>
+<p><strong>Exposure and security.</strong> Sequential public IDs enable enumeration and volume inference; use unguessable public IDs (UUID/ULID/random token) while keeping internal sequential keys if desired — the dual-ID pattern. IDs are not authorisation: always check ownership regardless of guessability.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Unique ID generation: UUID, Snowflake, ULID, sequences under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Unique ID generation: UUID, Snowflake, ULID, sequences is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a messaging system generating 500,000 message IDs/sec across 200 servers, IDs used as primary keys in a sharded store and exposed in APIs. Sequences: central bottleneck and cross-shard coordination — out. UUIDv4: coordination-free but random inserts fragment indexes at this rate and 16-byte keys inflate every index. Snowflake: each server issues locally, 12-bit sequence allows 4,096/ms = 4.1M/sec/worker, far above the 2,500/sec/worker needed; 64-bit, time-ordered for range scans by ID, worker IDs assigned from the deployment system. Clock-backwards handling: if NTP steps a clock back, the generator pauses until time catches up (bounded), alerting if excessive. Public exposure leaks message timing/volume approximately — acceptable here; if not, expose a separate random public ID. Alternative UUIDv7 achieves similar ordering without worker-ID management at 16 bytes — the trade to state explicitly.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Scheme</th><th>Size</th><th>Ordered</th><th>Coordination</th><th>Index locality</th><th>Leaks</th></tr></thead><tbody>
+<tr><td>Sequence</td><td>8 B</td><td>Strictly</td><td>Central/block allocation</td><td>Perfect appends</td><td>Volume, enumerable</td></tr>
+<tr><td>UUIDv4</td><td>16 B</td><td>No</td><td>None</td><td>Random, fragmenting</td><td>Nothing</td></tr>
+<tr><td>UUIDv7 / ULID</td><td>16 B / 26 chars</td><td>Time-ordered</td><td>None</td><td>Good appends</td><td>Creation time</td></tr>
+<tr><td>Snowflake</td><td>8 B</td><td>Roughly (per worker exact)</td><td>Worker IDs + clocks</td><td>Good appends</td><td>Time, volume approx</td></tr>
+<tr><td>Short random (base62)</td><td>6–8 chars</td><td>No</td><td>Collision check/retry</td><td>Random</td><td>Little, but enumerable space</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Unique ID generation: UUID, Snowflake, ULID, sequences in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Clock moving backwards</strong> in Snowflake generators issuing duplicate/out-of-order IDs without guards.</li>
+<li><strong>Worker ID collisions</strong> when two nodes share an ID after redeploy/config error — duplicates at scale.</li>
+<li><strong>UUIDv4 clustered primary keys</strong> fragmenting B-trees and bloating indexes under heavy inserts.</li>
+<li><strong>Enumerable public IDs</strong> leaking volume and enabling scraping/IDOR attempts.</li>
+<li><strong>Assuming sequence contiguity:</strong> gaps from rollbacks/caching are normal; never build logic on gaplessness.</li>
+<li><strong>64-bit random IDs at billion scale</strong> hitting birthday-bound collisions.</li>
+<li><strong>Timestamp bits exhaustion</strong> or epoch choices that overflow sooner than the system's life.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Snowflake bit layout and limits?</strong> A: 41-bit ms timestamp (~69 years), 10-bit worker (1,024 nodes), 12-bit sequence (4,096/ms/worker); needs worker-ID assignment and clock-backwards protection.</p>
+<p><strong>Q: UUIDv4 vs UUIDv7?</strong> A: v4 random, unordered, index-fragmenting; v7 timestamp-prefixed, time-ordered and index-friendly, both coordination-free 128-bit.</p>
+<p><strong>Q: Why avoid sequences in sharded systems?</strong> A: Central coordination bottleneck and cross-shard allocation complexity; block allocation or Snowflake/UUIDv7 distribute generation.</p>
+<p><strong>Q: Collision risk of random IDs?</strong> A: Birthday bound ~2^(b/2); 122-bit UUIDv4 is negligible-risk, 64-bit random collides around billions, short IDs need checks/retries.</p>
+<p><strong>Q: Should public IDs be sequential?</strong> A: Prefer unguessable public IDs (dual-ID pattern) to prevent enumeration/volume leakage, while still enforcing authorisation on every access.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Sequence: compact/monotonic, centralised, enumerable. UUIDv7/ULID: ordered, coordination-free, 16 B.</li>
+<li>Snowflake: 41/10/12 bits, 64-bit ordered, needs worker IDs + clock guards.</li>
+<li>Random IDs: birthday bound decides safety; short IDs need collision handling.</li>
+<li>Index locality favours time-ordered IDs; public IDs should be unguessable.</li>
 </ul></article><nav class='pager'><a href='0113-schema-migrations-at-scale-expand-contract.html'>&larr; Schema migrations at scale (expand–contract)</a><a class='next' href='0115-cap-theorem-precisely-stated.html'>CAP theorem, precisely stated &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

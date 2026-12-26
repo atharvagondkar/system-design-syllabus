@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,60 @@
 </aside>
 <main><article><h1 id="oltp-vs-olap-and-columnar-storage">OLTP vs OLAP and columnar storage</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>OLTP vs OLAP and columnar storage is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Row vs column layout, compression, vectorised scans; why analytics queries kill transactional databases.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Row vs column layout</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Compression, vectorised scans</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Why analytics queries kill transactional databases</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break OLTP vs OLAP and columnar storage into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>OLTP (online transaction processing) workloads are many small, concurrent reads and writes touching few rows each — place order, update balance, fetch profile — demanding low latency and strong consistency. OLAP (online analytical processing) workloads are few, large queries scanning and aggregating millions to billions of rows — revenue by region by month — demanding throughput over latency. Row-oriented storage serves OLTP by keeping a row's columns together for fast point access; columnar storage serves OLAP by keeping each column's values together, so aggregations read only needed columns, compressed, and process them vectorised.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A row store is a filing cabinet of complete folders: grabbing one customer's folder is instant, but computing average order value means opening every folder to read one number. A column store is a set of ledgers, one per attribute: all order values in one column, all dates in another. Summing values reads one slim, highly compressible column sequentially — but reconstructing one complete order means gathering entries from every ledger. Neither layout is better; they are optimised for opposite access shapes, which is why running analytics on the transactional database hurts both: scans evict the cache and consume I/O that point queries need.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>OLTP: row store, point reads/writes, txns     [orders, payments]
+OLAP: columnar, scan billions, aggregate few columns [dashboards]
+ETL/CDC: OLTP --stream/batch--&gt; warehouse/lakehouse for analytics
+Do not run heavy analytics on the transactional primary.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Row layout.</strong> Pages hold whole rows; indexes locate rows by key; updates modify rows in place (with MVCC versions). Point queries touch one or few pages. Analytical scans read every column of every row, most bytes wasted, and row-by-row execution overhead dominates.</p>
+<p><strong>Columnar layout.</strong> Each column stored separately, often sorted/clustered by key columns, with dictionary encoding (low-cardinality strings → small ints), run-length encoding (sorted columns compress dramatically), delta encoding, and lightweight compression (LZ4/Zstd). A query <code>SELECT region, SUM(amount) FROM orders WHERE year=2026 GROUP BY region</code> reads only region and amount columns, skips row groups via min/max zone maps, and processes batches vectorised (SIMD-friendly) — 10–100x faster than row scans on such queries is common. Updates are the weakness: changing one row touches every column file, so columnar stores batch writes, use delta/merge stores, or accept append-mostly workloads.</p>
+<pre><code>row store point query:    index -&gt; 1 page -&gt; whole row        (fast)
+row store aggregation:    scan all pages, all columns         (slow)
+columnar aggregation:     scan 2 compressed columns, vectorised (fast)
+columnar point query:     gather row from N column files      (slow)</code></pre>
+<p><strong>HTAP and hybrids.</strong> Systems blur the line: Postgres with columnar extensions, MySQL HeatWave, SQL Server columnstore indexes on row tables, TiDB with row (TiKV) + columnar (TiFlash) replicas, SingleStore, DuckDB for embedded analytics. The pattern: keep transactional layout for writes, maintain a columnar copy/replica for analytics, synced continuously. Cloud warehouses separate storage/compute so analytical scans never contend with OLTP at all.</p>
+<p><strong>Workload separation in practice.</strong> The standard architecture: OLTP database → CDC/streaming or batch ETL → warehouse/lakehouse for OLAP, with freshness from seconds (streaming) to hours (batch) chosen by need. Read replicas absorb light reporting but are still row stores; heavy analytics on replicas still evicts cache and inflates lag. Naming the separation, and its freshness trade-off, is the core interview point.</p>
+<p><strong>Metrics that differ.</strong> OLTP: p99 latency, transactions/sec, lock contention. OLAP: scan throughput (GB/sec), query concurrency under large scans, cost per query (bytes scanned). Optimising one set with the other's techniques — indexes for analytics, denormalised wide tables for transactions — usually disappoints.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply OLTP vs OLAP and columnar storage under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether OLTP vs OLAP and columnar storage is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: orders table, 2 billion rows, 30 columns, ~200 bytes/row = 400 GB row-store. Finance query: monthly revenue by category for 2026. On the OLTP primary this scans 400 GB, runs minutes, evicts buffer pool, and p99 checkout latency triples — an outage caused by a report. In a columnar warehouse, the query reads category, amount, and date columns only: with dictionary/RLE compression perhaps 8–15 GB scanned, zone maps skip other years' row groups, result in seconds, zero OLTP impact. Cost: ETL/CDC pipeline keeping the warehouse minutes-fresh, plus duplicated storage. The same warehouse is hopeless for "fetch order 12345 and update its status" — point updates are the OLTP store's job. Architecture answer: both stores, each for its workload, pipeline between them, freshness stated.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>OLTP / row store</th><th>OLAP / columnar</th></tr></thead><tbody>
+<tr><td>Query shape</td><td>Point reads/writes, few rows</td><td>Scans, joins, aggregations</td></tr>
+<tr><td>Latency goal</td><td>Milliseconds, p99-critical</td><td>Seconds, throughput-critical</td></tr>
+<tr><td>Storage</td><td>Whole rows in pages</td><td>Per-column, compressed/encoded</td></tr>
+<tr><td>Updates</td><td>In-place, transactional</td><td>Batched/append, merge-based</td></tr>
+<tr><td>Compression</td><td>Modest</td><td>5–20x on sorted/dictionary columns</td></tr>
+<tr><td>Examples</td><td>Postgres, MySQL</td><td>BigQuery, Snowflake, ClickHouse, DuckDB</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain OLTP vs OLAP and columnar storage in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Analytics on the OLTP primary</strong> evicting cache and spiking transactional latency.</li>
+<li><strong>Point queries/updates on columnar stores</strong> gathering rows from many column files.</li>
+<li><strong>Expecting real-time freshness from batch ETL</strong> without stating the lag contract.</li>
+<li><strong>Over-indexing OLTP for reports</strong> instead of separating workloads.</li>
+<li><strong>Wide denormalised tables in OLTP</strong> importing OLAP modelling into transactional paths.</li>
+<li><strong>Ignoring scan cost</strong> in cloud warehouses: unpartitioned queries scanning terabytes per dashboard refresh.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why is columnar storage faster for analytics?</strong> A: Reads only needed columns, compression/encoding shrinks I/O, zone maps skip row groups, and vectorised batch processing cuts per-row overhead.</p>
+<p><strong>Q: Why not run reports on a read replica?</strong> A: Light reporting yes; heavy scans still evict cache, inflate replication lag, and run row-layout scans — separation to a warehouse is the scalable answer.</p>
+<p><strong>Q: What is HTAP?</strong> A: Hybrid systems maintaining row and columnar layouts (or replicas) so transactions and analytics coexist, trading complexity and freshness for one-system convenience.</p>
+<p><strong>Q: How fresh can OLAP data be?</strong> A: Streaming CDC gets seconds-level lag; batch ETL hours. Choose per use case and state the contract.</p>
+<p><strong>Q: Columnar update weakness?</strong> A: One row update touches every column segment; columnar stores batch/merge writes and favour append-mostly data.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>OLTP = few rows, low latency, row layout; OLAP = many rows aggregated, columnar layout.</li>
+<li>Columnar wins via column pruning, compression, zone maps, vectorisation.</li>
+<li>Separate workloads: OLTP → CDC/ETL → warehouse, freshness stated.</li>
+<li>Analytics on the primary is an availability risk, not a convenience.</li>
 </ul></article><nav class='pager'><a href='0106-graph-databases-and-traversal-queries.html'>&larr; Graph databases and traversal queries</a><a class='next' href='0108-data-warehouses-and-lakehouses-snowflake-bigquery-delta.html'>Data warehouses and lakehouses (Snowflake/BigQuery/Delta) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

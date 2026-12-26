@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,59 @@
 </aside>
 <main><article><h1 id="graph-databases-and-traversal-queries">Graph databases and traversal queries</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Graph databases and traversal queries is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Adjacency storage, friend-of-friend and recommendation traversals, when joins explode. Social graph designs.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Adjacency storage</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Friend-of-friend and recommendation traversals, when joins explode. Social graph designs</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Graph databases and traversal queries into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A graph database stores entities as nodes and relationships as first-class edges, each with properties, and answers traversal queries — follow edges from a starting node through multiple hops — efficiently via index-free adjacency: each node directly references its neighbours, so hop cost depends on the node's degree, not total graph size. Neo4j is the archetype; Amazon Neptune and TigerGraph occupy managed/distributed niches. Graph stores shine when the questions are about connections: friends-of-friends, shortest paths, recommendation by shared neighbours, fraud rings, dependency impact analysis.</p>
+<h2 id="intuition">Intuition</h2>
+<p>In a relational schema, relationships live in join tables, and a three-hop question — friends of friends of friends who liked this — becomes a three-way self-join whose intermediate results explode combinatorially. In a graph store, relationships are physical pointers: start at the user node, walk edges to friends, their friends, and so on, touching only the neighbourhood you explore. The cost is proportional to the explored subgraph, not the database. The flip side: questions that are not traversals — aggregate sales by region, scan all users by signup date — gain nothing from adjacency pointers and are usually better served by relational/columnar stores.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>(User)-[:FOLLOWS]-&gt;(User)-[:LIKES]-&gt;(Post)-[:TAGGED]-&gt;(Topic)
+Traversal: start node, walk edges k hops (index-free adjacency)
+Great: recommendations, fraud rings, permissions reachability.
+Poor: global aggregations, scans; supernodes explode traversals.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Model and storage.</strong> Property graph: nodes with labels and properties, directed typed relationships with properties. Index-free adjacency means traversal follows stored references (in Neo4j, relationship records linked per node) without index lookups per hop. Entry points come from indexes on node properties (find user by ID/email), then traversal takes over. Query languages (Cypher, Gremlin) express patterns declaratively:</p>
+<pre><code>MATCH (u:User {id: $id})-[:FRIEND]-&gt;(f)-[:FRIEND]-&gt;(fof)
+WHERE NOT (u)-[:FRIEND]-&gt;(fof) AND fof &lt;&gt; u
+RETURN fof, count(DISTINCT f) AS mutuals
+ORDER BY mutuals DESC LIMIT 20   -- friend suggestions by mutual count</code></pre>
+<p><strong>Traversal cost and supernodes.</strong> Hop cost scales with degree: a celebrity node with 10 million followers makes any traversal through it explode — the graph form of the hot-partition problem. Mitigations: cap/filter expansions, treat supernode relationships separately (store follower lists in a wide-column store, graph for normal-degree edges), bidirectional search for shortest paths, and degree-aware query planning. Path queries need depth limits and cycle handling; unbounded variable-length paths are a denial-of-service against your own database.</p>
+<p><strong>Distribution difficulty.</strong> Graphs resist sharding: edges cross any partition, so traversals become network hops. Most graph databases scale vertically or with read replicas; distributed graph systems partition vertices and accept cross-partition traversal costs, or replicate the graph for analytics (GraphX/Spark, Pregel-style batch processing) separate from online traversal. This is the honest scaling caveat: if the graph is huge and queries are global analytics, batch graph processing beats an online graph DB; if queries are local traversals on a graph that fits a large node (billions of edges is feasible), index-free adjacency wins.</p>
+<p><strong>Consistency and writes.</strong> Neo4j-style stores offer ACID transactions on a single leader with replica reads. Write-heavy edge ingestion (social graph updates) contends on hot nodes; batching and avoiding supernode write amplification matter. Modelling choices — relationship vs node for events (a purchase as node when it has its own properties/relationships), direction conventions, label design — shape query performance as much as indexes do.</p>
+<p><strong>When relational is enough.</strong> One- or two-hop joins on indexed foreign keys are fast in Postgres, and recursive CTEs handle modest hierarchies (org charts, category trees). Reach for a graph store when hop depth is variable, paths themselves are the answer, or join explosion is measured, not imagined. Many systems keep the system of record relational and project a graph view for traversal queries, syncing via CDC.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Graph databases and traversal queries under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Graph databases and traversal queries is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a professional network, 100 million users, average 200 connections each → 10 billion edges (counted once). Friend suggestions need friends-of-friends ranked by mutual connections for one user: traversal touches 200 friends, then their 200 connections each = 40,000 second-hop nodes, aggregating counts — trivial for index-free adjacency, milliseconds to tens of milliseconds. The relational equivalent self-joins a 10-billion-row edges table twice; with indexes on both columns it is feasible but heavier, and three-hop queries degrade sharply. The celebrity problem: a user with 5 million followers appears in countless traversals; suggestion queries must exclude or cap expansion through supernodes, and follower counts are maintained as properties/counters rather than counted by traversal. Shortest-path "how am I connected to X" uses bidirectional BFS meeting in the middle, typically exploring thousands of nodes instead of millions.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Multi-hop traversal</th><th>Aggregations/scans</th><th>Scaling</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Graph DB (Neo4j)</td><td>Index-free adjacency, fast</td><td>Weak</td><td>Vertical + replicas</td><td>Paths, recommendations</td></tr>
+<tr><td>Relational + joins</td><td>Explodes with depth</td><td>Strong</td><td>Sharding possible</td><td>1–2 hops fine</td></tr>
+<tr><td>Recursive CTE</td><td>Moderate hierarchies</td><td>Strong</td><td>Single node</td><td>Org/category trees</td></tr>
+<tr><td>Wide-column adjacency</td><td>App-managed hops</td><td>Weak</td><td>Horizontal</td><td>Huge graphs, simple hops</td></tr>
+<tr><td>Batch graph (Pregel)</td><td>Whole-graph algorithms</td><td>PageRank, components</td><td>Cluster batch</td><td>Offline analytics</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Graph databases and traversal queries in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Supernode traversals</strong> exploding through celebrity/high-degree nodes without caps.</li>
+<li><strong>Unbounded variable-length paths</strong> and missing depth limits causing runaway queries.</li>
+<li><strong>Graph DB for non-graph queries:</strong> reporting/aggregations that columnar stores do better.</li>
+<li><strong>Modelling everything as nodes/edges</strong> without thinking about which traversals must be fast.</li>
+<li><strong>Ignoring distribution limits:</strong> assuming graph sharding behaves like key-value sharding; edges cross partitions.</li>
+<li><strong>Counting by traversal</strong> (follower counts) instead of maintaining counters.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: What is index-free adjacency and why does it matter?</strong> A: Nodes directly reference neighbours, so hop cost depends on local degree, not global graph size — multi-hop traversals stay fast as the graph grows.</p>
+<p><strong>Q: When is a graph database the wrong choice?</strong> A: Aggregation/reporting workloads, simple 1–2 hop joins relational handles well, or graphs needing horizontal write sharding with global queries.</p>
+<p><strong>Q: How do you handle supernodes?</strong> A: Cap expansions, exclude high-degree nodes from traversals, store their adjacency separately, and maintain counters instead of counting edges.</p>
+<p><strong>Q: Shortest path at scale?</strong> A: Bidirectional BFS from both ends, degree-aware expansion, depth limits; precompute for frequent pairs if needed.</p>
+<p><strong>Q: How do graph stores scale?</strong> A: Mostly vertical plus read replicas; distributed variants pay cross-partition traversal costs, and whole-graph analytics move to batch processing.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Nodes + edges as first-class data; traversal cost ~ explored neighbourhood.</li>
+<li>Variable-depth paths and connection questions are the sweet spot.</li>
+<li>Supernodes are the hot-partition problem in graph form — cap and special-case.</li>
+<li>Relational for 1–2 hops/aggregations; project graph views via CDC when needed.</li>
 </ul></article><nav class='pager'><a href='0105-time-series-databases-and-downsampling.html'>&larr; Time-series databases and downsampling</a><a class='next' href='0107-oltp-vs-olap-and-columnar-storage.html'>OLTP vs OLAP and columnar storage &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

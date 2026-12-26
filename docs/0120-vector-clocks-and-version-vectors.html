@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,60 @@
 </aside>
 <main><article><h1 id="vector-clocks-and-version-vectors">Vector clocks and version vectors</h1>
 <blockquote>6.1 Consistency &amp; CAP · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Vector clocks and version vectors is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Detecting concurrent writes vs causal order, sibling resolution, dotted version vectors.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Detecting concurrent writes vs causal order</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Sibling resolution, dotted version vectors</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Vector clocks and version vectors into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A vector clock gives each process/replica a counter; an event's clock is the vector of counters showing how many events from each participant lie in its causal past. Comparing vectors: if every component of A is ≤ B's (and at least one &lt;), A <strong>happens before</strong> B; if each has some component greater, they are <strong>concurrent</strong> — neither caused the other, so a genuine conflict may exist. A <strong>version vector</strong> applies the same idea per data item, summarising which replica updates a version incorporates.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A single timestamp forces a total order and pretends one of two simultaneous edits won. A vector clock refuses: Alice and Bob editing offline produce incomparable vectors, so the system surfaces both versions for merging instead of silently discarding one. If Bob edited after receiving Alice's version, his vector dominates hers and safely supersedes it. The vector answers "what had I seen when I wrote this?"</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Node A: [A:2, B:1]     Node B: [A:1, B:3]     concurrent: neither dominates
+Node C: [A:2, B:3]     dominates both: causally later, wins silently
+Vector clock per version detects concurrency vs causality.
+Cost: size grows with writers; siblings need merge policy.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Each process increments its own component per event; messages carry the sender's vector; receivers merge by component-wise maximum, then increment their own component.</p>
+<pre><code>V(a) &lt;= V(b) component-wise, V(a) != V(b)  =&gt;  a happens-before b
+Neither &lt;= the other                       =&gt;  concurrent
+
+Replicas A,B,C; item starts [0,0,0]
+A writes:            [1,0,0]
+B writes unseen:     [0,1,0]   concurrent with A -&gt; siblings/conflict
+C merges, writes:    [1,1,1]   dominates both -&gt; resolved</code></pre>
+<p>Size grows with writer count, so Dynamo-style systems prune to the most recent K entries (accepting occasional false conflicts) and use dotted version vectors or server-ID components with client context. Causal-consistency systems use vectors or dependency lists to delay an update until its causal predecessors arrive.</p>
+<p>Vector clocks also underpin causal consistency implementations beyond key-value stores. Collaborative editing systems, distributed version control, and some message queues track causal dependencies so updates apply in an order respecting their origins. The metadata can travel as explicit dependency lists instead of vectors when the writer set is large and open-ended; the trade-off is message size proportional to recent dependencies rather than total writers. Either way, the principle is identical: record what the writer had seen, and let receivers decide dominance, concurrency, or missing predecessors mechanically rather than by trusting clocks.</p>
+<p>A subtle failure is vector growth through replica churn: every replacement node that ever writes adds a component unless IDs are reused carefully, and reused IDs without care can make distinct updates look causally related. Production systems bound this with pruning by age or count, dotted version vectors that name individual update events, and compaction once all replicas acknowledge a version. Mentioning the lifecycle of the metadata — creation, pruning, compaction — signals operational understanding beyond the comparison rule.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Vector clocks and version vectors under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Vector clocks and version vectors is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a cart replicated in three regions with a version vector per cart. The user adds shoes via region A: [A:5,B:2,C:1]. Simultaneously their phone, routed to B, adds a hat from the same base: [A:4,B:3,C:1]. Neither dominates — A-component higher in one, B-component higher in the other — so both siblings are kept. The next read merges by union (shoes and hat), writing back a vector dominating both. Last-write-wins by wall clock would silently drop one item: the exact failure Dynamo's cart example motivates. Cost: 3 counters ≈ 24 bytes per version; with 100 writers, ~800 bytes, and pruning becomes necessary.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mechanism</th><th>Detects concurrency</th><th>Size</th><th>Needs synced clocks</th><th>Weakness</th></tr></thead><tbody>
+<tr><td>Vector clock / version vector</td><td>Yes, exactly</td><td>O(writers)</td><td>No</td><td>Growth; pruning false positives</td></tr>
+<tr><td>Lamport timestamp</td><td>No</td><td>O(1)</td><td>No</td><td>Cannot separate cause from coincidence</td></tr>
+<tr><td>Wall-clock LWW</td><td>No</td><td>O(1)</td><td>Yes, dangerously</td><td>Skew silently loses writes</td></tr>
+<tr><td>Hybrid logical clock</td><td>Partially</td><td>O(1)</td><td>Bounded skew</td><td>Concurrent events ordered arbitrarily</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Vector clocks and version vectors in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Paying for vectors then resolving all conflicts with LWW — metadata cost kept, data loss kept.</li>
+<li>Letting ephemeral clients be vector components; use replica/server IDs or prune.</li>
+<li>Forgetting clients must return the context they read when writing, else descendants look concurrent.</li>
+<li>Treating concurrent as conflicting: writes to different fields may merge cleanly (CRDTs).</li>
+<li>Over-pruning, misclassifying descendants as concurrent and causing sibling storms.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Vector clock vs version vector?</strong> A: Same maths; vector clocks timestamp events, version vectors summarise updates in a data version. State which you mean.</p>
+<p><strong>Q: How does Dynamo use them?</strong> A: Versions carry vectors; reads may return siblings, the client merges and writes back a dominating version.</p>
+<p><strong>Q: Can vectors deliver causal consistency?</strong> A: Yes — apply an update only when local state dominates its dependencies; buffer otherwise.</p>
+<p><strong>Q: 10,000 writers?</strong> A: Impractical raw; use dotted version vectors, interval tree clocks, or a small replica component set with client context.</p>
+<p><strong>Q: NTP needed?</strong> A: No — causality comes from message exchange, immune to clock skew.</p>
+<p>Testing vector-clock logic deserves property-based tests: generate random event graphs, apply updates in shuffled orders, and assert dominance and concurrency classifications match the causal graph. Edge cases cluster around pruning, ID reuse and client context handling rather than the comparison rule itself. In interviews, mentioning how you would test conflict detection — especially that concurrent writes are never silently dropped — is often more convincing than reciting the merge rule, because it shows the guarantee is treated as a correctness property rather than a data-structure detail.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Component-wise ≤ ⇒ happens-before; mixed ⇒ concurrent.</li>
+<li>Increment own component; merge = component-wise max.</li>
+<li>Detects true conflicts LWW cannot; size O(writers), prune at scale.</li>
+<li>Client echoes read context on write.</li>
 </ul></article><nav class='pager'><a href='0119-quorum-reads-writes-r-w-n.html'>&larr; Quorum reads/writes: R + W &gt; N</a><a class='next' href='0121-lamport-timestamps-and-logical-ordering.html'>Lamport timestamps and logical ordering &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

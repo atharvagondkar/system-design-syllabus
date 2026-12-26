@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,57 @@
 </aside>
 <main><article><h1 id="raft-leader-election-log-replication-safety">Raft: leader election, log replication, safety</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Raft: leader election, log replication, safety is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Terms, randomised election timeouts, log matching, commit index. Explicitly expected micro-topic; be able to whiteboard it.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Randomised election timeouts</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Log matching, commit index. Explicitly expected micro-topic</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Be able to whiteboard it</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Raft: leader election, log replication, safety into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Raft is a consensus algorithm for replicating a log across servers so they behave as one reliable state machine despite crashes. It decomposes consensus into leader election, log replication and safety rules. At any time each server is leader, follower or candidate; time is divided into terms, each with at most one leader. Clients send commands to the leader, which appends them to its log, replicates to followers, and marks entries committed once a majority stores them; committed entries are applied to the state machine in order on every server.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Raft's insight is understandability through a strong leader: instead of peers negotiating every decision, one leader sequences everything and followers passively copy. If the leader dies, followers notice missing heartbeats, elect a replacement from among the most up-to-date logs, and continue. Majority quorums are the safety net: any two majorities overlap, so a new leader necessarily contains every committed entry, and two leaders in the same term are impossible.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Followers --election timeout, no heartbeat--&gt; Candidate (term+1)
+Candidate --RequestVote--&gt; majority grants --&gt; Leader
+Leader --AppendEntries (log)--&gt; Followers; commit when majority stored
+Safety: one leader per term; committed entries never lost/overwritten.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Election: followers that hear nothing for a randomised election timeout (typically 150–300 ms in the paper) become candidates, increment term, vote for themselves and request votes. A candidate wins with a majority, provided its log is at least as up-to-date as voters' (compare last log term, then length). Randomised timeouts make split votes rare and self-resolving.</p>
+<p>Replication: the leader appends entries, sends AppendEntries RPCs (also heartbeats), and advances the commit index when a majority has stored an entry from its current term. Followers delete conflicting suffixes to match the leader's log. Safety rests on: election restriction (only up-to-date logs can lead), leader completeness (committed entries appear in every future leader), and state-machine safety (same index + term ⇒ same command everywhere). Membership changes use joint consensus or single-server changes; snapshots compact the log.</p>
+<pre><code>Cluster 3: tolerates 1 failure. Cluster 5: tolerates 2. Cluster 4: tolerates 1 (worse value).
+Commit rule: entry committed when stored on majority AND from leader's current term.
+Election timeout &gt;&gt; heartbeat interval (e.g. 150-300 ms vs 50 ms) to avoid false elections.</code></pre>
+<p>Linearizable reads need care: a deposed leader may not know it was replaced, so reads use leader leases, ReadIndex (confirm leadership with a heartbeat round), or go through the log.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Raft: leader election, log replication, safety under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Raft: leader election, log replication, safety is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a 5-node Raft group for configuration data, heartbeat 50 ms, election timeout 150–300 ms randomised. The leader crashes. Followers miss heartbeats; the first timeout fires after ~170 ms, that follower becomes candidate for term 42, collects votes from 2 others (majority of 5 = 3 including itself), and leads within roughly 200–300 ms of the crash. Writes pause during election but none committed are lost: any entry stored on 3 of 5 nodes intersects the 3 voters, and the election restriction ensures the winner holds it. Uncommitted entries on the old leader may be overwritten — clients must handle ambiguous outcomes with idempotency keys or session tracking. Throughput is leader-bound: batching and pipelining let production Raft (etcd, CockroachDB ranges) sustain tens of thousands of writes/sec per group.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Aspect</th><th>Raft</th><th>Multi-Paxos</th><th>Leaderless quorum</th></tr></thead><tbody>
+<tr><td>Ordering</td><td>Single leader sequences log</td><td>Leader sequences after prepare phase</td><td>No total order; siblings possible</td></tr>
+<tr><td>Failover</td><td>Election, ~hundreds of ms</td><td>Leader re-election similar</td><td>No failover; any node serves</td></tr>
+<tr><td>Availability</td><td>Majority required</td><td>Majority required</td><td>Sloppy quorum can exceed majority availability</td></tr>
+<tr><td>Read consistency</td><td>Lease/ReadIndex for linearizable</td><td>Similar techniques</td><td>R+W&gt;N plus reconciliation</td></tr>
+<tr><td>Understandability</td><td>Designed for it</td><td>Notoriously subtle</td><td>Simple ops, hard conflict semantics</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Raft: leader election, log replication, safety in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Even cluster sizes: 4 nodes tolerate 1 failure like 3, with more cost and slower elections. Use 3 or 5.</li>
+<li>Serving linearizable reads from a possibly-deposed leader without lease/ReadIndex checks.</li>
+<li>Election timeouts too tight versus GC pauses or network jitter, causing flapping leadership.</li>
+<li>One giant Raft group for all data: leader throughput and snapshot size become the ceiling; shard into many groups (multi-Raft).</li>
+<li>Assuming committed means applied everywhere; followers apply asynchronously, so follower reads lag.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why randomised election timeouts?</strong> A: To desynchronise candidates so one usually wins before others start competing elections; fixed timeouts cause repeated split votes.</p>
+<p><strong>Q: What prevents two leaders in one term?</strong> A: Each server votes once per term and winning needs a majority; two majorities intersect, so both cannot win.</p>
+<p><strong>Q: Why can a leader only commit current-term entries by counting replicas?</strong> A: An old-term entry stored on a majority might still be overwritten by a future leader; committing a current-term entry commits the prefix safely (the paper's Figure 8 scenario).</p>
+<p><strong>Q: How scale Raft beyond one leader?</strong> A: Multi-Raft: shard data into ranges, each with its own group and leader, balancing leaders across nodes (CockroachDB, TiKV).</p>
+<p><strong>Q: Raft vs Paxos in one line?</strong> A: Same guarantees; Raft trades some generality for a strong-leader structure that is easier to implement correctly.</p>
+<p>Operationally, Raft groups need disk-fsync discipline (a vote or log entry acknowledged before fsync can be lost and break safety), snapshot transfer for lagging followers, and membership-change care during node replacement. Monitoring should cover leader changes per hour, commit latency, follower lag in entries, and snapshot size. Frequent elections are a symptom — of overloaded leaders, tight timeouts, or network trouble — and treating them as normal hides the underlying fault until a partition makes it decisive.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Terms, one leader per term, majority quorums intersect.</li>
+<li>Election restriction + commit rule ⇒ leader completeness, no committed loss.</li>
+<li>3 nodes tolerate 1 failure, 5 tolerate 2; avoid even sizes.</li>
+<li>Election timeout randomised, ≫ heartbeat interval.</li>
+<li>Linearizable reads need lease or ReadIndex; follower reads may lag.</li>
 </ul></article><nav class='pager'><a href='0123-tunable-consistency-in-practice-cassandra-dynamodb.html'>&larr; Tunable consistency in practice (Cassandra/DynamoDB)</a><a class='next' href='0125-paxos-and-multi-paxos-intuition.html'>Paxos and Multi-Paxos intuition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

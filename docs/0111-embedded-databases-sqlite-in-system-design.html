@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,60 @@
 </aside>
 <main><article><h1 id="embedded-databases-sqlite-in-system-design">Embedded databases (SQLite) in system design</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P2</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Embedded databases (SQLite) in system design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Edge/device storage, single-writer model, surprising production uses. A differentiator in mobile/offline designs.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Edge/device storage</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Single-writer model, surprising production uses. A differentiator in mobile/offline designs</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Embedded databases (SQLite) in system design into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>An embedded database runs inside the application process as a library, storing data in local files, with no separate server, network protocol, or administration. SQLite is the dominant example: a full SQL engine with ACID transactions, B-tree storage, and a single-file database format, deployed in billions of devices — every phone, browser, and countless applications. In system design, embedded databases appear at the edge (mobile/offline-first apps, IoT, desktop), as local caches/materialised views inside services, and increasingly as per-tenant/per-user database files in server architectures.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A client-server database is a bank branch: you travel there, queue, and a teller processes transactions with full ceremony. An embedded database is cash in your pocket plus a notebook: instant access, works offline, no queue — but only you hold it, and if your pocket is lost, so is the notebook unless you copied it elsewhere. SQLite's genius is giving the notebook full SQL and ACID discipline: the file format is stable, transactions are atomic even across power loss (with correct journal settings), and the whole engine is a few hundred kilobytes of C with no configuration.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>App process [ SQLite library --&gt; local DB file ]  (no server, no RTT)
+  Mobile/desktop: offline-first, sync later
+  Server: per-tenant files, local read replicas, edge caches
+Single-writer model; WAL mode helps reader/writer concurrency.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Architecture.</strong> Library linked into the process; database is one file (plus WAL/journal sidecars). B-tree pages (default 4 KB), page cache in process memory, SQL planner with indexes, triggers, views, JSON functions, FTS5 full-text search, and extensions. Concurrency model: many readers, one writer at a time — database-level write lock, mitigated by WAL mode where readers proceed while a writer appends to the write-ahead log. Single-writer is the fundamental scaling limit and, for edge workloads, usually irrelevant.</p>
+<p><strong>Durability and journal modes.</strong> Rollback journal (delete/truncate) or WAL mode; <code>synchronous=FULL</code> fsyncs at commit for power-loss safety, <code>NORMAL</code> trades a small loss window for speed. Correct fsync behaviour on the device filesystem decides real durability — mobile flash and filesystems vary. Atomic commit, savepoints, and hot backup APIs are built in.</p>
+<pre><code>WAL mode: readers read snapshot from db+wal; single writer appends frames
+checkpoint: fold WAL back into main file periodically
+limits: one writer; file size TB-scale in theory, practical far lower
+        network filesystems (NFS/SMB) break locking assumptions - avoid</code></pre>
+<p><strong>Edge/offline design pattern.</strong> Mobile app stores its working set in SQLite, syncs with server when online: local writes queued in an outbox table, server changes pulled and merged, conflicts resolved by last-write-wins, version vectors, or CRDTs depending on data. The embedded DB provides instant UI, offline capability, and structured queries (search, filtering) impossible with flat files. Encryption at rest via SQLCipher or platform file encryption.</p>
+<p><strong>Server-side uses.</strong> Per-tenant SQLite files (thousands of small databases, one per customer — isolation and easy tenant export/delete), local read replicas/materialised views inside services (download snapshot, query locally at memory speed), application state for single-node tools, and test fixtures. Litestream/LiteFS-style tools replicate SQLite WAL to object storage/other nodes, adding durability and read scaling to the embedded model. Cloudflare D1 and Turso (libSQL) productise SQLite-at-the-edge with replication.</p>
+<p><strong>When it breaks.</strong> Multi-process/multi-node writers, datasets needing concurrent write throughput beyond one writer, network-filesystem storage, and workloads needing centralised access control/auditing. Also user/permission model: file access is all-or-nothing; anyone with the file has the data.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Embedded databases (SQLite) in system design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Embedded databases (SQLite) in system design is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a field-service app for technicians in low-connectivity areas. Each device holds SQLite with assigned jobs, parts catalogue (50k rows), and customer history for its region (~200 MB). UI queries run locally in milliseconds with zero network. Completed job forms write locally in a transaction plus an outbox row; when connectivity returns, a sync engine pushes outbox entries (idempotency keys per form) and pulls updates (new assignments, catalogue deltas by version). Conflicts: job status is server-authoritative, technician notes append-merge, parts usage decrements server-side with reconciliation. Server remains system of record (Postgres); SQLite is the edge replica that makes offline work possible. Sizing check: single writer is fine (one user per device), file size manageable, WAL mode for concurrent UI reads during sync writes.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Embedded (SQLite)</th><th>Client-server (Postgres)</th><th>Key-value embedded (RocksDB)</th></tr></thead><tbody>
+<tr><td>Deployment</td><td>Library + file</td><td>Server process/cluster</td><td>Library + directory</td></tr>
+<tr><td>Query</td><td>Full SQL, indexes, FTS</td><td>Full SQL, richer</td><td>Key lookups/scans</td></tr>
+<tr><td>Concurrency</td><td>Many readers, 1 writer</td><td>Many writers, MVCC</td><td>Many writers (LSM)</td></tr>
+<tr><td>Network</td><td>None, in-process</td><td>RTT per query</td><td>None</td></tr>
+<tr><td>Scaling</td><td>Per-device/per-tenant files</td><td>Vertical + replicas/shards</td><td>Per-process</td></tr>
+<tr><td>Best fit</td><td>Edge, offline, per-tenant</td><td>Shared system of record</td><td>High-write local storage</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Embedded databases (SQLite) in system design in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Multiple writers/nodes sharing one file</strong> over network filesystems — locking breaks, corruption follows.</li>
+<li><strong>Synchronous settings ignored:</strong> default journal modes may lose committed transactions on power loss; set WAL + synchronous deliberately.</li>
+<li><strong>Unbounded file growth</strong> without vacuum/auto-vacuum and retention on devices with small storage.</li>
+<li><strong>Sync conflicts unplanned:</strong> offline edits colliding with server state need explicit resolution rules per entity.</li>
+<li><strong>Treating device data as backed up:</strong> lost phone = lost unsynced work; sync early, encrypt at rest.</li>
+<li><strong>Long write transactions</strong> blocking the single writer and stalling UI/sync.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: When does SQLite belong in a system design?</strong> A: Edge/offline-first clients, per-tenant database files, local materialised views/caches, and single-node applications needing SQL without server ops.</p>
+<p><strong>Q: Concurrency model?</strong> A: Many readers, one writer; WAL mode lets readers proceed during writes. Multi-writer shared access needs a client-server database.</p>
+<p><strong>Q: Durability settings that matter?</strong> A: WAL journal mode plus synchronous=FULL for power-loss-safe commits, trusting filesystem fsync honesty.</p>
+<p><strong>Q: Offline sync design?</strong> A: Local outbox with idempotency keys, versioned pull of server changes, per-entity conflict rules, server as system of record.</p>
+<p><strong>Q: Per-tenant SQLite on servers — why?</strong> A: Isolation, trivial tenant export/deletion, no noisy neighbours; costs are fleet management and cross-tenant queries needing aggregation elsewhere.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Library + single file, full SQL/ACID, zero administration.</li>
+<li>Many readers, one writer; WAL mode + synchronous=FULL for durability.</li>
+<li>Edge/offline, per-tenant files, local views are the design patterns.</li>
+<li>Never share the file across nodes/network filesystems; plan sync conflicts.</li>
 </ul></article><nav class='pager'><a href='0110-newsql-distributed-sql-spanner-cockroachdb-vitess.html'>&larr; NewSQL / distributed SQL (Spanner, CockroachDB, Vitess)</a><a class='next' href='0112-database-connection-management-and-proxies-pgbouncer.html'>Database connection management and proxies (PgBouncer) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

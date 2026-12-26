@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,58 @@
 </aside>
 <main><article><h1 id="cap-theorem-precisely-stated">CAP theorem, precisely stated</h1>
 <blockquote>6.1 Consistency &amp; CAP · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>CAP theorem, precisely stated is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Partition tolerance is not optional; the real choice is consistency vs availability during partitions. Misstating CAP is an instant credibility hit.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Partition tolerance is not optional</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>The real choice is consistency vs availability during partitions. Misstating CAP is an instant credibility hit</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break CAP theorem, precisely stated into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>The CAP theorem (Brewer, 2000; proved by Gilbert and Lynch, 2002) says a distributed store cannot simultaneously guarantee: <strong>Consistency</strong> meaning linearizability — every read returns the latest completed write, as if one copy existed; <strong>Availability</strong> — every request to a non-failed node gets a non-error response; and <strong>Partition tolerance</strong> — operation continues despite arbitrary message loss or delay between nodes. It constrains behaviour <em>during</em> a partition; it is not a permanent pick-two menu.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Two data centres lose connectivity. A client writes <code>x=2</code> in A; a client in B reads <code>x</code>. If B answers from local state it may say <code>x=1</code>, breaking linearizability. If B refuses or waits, it breaks availability. B cannot distinguish "A crashed" from "link down" from "A is slow", and that indistinguishability drives the proof. Partition tolerance is not optional in any system whose nodes can lose contact; the real choice is what to sacrifice while partitioned.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Partition happens (network splits A | B):
+  CP: refuse writes/reads on minority side -&gt; consistency kept
+  AP: serve both sides, reconcile later   -&gt; availability kept
+CAP: under partition, choose C or A. No partition: both possible.
+'CA' assumes partitions away; real networks partition.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Suppose G1 and G2 are partitioned and a write <code>v1</code> completes on G1. A read on G2 must return <code>v1</code> for linearizability, yet G2's state is identical to an execution where the write never happened and returning <code>v0</code> is correct. No algorithm can return <code>v1</code> in the first execution and <code>v0</code> in the second, because G2 cannot tell them apart. Hence C or A must yield.</p>
+<pre><code>During a partition, per operation:
+  CP: reject/block if no quorum reachable  -&gt; keep linearizability
+  AP: answer locally                        -&gt; keep availability, allow staleness
+  CA: only if partitions assumed impossible (effectively single node)</code></pre>
+<p>Precision points: CAP's C is linearizability, not ACID consistency or eventual consistency. CAP's A is stronger than an uptime SLO — a system rejecting writes on the minority side is CP even at 99.99% uptime. CAP says nothing about latency without a partition (that is PACELC). The choice can differ per operation on the same cluster: CP for balances, AP for profile reads.</p>
+<p>A common refinement is that partitions are not binary events with a clean start: links degrade, packets drop at 5%, then 50%, then fully, and different node pairs disagree about reachability. Systems therefore detect partitions indirectly through missed heartbeats and quorum loss, and the CP/AP choice manifests as timeout and quorum configuration rather than a labelled switch. This also explains why CAP is best read as a bound, not a design: it tells you a guarantee must break somewhere, while engineering decides where, for how long, and how visibly. Bounded-staleness and session guarantees, quorum reads for some operations and local reads for others, and anti-entropy after healing are all ways of choosing the breakage point deliberately instead of discovering it in an incident.</p>
+<p>It is also worth separating CAP from the older ACID-versus-BASE framing. BASE (basically available, soft state, eventually consistent) describes a family of AP-leaning designs, but CAP itself does not require eventual consistency on the AP side — causal consistency is AP-compatible and much stronger — nor does CP require full ACID transactions. Naming the exact guarantee (linearizable reads, causal order, read-your-writes) communicates more than either acronym, and interviewers reward candidates who replace labels with the specific anomaly they are preventing or accepting.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply CAP theorem, precisely stated under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether CAP theorem, precisely stated is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a ledger in three regions uses quorum writes (2 of 3). A fibre cut isolates region C, holding 20% of traffic. C cannot form a quorum, so it rejects ledger writes: 20% of attempts fail or reroute, but regions never disagree on a balance, so no double-spend reconciliation follows. The product catalogue on the same infrastructure is AP: C keeps serving prices minutes stale. If 1,000,000 reads occur in a 30-minute partition and 0.1% involve a changed price, about 1,000 reads show a stale price — a support issue, not created money. Same partition, opposite correct answers, because staleness costs differ by data type.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Behaviour</th><th>During partition</th><th>Examples</th><th>Price</th></tr></thead><tbody>
+<tr><td>CP</td><td>Minority rejects/blocks</td><td>etcd, ZooKeeper, Spanner</td><td>Errors on minority side</td></tr>
+<tr><td>AP</td><td>Both sides answer, may diverge</td><td>Dynamo-style, Cassandra at ONE</td><td>Staleness/conflicts to reconcile</td></tr>
+<tr><td>"CA"</td><td>Assumes no partition</td><td>Single-node Postgres</td><td>Partition becomes outage/split-brain</td></tr>
+<tr><td>Mixed</td><td>Per-operation CP/AP</td><td>Tunable-consistency stores</td><td>Operational complexity</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain CAP theorem, precisely stated in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Claiming "CA" for a multi-region system: you have silently chosen unavailability or inconsistency during partitions.</li>
+<li>Equating CAP consistency with ACID consistency.</li>
+<li>Treating availability as an SLO percentage rather than every-node-answers.</li>
+<li>Ignoring that timeouts create effective partitions: a slow node is indistinguishable from a partitioned one.</li>
+<li>Assuming the choice is global and permanent rather than per operation.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Relevant inside one data centre?</strong> A: Yes — a switch failure partitions racks. Single-DC systems that fail over rather than diverge are behaving CP.</p>
+<p><strong>Q: Can one system be both CP and AP?</strong> A: Per operation, yes: quorum reads at checkout, local reads for recommendations. The theorem binds each operation's guarantee.</p>
+<p><strong>Q: Does CAP forbid strong consistency plus high availability normally?</strong> A: No. Without a partition both are possible; you pay coordination latency, which PACELC covers.</p>
+<p><strong>Q: What happens on the majority side of a CP system?</strong> A: It serves normally with a quorum; only the minority loses availability — hence odd replica counts (3, 5).</p>
+<p><strong>Q: How choose CP vs AP?</strong> A: Price both errors: rejected requests versus acting on stale/divergent data plus reconciliation.</p>
+<p>In design reviews, state the partition behaviour explicitly for each critical operation: what the minority side returns, what error the client sees, whether retries can amplify load against the surviving quorum, and how divergence (if any) is detected and repaired after healing. Teams that cannot answer those four questions have not actually made a CAP decision, whatever label is on the architecture diagram. Testing matters too: fault-injection that drops inter-region traffic in staging reveals whether timeouts, quorum settings and client retry policies produce the intended CP or AP behaviour or an accidental third outcome such as cascading unavailability on both sides.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>At most two of linearizability, every-node-answers, partition tolerance — during a partition.</li>
+<li>Proof core: crash, delay and partition are indistinguishable.</li>
+<li>CP: etcd/ZooKeeper/Raft stores. AP: Dynamo, Cassandra at low levels.</li>
+<li>"CA" across a network is a category error. Latency without partitions → PACELC.</li>
 </ul></article><nav class='pager'><a href='0114-unique-id-generation-uuid-snowflake-ulid-sequences.html'>&larr; Unique ID generation: UUID, Snowflake, ULID, sequences</a><a class='next' href='0116-pacelc-latency-vs-consistency-when-no-partition.html'>PACELC: latency vs consistency when no partition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

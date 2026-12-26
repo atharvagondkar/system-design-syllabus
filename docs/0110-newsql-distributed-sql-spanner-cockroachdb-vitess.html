@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,56 +533,59 @@
 </aside>
 <main><article><h1 id="newsql-distributed-sql-spanner-cockroachdb-vitess">NewSQL / distributed SQL (Spanner, CockroachDB, Vitess)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>NewSQL / distributed SQL (Spanner, CockroachDB, Vitess) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Globally consistent SQL via consensus per shard, TrueTime/hybrid clocks, MySQL sharding with Vitess. The modern answer to SQL-at-scale.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Globally consistent SQL via consensus per shard, TrueTime/hybrid clocks, MySQL sharding with Vitess. The modern answer to SQL-at-scale</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break NewSQL / distributed SQL (Spanner, CockroachDB, Vitess) into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>NewSQL / distributed SQL databases provide relational SQL and ACID transactions across a cluster of nodes, scaling writes horizontally while preserving strong consistency — the combination classic NoSQL traded away. Google Spanner, CockroachDB, YugabyteDB, and TiDB implement this via sharded ranges/tablets, each replicated with consensus (Raft/Paxos); Vitess takes a different route, sharding MySQL behind a proxy layer with a SQL interface. The category answers "SQL at scale" at the cost of distributed-transaction latency, operational complexity, and careful data-placement design.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Single-node SQL is one ledger book: consistent, transactional, but one book has finite pages and one writer's speed. Classic sharding tears the book into volumes by customer, losing cross-volume transactions. Distributed SQL keeps many volumes but adds a coordination protocol so a transaction spanning volumes still commits atomically and reads see a consistent snapshot — like librarians who must agree, by majority vote, before any entry is final. The voting is the cost: every write waits for consensus across replicas, and cross-region votes travel at light speed, which physics refuses to negotiate.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>SQL layer --&gt; ranges/tablets by PK, each Raft/Paxos-replicated
+  Spanner: Paxos groups + TrueTime commit-wait, strict serializability
+  CockroachDB: Raft ranges (512 MiB default max), HLC, serializable
+  Vitess: sharded MySQL + VTGate routing (not consensus per shard)</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Architecture.</strong> Data is split into ranges/tablets by primary key (Spanner splits, CockroachDB ranges, default <code>range_max_bytes</code> 512 MiB — <a href="https://docs.cockroachlabs.com/docs/v26.3/configure-replication-zones">CockroachDB replication-zone docs</a>, TiKV regions), each range replicated (typically 3–5 replicas) via Raft/Paxos with a leaseholder/leader serving reads/writes. A SQL layer parses, plans, and distributes queries: single-range queries execute locally; multi-range queries scatter with distributed execution (CockroachDB DistSQL, TiDB coprocessor pushdown). Range splits/merges rebalance automatically as data grows or hot spots form.</p>
+<p><strong>Distributed transactions.</strong> Two-phase commit over ranges, with timestamps for snapshot isolation/serializability: Spanner uses TrueTime (GPS/atomic-clock bounded uncertainty) to assign commit timestamps guaranteeing external consistency (linearizability) globally; CockroachDB uses hybrid logical clocks and serializable isolation with transaction retries; TiDB uses Percolator-style timestamps from a timestamp oracle. Write latency includes consensus RTT to replica quorum — same-region ~ms, cross-region tens to hundreds of ms — so data placement (which ranges live near which users) is a first-order design decision.</p>
+<pre><code>write path: SQL layer -&gt; range leaseholder -&gt; Raft replicate to quorum -&gt; commit
+single-range txn: 1 consensus round
+multi-range txn: 2PC across ranges + timestamp assignment
+cross-region quorum: latency floor = inter-region RTT (physics)</code></pre>
+<p><strong>Vitess contrast.</strong> Vitess shards MySQL: keyspaces split into shards, each a MySQL primary with replicas, VTTablet proxies and VTGate routing SQL, rewriting queries, and managing scatter-gather. Transactions are atomic within a shard; cross-shard transactions are best-effort/2PC with caveats. It preserves MySQL compatibility and operational familiarity — YouTube/Slack scale — while Spanner/CockroachDB offer stronger distributed semantics natively.</p>
+<p><strong>Data modelling still matters.</strong> Primary key design decides range distribution: monotonic keys (timestamps, sequences) hotspot one range until splits catch up — use UUIDs, hash-sharded indexes (CockroachDB), or interleaved tables (Spanner) to co-locate parent/child rows. Secondary indexes are themselves distributed structures with write costs. Geo-partitioning (row-level placement by region column) keeps data near users and satisfies data-residency, with global tables replicated everywhere for reference data.</p>
+<p><strong>What you give up.</strong> Latency versus single-node (consensus on every write), operational complexity (cluster tuning, range management, upgrade discipline), some SQL features/performance corners (huge analytical joins belong in warehouses), and cost. Serializable aborts under contention require application retry logic.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply NewSQL / distributed SQL (Spanner, CockroachDB, Vitess) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether NewSQL / distributed SQL (Spanner, CockroachDB, Vitess) is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a global SaaS billing platform, users in US/EU/APAC, strong consistency for invoices/payments, write volume beyond one Postgres primary, data-residency requiring EU customer data stay in EU. CockroachDB/Spanner design: tables geo-partitioned by region column, ranges homed in their region with replicas for survival; a payment transaction touches rows in one region, committing with local quorum in ~5–15 ms. Global reference tables (currencies, plans) replicated to all regions for local reads. Cross-region transactions (rare admin operations) pay 100+ ms and are kept off user paths. Primary keys use UUIDs to avoid range hotspots; invoices interleaved/co-located with accounts for single-range access. Contrast Vitess: viable if MySQL compatibility dominates, accepting weaker cross-shard transaction semantics. Contrast single Postgres + replicas: simpler and faster per write, but write ceiling and EU residency with global writes break it — the stated reasons for paying distributed-SQL costs.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>System</th><th>Model</th><th>Consistency</th><th>Scaling unit</th><th>Notes</th></tr></thead><tbody>
+<tr><td>Spanner</td><td>Distributed SQL, TrueTime</td><td>External consistency</td><td>Splits, Paxos</td><td>Global, managed, premium cost</td></tr>
+<tr><td>CockroachDB</td><td>Distributed SQL, HLC</td><td>Serializable</td><td>Ranges, Raft</td><td>Self-host/cloud, geo-partitioning</td></tr>
+<tr><td>TiDB</td><td>MySQL-compatible distributed SQL</td><td>Snapshot/serializable-ish</td><td>Regions, Raft</td><td>HTAP with TiFlash columnar</td></tr>
+<tr><td>Vitess</td><td>Sharded MySQL proxy</td><td>Per-shard ACID</td><td>MySQL shards</td><td>MySQL compat, weaker cross-shard</td></tr>
+<tr><td>Postgres single node</td><td>Classic SQL</td><td>Serializable available</td><td>One primary</td><td>Simplest, write ceiling</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain NewSQL / distributed SQL (Spanner, CockroachDB, Vitess) in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Monotonic primary keys</strong> hotspotting one range; splits lag behind insert rate.</li>
+<li><strong>Cross-region transactions on hot paths</strong> paying intercontinental RTT per commit.</li>
+<li><strong>Ignoring retry logic</strong> for serialization aborts under contention.</li>
+<li><strong>Analytical queries on the transactional cluster</strong> instead of exporting to a warehouse.</li>
+<li><strong>Assuming SQL compatibility is total:</strong> feature gaps, planner differences, and index costs need testing.</li>
+<li><strong>Operational underestimation:</strong> consensus clusters demand careful upgrades, clock health, and capacity headroom for rebalancing.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How does distributed SQL keep ACID across nodes?</strong> A: Ranges replicated by consensus (Raft/Paxos), distributed transactions via 2PC with timestamps (TrueTime/HLC) for snapshot/serializable semantics.</p>
+<p><strong>Q: What latency floor applies?</strong> A: Consensus quorum RTT — milliseconds in-region, tens/hundreds cross-region; data placement near users is essential.</p>
+<p><strong>Q: Spanner vs CockroachDB vs Vitess?</strong> A: Spanner: TrueTime external consistency, managed global. CockroachDB: HLC serializable, geo-partitioning, self-hostable. Vitess: sharded MySQL, compatibility-first, weaker cross-shard transactions.</p>
+<p><strong>Q: Primary key design rules?</strong> A: Avoid monotonic hotspots (UUID/hash), co-locate related rows (interleaving), partition by region for locality/residency.</p>
+<p><strong>Q: When is distributed SQL overkill?</strong> A: When one primary plus replicas meets write volume and residency needs — consensus latency and ops complexity buy nothing then.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Sharded ranges + consensus replication + 2PC = SQL with horizontal writes.</li>
+<li>Latency floor is quorum RTT; place data near users, avoid cross-region hot txns.</li>
+<li>Key design prevents range hotspots; retries handle serializable aborts.</li>
+<li>Pay the complexity only when single-node SQL genuinely cannot serve.</li>
 </ul></article><nav class='pager'><a href='0109-in-memory-databases-and-durability-trade-offs.html'>&larr; In-memory databases and durability trade-offs</a><a class='next' href='0111-embedded-databases-sqlite-in-system-design.html'>Embedded databases (SQLite) in system design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

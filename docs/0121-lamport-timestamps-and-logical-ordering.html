@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,58 @@
 </aside>
 <main><article><h1 id="lamport-timestamps-and-logical-ordering">Lamport timestamps and logical ordering</h1>
 <blockquote>6.1 Consistency &amp; CAP · Priority P2</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Lamport timestamps and logical ordering is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Happens-before without wall clocks; foundation for consensus and CRDT reasoning.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Happens-before without wall clocks</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Foundation for consensus and CRDT reasoning</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Lamport timestamps and logical ordering into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A Lamport timestamp is a single logical counter per process respecting causality: if event <em>a</em> happens before <em>b</em>, then <code>L(a) &lt; L(b)</code>. Processes increment the counter per event, attach it to messages, and on receipt set it to <code>max(local, received) + 1</code>. This gives a causality-consistent numbering with O(1) metadata, but the converse fails: <code>L(a) &lt; L(b)</code> does not imply <em>a</em> caused <em>b</em> — they may be concurrent.</p>
+<h2 id="intuition">Intuition</h2>
+<p>It numbers events so a reply always outranks the message it answers, without claiming to know the true interleaving of independent conversations. Unrelated events still get some order (ties broken by process ID), but that order is an arbitrary consistent choice, not a discovered fact. That suffices for algorithms needing <em>some</em> causality-respecting order — mutual exclusion, snapshots, log ordering — and not for detecting write conflicts.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Process A: event a1 (t=1) --message--&gt; Process B: event b1 (t=2)
+Rule: local event t++; send carries t; receive t=max(local,msg)+1
+a happens-before b  =&gt;  ts(a) &lt; ts(b). Converse false: concurrent
+events can have any ts order. Total order: tie-break by process id.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<pre><code>Rules (Lamport, 1978):
+  local event:        C = C + 1; timestamp = C
+  send:               attach C
+  receive timestamp t: C = max(C, t) + 1
+Guarantee: a -&gt; b  =&gt;  L(a) &lt; L(b).   Converse: false.
+Total order: sort by (L, process_id).</code></pre>
+<p>Happens-before is program order within a process, send-before-receive across processes, and transitivity. Lamport's condition is necessary but not sufficient for causality — precisely the gap vector clocks close at O(N) cost. Hybrid logical clocks (HLC) add a physical component, preserving causality while staying near wall time; CockroachDB uses them for MVCC timestamps. The same monotone-numbering idea appears as WAL LSNs and Kafka offsets within a partition.</p>
+<p>Lamport's 1978 paper did more than define the clock: it defined the happens-before relation that the whole field still uses, and showed how to build a total order consistent with it for distributed mutual exclusion. That total-order construction is the ancestor of log-ordering designs: if every participant can agree an ordering that respects causality, state machines can replay the same sequence and converge. Raft and Paxos solve the harder version where participants also fail and the order must be agreed despite crashes, but the logical-clock intuition — sequence numbers instead of wall time — carries straight through.</p>
+<p>Practical systems often blend logical and physical time rather than choosing. Hybrid logical clocks keep timestamps close to wall time for human debugging, TTLs and range queries, while the logical component preserves causal order when physical clocks skew. The design question is always which guarantee the timestamp must carry: causality for correctness, approximate wall time for operability, or both. Lamport timestamps answer the first with the least possible machinery, which is why they remain the right teaching starting point and a legitimate production tool in narrow roles.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Lamport timestamps and logical ordering under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Lamport timestamps and logical ordering is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: services P1, P2, P3. P1 sends at C=1. P2 receives (C was 0) → max(0,1)+1 = 2, does two local events (3, 4), sends to P3 with 4. P3's counter was already 10 from unrelated work; on receipt it becomes max(10,4)+1 = 11. Meanwhile P1 does a local event at C=2, concurrent with P2's events at 3 and 4. Timestamp comparison says P1's event precedes P2's, yet neither caused the other. For conflict detection that false ordering could discard P1's update; for a replayable global log, ordering by (timestamp, process ID) is fine and costs 8 bytes per event instead of a counter vector.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Clock</th><th>Metadata</th><th>Detects concurrency</th><th>Tracks wall time</th><th>Typical use</th></tr></thead><tbody>
+<tr><td>Lamport</td><td>1 counter</td><td>No</td><td>No</td><td>Mutual exclusion, ordering, LSNs</td></tr>
+<tr><td>Vector clock</td><td>N counters</td><td>Yes</td><td>No</td><td>Conflict detection, causal delivery</td></tr>
+<tr><td>Hybrid logical clock</td><td>Physical + counter</td><td>No</td><td>Approximately</td><td>Distributed MVCC timestamps</td></tr>
+<tr><td>Wall clock (NTP)</td><td>Timestamp</td><td>No</td><td>Yes, with skew</td><td>Display times, TTLs, leases with margin</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Lamport timestamps and logical ordering in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Reading <code>L(a) &lt; L(b)</code> as proof a caused b — the most common error.</li>
+<li>Using Lamport timestamps for last-write-wins; concurrent writes are silently ordered and one is lost.</li>
+<li>Forgetting the +1 on receive, giving a reply its cause's timestamp.</li>
+<li>32-bit counters overflow after ~4.3 billion events; 64-bit is effectively unbounded.</li>
+<li>Comparing timestamps from systems never linked by message exchange.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why not wall clocks?</strong> A: Skew and NTP steps can timestamp a reply before its cause; logical clocks guarantee causal order regardless.</p>
+<p><strong>Q: Lamport vs vector clock in one sentence?</strong> A: One counter and a causality-respecting order but no concurrency detection, versus N counters with exact detection.</p>
+<p><strong>Q: Production sightings?</strong> A: WAL LSNs, Kafka partition offsets, Raft log indices — monotone numbering of one ordered stream.</p>
+<p><strong>Q: What does HLC add?</strong> A: A physical component within bounded skew, so timestamps approximate wall time while respecting causality.</p>
+<p><strong>Q: Causal consistency from Lamport alone?</strong> A: Not precisely; delivery needs dependency information — vectors or dependency lists are standard.</p>
+<p>One more production echo: database change-data-capture streams, event logs and replication protocols all assign monotone sequence numbers per stream, and consumers use them for ordering, deduplication and resume positions. Those sequence numbers are Lamport-style logical time scoped to one stream. The moment multiple streams must be merged, the single-counter trick stops being sufficient and systems reach for hybrid clocks, vector metadata, or a single sequencing bottleneck. Recognising which regime a design is in — one stream or many — prevents a whole class of ordering bugs.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Increment locally; on receive <code>C = max(C, t) + 1</code>.</li>
+<li><code>a → b ⇒ L(a) &lt; L(b)</code>; converse false.</li>
+<li>Total order via <code>(timestamp, process_id)</code>; O(1) metadata.</li>
+<li>Cannot detect conflicts — use vector clocks. HLC adds physical time.</li>
 </ul></article><nav class='pager'><a href='0120-vector-clocks-and-version-vectors.html'>&larr; Vector clocks and version vectors</a><a class='next' href='0122-crdts-counters-sets-lww-registers.html'>CRDTs: counters, sets, LWW registers &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

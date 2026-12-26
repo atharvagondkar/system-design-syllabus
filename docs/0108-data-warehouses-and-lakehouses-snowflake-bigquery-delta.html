@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,60 @@
 </aside>
 <main><article><h1 id="data-warehouses-and-lakehouses-snowflake-bigquery-delta">Data warehouses and lakehouses (Snowflake/BigQuery/Delta)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Data warehouses and lakehouses (Snowflake/BigQuery/Delta) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Separation of storage/compute, partitioning/clustering, ACID table formats on object storage.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Separation of storage/compute</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Partitioning/clustering, ACID table formats on object storage</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Data warehouses and lakehouses (Snowflake/BigQuery/Delta) into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A data warehouse is a central analytical database — Snowflake, BigQuery, Redshift — storing structured data from many sources in columnar form, optimised for large SQL analytics with separated storage and compute. A lakehouse combines warehouse capabilities (ACID transactions, schema enforcement, time travel) with data-lake economics (open formats like Delta Lake, Apache Iceberg, Hudi on object storage), so the same data serves SQL analytics, ML, and streaming without copies. Both exist because analytical workloads need scale, concurrency, and governance that transactional databases and raw file dumps cannot provide.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A data lake without table formats is a warehouse yard of unlabelled pallets: cheap to dump files, miserable to query reliably — no transactions, schema drift, partial writes visible to readers. A traditional warehouse is a managed building: organised, transactional, queryable, but proprietary storage and compute pricing. The lakehouse puts warehouse discipline on lake storage: a transaction log over Parquet files in object storage records exactly which files constitute the table at each version, giving ACID commits, schema evolution, and time travel, while any engine (Spark, Trino, DuckDB, warehouse external tables) can read the same open format.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Sources --ETL/CDC--&gt; Object storage (columnar files)
+                       + table format (Delta/Iceberg: ACID, schema)
+Compute (Snowflake WH / BigQuery slots) scales separately from storage
+Warehouse: managed SQL analytics. Lakehouse: open files + table layer.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Separation of storage and compute.</strong> Data lives in object storage (S3/GCS) as columnar files; compute clusters spin up per query/workload and scale independently. Snowflake virtual warehouses, BigQuery slots: concurrency and cost are managed by allocating compute, not by buying bigger storage nodes. Caching layers (local SSD, result cache) hide object-storage latency for hot data.</p>
+<p><strong>Table formats.</strong> Delta Lake/Iceberg/Hudi add a metadata/transaction log over Parquet/ORC files: atomic commits (append log entry pointing to new files), snapshot isolation for readers, schema enforcement/evolution, partition evolution (Iceberg), time travel to prior versions, and maintenance operations (compaction of small files, vacuum of old versions). This is the layer that makes object storage behave like a database table.</p>
+<p><strong>Partitioning and clustering.</strong> Physical layout decides scan cost: partition by date (and maybe tenant/region) so queries prune files; cluster/sort within partitions by frequently filtered columns (Snowflake clustering keys, BigQuery clustering, Iceberg sort orders) so zone maps skip row groups. Over-partitioning creates small-file explosions; under-partitioning scans everything. Cost models reward pruning: BigQuery bills bytes scanned, Snowflake bills compute time — both punish full scans.</p>
+<pre><code>table = Parquet files in object storage + transaction log (Delta/Iceberg)
+commit: write new files, atomically append log entry -&gt; new table version
+query: read log snapshot -&gt; file list -&gt; prune by partition/stats -&gt; scan columns
+time travel: read log as of version/timestamp T</code></pre>
+<p><strong>Ingestion and modelling.</strong> Batch ELT (load raw, transform in warehouse with dbt-style SQL) dominates; streaming ingestion (Snowpipe, BigQuery streaming, Kafka → lakehouse) for fresher data. Modelling: raw/bronze → cleaned/silver → business/gold layers (medallion), or dimensional star schemas for BI. Governance: catalogs, lineage, access control at table/column/row level, data quality tests in pipelines.</p>
+<p><strong>Concurrency and cost management.</strong> Warehouses isolate workloads (separate virtual warehouses/queues for BI vs data science vs ETL), cache results, and auto-suspend idle compute. The operational skill is cost governance: query tagging, scan limits, materialised views/aggregates for repeated dashboards, and partitioning discipline.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Data warehouses and lakehouses (Snowflake/BigQuery/Delta) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Data warehouses and lakehouses (Snowflake/BigQuery/Delta) is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a retailer, orders/events from OLTP and apps, 5 TB/day raw events, analysts and dashboards querying 2 years of history. Lakehouse design: events land in object storage as Iceberg tables partitioned by date, clustered by user_id; CDC from orders DB merges into a Delta/Iceberg orders table with upserts; dbt models build gold tables (daily revenue by category) incrementally. A dashboard query over 90 days prunes to 90 date partitions and scans only needed columns — gigabytes, not the petabyte corpus — returning in seconds from a modest compute cluster that auto-suspends after. Time travel answers "what did the orders table look like before yesterday's bad ETL load" and enables rollback. Cost comparison stated honestly: object storage is cheap per TB-month; compute dominates, so partition/cluster discipline and result caching are where money is saved.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Warehouse (Snowflake/BigQuery)</th><th>Lakehouse (Delta/Iceberg on S3)</th><th>Raw data lake</th></tr></thead><tbody>
+<tr><td>Storage</td><td>Managed, columnar</td><td>Open Parquet + txn log</td><td>Files, any format</td></tr>
+<tr><td>ACID/time travel</td><td>Yes</td><td>Yes, via table format</td><td>No</td></tr>
+<tr><td>Engines</td><td>Vendor SQL</td><td>Spark/Trino/DuckDB/warehouse</td><td>Anything, unreliably</td></tr>
+<tr><td>Governance</td><td>Built-in catalog/controls</td><td>Catalog layer added</td><td>DIY, often absent</td></tr>
+<tr><td>Cost shape</td><td>Compute + managed storage</td><td>Cheap storage, engine compute</td><td>Cheapest storage, highest chaos</td></tr>
+<tr><td>Best fit</td><td>BI/SQL analytics, governed</td><td>Mixed SQL+ML+streaming, open</td><td>Landing zone only</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Data warehouses and lakehouses (Snowflake/BigQuery/Delta) in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Small-file explosion</strong> from streaming writes without compaction — metadata and scan overhead explode.</li>
+<li><strong>No partitioning/clustering discipline:</strong> every dashboard scans the full corpus; cloud bills follow.</li>
+<li><strong>Schema drift in raw lakes</strong> breaking downstream models silently; table formats plus contracts prevent it.</li>
+<li><strong>Treating warehouse as OLTP:</strong> point updates and high-frequency small writes are slow/expensive there.</li>
+<li><strong>Unbounded time-travel retention</strong> keeping every old file version forever; vacuum with a retention policy.</li>
+<li><strong>Governance afterthought:</strong> PII spread across layers without column-level controls or lineage.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Warehouse vs lakehouse?</strong> A: Warehouse is managed storage+compute for SQL analytics; lakehouse adds ACID table formats over open object storage so SQL, ML, and streaming share one copy.</p>
+<p><strong>Q: How do Delta/Iceberg give ACID on object storage?</strong> A: A transaction log records atomic commits referencing immutable data files; readers use a consistent snapshot of the file list, enabling isolation and time travel.</p>
+<p><strong>Q: Why partition and cluster?</strong> A: Pruning: queries skip files/row groups outside filter ranges, cutting scanned bytes and compute cost by orders of magnitude.</p>
+<p><strong>Q: Separation of storage/compute benefits?</strong> A: Scale each independently, isolate workloads on separate compute, suspend idle compute, share one storage copy across teams.</p>
+<p><strong>Q: Ingestion freshness options?</strong> A: Batch ELT (hours), micro-batch/streaming (seconds–minutes) at higher cost/complexity; choose per table's decision latency need.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Warehouse = governed columnar analytics, storage/compute separated.</li>
+<li>Lakehouse = ACID table format (Delta/Iceberg) over Parquet in object storage.</li>
+<li>Partition/cluster for pruning; scan cost is the bill.</li>
+<li>Medallion layers, compaction, vacuum, and governance are the operating discipline.</li>
 </ul></article><nav class='pager'><a href='0107-oltp-vs-olap-and-columnar-storage.html'>&larr; OLTP vs OLAP and columnar storage</a><a class='next' href='0109-in-memory-databases-and-durability-trade-offs.html'>In-memory databases and durability trade-offs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

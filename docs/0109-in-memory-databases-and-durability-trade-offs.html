@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,61 @@
 </aside>
 <main><article><h1 id="in-memory-databases-and-durability-trade-offs">In-memory databases and durability trade-offs</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P2</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>In-memory databases and durability trade-offs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>RAM-resident data, snapshotting, when speed justifies loss windows.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>RAM-resident data</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Snapshotting, when speed justifies loss windows</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break In-memory databases and durability trade-offs into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>An in-memory database keeps its primary dataset in RAM, using disk (if at all) for durability via snapshots and logs rather than as the working store. Redis, Memcached (cache-grade), SAP HANA, VoltDB, and in-memory modes of general databases span the category. Removing disk from the read/write path cuts latency to microseconds and raises throughput dramatically, at the cost of capacity bounded by RAM economics and durability that must be engineered explicitly: whatever is only in memory vanishes on crash or power loss.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Disk is a warehouse across town; RAM is the desk in front of you. Working from the desk is a hundred times faster, but the desk is small and expensive per square metre, and if the building burns down, desk contents are gone unless you photographed them (snapshots) or kept a diary of every change (write-ahead log/AOF) stored elsewhere. In-memory design is deciding which data deserves desk space, how often to photograph the desk, and how much loss since the last photograph the business tolerates.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Dataset in RAM --&gt; microsecond access, high throughput per node
+Durability: snapshots + append log + replicas (disk not in read path)
+Cost: RAM $/GB &gt;&gt; SSD &gt;&gt; object storage; dataset must fit, with replicas
+Tier: hot in RAM, warm on SSD, cold in object storage.</code></pre>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Why RAM is fast.</strong> No seek/rotation, no page-cache misses, data structures designed for pointers rather than pages (hash tables, skiplists, trees without fanout constraints). Latencies: RAM access ~100 ns, in-memory DB operation ~1–10 µs locally, versus SSD random read ~50–100 µs and disk milliseconds. Note network RTT often dominates: a remote in-memory store at 0.5 ms RTT versus local SSD can narrow the gap — co-location and pipelining matter.</p>
+<p><strong>Durability mechanisms.</strong> Snapshotting (Redis RDB): periodic fork-and-dump of memory to disk; recovery loads the snapshot, losing writes since. Append-only log (Redis AOF): every write logged, fsync policy trades loss window (everysec ≈ ≤1s loss; always ≈ durable, slower). Replication to other nodes (in-memory replicas, possibly with disk) protects against node loss. Serious in-memory systems combine log + snapshot + replication; cache-grade systems use none and treat loss as a cold cache.</p>
+<pre><code>loss window by mechanism:
+  snapshot every 5 min only        -&gt; up to 5 min of writes lost
+  AOF fsync everysec               -&gt; up to ~1s lost
+  AOF fsync always + sync replica  -&gt; ~no acked-write loss, highest latency
+recovery time ≈ snapshot load + log replay (size / disk bandwidth)</code></pre>
+<p><strong>Capacity economics.</strong> RAM costs roughly an order of magnitude more per GB than SSD and far more than object storage. A 1 TB dataset in RAM means a fleet of large-memory nodes with replication multiplying cost; the same on SSD is unremarkable. Compression, tiering (hot in RAM, warm on SSD/flash in products that support it), and data-structure efficiency (avoid per-key overhead blowups) decide feasibility. Memory fragmentation and allocator overhead mean provisioning 1.5–2x raw data size is common.</p>
+<p><strong>When speed justifies it.</strong> Session stores, real-time leaderboards/counters, rate limiting, trading/matching, feature stores for ML inference, caching layers, and OLTP working sets that fit RAM with extreme latency needs. When the working set fits page cache anyway, a disk-based DB already serves from RAM — the in-memory advantage then is data-structure and no-buffer-management overhead, smaller than marketing suggests.</p>
+<p><strong>Failure behaviour.</strong> Node loss = data loss for its shard unless replicated; restart = reload time proportional to dataset (minutes for large snapshots) during which the node serves nothing or partial data. Memory pressure is a hard wall: eviction (cache mode) or write rejection/OOM (database mode). Plan headroom and eviction policy as first-class design, not afterthoughts.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply In-memory databases and durability trade-offs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether In-memory databases and durability trade-offs is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a gaming leaderboard, 50 million players, scores updating 20,000/sec, top-100 queries 5,000/sec, p99 budget 10 ms. Redis sorted set: one key, 50M members — memory roughly 50M x (member + score + overhead ~100+ bytes) ≈ 5+ GB, feasible on one large node but a single hot key/shard; shard by region/league if needed. <code>ZINCRBY</code> per score update and <code>ZREVRANGE 0 99</code> per query are microseconds of server time. Durability: AOF everysec plus a replica; losing ≤1s of score updates on failover is acceptable for a leaderboard, stated explicitly. Contrast storing in Postgres with an index on score: top-100 query is an index scan, updates are row writes with WAL — actually viable, but 20,000 updates/sec on indexed score column causes index churn; Redis wins on simplicity at this shape. If scores determined prize payouts, durability requirements would harden: synchronous replication, fsync-always, or Postgres as system of record with Redis as derived view.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>In-memory DB</th><th>Disk DB (SSD, cached)</th><th>Cache (Memcached)</th></tr></thead><tbody>
+<tr><td>Latency</td><td>µs–sub-ms</td><td>Sub-ms when cached</td><td>Sub-ms</td></tr>
+<tr><td>Capacity cost/GB</td><td>Highest (RAM)</td><td>Moderate</td><td>Highest, disposable</td></tr>
+<tr><td>Durability</td><td>Snapshot/log/replica, engineered</td><td>WAL, strong by default</td><td>None</td></tr>
+<tr><td>Data structures</td><td>Rich (sorted sets, etc.)</td><td>Tables/indexes</td><td>Blobs</td></tr>
+<tr><td>Recovery</td><td>Reload snapshot + replay</td><td>WAL replay</td><td>Cold, refill</td></tr>
+<tr><td>Best fit</td><td>Sessions, counters, real-time</td><td>System of record</td><td>Disposable read cache</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain In-memory databases and durability trade-offs in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Loss window unexamined:</strong> snapshot-only durability silently accepting minutes of write loss.</li>
+<li><strong>Memory wall:</strong> dataset growth hits RAM ceiling; eviction or OOM in production instead of planned sharding/tiering.</li>
+<li><strong>Restart reload time</strong> for large datasets causing extended unavailability after failover.</li>
+<li><strong>Per-key overhead surprise:</strong> small values with large metadata overhead multiplying memory 3–5x.</li>
+<li><strong>Single-node hot key</strong> (one sorted set/counter) capping throughput despite fleet size.</li>
+<li><strong>Paying RAM prices for cold data</strong> that SSD/object tiers would serve fine.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do in-memory databases handle durability?</strong> A: Snapshots plus append-only logs plus replication, with fsync policy setting the loss window; state the tolerated loss explicitly per use case.</p>
+<p><strong>Q: When is in-memory not worth it?</strong> A: Dataset large relative to RAM budget, working set already cached by a disk DB, or durability/query needs pointing to a relational system of record.</p>
+<p><strong>Q: Recovery time concerns?</strong> A: Reloading snapshots and replaying logs scales with dataset size; replicas and incremental snapshots bound the unavailable window.</p>
+<p><strong>Q: Capacity planning?</strong> A: Raw data plus per-key overhead, fragmentation, replication factor, and headroom — commonly 1.5–2x raw size per copy.</p>
+<p><strong>Q: In-memory DB vs cache?</strong> A: Cache data is disposable and refillable; in-memory DB data is authoritative with engineered durability — confusing the two loses data.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>RAM latency µs, capacity expensive; durability is engineered, not default.</li>
+<li>Snapshot + AOF + replication; fsync policy = loss window.</li>
+<li>Watch per-key overhead, memory wall, reload time, hot keys.</li>
+<li>Authoritative vs disposable data decides how much durability to buy.</li>
 </ul></article><nav class='pager'><a href='0108-data-warehouses-and-lakehouses-snowflake-bigquery-delta.html'>&larr; Data warehouses and lakehouses (Snowflake/BigQuery/Delta)</a><a class='next' href='0110-newsql-distributed-sql-spanner-cockroachdb-vitess.html'>NewSQL / distributed SQL (Spanner, CockroachDB, Vitess) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
