@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,60 +533,63 @@
 </aside>
 <main><article><h1 id="rag-taxonomy-naive-advanced-modular-and-the-decision-table">RAG taxonomy: naive, advanced, modular — and the decision table</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>RAG taxonomy: naive, advanced, modular — and the decision table is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Map the family by what changes: preparation (indexing), selection (retrieval) or generation; then pick by corpus size, freshness, hop count and latency budget. Interview angle: naming variants earns nothing without the when-each-wins table and cost per query.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Map the family by what changes</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Preparation (indexing), selection (retrieval) or generation</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Then pick by corpus size</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Hop count and latency budget. Interview angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Naming variants earns nothing without the when-each-wins table and cost per query</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break RAG taxonomy: naive, advanced, modular — and the decision table into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply RAG taxonomy: naive, advanced, modular — and the decision table under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether RAG taxonomy: naive, advanced, modular — and the decision table is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p><strong>Retrieval-augmented generation (RAG)</strong> grounds a model's answer in retrieved external content instead of relying only on parametric knowledge. The taxonomy: <strong>naive RAG</strong> is the basic pipeline — chunk documents, embed, retrieve top-k by similarity, stuff into prompt, generate. <strong>Advanced RAG</strong> adds improvements around that core: better indexing (metadata, hybrid search), pre-retrieval query processing (rewriting, routing), and post-retrieval refinement (reranking, compression). <strong>Modular RAG</strong> treats the pipeline as composable modules — routers, retrievers, rerankers, generators, verifiers — that can be rearranged, repeated, or replaced per query type, including agentic loops. The taxonomy matters because each step up buys quality with latency, cost, and complexity that must be justified per use case.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| query              |     | retrieve (naive/ad |     | generate with      |
+|                    | --&gt; | vanced/modular)    | --&gt; | context            |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- evaluate + route ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Naive RAG fails in predictable ways: the query's wording does not match the document's, the right chunk ranks below plausible wrong ones, context is flooded with near-duplicates, and multi-hop questions need evidence no single retrieval returns. Advanced RAG patches each failure with a targeted stage. Modular RAG admits different questions need different pipelines — a definition lookup, a comparison, and a synthesis over 50 documents should not run identical machinery. The mature stance: start naive, measure where it fails on real queries, add exactly the module that fixes the measured failure.</p>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Naive pipeline:</strong> ingest → chunk (e.g. 512 tokens, overlap) → embed → vector index; query → embed → top-k (k≈5) → prompt with chunks → generate. Two model calls' worth of latency is really one generation plus embedding/retrieval milliseconds.</p>
+<p><strong>Advanced additions, by stage.</strong> Pre-retrieval: query rewriting/expansion, HyDE, routing to indexes, metadata filters (date, tenant, ACL). Indexing: hybrid BM25+dense, smaller chunks with parent expansion, contextual chunk prefixes, metadata enrichment. Post-retrieval: cross-encoder reranking of top-50 to top-5, deduplication, context compression, citation mapping.</p>
+<p><strong>Modular:</strong> modules with defined interfaces composed per query class; routing decides the path; loops repeat retrieval with refined queries; verification checks grounding before answering. Agentic RAG is the modular extreme where the model itself plans retrieval steps.</p>
+<pre><code>naive:    query -&gt; embed -&gt; top-k -&gt; generate
+advanced: query -&gt; rewrite/route -&gt; hybrid retrieve top-50 -&gt; rerank top-5 -&gt; compress -&gt; generate
+modular:  router -&gt; [pipeline per query class] -&gt; verify grounding -&gt; answer or re-retrieve
+cost/query grows with stages; measure quality gain per stage on an eval set</code></pre>
+<p><strong>Decision variables:</strong> corpus size and churn, query hop count (single-fact vs multi-hop vs synthesis), freshness requirement, latency budget, ACL complexity, and answer verifiability needs. Evaluation separates retrieval quality (recall@k, MRR against labelled relevant chunks) from generation quality (faithfulness to retrieved context, answer correctness) — conflating them hides which stage to fix.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: an internal policy assistant over 40,000 documents. Naive RAG: recall@5 of 71% on a 300-question eval set; answers faithful but often missing the governing policy clause. Diagnosis: exact terms (policy codes, product names) are being missed by dense-only search, and top-k contains near-duplicate chunks from the same document. Advanced step: hybrid BM25+dense retrieval plus reranking lifts recall@5 to 88% and answer correctness from 64% to 81%, at a hypothetical added 120ms latency and modest reranker cost per query. A modular router then sends the 10% of questions that are comparisons ("how do policies A and B differ") through a decompose-and-retrieve-twice path, lifting that slice further. Each stage was added against a measured failure, not fashion.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Naive</th><th>Advanced</th><th>Modular</th></tr></thead><tbody>
+<tr><td>Pipeline</td><td>Fixed, minimal</td><td>Fixed with added stages</td><td>Composed/routed per query</td></tr>
+<tr><td>Latency</td><td>Lowest</td><td>+rerank/rewrite stages</td><td>Variable, loops possible</td></tr>
+<tr><td>Cost per query</td><td>Embedding + 1 generation</td><td>+reranker, extra calls</td><td>Highest, query-dependent</td></tr>
+<tr><td>Failure handling</td><td>None</td><td>Targeted patches</td><td>Routing, verification, retry</td></tr>
+<tr><td>Best fit</td><td>Small stable corpus, simple QA</td><td>Production QA at scale</td><td>Mixed query types, multi-hop</td></tr>
+<tr><td>Main risk</td><td>Silent retrieval misses</td><td>Stage complexity creep</td><td>Routing errors, unpredictability</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain RAG taxonomy: naive, advanced, modular — and the decision table in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Skipping evaluation:</strong> adding stages by intuition; each module must earn its latency on an eval set.</li>
+<li><strong>Retrieval/generation conflation:</strong> blaming the model for chunks never retrieved; measure recall@k separately.</li>
+<li><strong>Chunking as afterthought:</strong> chunk size and structure cap retrieval quality before any advanced stage runs.</li>
+<li><strong>Top-k flooding:</strong> more chunks is not more grounding; duplicates and marginal chunks dilute attention.</li>
+<li><strong>Ignoring ACLs/freshness in taxonomy:</strong> a pipeline that retrieves forbidden or stale content is wrong however accurate.</li>
+<li><strong>Modular maximalism:</strong> routing and loops for a corpus that naive RAG already serves at 95%.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Naive, advanced, or modular — how do you choose?</strong> A: Start naive, eval on real queries, add the stage that fixes the measured failure; modular routing only when query classes genuinely need different pipelines.</p>
+<p><strong>Q: Where does advanced RAG add stages?</strong> A: Pre-retrieval (rewrite, route, filter), indexing (hybrid, contextual chunks), post-retrieval (rerank, compress, dedupe).</p>
+<p><strong>Q: How do you evaluate RAG stages separately?</strong> A: Retrieval recall@k/MRR on labelled relevance; generation faithfulness and correctness given retrieved context.</p>
+<p><strong>Q: When is RAG the wrong tool entirely?</strong> A: Tiny stable knowledge that fits in context (use CAG/prompt), exact computation over structured data (use SQL/tools), or tasks needing reasoning over the whole corpus at once.</p>
+<p><strong>Q: What does modular buy over advanced?</strong> A: Per-query-class pipelines, retrieval loops, and verification — at routing complexity and variable cost.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Naive: chunk → embed → top-k → generate. Advanced: patch each stage. Modular: compose per query.</li>
+<li>Add stages against measured failures, not fashion.</li>
+<li>Measure retrieval (recall@k) separately from generation (faithfulness).</li>
+<li>Decision variables: corpus, churn, hop count, freshness, latency, ACLs.</li>
+<li>Hybrid retrieval + reranking is the highest-yield advanced step for most corpora.</li>
+<li>RAG alternatives: long context/CAG, SQL/tools, fine-tuning for behaviour.</li>
 </ul></article><nav class='pager'><a href='0364-agent-state-persistence-and-session-design.html'>&larr; Agent state persistence and session design</a><a class='next' href='0366-hybrid-retrieval-bm25-dense-sparse-splade-colbert-late-interaction.html'>Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

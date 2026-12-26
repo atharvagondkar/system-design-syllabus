@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,60 +533,60 @@
 </aside>
 <main><article><h1 id="reranking-and-context-compression-after-retrieval">Reranking and context compression after retrieval</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Reranking and context compression after retrieval is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Cross-encoder rerankers, listwise LLM reranking, relevance filtering and extractive compression before generation. Latency angle: rerank top-100 vs top-20; quality angle: reranker as the cheapest big win in most RAG stacks.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Cross-encoder rerankers, listwise LLM reranking</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Relevance filtering and extractive compression before generation. Latency angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Rerank top-100 vs top-20</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Quality angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Reranker as the cheapest big win in most RAG stacks</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Reranking and context compression after retrieval into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Reranking and context compression after retrieval under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Reranking and context compression after retrieval is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p><strong>Reranking</strong> reorders retrieved candidates with a stronger, slower model than the first-stage retriever: typically a <strong>cross-encoder</strong> that reads query and passage together and outputs a relevance score, applied to the top 50–200 candidates to select the 5–10 that enter the prompt. <strong>Context compression</strong> then shrinks what enters the prompt — extracting relevant sentences, summarising chunks, or dropping redundancy — so the generation model sees dense evidence instead of bulk. Together they are the post-retrieval quality stage: retrieval optimises recall, reranking optimises precision at the top, compression optimises context spend.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| candidate chunks   | --&gt; | reranker           | --&gt; | compress context   |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- answer with citations ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>First-stage retrieval (BM25, dense) scores query and document independently or lexically — fast enough for millions of documents, too crude to judge true relevance. A cross-encoder attends over both texts jointly, catching negation, entity match, and whether the passage actually answers the question. It is far too slow for the full corpus but perfect for reordering a shortlist. Compression then recognises that even a relevant 1,000-token chunk may contain 80 relevant tokens; paying prompt space and attention for the other 920 is waste that also dilutes grounding.</p>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Pipeline:</strong> hybrid retrieval returns top-N (N=50–200) → cross-encoder scores each (query, chunk) pair → sort → take top-k (k=5–10) → optionally compress → assemble prompt with citations. Cross-encoders are usually small transformer models (hundreds of millions of parameters) or API rerankers; latency is roughly linear in N, so N is a budget knob. LLM-as-reranker (listwise prompting) is stronger but slower and costlier; reserved for high-value queries. Late-interaction models (ColBERT) sit between bi-encoder and cross-encoder in cost/quality.</p>
+<p><strong>Compression techniques:</strong> extractive — select sentences most relevant to the query (embedding similarity or a small model); abstractive — summarise each chunk conditioned on the query; deduplication — drop near-identical chunks from overlapping sources; and ordering — place strongest evidence at context edges where attention is reliable. Compression must preserve citation mapping: every compressed fragment still points to its source chunk.</p>
+<pre><code>retrieve top-100 (recall) -&gt; cross-encoder rerank -&gt; top-8 (precision)
+-&gt; compress each to relevant extract -&gt; prompt (~8 x 150 tokens vs 8 x 800)
+metrics: recall@100 (stage 1), precision@8 / nDCG (rerank), faithfulness (generation)</code></pre>
+<p><strong>Failure accounting:</strong> if the right chunk is not in top-N, reranking cannot save it — stage-1 recall bounds everything. If reranking promotes fluent-but-wrong chunks, precision metrics on labelled data expose it. Compression errors are silent: dropping the qualifying sentence ("except for contractors") inverts meaning, so compression needs its own eval.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: policy QA, hybrid retrieval recall@100 = 94%, but precision@5 only 58% — the right clause is usually retrieved, buried under near-miss chunks. Adding a cross-encoder reranker over top-100 lifts precision@5 to 84% and answer correctness from 71% to 85% in this illustration, at a hypothetical added latency of 90ms and small per-query cost. Context compression then extracts query-relevant sentences from the top-8 chunks: prompt evidence falls from ~6,400 to ~1,600 tokens, cutting generation input cost and reducing distraction errors. Total added latency ~150ms against a large correctness gain — the standard production trade. If recall@100 were only 70%, the same reranker would cap out far lower; fix stage 1 first.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Stage/technique</th><th>Optimises</th><th>Cost</th><th>Limit</th></tr></thead><tbody>
+<tr><td>Hybrid retrieval top-100</td><td>Recall</td><td>Milliseconds, index infra</td><td>Crude relevance judgement</td></tr>
+<tr><td>Cross-encoder rerank</td><td>Precision@k</td><td>~50–200ms, per-pair compute</td><td>Cannot recover missing candidates</td></tr>
+<tr><td>LLM listwise rerank</td><td>Precision, reasoning</td><td>Seconds, token cost</td><td>Latency/cost for high volume</td></tr>
+<tr><td>Extractive compression</td><td>Context spend</td><td>Small model/embedding pass</td><td>May drop qualifiers</td></tr>
+<tr><td>Abstractive compression</td><td>Context spend, readability</td><td>Generation call</td><td>Hallucination risk in summary</td></tr>
+<tr><td>Deduplication</td><td>Diversity of evidence</td><td>Cheap similarity checks</td><td>Threshold tuning</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Reranking and context compression after retrieval in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Reranking a shallow shortlist:</strong> top-10 reranked cannot fix recall; retrieve deep (50–200), rerank to shallow.</li>
+<li><strong>Compression dropping qualifiers:</strong> exceptions and negations live in subordinate sentences; eval compression separately.</li>
+<li><strong>Losing citation mapping:</strong> compressed fragments must retain source pointers or grounding claims collapse.</li>
+<li><strong>Reranker domain mismatch:</strong> a general reranker may undervalue domain terminology; eval on labelled in-domain data.</li>
+<li><strong>Latency stacking:</strong> rewrite + retrieve + rerank + compress + generate must fit the budget end-to-end.</li>
+<li><strong>Precision metrics without answer metrics:</strong> reranking gains should show up in answer correctness, not only nDCG.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why not cross-encode the whole corpus?</strong> A: Cross-encoders score pairs jointly — millions of pairs per query is infeasible. Bi-encoders/BM25 shortlist, cross-encoder judges the shortlist.</p>
+<p><strong>Q: How deep should stage-1 retrieval go?</strong> A: Deep enough that recall@N is high (50–200 typical), balanced against reranker latency which scales with N.</p>
+<p><strong>Q: Compression or just fewer chunks?</strong> A: Fewer chunks risks losing evidence; compression keeps breadth while cutting bulk — but validate qualifier retention.</p>
+<p><strong>Q: LLM reranker versus cross-encoder?</strong> A: Cross-encoder for volume/latency; LLM listwise for high-value, reasoning-heavy ranking where seconds are acceptable.</p>
+<p><strong>Q: What bounds reranking gains?</strong> A: Stage-1 recall@N. Measure it first; fix retrieval before polishing order.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Retrieve for recall (top-50–200), rerank for precision (top-5–10), compress for context spend.</li>
+<li>Cross-encoder reads query+passage jointly; too slow for corpus, ideal for shortlist.</li>
+<li>Compression: extractive/abstractive/dedupe; preserve citations and qualifiers.</li>
+<li>Stage-1 recall@N caps all downstream quality.</li>
+<li>Budget end-to-end latency across rewrite/retrieve/rerank/compress/generate.</li>
+<li>Validate with precision@k and answer correctness, not vibes.</li>
 </ul></article><nav class='pager'><a href='0368-chunking-strategies-semantic-parent-child-contextual-retrieval.html'>&larr; Chunking strategies: semantic, parent–child, contextual retrieval</a><a class='next' href='0370-ann-index-internals-for-rag-hnsw-ivf-pq-and-vector-quantisation.html'>ANN index internals for RAG: HNSW, IVF, PQ and vector quantisation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

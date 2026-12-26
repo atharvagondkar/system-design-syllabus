@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,60 +533,62 @@
 </aside>
 <main><article><h1 id="agent-state-persistence-and-session-design">Agent state persistence and session design</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Agent state persistence and session design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Thread/session/run/step data model, branching and replay, storing artifacts vs transcripts, and multi-device continuation. Failure angle: concurrent runs mutating one session; versioning state schema as the harness evolves.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Thread/session/run/step data model</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Branching and replay</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Storing artifacts vs transcripts, and multi-device continuation. Failure angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Concurrent runs mutating one session</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Versioning state schema as the harness evolves</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Agent state persistence and session design into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Agent state persistence and session design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Agent state persistence and session design is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p><strong>Agent state persistence</strong> is how an agent's working data — conversation, task progress, plan, tool results, files, memory — is stored across turns, pauses, crashes, and sessions. <strong>Session design</strong> defines the boundaries and identity of an interaction: what a session contains, how it is keyed (user, tenant, thread), how long it lives, and how concurrent sessions interact. Together they decide whether an agent is a stateless responder or a continuing collaborator that can pause for approval on Tuesday and resume on Thursday.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| session request    | --&gt; | agent state store  | --&gt; | resume / replay    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- expiry + deletion ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>The model itself is stateless; every appearance of continuity is state the harness stores and replays into context. That makes state design the agent's memory architecture, with the same questions as any distributed system: what is the source of truth, what is derived (context assembly), what is cached, what expires, and what happens when two writers collide. Teams that treat state as "the chat history in a table" discover the gaps at the first crash, the first multi-device user, or the first compliance deletion request.</p>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>State categories.</strong> (1) Conversation history: messages, tool calls/results — append-only log, the replayable record. (2) Task/run state: plan, step cursor, budget, pending approvals — mutable, checkpointed for resume. (3) Artefacts: files, drafts, generated outputs — object storage with references in state. (4) Long-term memory: episodic/semantic stores, separate lifecycle. (5) Configuration: model/prompt/tool versions pinned per session for reproducibility.</p>
+<p><strong>Session identity and lifecycle.</strong> Session keyed by tenant + user + thread; created on first message, resumed across devices, expired by TTL or explicit close, archived for audit. Concurrent access — user on phone and laptop, or an agent run plus a human edit — needs optimistic concurrency (version checks) or single-writer leasing per session.</p>
+<p><strong>Storage shape.</strong> Relational tables for sessions/runs/steps with transactional updates are the default; the message log can be rows or an event stream; large artefacts go to object storage. Context is <em>derived</em> from state each turn by assembly and compaction — never store the assembled context as truth, or you cannot re-derive it when prompts change.</p>
+<pre><code>session = {id, tenant, user, thread, version, created, expires, pinned_versions}
+run     = {id, session_id, status, plan, cursor, budget_spent, checkpoint}
+log     = append-only messages/tool events (source of truth for replay)
+context = assemble(state) each turn   # derived, disposable
+write rule: compare-and-swap on version; checkpoint atomically with budget update</code></pre>
+<p><strong>Privacy and compliance:</strong> state contains user data — encryption at rest, tenant isolation on every query, retention policies, export and deletion that actually cascades to logs, artefacts, and memory stores. <strong>Recovery:</strong> resume from checkpoint after crash; reconcile in-flight tool calls via idempotency keys; mark sessions whose pinned model version is retired and migrate deliberately.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a procurement agent runs multi-day sourcing tasks. A session holds the thread; each run checkpoints plan cursor and budget after every step; supplier documents live in object storage referenced from state; approvals pause runs for up to 72 hours. A user opens the session on a second device while a run is active: version checks prevent the stale client from overwriting progress, and the UI shows run status from state rather than local memory. Storage arithmetic, hypothetical: 10,000 sessions × 200 messages × ~1 KB average = 2 GB of log — trivial; the artefacts dominate at 10,000 × 20 MB = 200 GB in object storage, which is why artefacts never live in the session row. Deletion request for one tenant cascades: sessions, logs, artefacts, memory entries — verified by a deletion audit query.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>State approach</th><th>Resume after crash</th><th>Audit/replay</th><th>Complexity</th><th>Fit</th></tr></thead><tbody>
+<tr><td>Stateless, client holds history</td><td>Client-dependent</td><td>Poor</td><td>Low</td><td>Simple chat widgets</td></tr>
+<tr><td>Session row with JSON blob</td><td>Yes, coarse</td><td>Weak</td><td>Low–moderate</td><td>Prototypes; contention risk</td></tr>
+<tr><td>Relational runs/steps + append-only log</td><td>Yes, per-step</td><td>Strong</td><td>Moderate</td><td>Production agents</td></tr>
+<tr><td>Event-sourced state</td><td>Yes, rebuild anytime</td><td>Strongest</td><td>Higher</td><td>Regulated/audit-heavy</td></tr>
+<tr><td>Workflow-engine state</td><td>Built-in durability</td><td>Engine-provided</td><td>Adopt engine</td><td>Long, approval-heavy runs</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Agent state persistence and session design in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Assembled context as truth:</strong> storing the prompt instead of state prevents re-derivation and bakes in compaction loss.</li>
+<li><strong>No concurrency control:</strong> two clients or a run plus human edit overwrite each other; version checks or single-writer leases.</li>
+<li><strong>Artefacts in the database row:</strong> session records balloon; object storage with references.</li>
+<li><strong>Deletion that misses copies:</strong> logs, artefacts, embeddings, and memory retain deleted user data; cascade and audit.</li>
+<li><strong>Unpinned versions:</strong> resuming an old session with new model/prompt changes behaviour silently; pin and migrate deliberately.</li>
+<li><strong>Sessions that never expire:</strong> unbounded growth and stale context; TTLs, archival, and compaction policies.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: What is the source of truth for an agent session?</strong> A: The append-only log plus checkpointed run state; context is derived per turn and disposable.</p>
+<p><strong>Q: How do you handle concurrent access to a session?</strong> A: Optimistic concurrency with version checks, or single-writer lease per active run; stale writers get a conflict, not silent overwrite.</p>
+<p><strong>Q: Where do files and artefacts live?</strong> A: Object storage, referenced from state — never inside session rows.</p>
+<p><strong>Q: How does a paused approval resume days later?</strong> A: Checkpointed run state with pinned versions; approval event resumes from cursor, budget intact.</p>
+<p><strong>Q: How do you honour deletion requests?</strong> A: Cascading delete across sessions, logs, artefacts, memory, and embeddings, with an audit check that nothing remains.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>State categories: log, run checkpoint, artefacts, memory, pinned versions.</li>
+<li>Context is derived; log + checkpoint are truth.</li>
+<li>Session keyed by tenant/user/thread; TTL, archival, concurrency control.</li>
+<li>Artefacts in object storage; references in state.</li>
+<li>Tenant isolation and cascading deletion are design requirements.</li>
+<li>Pin model/prompt/tool versions per session.</li>
 </ul></article><nav class='pager'><a href='0363-human-in-the-loop-design-approvals-interrupts-escalation.html'>&larr; Human-in-the-loop design: approvals, interrupts, escalation</a><a class='next' href='0365-rag-taxonomy-naive-advanced-modular-and-the-decision-table.html'>RAG taxonomy: naive, advanced, modular — and the decision table &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

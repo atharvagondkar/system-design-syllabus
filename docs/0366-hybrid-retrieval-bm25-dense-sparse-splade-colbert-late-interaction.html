@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,61 @@
 </aside>
 <main><article><h1 id="hybrid-retrieval-bm25-dense-sparse-splade-colbert-late-interaction">Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Lexical, dense-vector, learned-sparse and late-interaction retrievers, fused with RRF or learned weights. Scaling angle: index size and query cost per method (ColBERT multi-vector storage), and when BM25 alone beats embeddings (exact terms, codes, names).</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Learned-sparse and late-interaction retrievers, fused with RRF or learned weights. Scaling angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Index size and query cost per method (ColBERT multi-vector storage), and when BM25 alone beats embeddings (exact terms</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Codes, names)</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p><strong>Hybrid retrieval</strong> combines multiple retrieval signals so their strengths cover each other's blind spots. <strong>BM25</strong> is lexical ranking over exact terms with term-frequency saturation and document-length normalisation. <strong>Dense retrieval</strong> embeds queries and passages into vectors and ranks by cosine similarity, capturing paraphrase and semantics. <strong>Sparse learned retrieval (SPLADE)</strong> produces high-dimensional sparse vectors over vocabulary terms with learned weights and term expansion, keeping inverted-index efficiency. <strong>ColBERT-style late interaction</strong> embeds every token and scores by summing, for each query token, its maximum similarity to any document token — fine-grained matching at higher storage/compute cost. Fusion (typically reciprocal rank fusion) merges ranked lists without needing comparable scores.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| query              |     | BM25 + dense +     |     | fusion + rerank    |
+|                    | --&gt; | SPLADE             | --&gt; |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- ColBERT late interaction ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Exact terms and meaning are different signals. A query containing a policy code, error string, or product SKU needs lexical precision that dense embeddings blur; a query phrased differently from the document needs semantic matching that BM25 cannot see. Production retrieval failures are usually one or the other, so running both and fusing ranks is the highest-yield upgrade over either alone. SPLADE and ColBERT are attempts to get semantic quality with lexical structure (SPLADE) or token-level precision (ColBERT), each paying in index size or query compute.</p>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>BM25</strong> scoring, with term frequency tf, document length |d|, average length avgdl, and inverse document frequency IDF:</p>
+<pre><code>score(q,d) = sum over terms t in q: IDF(t) x tf(t,d)(k1+1) / (tf(t,d) + k1(1 - b + b|d|/avgdl))
+typical k1 = 1.2-2.0 (tf saturation), b = 0.75 (length normalisation)</code></pre>
+<p><strong>Dense:</strong> bi-encoder embeds query and passage independently; ANN index (HNSW/IVF) returns nearest neighbours by cosine/dot product. Fast, semantic, weak on rare exact tokens and negation.</p>
+<p><strong>SPLADE:</strong> a transformer outputs weights over the full vocabulary for query and document; documents are indexed in an inverted index with learned term weights including expansion terms not present in the text. Retrieval is sparse dot product — interpretable, exact-match capable, semantically expanded.</p>
+<p><strong>ColBERT late interaction:</strong> document stored as one vector per token (compressed, e.g. 128-dim, often quantised); score = Σ over query tokens of max over doc tokens of similarity. Storage is the catch: a 200-token chunk at 128 dims × 1 byte quantised ≈ 25.6 KB versus ~1 KB for a single 1024-dim float vector — roughly 25×. PLAID-style pruning makes query-time feasible.</p>
+<p><strong>Fusion:</strong> reciprocal rank fusion, score = Σ 1/(60 + rank_i) across retrievers, robust because it uses ranks not raw scores. Weighted fusion or learned reranking can follow. Retrieve top-50–200 per method, fuse, then cross-encoder rerank to top-5–10 for the prompt.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: support search over 2M articles. Queries split: 40% contain exact error codes, 60% are natural-language descriptions. Dense-only recall@10: 62% on error-code queries, 89% on descriptive. BM25-only: 94% and 68% respectively. Hybrid with RRF: 93% and 90% — near the best of both, because fusion promotes documents either method ranks highly. Adding SPLADE in place of BM25 might lift descriptive recall a few points via expansion, at reindexing cost. ColBERT reranking of the fused top-100 could add precision on nuanced queries, but index storage for 2M chunks × ~25 KB ≈ 50 GB quantised versus ~2 GB for single vectors — a deliberate infrastructure decision, not a default. Hypothetical figures illustrating the trade shape.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Method</th><th>Signal</th><th>Strength</th><th>Weakness</th><th>Index cost</th></tr></thead><tbody>
+<tr><td>BM25</td><td>Exact terms</td><td>Codes, names, rare terms; fast</td><td>No paraphrase understanding</td><td>Small inverted index</td></tr>
+<tr><td>Dense bi-encoder</td><td>Semantic similarity</td><td>Paraphrase, concepts</td><td>Blurs exact tokens, negation</td><td>One vector per chunk</td></tr>
+<tr><td>SPLADE</td><td>Learned sparse terms</td><td>Expansion + exact match, interpretable</td><td>Model-dependent, reindex on change</td><td>Inverted index, larger postings</td></tr>
+<tr><td>ColBERT</td><td>Token-level late interaction</td><td>Fine-grained matching quality</td><td>Storage ~10–30×, query compute</td><td>Per-token vectors</td></tr>
+<tr><td>RRF fusion</td><td>Rank combination</td><td>Robust, no score calibration</td><td>Ignores score magnitudes</td><td>Negligible</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Dense-only for exact-match domains:</strong> error codes, SKUs, legal citations silently missed; check query logs for exact-term share.</li>
+<li><strong>Fusing raw scores:</strong> BM25 and cosine scales are incomparable; use rank fusion or normalisation.</li>
+<li><strong>Retrieving too shallow per method:</strong> fusion cannot promote what neither list returned; top-50–200 per method before fusing.</li>
+<li><strong>Ignoring index update cost:</strong> learned sparse/dense models tie the index to a model version; re-embedding a large corpus is a project.</li>
+<li><strong>ColBERT storage surprise:</strong> per-token vectors multiply index size; quantisation and pruning are mandatory at scale.</li>
+<li><strong>No eval split by query type:</strong> aggregate recall hides the exact-term slice failing.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why hybrid instead of just a better embedding model?</strong> A: Exact-term and semantic matching are different signals; even strong dense models blur rare codes and names that BM25 nails.</p>
+<p><strong>Q: How does RRF fusion work?</strong> A: Score each document by Σ 1/(60+rank) across retrievers — rank-based, so no score calibration between BM25 and cosine.</p>
+<p><strong>Q: SPLADE versus BM25?</strong> A: SPLADE learns term weights and expansion, keeping inverted-index retrieval while adding semantic reach; cost is model-tied indexing.</p>
+<p><strong>Q: When is ColBERT worth it?</strong> A: When matching quality on nuanced queries justifies 10–30× index storage and heavier query compute, usually as reranking over fused candidates.</p>
+<p><strong>Q: How deep do you retrieve before fusion/reranking?</strong> A: Top-50–200 per method, fuse, cross-encoder rerank to the 5–10 chunks that enter the prompt.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>BM25: exact terms, k1≈1.2–2.0, b≈0.75. Dense: semantics, weak on codes.</li>
+<li>SPLADE: learned sparse expansion in an inverted index.</li>
+<li>ColBERT: Σ_q max_d token similarity; storage ~25× single-vector.</li>
+<li>Fuse with RRF: Σ 1/(60+rank); retrieve deep, rerank shallow.</li>
+<li>Evaluate recall split by query type, especially exact-term queries.</li>
+<li>Hybrid is usually the highest-yield retrieval upgrade.</li>
 </ul></article><nav class='pager'><a href='0365-rag-taxonomy-naive-advanced-modular-and-the-decision-table.html'>&larr; RAG taxonomy: naive, advanced, modular — and the decision table</a><a class='next' href='0367-query-transformation-rewriting-hyde-multi-query-decomposition.html'>Query transformation: rewriting, HyDE, multi-query, decomposition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,65 @@
 </aside>
 <main><article><h1 id="compaction-and-summarisation-of-long-agent-runs">Compaction and summarisation of long agent runs</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Compaction and summarisation of long agent runs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Rolling summaries, artifact offloading to files/DB with references, and structured state extraction before the window fills. Trap: lossy compaction drops the one constraint that mattered — keep decisions/constraints verbatim, summarise chatter.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Rolling summaries, artifact offloading to files/DB with references, and structured state extraction before the window fills. Trap</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Lossy compaction drops the one constraint that mattered — keep decisions/constraints verbatim, summarise chatter</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Compaction and summarisation of long agent runs into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Compaction and summarisation of long agent runs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Compaction and summarisation of long agent runs is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p><strong>Compaction</strong> is the process of shrinking a long agent run's history so it fits the context window while preserving what future steps need: summarising older turns into a digest, dropping or archiving raw tool outputs, and retaining verbatim the elements that must not be paraphrased — task specification, key decisions, identifiers, open questions. It is lossy compression of working memory, performed by the harness (often using a model) at thresholds, and its quality determines whether hour three of a run is as coherent as minute three.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| long history       |     | structured         |     | digest + verbatim  |
+|                    | --&gt; | compaction         | --&gt; | pins               |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- archive raw history ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>A human on a long project keeps a notebook: decisions, findings, dead ends, next steps — not a transcript of every conversation. Compaction is writing that notebook under time pressure. Done well, the agent continues seamlessly; done badly, it forgets constraints, repeats completed work, re-asks settled questions, or confidently acts on a summary that inverted a negation. The engineering stance: compaction is a state-management operation with a schema, not "ask the model to summarise the chat".</p>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Triggers:</strong> token threshold (e.g. history exceeds 60–70% of budget), turn count, or phase boundaries (subtask complete). Compacting at phase boundaries loses less than compacting mid-investigation. <strong>What to keep verbatim:</strong> system instructions, original task, acceptance criteria, current plan and step cursor, identifiers (IDs, file paths, URLs, numbers), unresolved errors, and the most recent turns. <strong>What to summarise:</strong> exploration history, tool outputs, discarded options with reasons. <strong>Digest schema</strong> beats free prose:</p>
+<pre><code>## Task / acceptance criteria (verbatim)
+## Decisions made (with rationale)
+## Facts established (with sources)
+## Work completed / artefacts produced (paths, IDs)
+## Dead ends (do not retry)
+## Open questions / next steps
+## Current state snapshot</code></pre>
+<p><strong>Mechanics:</strong> the harness sends history-to-compact plus the schema to a model (often the same or a cheaper one), receives the digest, then rebuilds context as system + task + digest + recent turns. Raw history is archived externally so details can be retrieved if the digest proves insufficient — compaction should be reversible at the storage layer even though the window moves on. <strong>Verification:</strong> check the digest contains required identifiers and constraints (string checks, schema validation); a digest missing the budget cap or the "do not email the client" constraint is rejected and regenerated. Repeated compaction (compacting a digest) compounds loss, so keep a cumulative structured state updated incrementally rather than re-summarising summaries.</p>
+<p>Cost arithmetic: compaction itself costs a model call over the history, but every subsequent turn re-reads the smaller context. With prefix caching, note that compaction invalidates the cached prefix — another reason to compact at thresholds, not constantly.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a research agent runs 80 steps; history grows to 150k tokens against a 200k window, and per-turn cost is dominated by re-reading stale search results. At step 50 the harness compacts: 110k tokens of exploration become a 4k structured digest (decisions, facts with sources, dead ends, open questions), keeping the task, plan, and last 8 turns verbatim. Context drops to roughly 35k tokens. Remaining 30 steps each save ~75k input tokens of re-reading — about 2.25M tokens saved for one compaction call costing ~110k input tokens. Quality check: the digest is validated to contain the three client constraints and the 12 source URLs; one missing constraint triggers regeneration. Hypothetical numbers; the break-even is typically reached within a few turns.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Fidelity</th><th>Cost profile</th><th>Best for</th></tr></thead><tbody>
+<tr><td>No compaction, bigger window</td><td>Perfect until truncation</td><td>Re-reads everything every turn</td><td>Short runs</td></tr>
+<tr><td>Sliding window (drop oldest)</td><td>Loses early context silently</td><td>Cheap</td><td>Chat where recency dominates</td></tr>
+<tr><td>Free-prose summarisation</td><td>Variable, negation risk</td><td>One call per compaction</td><td>Low-stakes continuity</td></tr>
+<tr><td>Structured digest + verbatim pins</td><td>High for decisions/IDs</td><td>Compaction call + validation</td><td>Long agent runs</td></tr>
+<tr><td>External memory + retrieval</td><td>Raw history preserved</td><td>Retrieval infrastructure</td><td>Runs needing exact recall later</td></tr>
+<tr><td>Incremental state file</td><td>Cumulative, no re-summary loss</td><td>Harness complexity</td><td>Very long, multi-session work</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Compaction and summarisation of long agent runs in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Constraint evaporation:</strong> "never contact the customer directly" summarised away; pin constraints verbatim outside the digest.</li>
+<li><strong>Negation inversion:</strong> "X was ruled out" becomes "X" in the digest; dead-ends section with explicit do-not-retry framing.</li>
+<li><strong>Identifier corruption:</strong> IDs, paths, and numbers paraphrased into wrong values; keep verbatim, validate by string match.</li>
+<li><strong>Compacting mid-thought:</strong> summarising an unfinished investigation loses the thread; prefer phase boundaries.</li>
+<li><strong>Summary-of-summary decay:</strong> each compaction loses more; maintain cumulative structured state instead.</li>
+<li><strong>No archive:</strong> raw history deleted, so a bad digest is unrecoverable; archive externally, retrieve on demand.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: When do you trigger compaction?</strong> A: At a token threshold around 60–70% of budget or at phase boundaries, whichever first — before truncation forces it.</p>
+<p><strong>Q: What must never be summarised?</strong> A: Task spec, acceptance criteria, constraints, identifiers, current plan/cursor, unresolved errors — pinned verbatim.</p>
+<p><strong>Q: How do you validate a digest?</strong> A: Schema checks plus presence checks for required constraints and identifiers; regenerate on failure.</p>
+<p><strong>Q: Compaction versus a bigger context window?</strong> A: Bigger windows delay but do not remove re-reading cost and attention dilution; compaction plus archiving scales further.</p>
+<p><strong>Q: How do you recover detail lost in compaction?</strong> A: Raw history archived externally and retrievable; the digest carries pointers to artefacts and sources.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Structured digest schema, not free-prose summary.</li>
+<li>Pin verbatim: task, criteria, constraints, IDs, plan, recent turns.</li>
+<li>Trigger at 60–70% of budget or phase boundaries.</li>
+<li>Validate digest contains required items; archive raw history.</li>
+<li>Incremental state beats summary-of-summary.</li>
+<li>Break-even: compaction call vs per-turn re-reading savings.</li>
 </ul></article><nav class='pager'><a href='0357-memory-tiers-working-episodic-semantic-procedural.html'>&larr; Memory tiers: working, episodic, semantic, procedural</a><a class='next' href='0359-tool-runtime-design-validation-timeouts-retries-result-shaping.html'>Tool runtime design: validation, timeouts, retries, result shaping &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

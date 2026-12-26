@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,59 +533,62 @@
 </aside>
 <main><article><h1 id="human-in-the-loop-design-approvals-interrupts-escalation">Human-in-the-loop design: approvals, interrupts, escalation</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Human-in-the-loop design: approvals, interrupts, escalation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Approval UX and state machine for pausing runs (minutes to days), editing proposed actions, and resuming; timeout/default-deny policy. Scaling angle: approval queues as the throughput bottleneck and rubber-stamping risk.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Approval UX and state machine for pausing runs (minutes to days)</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Editing proposed actions, and resuming</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Timeout/default-deny policy. Scaling angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Approval queues as the throughput bottleneck and rubber-stamping risk</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Human-in-the-loop design: approvals, interrupts, escalation into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Human-in-the-loop design: approvals, interrupts, escalation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Human-in-the-loop design: approvals, interrupts, escalation is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p><strong>Human-in-the-loop (HITL)</strong> design decides where a person must approve, correct, or take over an agent's work: <strong>approvals</strong> before consequential actions, <strong>interrupts</strong> that pause a running agent for input or redirection, and <strong>escalation</strong> paths when the agent is stuck, uncertain, or out of its authority. Good HITL is a designed interface with explicit triggers, context packages for the human, timeouts, and resume mechanics — not a vague promise that "a human reviews things".</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| agent proposes     |     | human approval     |     | execute or revise  |
+| action             | --&gt; | gate               | --&gt; |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- escalation path ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Full autonomy and full manual control are both wrong defaults. The design variable is <em>which decisions</em> need a human, based on irreversibility, impact, and model confidence. Reversible, low-impact actions should flow without friction; irreversible or high-impact actions need approval; low-confidence situations need escalation. Every approval request taxes human attention, so the system must spend that attention where it buys the most risk reduction — an agent that asks permission for everything trains humans to approve everything, which is worse than asking rarely and meaningfully.</p>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Approval gates.</strong> Classify actions by reversibility × impact. Auto-allow reversible/low-impact (read, draft, sandbox edits). Approve-before-execute for irreversible/high-impact (send external email, payment, deploy, delete). The approval request must carry a decision-ready package: what action, exact arguments/diff, why the agent proposes it, expected effect, and undo options. Approving a vague summary is rubber-stamping; approving a concrete diff is review.</p>
+<p><strong>Interrupts.</strong> The human can pause a running agent, inject correction or new information, and resume; the agent can also interrupt itself to ask a clarifying question. Mechanically this needs durable state: checkpoint the run, release compute, resume on response with the human's input appended to context. Streaming UIs (AG-UI-style events) surface progress so interrupts are informed.</p>
+<p><strong>Escalation.</strong> Triggers: confidence below threshold, repeated tool failures, policy denial, budget exhaustion, out-of-scope request, user frustration signals. Escalation hands over with a summary package — goal, progress, attempts, current state, recommended next step — to a human or a more capable agent, with SLA expectations.</p>
+<pre><code>gate if: irreversible OR impact &gt; threshold OR confidence &lt; floor
+approval package = action + exact args/diff + rationale + effect + undo path
+timeout policy: expire -&gt; cancel action (safe default) or proceed (only if pre-authorised class)
+measure: approval rate, override rate, time-to-decide, incidents per 1k actions</code></pre>
+<p><strong>Feedback loop:</strong> approval/override decisions are labelled data — they reveal where gates are misplaced and where the agent errs; review override patterns and adjust thresholds, prompts, or policy. <strong>Timeouts:</strong> an approval that never comes must resolve safely — cancel by default for irreversible actions, with reminders and delegation to a backup approver.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a customer-support agent drafts replies and can issue refunds. Policy: replies auto-send for informational intents; refunds ≤ $25 auto-issue; refunds $25–$200 need agent-lead approval with the conversation, order, and rationale attached; above $200 escalate to a human specialist. Of 1,000 daily cases, suppose 700 auto-resolve, 220 need reply review, 60 need refund approval, 20 escalate. If review takes 40 seconds average, human time is roughly 3.1 hours/day versus reviewing everything at 11 hours. Override data shows leads reject 8% of refund proposals, mostly one intent category — a signal to fix that flow or lower its auto-limit. The numbers are hypothetical; the tiering by impact and the override feedback loop are the design.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>HITL mode</th><th>Human role</th><th>Latency added</th><th>Best for</th><th>Risk</th></tr></thead><tbody>
+<tr><td>Approve-before-execute</td><td>Gatekeeper</td><td>Minutes–hours</td><td>Irreversible, high-impact actions</td><td>Approval fatigue, rubber-stamping</td></tr>
+<tr><td>Review-after (audit)</td><td>Auditor</td><td>None upfront</td><td>Reversible actions, quality sampling</td><td>Harm done before review</td></tr>
+<tr><td>Interrupt/steer</td><td>Collaborator</td><td>Interactive</td><td>Long creative/analytical runs</td><td>Human becomes bottleneck</td></tr>
+<tr><td>Escalation on uncertainty</td><td>Rescuer</td><td>When triggered</td><td>Low-confidence, stuck, out-of-scope</td><td>Trigger thresholds mis-set</td></tr>
+<tr><td>Full autonomy + monitoring</td><td>Supervisor of metrics</td><td>None</td><td>Proven, low-risk, high-volume</td><td>Silent drift without sampling</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Human-in-the-loop design: approvals, interrupts, escalation in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Approval fatigue:</strong> gating low-risk actions trains reflexive approval; reserve gates for irreversible/high-impact decisions.</li>
+<li><strong>Context-free approvals:</strong> "Approve action?" without diff, rationale, or effect is not review; package the decision.</li>
+<li><strong>No timeout policy:</strong> runs hang forever awaiting approval; expire safely, remind, delegate.</li>
+<li><strong>Escalation without handover package:</strong> the human restarts from zero; summary, attempts, and state must travel.</li>
+<li><strong>Ignoring override data:</strong> rejections are free labelled feedback; unreviewed, the same errors recur.</li>
+<li><strong>Confidence theatre:</strong> gating on uncalibrated model self-confidence; validate thresholds against actual error rates.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Which actions get approval gates?</strong> A: Irreversible or high-impact ones — sends, payments, deploys, deletions — classified by reversibility × impact, not by tool name alone.</p>
+<p><strong>Q: How do you avoid rubber-stamping?</strong> A: Few, meaningful gates; decision-ready packages with exact diffs; monitor approval/override rates and decision times.</p>
+<p><strong>Q: What happens when approval times out?</strong> A: Safe default — cancel the irreversible action, remind and delegate to a backup approver; never silently proceed.</p>
+<p><strong>Q: How do interrupts work mechanically?</strong> A: Durable checkpoint, compute released, human input appended on resume; progress streaming makes the interrupt informed.</p>
+<p><strong>Q: How do HITL decisions improve the system?</strong> A: Overrides are labelled data: they retune thresholds, reveal weak flows, and build eval sets.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Gate by irreversibility × impact; spend human attention where it buys risk reduction.</li>
+<li>Approval package: action, exact args/diff, rationale, effect, undo.</li>
+<li>Interrupts need durable checkpoint + resume; escalation needs handover package.</li>
+<li>Timeout resolves safely: cancel irreversible actions by default.</li>
+<li>Measure approval/override rates; feed overrides back into design.</li>
+<li>Calibrate confidence triggers against real error rates.</li>
 </ul></article><nav class='pager'><a href='0362-guardrails-and-policy-engine-placement-in-the-agent-loop.html'>&larr; Guardrails and policy engine placement in the agent loop</a><a class='next' href='0364-agent-state-persistence-and-session-design.html'>Agent state persistence and session design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

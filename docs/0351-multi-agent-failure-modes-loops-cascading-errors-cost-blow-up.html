@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,60 +533,62 @@
 </aside>
 <main><article><h1 id="multi-agent-failure-modes-loops-cascading-errors-cost-blow-up">Multi-agent failure modes: loops, cascading errors, cost blow-up</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Multi-agent failure modes: loops, cascading errors, cost blow-up is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Infinite delegation loops, one agent's hallucination becoming another's ground truth, retry storms and runaway spend. Design angle: circuit breakers, step/token/cost ceilings, loop detection on state hashes, and kill switches per run/tenant.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Infinite delegation loops, one agent's hallucination becoming another's ground truth</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Retry storms and runaway spend. Design angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Circuit breakers</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Step/token/cost ceilings</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Loop detection on state hashes, and kill switches per run/tenant</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Multi-agent failure modes: loops, cascading errors, cost blow-up into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Multi-agent failure modes: loops, cascading errors, cost blow-up under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Multi-agent failure modes: loops, cascading errors, cost blow-up is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p><strong>Multi-agent failure modes</strong> are the ways systems of interacting agents break beyond single-agent errors: <strong>loops</strong> (agents repeatedly triggering each other or repeating steps without progress), <strong>cascading errors</strong> (one agent's mistake poisoning others' inputs, amplifying through the system), and <strong>cost blow-up</strong> (token, tool, and time spend multiplying through parallelism, recursion, and retries). They share a root cause: agents are stochastic, verbose, and persuasive, so interactions create feedback paths that deterministic software does not have.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| agent loop         |     | tool/agent calls   |     | cost + error       |
+|                    | --&gt; |                    | --&gt; | cascade            |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- circuit break / cap ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Single-agent failures are mostly local: a wrong answer, a failed tool call. Multi-agent failures are systemic — closer to distributed-systems failures (retry storms, cascading timeouts) crossed with social dynamics (groupthink, confident misinformation). An agent that hallucinates a fact does not just err; it writes that fact into shared state or a brief, where three other agents treat it as ground truth and build on it. The defences are therefore also systemic: budgets, circuit breakers, provenance, verification gates, and hard termination conditions enforced outside the models.</p>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Loops.</strong> Forms: an agent repeating the same tool call; two agents handing off back and forth; an orchestrator respawning workers for the same gap; debate rounds that never converge. Detection: step counters, repeated-state hashing (same tool + same arguments), no-progress metrics (new information per step trending to zero), and handoff cycle detection. Cure: hard caps on steps, rounds, handoffs, and total agents, plus a defined escalation when caps trip — caps without escalation just convert loops into silent truncation.</p>
+<p><strong>Cascading errors.</strong> Propagation paths: shared state (blackboard poisoning), briefs (orchestrator's wrong assumption replicated to all workers), and synthesis (one worker's hallucination laundered into the final answer with borrowed authority). Mitigations: provenance on every claim (who said it, based on what evidence), verification gates before results enter shared state, independence (workers that cannot see each other's drafts cannot copy errors), and contradiction checks at synthesis.</p>
+<p><strong>Cost blow-up.</strong> Multiplicative factors: parallelism (n workers each re-reading instructions), recursion depth, retries at every layer (retry amplification: 3 retries at each of 3 layers = up to 27 attempts at the leaf), and verbose inter-agent messages. The arithmetic to internalise:</p>
+<pre><code>retry amplification: attempts &lt;= r1 x r2 x r3   (3 layers x 3 retries = 27)
+run cost = sum over agents (input + output tokens) + tool costs
+guardrails: per-run token ceiling, per-agent step cap, deadline, max agents
+alert when: cost_per_successful_task rises, not just cost_per_run</code></pre>
+<p>Observability is the prerequisite for all of it: per-agent traces with inputs, outputs, tokens, latency, and parent linkage, so a failure can be attributed to a node in the tree rather than shrugged at.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical post-mortem: a research system normally costs $0.40 per report. One query about an obscure company triggers a loop: the orchestrator judges coverage insufficient, spawns 5 more workers; their thin results again look insufficient; this repeats 6 rounds. Workers also retry a failing search API 3 times each. Spend for that single report reaches $11 — 27× normal — and the answer is still poor, because the information genuinely does not exist. Fixes that would have bounded it: a per-run ceiling of $1.50 enforced by the runtime; a gap-round cap of 2 with each round required to name new questions; deduplication of worker briefs (rounds 3–6 asked near-identical questions); and a "sufficient evidence or declare scarcity" exit, so absence of information is a valid terminal state rather than a trigger to search forever.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Failure</th><th>Early signal</th><th>Primary defence</th><th>Residual risk</th></tr></thead><tbody>
+<tr><td>Agent loop</td><td>Repeated tool calls, step count climbing</td><td>Step caps, state-hash detection, escalation</td><td>Premature cutoff on legitimately long tasks</td></tr>
+<tr><td>Handoff ping-pong</td><td>A→B→A cycles</td><td>Handoff budget, cycle detection</td><td>Escalation queue overload</td></tr>
+<tr><td>Cascading hallucination</td><td>Same unverified claim in many outputs</td><td>Provenance, verification gates, independence</td><td>Verifier shares blind spots</td></tr>
+<tr><td>Cost blow-up</td><td>Tokens per run spiking vs baseline</td><td>Run ceiling, subtree budgets, retry limits</td><td>Degraded answers when ceiling trips</td></tr>
+<tr><td>Retry storm</td><td>Tool error rate + call volume rising together</td><td>Circuit breakers, backoff with jitter, single retry layer</td><td>Slower recovery from transient faults</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Multi-agent failure modes: loops, cascading errors, cost blow-up in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Retries at every layer:</strong> each layer's sensible retry multiplies the layer below; designate one retry owner per failure type.</li>
+<li><strong>Treating agent agreement as truth:</strong> agents sharing a base model and inputs agree on errors; independence of sources matters more than headcount.</li>
+<li><strong>Caps that truncate silently:</strong> a run cut at the budget returning a confident partial answer; flag incompleteness in the output.</li>
+<li><strong>No per-run ceiling because "average cost is fine":</strong> averages hide the tail; one looping run can cost more than a hundred normal ones.</li>
+<li><strong>Shared state without provenance:</strong> once a hallucination is on the blackboard, nobody can tell it from a verified fact.</li>
+<li><strong>Debugging from final answers only:</strong> without trace trees, every incident review is guesswork.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you detect a loop versus a legitimately long task?</strong> A: Progress metrics — new sources, new facts, state changes per step — plus repeated tool-call hashing. Long tasks make progress; loops revisit states.</p>
+<p><strong>Q: Where do you put the cost ceiling?</strong> A: In the runtime, per run and per subtree, counting actual tokens and tool spend, with graceful degradation and explicit incompleteness flags when it trips.</p>
+<p><strong>Q: How do you stop one worker's error infecting synthesis?</strong> A: Provenance and evidence requirements, verification before results are trusted, contradiction checks, and workers independent of each other's drafts.</p>
+<p><strong>Q: Retry policy across layers?</strong> A: One owner per failure class, bounded attempts, exponential backoff with jitter, circuit breakers on failing tools — never multiplicative retries.</p>
+<p><strong>Q: What metrics page you?</strong> A: Cost per successful task, loop/cap-trip rate, p95 run duration, and error rate by agent role — tail metrics, not averages.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Loops: step/round/handoff caps + progress detection + escalation path.</li>
+<li>Cascades: provenance, verification gates, worker independence.</li>
+<li>Cost: runtime-enforced per-run ceiling; watch tail, not average.</li>
+<li>Retry amplification multiplies across layers — one retry owner.</li>
+<li>"Information does not exist" must be a valid terminal state.</li>
+<li>Trace trees with per-agent tokens/latency are non-negotiable.</li>
 </ul></article><nav class='pager'><a href='0350-hierarchical-agents-and-recursive-delegation-budgets.html'>&larr; Hierarchical agents and recursive delegation budgets</a><a class='next' href='0352-durable-execution-for-agents-checkpoint-resume-idempotency.html'>Durable execution for agents: checkpoint, resume, idempotency &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

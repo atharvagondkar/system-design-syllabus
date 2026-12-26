@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,60 +533,62 @@
 </aside>
 <main><article><h1 id="agent-backpressure-rate-limits-and-fairness-across-tenants">Agent backpressure, rate limits and fairness across tenants</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Agent backpressure, rate limits and fairness across tenants is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Queues and admission control when agents spawn agents: per-tenant concurrency, token budgets, priority tiers and shedding low-value background runs. Scaling angle: provider TPM/RPM limits as the real bottleneck, and queueing delay vs timeout budgets.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Queues and admission control when agents spawn agents</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Per-tenant concurrency</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Token budgets</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Priority tiers and shedding low-value background runs. Scaling angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Provider TPM/RPM limits as the real bottleneck, and queueing delay vs timeout budgets</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Agent backpressure, rate limits and fairness across tenants into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Agent backpressure, rate limits and fairness across tenants under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Agent backpressure, rate limits and fairness across tenants is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p><strong>Backpressure</strong> is the mechanism by which a system under load slows or sheds incoming work instead of collapsing: bounded queues, admission control, and signals to producers to wait. For agents, <strong>rate limits</strong> cap requests, tokens, tool calls, and concurrency per tenant, user, and provider, and <strong>fairness</strong> ensures one tenant's burst cannot starve others sharing model-provider quotas, tool capacity, and compute. The unit of limiting is different from classic APIs: an agent run is not one request but a minutes-long process consuming tokens, tool calls, and dollars, so limits must apply to runs, concurrency, and spend — not just requests per second.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| tenants / requests |     | admission + fair   |     | agent/model        |
+|                    | --&gt; | queue              | --&gt; | capacity           |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- backpressure signal ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Model providers impose hard ceilings (tokens per minute, requests per minute per account). Every tenant's agents draw from that shared pool. Without fairness, one tenant's batch job at 9 a.m. eats the quota and every interactive user gets 429s — the noisy-neighbour problem, amplified because agent runs hold resources for minutes. Backpressure done well converts overload from cascading failure (timeouts, retries, more load) into graceful delay or explicit rejection with a retry-after signal.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Layer the controls. <strong>Admission:</strong> before starting a run, check tenant quotas — concurrent runs, runs per hour, token/dollar budget for the period — and either admit, queue, or reject with a clear reason. <strong>In-run limits:</strong> per-run token, step, tool-call, and wall-clock ceilings enforced by the harness; a run that hits its ceiling degrades or stops rather than consuming unbounded shared capacity. <strong>Provider protection:</strong> a global token bucket per provider/model matching the account's TPM/RPM limits, with requests scheduled through it; this turns provider 429s from surprises into managed queueing. <strong>Fair scheduling:</strong> when demand exceeds capacity, allocate by weighted fair queueing across tenants (weights by plan tier), and prioritise interactive runs over batch runs — separate queues with reserved capacity shares.</p>
+<pre><code>provider capacity C tokens/min; tenant weights w_i
+fair share_i = C x w_i / sum(w over active tenants)
+admit run if: tenant_concurrency &lt; cap AND budget_left &gt; est_run_cost
+queue with deadline: if wait &gt; deadline, reject with retry-after (don't queue forever)</code></pre>
+<p><strong>Load shedding order</strong> under pressure: reject new batch runs first, then degrade model tier for low-priority work, then queue interactive runs briefly, and only as a last resort reject interactive work. <strong>Retry discipline</strong> is part of backpressure: clients and agents retrying aggressively convert a limit into a storm, so mandate exponential backoff with jitter and honour retry-after. Queue design details: bounded length (an unbounded queue is just delayed failure), per-tenant queue caps so one tenant cannot fill the queue itself, and deadlines on queued runs so stale work expires instead of executing pointlessly.</p>
+<p>Metrics that matter: queue wait by tenant and priority, rejection rate, provider quota utilisation, fairness deviation (actual share vs weighted share), and cost per tenant per period against budget.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: provider limit 2M tokens/minute; three tenants with weights 5:3:2. Under contention their fair shares are 1M, 600k, and 400k tokens/minute. Tenant A launches a batch of 500 runs each wanting 50k tokens — 25M tokens total. Without controls it saturates the provider for ~12 minutes and B and C's interactive users fail. With fair queueing, A gets its 1M/minute share (batch finishes in ~25 minutes), B and C keep their shares, and interactive queues stay short. Admission also caps A's concurrent runs at, say, 40, so its queued runs wait in <em>its</em> queue, not in shared provider capacity. The trade is explicit: A's batch is slower, everyone else's product keeps working.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mechanism</th><th>Controls</th><th>Strength</th><th>Weakness</th></tr></thead><tbody>
+<tr><td>Per-tenant concurrency caps</td><td>Parallel runs</td><td>Simple, bounds resource holding</td><td>Ignores run size variance</td></tr>
+<tr><td>Token/dollar budgets</td><td>Total spend per period</td><td>Direct cost protection</td><td>Bursts within budget still possible</td></tr>
+<tr><td>Global provider token bucket</td><td>TPM/RPM compliance</td><td>Prevents provider 429 storms</td><td>Needs fair division among tenants</td></tr>
+<tr><td>Weighted fair queueing</td><td>Share under contention</td><td>Provable fairness by tier</td><td>Scheduling complexity</td></tr>
+<tr><td>Priority queues (interactive &gt; batch)</td><td>Latency for users</td><td>Protects UX</td><td>Batch starvation without reserved share</td></tr>
+<tr><td>Load shedding / rejection</td><td>Overload survival</td><td>Fast, explicit failure</td><td>Lost work; needs retry-after contract</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Agent backpressure, rate limits and fairness across tenants in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Limiting requests, not tokens:</strong> one run can consume 100× another; RPS limits alone do not protect quota or budget.</li>
+<li><strong>Unbounded queues:</strong> latency grows until queued runs are worthless; bound length and attach deadlines.</li>
+<li><strong>Retry storms:</strong> agents and clients retrying 429s immediately multiply load; backoff with jitter, honour retry-after, cap attempts.</li>
+<li><strong>Fairness only at admission:</strong> a tenant admitted fairly can still hog via huge runs; in-run ceilings complete the picture.</li>
+<li><strong>Batch starving interactive (or vice versa):</strong> separate classes with reserved shares, not one FIFO queue.</li>
+<li><strong>Silent degradation:</strong> quietly switching tenants to a weaker model under load breaks trust; degrade by policy, visibly in metrics and ideally to the tenant.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why are agent rate limits different from API rate limits?</strong> A: Runs are long-lived and variable-cost; you limit concurrency, tokens, tool calls, and dollars per tenant, not just requests per second.</p>
+<p><strong>Q: How do you divide a provider quota fairly?</strong> A: Weighted fair queueing over a global token bucket, weights by plan tier, with per-tenant concurrency caps and queue bounds.</p>
+<p><strong>Q: Queue or reject under overload?</strong> A: Queue briefly with deadlines for interactive work; reject batch early with retry-after. Unbounded queueing is delayed failure.</p>
+<p><strong>Q: How do you stop retry storms?</strong> A: Backoff with jitter, retry-after compliance, attempt caps, and circuit breakers per provider — enforced in the harness, not left to prompts.</p>
+<p><strong>Q: What fairness metric do you report?</strong> A: Actual token share versus weighted fair share per tenant during contention, plus queue wait and rejection rate by class.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Limit runs, concurrency, tokens, tool calls, dollars — not just RPS.</li>
+<li>Global provider token bucket; divide by weighted fair queueing.</li>
+<li>Bounded queues with deadlines; per-tenant queue caps.</li>
+<li>Shed batch first, degrade by policy, protect interactive capacity.</li>
+<li>Backoff + jitter + retry-after; cap retry attempts.</li>
+<li>In-run ceilings complement admission control.</li>
 </ul></article><nav class='pager'><a href='0352-durable-execution-for-agents-checkpoint-resume-idempotency.html'>&larr; Durable execution for agents: checkpoint, resume, idempotency</a><a class='next' href='0354-coordination-and-consensus-between-agents-awareness-level.html'>Coordination and consensus between agents (awareness level) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
