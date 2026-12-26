@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,59 +533,69 @@
 </aside>
 <main><article><h1 id="finops-and-cost-architecture-per-cloud">FinOps and cost architecture per cloud</h1>
 <blockquote>18.5 Reliability, DR, compliance &amp; FinOps · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>FinOps and cost architecture per cloud is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Tagging/labels, showback/chargeback, commitments (Savings Plans/CUDs/reservations), egress and idle-resource waste, GPU cost governance. Follow-ups: cost per request/task budgets with alerts and automatic shedding.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>FinOps and cost architecture make cloud spend a designed, owned quantity: tagging and allocation, commitment management, rightsizing, architecture choices that shape unit cost, and the cultural loop (inform → optimise → operate) that keeps engineering decisions connected to their bills across AWS, GCP and Azure.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           | FinOps and cost architecture per cloud |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Cloud converts capital expenditure into metered operating cost, which means architecture decisions are pricing decisions made daily by engineers. FinOps exists to give those engineers timely unit-cost feedback — cost per request, per tenant, per training run — rather than a monthly invoice nobody can act on.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Foundations:</p>
 <ul>
-<li><strong>Tagging/labels</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Showback/chargeback, commitments (Savings Plans/CUDs/reservations)</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Egress and idle-resource waste, GPU cost governance. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Cost per request/task budgets with alerts and automatic shedding</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>Allocation</strong>: accounts/projects/subscriptions per team or product, mandatory tags/labels (owner, cost centre, environment) enforced by policy, shared-cost splitting rules documented; untagged spend reported as a defect. Billing exports to warehouse (AWS CUR, GCP billing export to BigQuery, Azure Cost Management exports) for analysis beyond console dashboards.</li>
+<li><strong>Commitments</strong>: Savings Plans / committed-use discounts / reservations covering the stable floor (target high coverage of baseline, measured by coverage and utilisation percentages), reviewed quarterly as workloads shift; GPU and database commitments scrutinised for generation lock-in.</li>
+<li><strong>Rightsizing and waste</strong>: idle resources, oversized instances, unattached volumes/snapshots, old load balancers, non-prod running 24×7 (schedules to off-hours), storage lifecycle tiers, log retention — automated recommendations (Compute Optimizer, GCP recommender, Azure Advisor) with owner tickets and expiry.</li>
+<li><strong>Architecture unit economics</strong>: serverless vs provisioned crossover, egress/data-transfer design, caching hit ratios, warehouse scan discipline, AI token cost per task — reviewed in design docs with estimated cost at expected scale.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break FinOps and cost architecture per cloud into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply FinOps and cost architecture per cloud under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether FinOps and cost architecture per cloud is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Operating rhythm: daily anomaly alerts (spend deviation by service/account), weekly team showback, monthly business review with unit-cost trends, budgets with forecast alerts at 50/80/100%. Chargeback (real budget impact) changes behaviour more than showback, but needs trusted allocation first.</p>
+<pre><code>unit_cost = total_service_cost / business_units (requests, orders, active users, tokens)
+commitment_coverage = committed_usage / total_eligible_usage; utilisation = used / committed (both should be high)
+waste_ratio = idle + oversized + orphaned spend / total spend</code></pre>
+<p>Per-cloud tooling: AWS Cost Explorer, Budgets, Cost Anomaly Detection, Compute Optimizer; GCP Billing reports, budgets/alerts, Recommender, committed-use analysis; Azure Cost Management + Billing, Advisor, reservation utilisation. Third-party platforms aggregate multi-cloud and Kubernetes cost allocation (OpenCost/Kubecost) where native tooling stops.</p>
+<p>Sustainability and cost increasingly share tooling: carbon reports per cloud (AWS Customer Carbon Footprint, GCP Carbon Footprint, Azure emissions dashboard) join the same allocation tags, so region choice, instance efficiency and idle waste show both dollar and carbon impact. Procurement leverage completes the picture — enterprise agreements negotiated with usage data in hand, marketplace purchases counting toward commitments, and support tiers matched to actual escalation needs. Mature FinOps is unglamorous: trusted allocation, steady commitment management, unit-cost visibility in product decisions, and engineers who can predict the bill impact of their design before it ships.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: $1.2M/month cloud bill growing 8% monthly against 3% revenue growth. Programme: tagging enforcement cuts untagged spend from 22% to 3%; commitment coverage on compute rises 40% → 75% of baseline (saving ~$90k/month); non-prod schedules and idle cleanup save $45k; warehouse scan caps and materialised views cut analytics $30k; egress redesign (regional caching, endpoint use) saves $25k. Unit cost per order becomes the headline metric in product reviews, so a feature doubling inference cost per order is a visible trade-off, not a surprise. Anomaly alert catches a misconfigured retry loop burning $8k/day within 6 hours instead of at month-end.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Billing data</td><td>CUR to S3/Athena</td><td>Export to BigQuery</td><td>Cost Management exports</td></tr>
+<tr><td>Commitments</td><td>Savings Plans, RIs</td><td>CUDs (spend/resource)</td><td>Reservations, Savings Plans</td></tr>
+<tr><td>Recommendations</td><td>Compute Optimizer</td><td>Recommender</td><td>Azure Advisor</td></tr>
+<tr><td>Anomaly/budgets</td><td>Cost Anomaly Detection, Budgets</td><td>Budgets, anomaly alerts</td><td>Budgets, cost alerts</td></tr>
+<tr><td>K8s cost</td><td>Kubecost/OpenCost, CUR split</td><td>GKE cost allocation</td><td>AKS cost analysis</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Optimising instance prices while egress/AI tokens dominate; commitments bought for peak instead of floor; showback nobody reads and no owner per cost line; tagging optional so allocation is fiction; engineering incentives rewarding shipping speed with no unit-cost visibility; deleting resources for savings without checking backup/DR roles; FinOps as finance-only reporting instead of engineering practice.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: First 90 days of FinOps?</strong> A: Allocation/tagging, anomaly alerts, commitment coverage on the floor, top-10 waste items, unit-cost metric for the flagship product.</p>
+<p><strong>Q: Commitment strategy under uncertainty?</strong> A: Commit to the p10–p25 floor with flexible instruments (compute Savings Plans, spend CUDs), shorter terms where architecture is changing, quarterly true-ups.</p>
+<p><strong>Q: Kubernetes cost allocation?</strong> A: Namespace/team labels, requests-based allocation via OpenCost/Kubecost, idle capacity assigned to platform, showback per service.</p>
+<p><strong>Q: AI cost governance?</strong> A: Token budgets per feature/tenant, model routing by task difficulty, caching, cost-per-successful-task as the metric, alerts on retry loops.</p>
+<p><strong>Q: Chargeback vs showback?</strong> A: Showback until allocation is trusted, then chargeback for controllable spend; shared platform costs allocated by transparent drivers.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain FinOps and cost architecture per cloud in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Allocate everything: accounts + enforced tags; untagged spend is a defect.</li>
+<li>Commit the floor, measure coverage and utilisation, review quarterly.</li>
+<li>Unit cost per business outcome beats total bill as the headline.</li>
+<li>Daily anomaly alerts; weekly showback; monthly unit-cost review.</li>
+<li>Architecture choices (egress, scans, tokens, caching) are pricing decisions.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Well-Architected Framework pillars (six pillars): https://docs.aws.amazon.com/wellarchitected/latest/framework/workloads.html</li>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0455-observability-per-cloud-opentelemetry-cloudwatch-x-ray-vs-cloud-monitoring-trace.html'>&larr; Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights</a><a class='next' href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a class='active' href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -531,60 +531,71 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="edge-and-distributed-cloud-placement-decisions">Edge and distributed cloud placement decisions</h1>
-<blockquote>18.6 Multi-cloud, hybrid &amp; migration · Priority P2</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Edge and distributed cloud placement decisions is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>CDN edge, regional edge, on-device and customer-prem placement by latency/privacy/cost. Follow-ups: splitting an agent between edge and cloud.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Regional edge</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>On-device and customer-prem placement by latency/privacy/cost. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Splitting an agent between edge and cloud</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Edge and distributed cloud placement decisions into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Edge and distributed cloud placement decisions under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Edge and distributed cloud placement decisions is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<main><article><h2 id="definition">Definition</h2>
+<p>Edge and distributed cloud placement is the decision of where compute and data physically run along a spectrum: central cloud regions, provider edge locations and points of presence, metro or 5G edge zones, customer premises, and the device itself. Services such as AWS Wavelength and Local Zones, Azure Edge Zones and private MEC, and Google Distributed Cloud Edge place infrastructure closer to users or equipment than a region. Placement is driven by latency budgets, bandwidth cost, data residency, and disconnected operation, and it is paid for in fleet fragmentation: every additional placement tier is another fleet to patch, observe, and keep consistent.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |  Edge and distributed cloud placement  |
+           |               decisions                |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Light in fibre travels roughly 100 km per millisecond round trip once routing overhead is included, so geography is a hard floor under latency. If a control loop needs a 10 ms round trip, the compute must sit within a few hundred kilometres, no matter how fast the code is. But most applications do not need that: a 50-100 ms budget is served by a well-chosen region. Edge placement earns its complexity only when physics, bandwidth economics, or regulation rules the region out, and the first design task is proving which constraint actually binds.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Start from the latency budget and subtract everything that is not network:</p>
+<pre><code>network_budget_ms = total_budget - client_processing - server_processing - queueing_margin
+max_distance_km   approx network_budget_ms x 100   (round-trip fibre, optimistic)</code></pre>
+<p>A 20 ms budget with 8 ms of processing leaves 12 ms for network, implying placement within roughly 1,000 km and realistically much closer once last-mile and routing detours count. Bandwidth economics use a similar test: if devices generate far more data than the insight extracted from it, filter and aggregate at the edge and ship summaries. A camera producing 5 Mbps continuously is about 54 GB per day; shipping motion events and thumbnails might be 1% of that.</p>
+<p>Placement tiers trade capability for proximity. Regions offer the full service catalogue and cheapest unit compute. Local Zones and edge zones offer a subset, mainly compute and storage, with region-attached control planes. On-premises edge offers full locality and disconnected operation but customer-operated hardware. Device compute offers zero network latency and the weakest hardware and update story. Consistency design follows placement: edge sites usually hold caches, replicas, or partitioned state with asynchronous sync to the region, because synchronous consensus across many edge sites destroys the latency benefit. Fleet management, signed artifacts, staged rollout with automatic rollback, and per-site health telemetry are prerequisites, not enhancements.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a logistics firm tracks forklifts in 40 warehouses and wants collision alerts within 50 ms of a proximity event. Cloud region round trip from the furthest warehouse measures 70 ms p95 before processing, so region-only fails the budget. Design: a small edge cluster per warehouse runs the alerting service and a local event store; the region receives aggregated telemetry and manages model and config rollout. Alerts are computed and delivered locally, so a WAN outage degrades analytics, not safety. Cost check: 40 small clusters cost more per unit compute than the region, but shipping raw sensor streams from 40 sites would cost more in bandwidth and still miss latency. Placement follows the constraint, and only the alerting slice moves to the edge.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Tier</th><th>Typical added latency</th><th>Service breadth</th><th>Operated by</th><th>Fits</th></tr></thead><tbody>
+<tr><td>Central region</td><td>20-150 ms by geography</td><td>Full catalogue</td><td>Provider</td><td>Most applications</td></tr>
+<tr><td>Local / edge zone</td><td>5-20 ms to metro</td><td>Compute/storage subset</td><td>Provider</td><td>Latency-sensitive metro workloads</td></tr>
+<tr><td>5G MEC (Wavelength-style)</td><td>Single-digit ms to device</td><td>Subset, carrier-attached</td><td>Provider + carrier</td><td>Mobile AR, industrial control</td></tr>
+<tr><td>On-premises edge</td><td>LAN latency</td><td>What you install</td><td>Customer/vendor-managed rack</td><td>Factories, residency, disconnection</td></tr>
+<tr><td>On device</td><td>Zero network</td><td>Tiny models/rules</td><td>Customer fleet</td><td>Filtering, offline, privacy</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<p>Each step closer buys latency and autonomy and sells operational simplicity and unit economics.</p>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Edge and distributed cloud placement decisions in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Edge-washing: placing workloads at the edge for a latency budget a regional deployment already meets, inheriting fleet operations for nothing.</li>
+<li>Control-plane dependence: edge sites that cannot schedule, authenticate, or rotate certificates without the region lose their autonomy story.</li>
+<li>Configuration drift across dozens of sites, so behaviour differs by warehouse and bugs do not reproduce centrally.</li>
+<li>Data sync design postponed: edge writes conflict on reconnect with no merge rule.</li>
+<li>Hardware lifecycle ignored: on-premises edge means spares, refresh cycles, and physical access procedures.</li>
+<li>Security surface multiplied: physically accessible edge nodes need encrypted storage, secure boot, and rapid revocation.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you decide if a workload needs edge placement?</strong> A: Derive the network budget from the total latency target minus processing, convert to distance at roughly 100 km per millisecond round trip, and check bandwidth and residency constraints; if a region fits, stay regional.</p>
+<p><strong>Q: What runs at the edge versus the region?</strong> A: The latency- or bandwidth-bound slice, such as filtering, alerting, and local control; training, analytics, fleet management, and authoritative records stay regional.</p>
+<p><strong>Q: How does state work across edge sites?</strong> A: Partition or replicate asynchronously with explicit conflict rules; synchronous consensus across sites negates the latency benefit.</p>
+<p><strong>Q: How do you operate 100 edge sites safely?</strong> A: Signed versioned artifacts, staged rollout rings with automatic rollback, per-site health telemetry, and infrastructure defined as code per site class.</p>
+<p><strong>Q: Edge versus CDN?</strong> A: A CDN caches content near users; edge compute runs your logic near users or equipment. Many designs use both for different slices.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Fibre floor: about 100 km per ms round trip, optimistic.</li>
+<li>Prove the binding constraint: latency, bandwidth, residency, or disconnection.</li>
+<li>Move only the bound slice to the edge; keep authority and analytics regional.</li>
+<li>Async sync with conflict rules; no cross-site synchronous consensus.</li>
+<li>Fleet discipline, signed artifacts and staged rollout, is the real cost.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Well-Architected Framework pillars (six pillars): https://docs.aws.amazon.com/wellarchitected/latest/framework/workloads.html</li>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Google Cloud Documentation, Google Distributed Cloud (software only) for bare metal (formerly Anthos clusters on bare metal): https://docs.cloud.google.com/kubernetes-engine/distributed-cloud/bare-metal/docs</li>
 </ul></article><nav class='pager'><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>&larr; Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a><a class='next' href='0464-case-design-a-multi-cloud-ai-platform-with-per-cloud-model-access.html'>Case: design a multi-cloud AI platform with per-cloud model access &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

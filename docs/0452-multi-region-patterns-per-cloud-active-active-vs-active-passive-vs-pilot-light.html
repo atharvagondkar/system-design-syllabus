@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,59 +533,69 @@
 </aside>
 <main><article><h1 id="multi-region-patterns-per-cloud-active-active-vs-active-passive-vs-pilot-light">Multi-region patterns per cloud: active-active vs active-passive vs pilot light</h1>
 <blockquote>18.5 Reliability, DR, compliance &amp; FinOps · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Multi-region patterns per cloud: active-active vs active-passive vs pilot light is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Region pairs/topology differences, data replication lag, traffic steering and split-brain avoidance per cloud. Follow-ups: honest RPO/RTO per pattern and the cost multiple of each tier.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Multi-region patterns place workloads across cloud regions for latency, resilience or residency: active-active (all regions serve traffic), active-passive (standby promoted on failure), pilot light (minimal core running, scale up on disaster), and backup-restore (data copied, infrastructure rebuilt). Each step up buys lower RTO/RPO with money and complexity.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |   active-active vs active-passive vs   |
+           |              pilot light               |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Regions fail rarely and completely — power, networking, control-plane incidents. The pattern choice is an insurance decision: premium paid continuously (duplicate capacity, data replication, operational complexity) against outage cost multiplied by probability. Most workloads need less than they first claim.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Pattern ladder:</p>
 <ul>
-<li><strong>Region pairs/topology differences</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Data replication lag</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Traffic steering and split-brain avoidance per cloud. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Honest RPO/RTO per pattern and the cost multiple of each tier</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>Backup &amp; restore</strong>: cross-region backups/snapshots, IaC to rebuild; RTO hours, RPO backup interval; cheapest, suits internal systems.</li>
+<li><strong>Pilot light</strong>: core data replicated continuously, minimal compute running (or off), scale up on declaration; RTO tens of minutes, RPO near-zero for replicated data.</li>
+<li><strong>Warm standby / active-passive</strong>: scaled-down full stack in secondary region, traffic shifted by DNS/anycast health checks; RTO minutes.</li>
+<li><strong>Active-active</strong>: all regions serve, data replicated multi-writer or partitioned by geography; RTO near-zero, but conflict resolution, consistency and testing complexity peak.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Multi-region patterns per cloud: active-active vs active-passive vs pilot light into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Multi-region patterns per cloud: active-active vs active-passive vs pilot light under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Multi-region patterns per cloud: active-active vs active-passive vs pilot light is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Data layer decides feasibility: async replication (Aurora Global, Cloud SQL cross-region replicas, Azure SQL geo-replication) gives RPO seconds with single-writer simplicity; multi-writer (DynamoDB global tables, Cosmos multi-region writes, Spanner) enables true active-active with conflict semantics to design around. Object storage cross-region replication, queue replication and cache warming complete the picture. Stateless tiers are easy — same image, anycast/DNS steering (Front Door, global LB, Route 53/Global Accelerator), config and secrets replicated.</p>
+<p>Failure mechanics: health-based traffic shifting must distinguish region failure from application bug (shifting traffic to a region running the same bad deploy helps nobody); split-brain prevention for writers (fencing, promotion procedures); dependency mapping — identity, DNS, certificate issuance and control planes may themselves be regional or global with different failure modes.</p>
+<pre><code>annual_cost(pattern) ≈ duplicate_capacity + replication_traffic + operational_complexity
+expected_loss ≈ outage_probability × outage_hours × revenue_per_hour   (compare honestly, include reputation/regulatory terms)</code></pre>
+<p>Testing is the pattern: game days shifting real traffic, AZ/region evacuation drills, restore-from-backup timing. Untested multi-region is a diagram, and failover under load routinely discovers quota, capacity and DNS TTL surprises.</p>
+<p>Operational readiness decides whether the pattern works on the day: runbooks for declaration, promotion and failback; pre-provisioned quota and capacity reservations in the secondary region; secrets, certificates and DNS validated in both regions continuously, not copied during the incident. Chaos practice progresses from AZ evacuation to full region traffic shift during business hours once confidence is earned. Cost reviews revisit the pattern yearly — a workload that justified warm standby at launch may, after architecture changes, qualify for pilot light, and the reverse happens when a side product becomes revenue-critical.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical SaaS: $200k/hour revenue at peak, customers in EU/US, RTO target 15 minutes, RPO 1 minute. Active-active judged overkill: data is single-writer relational. Design: active-passive warm standby — Aurora Global with secondary region read replica promoted on failure (RPO ~1 s), EKS clusters in both regions (secondary at 25% capacity, autoscale on promotion), Front Door health-probed steering, secrets/config replicated, quarterly failover game day shifting 100% traffic for 2 hours. Cost ≈ 35% premium over single-region. If a future requirement demands zero-downtime regional loss or data-residency partitioning by continent, the design evolves to cell-based active-active with per-region data ownership — a product architecture change, not a toggle.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Pattern</th><th>RTO</th><th>RPO</th><th>Cost premium</th><th>Complexity</th></tr></thead><tbody>
+<tr><td>Backup &amp; restore</td><td>Hours</td><td>Backup interval</td><td>~5–10%</td><td>Low</td></tr>
+<tr><td>Pilot light</td><td>10s of minutes</td><td>Seconds–minutes</td><td>~10–25%</td><td>Medium</td></tr>
+<tr><td>Warm standby</td><td>Minutes</td><td>Seconds</td><td>~30–60%</td><td>Medium-high</td></tr>
+<tr><td>Active-active</td><td>~Zero</td><td>~Zero (with conflicts)</td><td>80–100%+</td><td>High</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Failover never tested under real load; secondary region lacking quota/capacity when everyone fails over simultaneously; DNS TTLs delaying shift beyond RTO; data replication lag spiking exactly during the incident; split-brain dual writers corrupting data; global dependencies (identity, DNS) failing with the region; bad deploy replicated everywhere before detection — stagger regional rollouts.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Active-active data conflicts?</strong> A: Partition writes by geography/tenant where possible; else last-writer-wins with conflict detection, or CRDTs/Spanner-style consistency at a price.</p>
+<p><strong>Q: How do you decide RTO/RPO?</strong> A: Business impact per hour by workload tier, regulatory requirements, cost curve per pattern — signed off by product, not engineering alone.</p>
+<p><strong>Q: Cell-based architecture?</strong> A: Partition users into independent cells (region/AZ-scoped stacks) limiting blast radius; routing layer maps tenants to cells; scales the pattern beyond two regions.</p>
+<p><strong>Q: Failover automation level?</strong> A: Automated for stateless traffic shift; human-declared for writer promotion where split-brain risk exists, with runbooks and drills.</p>
+<p><strong>Q: Multi-region vs multi-cloud for resilience?</strong> A: Multi-region covers most failures; multi-cloud adds provider-exit insurance at large complexity cost — justify separately.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Multi-region patterns per cloud: active-active vs active-passive vs pilot light in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Ladder: backup-restore → pilot light → warm standby → active-active.</li>
+<li>Data replication model decides the achievable pattern.</li>
+<li>Anycast steering fails over faster than DNS; mind TTLs either way.</li>
+<li>Stagger deploys by region; test failover with real traffic quarterly.</li>
+<li>Price the insurance premium against expected outage loss explicitly.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Well-Architected Framework pillars (six pillars): https://docs.aws.amazon.com/wellarchitected/latest/framework/workloads.html</li>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0451-developer-platforms-idp-on-cloud-golden-paths-and-paved-roads.html'>&larr; Developer platforms (IDP) on cloud: golden paths and paved roads</a><a class='next' href='0453-backup-and-dr-design-rpo-rto-restore-testing-immutable-backups.html'>Backup and DR design: RPO/RTO, restore testing, immutable backups &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

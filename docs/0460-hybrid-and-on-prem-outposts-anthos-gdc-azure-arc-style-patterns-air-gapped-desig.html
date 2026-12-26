@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design · System Design Syllabus</title>
+<title>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a class='active' href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a class='active' href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -531,60 +531,73 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-design">Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</h1>
-<blockquote>18.6 Multi-cloud, hybrid &amp; migration · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Cloud control planes on customer hardware, disconnected/air-gapped operation, update distribution without internet. Follow-ups: model updates and telemetry in an air-gapped bank.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Cloud control planes on customer hardware</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Disconnected/air-gapped operation, update distribution without internet. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Model updates and telemetry in an air-gapped bank</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<main><article><h2 id="definition">Definition</h2>
+<p>Hybrid cloud architecture runs parts of one system on premises and parts in a public cloud, with a designed boundary between them. The vendor patterns differ: AWS Outposts places AWS-managed racks in a customer facility, extending a region's APIs locally; Google Distributed Cloud (GDC, the successor line to Anthos) runs Google-managed Kubernetes-based infrastructure on customer or edge premises; Azure Arc projects management, policy, and governance onto servers and Kubernetes clusters outside Azure, while Azure Local runs Azure-consistent infrastructure on site. Air-gapped design is the extreme: no network path to the public internet or vendor control plane, so updates, telemetry, and support flow through controlled, often manual, channels.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |   Outposts/Google Distributed Cloud    |
+           |  (GDC)/Azure Arc-style patterns, air-  |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Hybrid exists because something cannot or should not move: data under a residency rule, a factory line that must keep running when the WAN drops, latency to physical equipment, or a mainframe whose replacement is a five-year programme. The design problem is deciding what crosses the boundary, how often, and what happens when the link between the halves fails. Every hybrid system is really two systems with a sometimes-unavailable network between them, and the honest architecture states which side is authoritative for each dataset and which functions degrade gracefully when disconnected.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Classify placement drivers per component: latency to local equipment (often under 10 ms budgets), data residency or sovereignty, disconnected operation, legacy adjacency, and egress cost of moving bulk data to cloud compute. Then design the boundary: private connectivity (Direct Connect, Cloud Interconnect, ExpressRoute) or VPN, identity federation so one identity system governs both sides, and a management plane that can patch and observe the on-premises fleet.</p>
+<p>Disconnected operation needs explicit budgets:</p>
+<pre><code>local_autonomy_hours = min(credential_cache_ttl, licence_grace, local_storage / ingest_rate)
+sync_backlog_bytes   = ingest_rate x outage_duration
+catch_up_time        = backlog / (link_bandwidth - live_traffic_rate)</code></pre>
+<p>If a plant generates 50 GB per day and the link is down for three days, 150 GB must buffer locally and then drain without starving live traffic. Control-plane dependence is the subtle part: if the local cluster needs the cloud control plane to schedule pods, rotate certificates, or validate licences, autonomy is shorter than the marketing suggests. Air-gapped variants add signed update bundles carried in, allow-listed artifact registries mirrored inside, and telemetry exported as reviewed files rather than streams.</p>
+<p>Data synchronisation patterns mirror distributed systems: event streaming with store-and-forward queues for telemetry, scheduled bulk replication for reference data, and single-writer rules for operational records so conflicts are rare by construction.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a manufacturer runs vision inspection on factory lines. Cameras produce 2 TB of images per day per plant; sending all of it to cloud costs more in bandwidth than the inference is worth, and the line must stop a defective part within 100 ms. Design: GPU nodes on site run inference locally, only defect images and metadata (about 1% of volume, 20 GB per day) sync to cloud for model retraining and fleet analytics. Models are versioned artifacts pushed down weekly, with the previous version retained for rollback. If the WAN fails, inspection continues for at least 72 hours on cached credentials and local storage; sync resumes with store-and-forward. The cloud side never sits in the stop-the-line path.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Pattern</th><th>What runs on site</th><th>Control plane</th><th>Fits</th></tr></thead><tbody>
+<tr><td>AWS Outposts</td><td>AWS compute/storage rack</td><td>AWS region extends locally</td><td>AWS APIs with local latency/residency</td></tr>
+<tr><td>Google Distributed Cloud</td><td>GKE-based clusters, Google-managed</td><td>Google, with disconnected options</td><td>Kubernetes estate, edge and regulated sites</td></tr>
+<tr><td>Azure Arc</td><td>Your servers/clusters, Arc agents</td><td>Azure management/policy projection</td><td>Governing existing estate as Azure resources</td></tr>
+<tr><td>Azure Local</td><td>Azure-consistent HCI stack</td><td>Azure-connected, local operation</td><td>VM and Arc-enabled services on site</td></tr>
+<tr><td>Pure air-gapped</td><td>Fully self-contained stack</td><td>Local only, manual updates</td><td>Defence, critical infrastructure, strict sovereignty</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<p>The trade-off is operational: vendor-managed racks reduce local toil but impose hardware and connectivity requirements; Arc-style projection keeps your hardware but leaves patching and capacity to you.</p>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>WAN dependency in the critical path: a local process that blocks on a cloud API call fails exactly when the link does.</li>
+<li>Certificate and credential expiry during disconnection, bricking local services before storage fills.</li>
+<li>Split-brain configuration: changes made on both sides during an outage with no reconciliation rule.</li>
+<li>Update starvation in air-gapped sites: unpatched fleets drift months behind, and the eventual jump upgrade is the risky one.</li>
+<li>Underestimated sync backlog: catch-up traffic saturates the link and delays live operations after an outage.</li>
+<li>Treating the on-premises side as free: power, cooling, spares, physical security, and hands-on support are real line items.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Outposts versus Azure Arc, in one line each?</strong> A: Outposts brings AWS hardware and APIs into your facility; Arc projects Azure management and policy onto infrastructure you already own.</p>
+<p><strong>Q: How do you design for disconnected operation?</strong> A: Budget autonomy hours from credential TTLs, licence grace, and local storage over ingest rate; keep the critical path local; store-and-forward the rest.</p>
+<p><strong>Q: What crosses the hybrid boundary?</strong> A: Prefer metadata, aggregates, and exceptions over bulk raw data; push models and configuration down as versioned artifacts with rollback.</p>
+<p><strong>Q: How does air-gapping change operations?</strong> A: Updates arrive as signed bundles through a controlled path, registries are mirrored inside, telemetry leaves as reviewed exports, and patch cadence becomes a planned risk decision.</p>
+<p><strong>Q: Identity across both sides?</strong> A: Federate to one identity provider, cache credentials locally within the autonomy budget, and ensure revocation propagates when connectivity returns.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Placement drivers: latency, residency, disconnection, legacy adjacency, egress cost.</li>
+<li>Autonomy hours = min(credential TTL, licence grace, storage/ingest).</li>
+<li>Keep stop-the-line paths local; sync exceptions and metadata, not bulk raw data.</li>
+<li>Outposts = AWS rack on site; GDC = Google-managed edge; Arc = Azure management projection.</li>
+<li>Air-gap cost is operational: updates, telemetry, and support become manual channels.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Well-Architected Framework pillars (six pillars): https://docs.aws.amazon.com/wellarchitected/latest/framework/workloads.html</li>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Google Cloud Documentation, Google Distributed Cloud (software only) for bare metal (formerly Anthos clusters on bare metal): https://docs.cloud.google.com/kubernetes-engine/distributed-cloud/bare-metal/docs</li>
 </ul></article><nav class='pager'><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>&larr; Multi-cloud design: when it pays, when it's a tax</a><a class='next' href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,75 @@
 </aside>
 <main><article><h1 id="deployment-strategies-for-stateful-and-ai-workloads">Deployment strategies for stateful and AI workloads</h1>
 <blockquote>18.4 IaC, CI/CD &amp; release engineering · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Deployment strategies for stateful and AI workloads is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Rolling vs blue/green for databases, index swaps for RAG, model version pinning and shadow traffic. Follow-ups: rollback when the new version already wrote data/memories.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Deployment strategies for stateful and AI workloads adapt release mechanics to systems where state, data gravity or model behaviour make simple rolling updates unsafe: databases, queues, search indexes, vector stores, and model serving with large weights, warmup costs and quality (not just error-rate) regression risk.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           | Deployment strategies for stateful and |
+           |              AI workloads              |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Stateless services roll; stateful systems migrate. The release unit includes data format, replication topology and — for AI — model weights, prompts, embedding versions and eval results. Rollback may mean restoring data or re-embedding a corpus, not just redeploying a container.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Stateful patterns:</p>
 <ul>
-<li><strong>Rolling vs blue/green for databases, index swaps for RAG</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Model version pinning and shadow traffic. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Rollback when the new version already wrote data/memories</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>Expand-contract migrations</strong>: add new schema/columns, dual-write or backfill, switch reads, contract old schema — each step independently deployable and reversible.</li>
+<li><strong>Blue/green with replication</strong>: new cluster replicates from old (logical replication/CDC), cutover with brief write pause or proxy switch, old cluster retained for rollback window.</li>
+<li><strong>Rolling with quorum awareness</strong>: stateful sets upgrade one replica at a time respecting quorum (etcd, Kafka, Cassandra), PodDisruptionBudgets, and data rebalancing time in the rollout budget.</li>
+<li><strong>Shadow writes/reads</strong>: new system receives mirrored traffic, results compared, no user impact until confidence is earned.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Deployment strategies for stateful and AI workloads into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Deployment strategies for stateful and AI workloads under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
+<p>AI workload specifics:</p>
 <ul>
-<li>How would you measure whether Deployment strategies for stateful and AI workloads is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
+<li><strong>Model versioning as release artifact</strong>: weights + tokenizer + prompt templates + retrieval index version pinned together; canary by traffic percentage with quality metrics (eval scores on live sampled traffic, refusal rate, latency, cost per request), not only 5xx.</li>
+<li><strong>Embedding/index upgrades</strong>: dual-index, shadow-query comparison, alias cutover; never mix vector spaces.</li>
+<li><strong>Warmup</strong>: GPU model loading, CUDA graph capture, prefix-cache warming and autoscaling headroom before shifting traffic; cold replicas fail latency SLOs even when "healthy".</li>
+<li><strong>Fallback tiers</strong>: smaller model or cached responses when primary saturates; quality degradation is a designed state with user-visible honesty where required.</li>
 </ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<pre><code>cutover_risk ≈ data_divergence_window × write_rate   (minimise window, verify with checksums/counts)
+canary_quality_gate: promote if eval_score ≥ baseline − δ AND p95_latency ≤ SLO AND cost_per_request ≤ budget</code></pre>
+<p>Backup/restore is part of deployment: snapshot before migration, tested restore path, and a decision point after which rollback becomes roll-forward (once new-format writes exist that old code cannot read).</p>
+<p>Release planning for these workloads includes data validation gates: row counts, checksums, referential integrity and sampled record comparison between old and new systems before cutover, plus continuous divergence monitoring during dual-run periods. For AI systems, evaluation sets must cover the slices that matter commercially and for safety — languages, customer tiers, adversarial prompts — with thresholds agreed before the canary starts, not negotiated after ambiguous results. Communication is part of the strategy: support teams briefed on behaviour changes, status-page language prepared, and a named decision-maker for abort calls during the window.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: upgrading a RAG platform's embedding model and vector index for 40M chunks. Plan: build new index in parallel (dual-index storage cost for 2 weeks), shadow-evaluate on 2,000 golden queries (recall@50 must improve ≥3 points, citation precision not regress), canary 5% of traffic with live quality sampling, alias cutover, old index retained 14 days for rollback. Simultaneously the generation model canary runs separately — never change embedding and generation in one release, or regression attribution becomes impossible. Stateful analogue: Postgres major upgrade via logical replication to new cluster, cutover in a 2-minute write pause, old cluster kept 7 days.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Strategy</th><th>Best for</th><th>Cost</th><th>Rollback</th></tr></thead><tbody>
+<tr><td>Rolling (quorum-aware)</td><td>Replicated stateful sets</td><td>Low</td><td>Slow, version-skew limits</td></tr>
+<tr><td>Blue/green + replication</td><td>DB upgrades, index rebuilds</td><td>2× capacity during window</td><td>Fast until write divergence</td></tr>
+<tr><td>Expand-contract</td><td>Schema evolution</td><td>Engineering time</td><td>Per-step reversible</td></tr>
+<tr><td>Shadow traffic</td><td>New models/engines</td><td>Duplicate compute</td><td>Instant (no user impact)</td></tr>
+<tr><td>Canary with quality gates</td><td>Model/prompt changes</td><td>Eval infrastructure</td><td>Traffic shift back</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Schema migration and app deploy in one irreversible step; rollback plan that ignores writes made on the new version; canary judged on error rate while answer quality silently drops; GPU replicas receiving traffic before warmup; index alias cutover without dual-index evaluation; stateful rolling update violating quorum during AZ failure; feature flags hiding model changes from eval coverage.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Database major-version upgrade with near-zero downtime?</strong> A: Logical replication to new cluster, catch-up monitoring, proxy cutover, validation queries, retained old cluster; rehearse on a restored snapshot.</p>
+<p><strong>Q: Prompt change deployment?</strong> A: Version prompts like code, offline eval gate, canary with live quality sampling, instant rollback by config — treat as model change.</p>
+<p><strong>Q: Kafka/broker upgrades?</strong> A: Rolling broker restarts respecting ISR/quorum, protocol version pinning, client compatibility matrix, rebalancing throttled.</p>
+<p><strong>Q: When is roll-forward the only option?</strong> A: After irreversible data transformation; state the point of no return in the release plan before starting.</p>
+<p><strong>Q: Cost of dual-running?</strong> A: Budget duplicate capacity for the evaluation window; it is insurance priced against outage/regression cost.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Deployment strategies for stateful and AI workloads in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Expand-contract schemas; blue/green with replication for big stateful moves.</li>
+<li>Model + prompt + index versions release together; canary on quality, not just errors.</li>
+<li>Dual-index for embedding changes; shadow before serving.</li>
+<li>Warm GPU replicas before traffic; design fallback tiers.</li>
+<li>Name the point of no return; snapshot and test restore before crossing it.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0448-gitops-and-progressive-delivery-argo-cd-flux-blue-green-canary-feature-flags.html'>&larr; GitOps and progressive delivery: Argo CD/Flux, blue/green, canary, feature flags</a><a class='next' href='0450-policy-compliance-automation-and-audit-per-cloud.html'>Policy, compliance automation and audit per cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

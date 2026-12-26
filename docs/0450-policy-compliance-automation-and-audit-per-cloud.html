@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,69 @@
 </aside>
 <main><article><h1 id="policy-compliance-automation-and-audit-per-cloud">Policy, compliance automation and audit per cloud</h1>
 <blockquote>18.4 IaC, CI/CD &amp; release engineering · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Policy, compliance automation and audit per cloud is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>AWS Config/SCPs vs GCP org policies/SCC vs Azure Policy/Defender; continuous compliance evidence. Follow-ups: proving controls to a fintech auditor without screenshot archaeology.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Policy, compliance automation and audit per cloud encode rules — allowed regions, encryption, public exposure, logging, tagging — as machine-enforced guardrails with continuous evidence collection: AWS Organizations SCPs + Config + Security Hub, GCP Organization Policies + Security Command Center, Azure Policy + Defender for Cloud / Purview. Audit is the immutable record of who did what, retained and queryable.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |   Policy, compliance automation and    |
+           |            audit per cloud             |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Compliance by annual screenshot fails at cloud speed. The model that works: preventive controls block the irreversible mistakes, detective controls find and ticket the rest within hours, and evidence is a by-product of the platform rather than a quarterly archaeology project.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Three control types, deliberately balanced:</p>
 <ul>
-<li><strong>AWS Config/SCPs vs GCP org policies/SCC vs Azure Policy/Defender</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Continuous compliance evidence. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Proving controls to a fintech auditor without screenshot archaeology</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>Preventive</strong>: SCPs/organization policies/Azure Policy deny effects — cannot disable audit logging, cannot deploy outside approved regions, cannot make storage public, cannot use unencrypted volumes. Few, high-confidence, tested in sandbox first; every preventive control needs an exemption path with owner and expiry.</li>
+<li><strong>Detective</strong>: AWS Config rules, GCP SCC findings / Forseti-style scanners, Azure Policy audit effects evaluating continuously; findings routed to owners with SLAs by severity, auto-remediation for safe fixes (enable logging, apply tags, close public ports) with change records.</li>
+<li><strong>Evidence/audit</strong>: CloudTrail (org trail to log-archive account, log-file validation, Object Lock), Cloud Audit Logs (admin activity, data access where enabled, aggregated sinks), Azure Activity Log + Entra logs to Log Analytics/SIEM. Retention per regulation (often 1–7 years), immutable storage, access restricted to security/audit roles, alerting on high-risk events (policy changes, root/owner use, logging tampering).</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Policy, compliance automation and audit per cloud into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Policy, compliance automation and audit per cloud under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Policy, compliance automation and audit per cloud is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Frameworks mapping: controls mapped to CIS Benchmarks, NIST, SOC 2, ISO 27001, PCI DSS via Security Hub standards, SCC compliance reports, Defender regulatory compliance dashboard — one control implementation satisfying many framework line items, with shared-responsibility boundaries documented per service.</p>
+<p>Policy as code: policies in Git, reviewed, tested against sandbox accounts, rolled out in audit mode before deny mode, with compliance dashboards showing coverage (% accounts/projects/subscriptions under each control) — uncovered scope is the finding auditors actually care about.</p>
+<pre><code>control_coverage = resources_evaluated / resources_in_scope    (target 100%; gaps named, not averaged away)
+remediation_sla: critical 24h, high 7d, medium 30d (example) with ageing reports to owners</code></pre>
+<p>Data protection controls complete the picture: DLP scanning (Macie, Sensitive Data Protection, Purview), key-management requirements, backup policies enforced centrally (AWS Backup policies, backup plans, Azure Backup policies), and vulnerability management feeding the same findings queue.</p>
+<p>Continuous compliance also covers change management: infrastructure changes through reviewed pipelines, emergency changes logged and retrospectively approved, and segregation of duties enforced by identity design rather than policy documents. Vulnerability and patch posture feed the same system — scanner findings with SLAs, golden images rebuilt on cadence, exception ageing reviewed monthly. The cultural marker of maturity is engineers checking compliance dashboards before auditors ask, because controls were designed with delivery teams instead of imposed on them; security that blocks releases without explanation gets routed around, and routed-around controls provide neither security nor evidence.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical SOC 2 + PCI estate across 80 AWS accounts. Preventive: SCPs deny CloudTrail tampering, public S3, unapproved regions, non-PCI accounts touching cardholder VPCs. Detective: Config rules for encryption, MFA, open security groups; Security Hub aggregates GuardDuty/Inspector/Macie findings into one queue with owner routing by account tags. Evidence: org CloudTrail to immutable log account, Config snapshots, access reviews quarterly. Auditor request "prove encryption and logging across production" becomes a dashboard export with coverage percentages and exception list — two exceptions, both expiring, both owned. The programme metric is mean time to remediate critical findings, trending down quarter over quarter.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Preventive ceiling</td><td>SCPs, permission boundaries</td><td>Org policies, VPC-SC</td><td>Azure Policy deny, RBAC</td></tr>
+<tr><td>Detective engine</td><td>Config rules, Security Hub</td><td>SCC, policy analyser</td><td>Azure Policy audit, Defender</td></tr>
+<tr><td>Audit log</td><td>CloudTrail org trail</td><td>Cloud Audit Logs</td><td>Activity + Entra logs</td></tr>
+<tr><td>Framework mapping</td><td>Security Hub standards</td><td>SCC compliance</td><td>Defender regulatory compliance</td></tr>
+<tr><td>Auto-remediation</td><td>SSM Automation, EventBridge</td><td>SCC/Eventarc functions</td><td>Policy deployIfNotExists, Logic Apps</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Preventive policies so broad they block incident response; exemptions without expiry becoming permanent architecture; audit logs in accounts workload admins can modify; findings queues nobody owns; compliance dashboards averaging away uncovered accounts; data-access logging disabled for cost then needed for forensics; controls mapped to frameworks on paper with no technical enforcement.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Preventive vs detective balance?</strong> A: Prevent the irreversible and security-critical (logging off, public data, region escape); detect and remediate the rest to keep delivery moving.</p>
+<p><strong>Q: Exemption process?</strong> A: Ticket with business justification, compensating controls, owner, expiry ≤90 days, visible on compliance dashboard; expired exemptions auto-revert to enforcement.</p>
+<p><strong>Q: Prove audit log integrity?</strong> A: Immutable storage (Object Lock/retention), log validation digests, separate security account, alerting on gaps in delivery.</p>
+<p><strong>Q: Multi-cloud policy consistency?</strong> A: Common control intent, native implementation per cloud, unified findings view; do not force identical mechanisms.</p>
+<p><strong>Q: Auditor-ready evidence?</strong> A: Continuous collection mapped to framework controls, coverage metrics, exception register, access-review records — generated, not assembled.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Policy, compliance automation and audit per cloud in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Prevent irreversible, detect the rest, evidence as by-product.</li>
+<li>SCPs/Org Policies/Azure Policy; Config/SCC/Defender findings with owner SLAs.</li>
+<li>Org audit trail to immutable log account; alert on tampering and root use.</li>
+<li>Exemptions owned, expiring, visible. Coverage % reported honestly.</li>
+<li>Policy as code: audit mode first, then deny.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0449-deployment-strategies-for-stateful-and-ai-workloads.html'>&larr; Deployment strategies for stateful and AI workloads</a><a class='next' href='0451-developer-platforms-idp-on-cloud-golden-paths-and-paved-roads.html'>Developer platforms (IDP) on cloud: golden paths and paved roads &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

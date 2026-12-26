@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,70 @@
 </aside>
 <main><article><h1 id="observability-per-cloud-opentelemetry-cloudwatch-x-ray-vs-cloud-monitoring-trace-vs-azure-monitor-app-insights">Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights</h1>
 <blockquote>18.5 Reliability, DR, compliance &amp; FinOps · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Native vs OTel-first instrumentation, log/metric/trace pricing traps, and joining AI traces with infra telemetry. Follow-ups: sampling strategy that keeps agent failure traces affordable.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Observability per cloud combines metrics, logs and traces — CloudWatch + X-Ray, Cloud Monitoring/Logging/Trace, Azure Monitor + Application Insights — increasingly unified by OpenTelemetry instrumentation that keeps telemetry portable while backends remain cloud-native or third-party.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |       CloudWatch/X-Ray vs Cloud        |
+           | Monitoring/Trace vs Azure Monitor/App  |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Monitoring asks known questions (is CPU high?); observability answers unknown ones (why are checkout errors spiking for one tenant in one AZ?). The design goal is high-cardinality, correlated telemetry — trace IDs joining logs, metrics and exemplars — at a cost that does not punish the teams who instrument well.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Instrumentation standard: OpenTelemetry SDKs/collectors emit traces, metrics and logs in OTLP; collector pipelines process (batch, sample, redact, route) to backends. This decouples code from vendor agents — ADOT (AWS), Google Cloud Ops agents/OTel, Azure Monitor OpenTelemetry distro — and lets platform teams change backends without re-instrumenting services.</p>
+<p>Per-cloud backends:</p>
 <ul>
-<li><strong>Native vs OTel-first instrumentation</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Log/metric/trace pricing traps, and joining AI traces with infra telemetry. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Sampling strategy that keeps agent failure traces affordable</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>AWS</strong>: CloudWatch Metrics/Logs (Logs Insights queries), X-Ray traces (or CloudWatch Application Signals), Container Insights, Synthetics canaries, RUM; metric streams to third parties.</li>
+<li><strong>GCP</strong>: Cloud Monitoring (PromQL-compatible), Cloud Logging with log-based metrics, Cloud Trace, Error Reporting, SLO monitoring built in; Managed Service for Prometheus for Kubernetes metrics.</li>
+<li><strong>Azure</strong>: Azure Monitor metrics/logs (KQL), Application Insights (traces, dependencies, live metrics), Log Analytics workspaces, Azure Managed Grafana; diagnostic settings route resource logs centrally.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Signal design: RED metrics per service (rate, errors, duration), USE for resources (utilisation, saturation, errors), structured logs with trace/span IDs and tenant context, head-based sampling for traces with tail-based retention of errors/slow traces in the collector. SLOs with error budgets and burn-rate alerts replace threshold soup; alerts page on user impact, ticket on capacity trends.</p>
+<p>Cost engineering: log volume is the usual bill shock — log levels in production, sampling of high-volume info logs, metric cardinality discipline (no user IDs as metric labels), retention tiers (hot days, archive to object storage), and per-team showback. Cardinality explosions in Prometheus-style systems are an availability risk, not just cost.</p>
+<pre><code>alert_quality = actionable_pages / total_pages   (target high; every page needs a runbook)
+telemetry_cost ≈ log_GB_ingested + metric_series + trace_spans_retained   (budget per service)</code></pre>
+<p>Platform ownership keeps telemetry coherent: the platform team owns collector pipelines, sampling policy, dashboard templates and cost guardrails; service teams own instrumentation quality and alert runbooks. New services inherit dashboards and alerts from the golden path, so observability is present at first deploy rather than added after the first incident. Review alert quality monthly — pages with no action get fixed or deleted, missing signals from incident reviews become instrumentation tickets. The system is healthy when an on-call engineer can answer what changed, who is affected and where it hurts within minutes, from one trace or dashboard link in the alert.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: 80 microservices on EKS/GKE/AKS mix, incident MTTR dominated by "which service, which deploy". Programme: OTel auto-instrumentation plus manual spans on business operations, collector per cluster with tail sampling (keep errors + p95 traces, 5% baseline), logs structured JSON with trace IDs, RED dashboards generated per service from catalogue metadata, SLO burn alerts paging owning teams. Log ingestion drops 40% after removing debug payloads and sampling health-check logs; MTTR falls because one trace ID joins edge to database. AI services add token/cost/latency metrics and prompt/response sampling with redaction into the same pipeline.</p>
+<p>Exemplars linking metric spikes to example traces shorten diagnosis further, connecting aggregate symptoms to individual request evidence without searching blindly.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Metrics/logs</td><td>CloudWatch</td><td>Cloud Monitoring/Logging</td><td>Azure Monitor/Log Analytics</td></tr>
+<tr><td>Tracing</td><td>X-Ray, Application Signals</td><td>Cloud Trace</td><td>Application Insights</td></tr>
+<tr><td>Query language</td><td>Logs Insights, Metrics Insights</td><td>PromQL, MQL, LogQL-style</td><td>KQL</td></tr>
+<tr><td>K8s metrics</td><td>Container Insights, AMP</td><td>Managed Prometheus</td><td>Container Insights, Managed Prometheus</td></tr>
+<tr><td>OTel path</td><td>ADOT collector</td><td>OTel collector/exporters</td><td>Azure Monitor OTel distro</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Unstructured logs without correlation IDs; metric labels with unbounded cardinality; alerts on causes (CPU) instead of symptoms (error budget burn); sampling that discards error traces; PII/secrets in logs and traces; dashboards per engineer instead of per service; telemetry pipeline as single point of failure with no buffering; retention so short that last week's incident is uninvestigable.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: OpenTelemetry or vendor agents?</strong> A: OTel instrumentation and collector pipeline; backend choice stays reversible and multi-cloud consistent.</p>
+<p><strong>Q: Sampling strategy?</strong> A: Head-based baseline plus tail-based keep for errors/slow/rare routes; always keep deploy markers and SLO-relevant signals unsampled.</p>
+<p><strong>Q: Log cost control?</strong> A: Levels, sampling, field discipline, retention tiers, per-team budgets and alerts on ingestion anomalies.</p>
+<p><strong>Q: SLO alerting design?</strong> A: Multi-window burn-rate alerts tied to error budgets; page on fast burn, ticket on slow burn; runbooks linked in alerts.</p>
+<p><strong>Q: Observability for AI features?</strong> A: Token, latency, cost, quality-score and guardrail metrics as first-class signals, joined by trace ID to infra telemetry.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>OpenTelemetry everywhere; backends CloudWatch/X-Ray, Monitoring/Trace, Azure Monitor/App Insights.</li>
+<li>RED for services, USE for resources, structured logs with trace IDs.</li>
+<li>Tail sampling keeps errors; cardinality discipline keeps costs sane.</li>
+<li>SLO burn-rate alerts over threshold soup; every page has a runbook.</li>
+<li>Budget telemetry per service; showback drives hygiene.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Well-Architected Framework pillars (six pillars): https://docs.aws.amazon.com/wellarchitected/latest/framework/workloads.html</li>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0454-data-residency-sovereignty-and-compliance-architecture.html'>&larr; Data residency, sovereignty and compliance architecture</a><a class='next' href='0456-finops-and-cost-architecture-per-cloud.html'>FinOps and cost architecture per cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

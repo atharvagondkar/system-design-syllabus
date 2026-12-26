@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a class='active' href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -531,61 +531,73 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="quotas-limits-and-capacity-planning-per-cloud">Quotas, limits and capacity planning per cloud</h1>
-<blockquote>18.5 Reliability, DR, compliance &amp; FinOps · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Quotas, limits and capacity planning per cloud is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Service quotas as architecture constraints: model TPM/RPM, GPU capacity, IP/API limits; quota increase lead times and multi-region quota strategy. Follow-ups: launch-day throttling incident playbook.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Service quotas as architecture constraints</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Model TPM/RPM, GPU capacity, IP/API limits</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Quota increase lead times and multi-region quota strategy. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Launch-day throttling incident playbook</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Quotas, limits and capacity planning per cloud into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Quotas, limits and capacity planning per cloud under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Quotas, limits and capacity planning per cloud is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<main><article><h2 id="definition">Definition</h2>
+<p>A cloud quota is a provider-enforced ceiling on how much of a resource an account, project, or subscription may consume in a scope, usually a region. Capacity planning is the discipline of forecasting demand, comparing it with those ceilings and with physical availability, and reserving or requesting headroom before growth or failure makes the ceiling binding. Quotas differ from rate limits: a quota might cap running vCPUs, elastic IPs, or load balancers, while a rate limit caps API calls or tokens per minute. Some quotas are adjustable by request, some are hard, and neither guarantees that the underlying hardware exists in a particular Availability Zone at a particular minute.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |  Quotas, limits and capacity planning  |
+           |               per cloud                |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Think of quotas as the width of doors you have already been granted, not the size of the building. Autoscaling can open more doors only if the account is allowed through them. A service that scales beautifully in a load test in one region can fail its first real launch because the production account has a default GPU quota of zero, a regional vCPU limit below the failover requirement, or an API throttle on the control plane used to create instances. Capacity work therefore starts weeks before peak: inventory, forecast, request, reserve, then test the actual launch path.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Build a quota ledger keyed by cloud, account or project, region, service, resource, current usage, granted limit, forecast peak, and failover peak. AWS exposes Service Quotas and Trusted Advisor checks; GCP exposes quotas per project and region in Cloud Console and via monitoring metrics; Azure exposes subscription and regional vCPU quotas and resource-provider limits. Alert at thresholds such as 70% for planning and 85% for escalation, but set the threshold from lead time: if a quota increase can take days and demand doubles weekly, 70% is already late.</p>
+<p>The core sizing equation separates steady demand, burst, and failure absorption:</p>
+<pre><code>required_capacity = max(peak_demand, demand_after_losing_largest_failure_domain)
+headroom_ratio    = granted_quota / required_capacity
+request_trigger   = forecast_date_when_usage &gt; 0.8 * granted_quota</code></pre>
+<p>For a three-AZ service that must survive one AZ loss at peak, each AZ normally carries one third of traffic but the surviving two must carry all of it, so provisioned capacity is at least 1.5x peak before safety margin. Reservations change the guarantee: AWS Capacity Reservations and Azure capacity reservation groups reserve instance capacity in a zone; GCP reservations and committed-use discounts are related but not identical, because a discount commitment alone does not reserve zonal hardware. Spot or preemptible capacity needs a separate plan because it can be reclaimed precisely when regional demand is high.</p>
+<p>Also plan control-plane limits: instance launch rate, Kubernetes node provisioning, load-balancer target registration, DNS change rate, and model-API tokens per minute. Data-plane capacity without control-plane throughput still fails during a rapid scale-out or a region evacuation.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a checkout API peaks at 12,000 requests per second. Load testing shows one node sustains 400 rps at the p95 latency target, so peak needs 30 nodes. Spread over three AZs, losing one AZ leaves two thirds of the fleet, so the fleet must be 45 nodes to keep 30 effective after failure. Add 20% growth headroom and the request becomes 54 nodes. If each node is 8 vCPUs, that is 432 vCPUs in the region, before batch jobs and the staging account's shared quota pool are counted. If the granted regional quota is 256 vCPUs, the design is not merely tight, it cannot execute its own failover story. The fix is a quota request to at least 512 vCPUs, a capacity reservation for the baseline 36 nodes, and a game day that terminates one AZ's nodes while watching launch throttling.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Guarantee</th><th>Cost profile</th><th>Best for</th></tr></thead><tbody>
+<tr><td>Default quotas + autoscaling</td><td>None beyond granted limits</td><td>Lowest, pay for use</td><td>Early products, spiky stateless tiers</td></tr>
+<tr><td>Raised quotas only</td><td>Permission, not hardware</td><td>No direct cost</td><td>Removing artificial ceilings early</td></tr>
+<tr><td>Capacity reservations</td><td>Zonal hardware held for you</td><td>Pay whether used or not</td><td>Baseline fleets, GPU scarcity, regulated launches</td></tr>
+<tr><td>Committed-use discounts</td><td>Price, usually not placement</td><td>Discount for 1-3 year commitment</td><td>Stable baselines with flexible placement</td></tr>
+<tr><td>Spot / preemptible</td><td>None; reclaimable</td><td>Deep discount</td><td>Batch, CI, fault-tolerant inference overflow</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<p>Raising quotas is nearly free, so do it early and generously where policy allows. Reservations convert uncertainty into a fixed bill, so reserve the floor you are confident about and let on-demand or spot absorb the variable part.</p>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Quotas, limits and capacity planning per cloud in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Quota granted in the wrong region or account: limits are scoped, and a new production account often starts lower than the sandbox where the prototype ran.</li>
+<li>GPU and specialised instance families have separate, often zero-default quotas; approval can require a business case and lead time.</li>
+<li>Failover maths forgotten: quota sized for peak in all AZs cannot absorb an AZ loss or a regional evacuation into a secondary region with default limits.</li>
+<li>Quota increase approved but no physical capacity: <code>InsufficientInstanceCapacity</code> style errors still occur for hot instance types in a zone.</li>
+<li>Shared quotas consumed by batch, CI, or a runaway autoscaler, starving the customer-facing tier; separate accounts or projects are a quota firewall.</li>
+<li>Treating tokens-per-minute for a managed model as infinite; inference launches throttle on request and token quotas before compute does.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you size quota for a multi-AZ service?</strong> A: Start from measured per-node throughput at the latency target, compute nodes for peak, then divide by the fraction surviving the largest failure domain, add growth headroom, and convert to the quota unit, usually vCPUs per instance family per region.</p>
+<p><strong>Q: Quota increase versus capacity reservation?</strong> A: A quota is permission to consume up to a ceiling; a reservation holds actual zonal capacity. For scarce GPUs or a fixed launch date, permission without hardware is insufficient.</p>
+<p><strong>Q: How early do you request increases?</strong> A: Based on forecast crossing 80% of the limit minus provider lead time; for GPUs and large vCPU jumps, weeks ahead with a named event and expected duration.</p>
+<p><strong>Q: What breaks first in a region evacuation?</strong> A: Usually the destination region's quotas, image and snapshot availability, and control-plane launch rates, not the application code. Pre-raise quotas and rehearse the evacuation.</p>
+<p><strong>Q: How do you stop one team eating everyone's quota?</strong> A: Separate accounts/projects per environment, quota alarms per owner, and admission limits in the platform so batch work cannot consume the production floor.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Quota = permission ceiling; reservation = held hardware; commitment = price.</li>
+<li>Three-AZ, survive one loss: provision at least 1.5x peak before margin.</li>
+<li>Alert at 70% to plan, 85% to escalate; earlier if lead time is long.</li>
+<li>Ledger fields: scope, region, resource, usage, limit, peak, failover peak, owner.</li>
+<li>GPU, token-per-minute, and control-plane limits are the usual launch-day surprises.</li>
+<li>Separate accounts/projects are the simplest quota blast-radius control.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Well-Architected Framework pillars (six pillars): https://docs.aws.amazon.com/wellarchitected/latest/framework/workloads.html</li>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0456-finops-and-cost-architecture-per-cloud.html'>&larr; FinOps and cost architecture per cloud</a><a class='next' href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
