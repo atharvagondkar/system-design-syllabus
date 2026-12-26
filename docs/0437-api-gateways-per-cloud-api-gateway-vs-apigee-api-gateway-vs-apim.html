@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,67 @@
 </aside>
 <main><article><h1 id="api-gateways-per-cloud-api-gateway-vs-apigee-api-gateway-vs-apim">API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Auth, quotas, throttling, request transformation and developer portals; gateway placement for model/agent APIs. Follow-ups: token-based rate limiting for LLM APIs and gateway latency budget.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>API gateways are the managed front door for APIs: routing, authentication, rate limiting, quotas, request transformation, versioning and analytics. AWS API Gateway, GCP Apigee (and the lighter API Gateway), and Azure API Management (APIM) differ in depth: Apigee and APIM are full API-management platforms with developer portals and productisation; AWS API Gateway is a leaner request router tightly bound to Lambda and AWS services.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |  API Gateway vs Apigee/API Gateway vs  |
+           |                  APIM                  |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>A gateway earns its place when many consumers, partners or products share APIs and need keys, quotas, plans and observability in one place. For a single internal service behind a load balancer, a gateway can be pure overhead — latency, cost per request, and another config surface.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Common capabilities: API keys and OAuth2/JWT validation, per-client rate limits and quotas, request/response transformation, caching, versioning (path/header), mocking, developer portal with onboarding and analytics. Placement options: public edge, private/internal (VPC/VNet-attached), and hybrid/self-hosted data plane (Apigee hybrid, APIM self-hosted gateway, AWS patterns with ALB + authorizers).</p>
 <ul>
-<li><strong>Request transformation and developer portals</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Gateway placement for model/agent APIs. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Token-based rate limiting for LLM APIs and gateway latency budget</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>AWS API Gateway</strong>: REST APIs (rich features: usage plans, API keys, request validation, caching, WAF) vs HTTP APIs (cheaper, lower latency, JWT authorizers, fewer features) vs WebSocket APIs. Lambda authorizers for custom auth; resource policies for private APIs via VPC endpoints. Throttling at account/stage/method levels; 29-second integration timeout is a hard design constraint.</li>
+<li><strong>Apigee</strong>: proxy bundles with policies (SpikeArrest, Quota, OAuth, mediation, threat protection), environments, API products and developer apps; analytics and monetisation built in. GCP API Gateway is the lightweight OpenAPI-driven option fronting Cloud Run/functions.</li>
+<li><strong>Azure APIM</strong>: tiers from Consumption (serverless, per-call) to Premium (VNet injection, multi-region gateways, self-hosted gateway for hybrid/on-prem). Policy XML for transformation/auth/rate-limit; developer portal; workspaces for federated API teams.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Auth design: validate JWTs at the gateway (issuer, audience, scopes), pass identity context to backends over mTLS or signed headers, and never trust client-supplied identity headers that bypass the gateway — backends must reject direct traffic (private networking, security groups, or gateway-signed tokens).</p>
+<pre><code>gateway_cost ≈ requests × per_request_fee + data_processed   (at 1B req/month, per-request fees dominate — compare with ALB/Envoy self-hosted)
+added_latency ≈ 1–10 ms typical (hypothetical), more with transformation/authorizer calls</code></pre>
+<p>Governance scales with the catalogue: API design standards (naming, errors, pagination, idempotency keys) enforced by linting OpenAPI specs in CI, gateway policies templated per environment, and lifecycle states (preview, GA, deprecated, retired) visible in the portal with consumer notifications. Analytics per consumer — latency, error rate, quota headroom — turn support conversations from anecdotes into data, and identify the partners who need migration help before a version sunset becomes an incident.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical partner API: 200 partners, tiered quotas (free 10k/day, paid 1M/day), OAuth2 client credentials, versioned v1/v2, SLA 99.9%. Gateway provides API products per tier, quota counters, spike arrest per partner, JWT validation, request logging to analytics, and a developer portal for self-service keys. Backend services stay private; gateway is the only ingress. Cost check: 300M requests/month at API-Gateway-REST-like pricing (~$3.50/million) ≈ $1,050/month plus caching — acceptable against partner revenue, but the same traffic internal-only would justify HTTP APIs or plain ALB at a fraction. The gateway decision is a product decision, not just a routing one.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS API Gateway</th><th>Apigee / GCP API Gateway</th><th>Azure APIM</th></tr></thead><tbody>
+<tr><td>Positioning</td><td>Lean router + usage plans</td><td>Full API management / lightweight</td><td>Full API management</td></tr>
+<tr><td>Auth</td><td>IAM, Lambda/JWT authorizers, API keys</td><td>OAuth policies, API keys</td><td>OAuth/JWT policies, subscriptions</td></tr>
+<tr><td>Private/hybrid</td><td>Private APIs via VPC endpoints</td><td>Apigee hybrid runtime</td><td>VNet injection, self-hosted gateway</td></tr>
+<tr><td>Portal/products</td><td>Basic usage plans</td><td>Developer portal, products, monetisation</td><td>Developer portal, products, workspaces</td></tr>
+<tr><td>Watch-out</td><td>29 s timeout, REST vs HTTP feature split</td><td>Cost/complexity at small scale</td><td>Tier features (VNet only on higher tiers)</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Gateway as the only auth layer while backends remain publicly reachable; API keys treated as authentication for sensitive APIs; quota counters that are eventually consistent surprising burst behaviour; transformation policies becoming an untestable second codebase; versioning by forking whole APIs with no deprecation path; caching authenticated responses across users; per-request pricing shock at high internal volume.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Gateway vs service mesh vs plain LB?</strong> A: Gateway for north-south consumer management; mesh for east-west identity/telemetry; LB when no per-consumer policy is needed.</p>
+<p><strong>Q: Rate limiting fairness?</strong> A: Token buckets per API key/client plus global spike arrest; return 429 with Retry-After; quotas for billing tiers, limits for protection — separate concepts.</p>
+<p><strong>Q: Long-running operations?</strong> A: Async pattern — 202 + status polling/webhooks; gateway timeouts make synchronous long calls fragile.</p>
+<p><strong>Q: Multi-region APIs?</strong> A: APIM multi-region gateways, Apigee multi-region, AWS regional APIs behind Route 53/CloudFront; quota counters and key replication are the hard part.</p>
+<p><strong>Q: Versioning strategy?</strong> A: URI version for breaking changes, additive evolution otherwise, sunset headers and usage analytics before retiring versions.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Apigee/APIM = API product platform; AWS API Gateway = lean router (REST vs HTTP APIs).</li>
+<li>Validate JWT at gateway; backends private and reject non-gateway traffic.</li>
+<li>Quotas (billing) ≠ rate limits (protection); both per consumer.</li>
+<li>Per-request pricing decides internal vs partner use; 29 s AWS integration cap.</li>
+<li>Portal, products and analytics are the reason to buy management depth.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0436-load-balancing-per-cloud-alb-nlb-vs-cloud-load-balancing-vs-azure-lb-app-gateway.html'>&larr; Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door</a><a class='next' href='0438-secrets-keys-and-certificates-per-cloud-kms-secrets-manager-vs-kms-secret-manage.html'>Secrets, keys and certificates per cloud: KMS/Secrets Manager vs KMS/Secret Manager vs Key Vault &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

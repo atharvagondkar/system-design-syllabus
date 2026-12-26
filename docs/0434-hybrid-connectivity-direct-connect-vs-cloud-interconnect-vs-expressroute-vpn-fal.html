@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,69 @@
 </aside>
 <main><article><h1 id="hybrid-connectivity-direct-connect-vs-cloud-interconnect-vs-expressroute-vpn-fallbacks">Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Dedicated links vs VPN, bandwidth/latency/SLA trade-offs, redundant paths and BGP design. Follow-ups: customer data-centre to cloud migration cutover and link failure behaviour.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Hybrid connectivity links on-premises networks to cloud with dedicated circuits — AWS Direct Connect, GCP Cloud Interconnect (Dedicated/Partner), Azure ExpressRoute — backed by IPsec VPN for resilience or smaller sites. The design variables are bandwidth, latency determinism, redundancy across facilities, and how routing (BGP) fails over.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |  Direct Connect vs Cloud Interconnect  |
+           |     vs ExpressRoute, VPN fallbacks     |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>The internet is a fine backup and a poor primary for latency-sensitive, high-volume or regulated traffic. Dedicated circuits buy predictable performance and private addressing; they do not buy encryption by default or immunity from a single facility failure — both must be designed explicitly.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Building blocks:</p>
 <ul>
-<li><strong>Dedicated links vs VPN, bandwidth/latency/SLA trade-offs</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Redundant paths and BGP design. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Customer data-centre to cloud migration cutover and link failure behaviour</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>AWS Direct Connect</strong>: dedicated (1/10/100 Gbps) or hosted connections via partners; virtual interfaces — private VIF to VPCs via Direct Connect Gateway, transit VIF to Transit Gateway, public VIF to AWS public endpoints. MACsec available on dedicated links at supported locations; IPsec over Direct Connect for encryption where required.</li>
+<li><strong>GCP Cloud Interconnect</strong>: Dedicated (10/100 Gbps) or Partner Interconnect; VLAN attachments to Cloud Routers with BGP; Cross-Cloud Interconnect links GCP to AWS/Azure/Oracle directly. MACsec for Dedicated Interconnect; HA VPN (99.99% SLA with dual tunnels/interfaces) as backup or primary for smaller bandwidth.</li>
+<li><strong>Azure ExpressRoute</strong>: circuits via providers, peering types (private, Microsoft), ExpressRoute Direct for 10/100 Gbps and MACsec; Global Reach links on-prem sites through Microsoft's backbone; VPN gateway as backup with BGP failover.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Resilience design: two circuits in different facilities/edge locations, diverse carrier paths where possible, BGP with BFD for fast detection, AS-path/local-pref tuning so primary/backup behaviour is deterministic and tested. Single circuit + VPN backup is the common mid-tier; dual active circuits with ECMP for bandwidth aggregation where the cloud side supports it.</p>
+<p>Routing and addressing: private ASN allocation, route summarisation to stay under cloud route limits, no overlapping CIDRs between on-prem and cloud (the hybrid design killer), DNS forwarding both ways with conditional rules, and MTU alignment (jumbo frames where supported end-to-end, else MSS clamping to avoid silent black holes).</p>
+<pre><code>failover_time ≈ BFD_detection (sub-second to seconds) + BGP_convergence + application_reconnect
+bandwidth_headroom: size circuits for p95 + failover_absorption, i.e. one circuit must carry critical traffic alone</code></pre>
+<p>Encryption posture: dedicated circuits are private but not encrypted; regulated traffic often still runs IPsec or MACsec, accepting throughput/MTU overhead. State the threat model explicitly — carrier trust vs compliance checkbox vs genuine interception risk.</p>
+<p>Operational ownership must be explicit: who calls the carrier at 2 a.m., where demarcation points sit, and what telemetry (interface errors, BGP session state, light levels on fibre) is monitored on both sides. Circuit provisioning lead times run weeks to months, so hybrid capacity belongs on the programme plan beside data-centre exits, not after them. Keep a documented degraded mode: which workloads shed, queue or run locally when only VPN bandwidth remains, agreed with the business before the first real failure chooses for you.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: headquarters + plant systems replicate 4 TB/night to cloud analytics and run latency-sensitive MES queries against cloud-hosted services. Sustained replication window 6 hours → 4 TB × 8 / 21,600 s ≈ 1.5 Gbps average, peaks 3 Gbps. Design: dual 10 Gbps circuits in separate facilities (headroom for growth + failover), BGP primary/backup with BFD, IPsec not required after threat-model review but MACsec enabled, VPN 1 Gbps as third path for management traffic only. Failover test quarterly: withdraw primary BGP session in a maintenance window and measure application behaviour — untested failover is a hypothesis, not resilience.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Direct Connect</th><th>Cloud Interconnect</th><th>ExpressRoute</th></tr></thead><tbody>
+<tr><td>Speeds</td><td>1–100 Gbps</td><td>10/100 Gbps dedicated; partner lower</td><td>Up to 100 Gbps (Direct)</td></tr>
+<tr><td>Cloud-side construct</td><td>DX Gateway / Transit Gateway</td><td>Cloud Router VLAN attachments</td><td>ExpressRoute Gateway / Virtual WAN</td></tr>
+<tr><td>Encryption options</td><td>MACsec, IPsec overlay</td><td>MACsec, HA VPN overlay</td><td>MACsec (Direct), IPsec overlay</td></tr>
+<tr><td>Cross-cloud</td><td>Via partners/carriers</td><td>Cross-Cloud Interconnect native</td><td>Via providers</td></tr>
+<tr><td>VPN backup SLA</td><td>Site-to-Site VPN</td><td>HA VPN 99.99%</td><td>VPN Gateway active-active</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Both circuits in the same facility/carrier duct; BGP route limits exceeded by chatty on-prem summarisation failures; overlapping CIDRs forcing NAT hacks; MTU black holes passing ping but dropping large packets; DNS still resolving to on-prem during cloud failover; failover never tested under load; bandwidth sized for average, saturated at month-end peaks; assuming dedicated means encrypted for compliance sign-off.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: VPN-only acceptable when?</strong> A: Low bandwidth (&lt;1–2 Gbps), tolerant latency, small sites, or as backup; HA VPN designs reach four-nines SLA on GCP/Azure/AWS with dual tunnels.</p>
+<p><strong>Q: Active-active vs active-passive circuits?</strong> A: Active-active for bandwidth and smoother failure, with careful BGP/ECMP and stateful firewall symmetry; active-passive simpler to reason about and test.</p>
+<p><strong>Q: Cloud-to-cloud connectivity?</strong> A: Cross-Cloud Interconnect (GCP), carrier/partner fabrics, or IPsec over internet for modest needs; watch egress pricing on the sending cloud.</p>
+<p><strong>Q: Latency budget check?</strong> A: Measure facility-to-region RTT (speed of light ≈ 1 ms per 100 km fibre round trip roughly 2×), place latency-sensitive tiers accordingly.</p>
+<p><strong>Q: Cost model?</strong> A: Port hours + cross-connect/carrier fees + data transfer (often reduced/waived on dedicated circuits vs internet egress) — compare against VPN + egress at real volumes.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Direct Connect ≈ Cloud Interconnect ≈ ExpressRoute; VPN is backup or small-site primary.</li>
+<li>Two facilities, diverse carriers, BGP+BFD, tested failover.</li>
+<li>Private ≠ encrypted: MACsec/IPsec decision stated explicitly.</li>
+<li>Non-overlapping CIDRs, summarised routes, MTU aligned.</li>
+<li>Size for failover absorption, not just average load.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0433-vpc-vnet-design-per-cloud-subnets-nat-private-endpoints.html'>&larr; VPC/VNet design per cloud: subnets, NAT, private endpoints</a><a class='next' href='0435-dns-and-traffic-steering-per-cloud-route-53-vs-cloud-dns-vs-azure-dns-traffic-ma.html'>DNS and traffic steering per cloud: Route 53 vs Cloud DNS vs Azure DNS/Traffic Manager/Front Door &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

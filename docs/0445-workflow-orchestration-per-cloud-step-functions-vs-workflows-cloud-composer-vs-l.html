@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a class='active' href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,68 @@
 </aside>
 <main><article><h1 id="workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-logic-apps-durable-functions">Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</h1>
 <blockquote>18.3 Data, messaging &amp; edge per cloud · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Managed state machines vs code-first durable execution for agent/human-approval workflows. Follow-ups: long waits, compensation/saga steps, and visibility into stuck executions.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Workflow orchestration per cloud — Step Functions (AWS), Workflows + Cloud Composer/Airflow (GCP), Logic Apps + Durable Functions (Azure) — coordinates multi-step processes with state, retries, branching, human approvals and long waits, without hand-rolling state machines in application code.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |   Step Functions vs Workflows/Cloud    |
+           |     Composer vs Logic Apps/Durable     |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Any process that spans services and time — order fulfilment, document approval, data pipelines, agent tool chains — needs durable state and failure handling per step. Orchestrators provide that state machine as a managed service; the alternative is a database table, a poller and a growing pile of edge cases.</p>
+<h2 id="how-it-works">How it works</h2>
 <ul>
-<li><strong>Managed state machines vs code-first durable execution for agent/human-approval workflows. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Compensation/saga steps, and visibility into stuck executions</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>Step Functions</strong>: state machines in Amazon States Language (JSON) or CDK; Standard workflows (exactly-once state transitions, up to 1 year, priced per state transition) vs Express (high-volume, at-least-once, 5 minutes, priced per request/duration). Native service integrations (Lambda, ECS, SQS, DynamoDB, Bedrock, EMR) reduce glue code; Map state for fan-out (Distributed Map for huge S3 datasets); error handling with retry/catch per state; human approval via task tokens.</li>
+<li><strong>GCP Workflows</strong>: YAML/JSON definitions calling HTTP/gRPC services and Google APIs, connectors for GCP services, callbacks for human/external events, priced per step. Cloud Composer is managed Airflow for data pipelines — DAGs in Python, scheduling, backfills, rich operator ecosystem; the right tool when the workflow is a data pipeline with lineage and SLAs.</li>
+<li><strong>Azure</strong>: Logic Apps (low-code designer, 1,000+ connectors, Consumption per-action pricing vs Standard single-tenant with VNet integration) for integration scenarios; Durable Functions for code-first orchestration (chaining, fan-out/in, async HTTP APIs, human interaction, entity state) inside the Functions runtime.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Orchestration vs choreography: central orchestrator gives visibility, compensation logic and audit in one place, at the cost of coupling steps to the workflow definition; event choreography decouples services but makes end-to-end state hard to query. Saga pattern: each step has a compensating action; orchestrator runs compensations in reverse on failure — compensations must be idempotent and designed with the business (refund, release reservation), not just technical rollback.</p>
+<pre><code>workflow_cost ≈ steps × transitions × per_transition_price   (Standard SF / Logic Apps consumption)
+design rule: coarse steps (seconds–minutes of work), not per-record loops in the orchestrator
+idempotency_key per step execution → safe retries after timeouts</code></pre>
+<p>Long waits (days for approval) must not hold compute: orchestrators park state cheaply; timers and callbacks resume execution. Versioning: in-flight executions finish on the old definition (Step Functions) or need explicit migration handling — plan for workflows that outlive deployments.</p>
+<p>Cost and limits shape orchestrator choice at volume: per-transition pricing punishes chatty designs, payload size limits force reference-passing, and execution history retention bounds audit design — export history to the log platform rather than relying on console retention. For data pipelines, lineage and backfill semantics (Airflow/Composer, Dagster-style asset models) matter more than raw step execution. Whatever the engine, workflow definitions belong in version control with code review and staging execution against mocked downstreams; a workflow edited only in a console is an undocumented production process with a single point of knowledge failure.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical loan application: document upload → OCR/extraction → credit check → fraud screen → human underwriter approval → offer generation → e-signature → disbursement. Orchestrator state machine with parallel credit/fraud branches, retry policies per external API (exponential backoff, circuit-break after N failures), human task with 48-hour SLA timer and escalation, compensation on rejection (release reserved funds, notify applicant). Audit requirement: every state transition logged with actor and inputs hash. Volume 20k applications/day × ~25 transitions = 500k transitions/day — Standard workflow pricing is trivial against loan value; Express would be wrong (duration, exactly-once state semantics). Metrics: cycle time per stage, approval queue age, compensation rate.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Step Functions</th><th>Workflows / Composer</th><th>Logic Apps / Durable Functions</th></tr></thead><tbody>
+<tr><td>Style</td><td>State machine JSON/CDK</td><td>YAML steps / Airflow DAGs</td><td>Low-code designer / code-first</td></tr>
+<tr><td>Best fit</td><td>AWS service orchestration, sagas</td><td>API orchestration / data pipelines</td><td>Enterprise integration / in-code workflows</td></tr>
+<tr><td>Human approval</td><td>Task tokens</td><td>Callbacks</td><td>Approvals connectors / external events</td></tr>
+<tr><td>Pricing</td><td>Per transition (Standard)</td><td>Per step; Composer environments</td><td>Per action; Functions consumption</td></tr>
+<tr><td>Max duration</td><td>1 year (Standard)</td><td>1 year</td><td>Long-running supported</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Per-record loops exploding transition costs; non-idempotent steps retried into duplicate payments; compensations designed after go-live; workflow definitions as untestable JSON edited in consoles (use CDK/Terraform and local testing); state payload limits (256 KB Step Functions) stuffed with documents instead of references; no dead-letter/alerting on failed executions; human tasks without SLA escalation rotting in queues.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Orchestrator vs queue + workers?</strong> A: Queue for independent tasks; orchestrator when steps have dependencies, branching, compensation or audit requirements.</p>
+<p><strong>Q: Airflow vs Step Functions for pipelines?</strong> A: Airflow/Composer for scheduled data pipelines with backfill/lineage; Step Functions for event-driven, AWS-native process orchestration.</p>
+<p><strong>Q: Exactly-once step execution?</strong> A: Orchestrator guarantees state transitions; side effects need idempotency keys and dedupe in downstream services.</p>
+<p><strong>Q: Testing workflows?</strong> A: Unit-test step functions, mock service integrations (Step Functions local / test state API), contract-test compensations, chaos-test timeouts.</p>
+<p><strong>Q: Agent tool chains as workflows?</strong> A: Deterministic workflow shell with model-driven steps inside bounded states — approval and audit points stay in the orchestrator, not the prompt.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
-</ul></article><nav class='pager'><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>&larr; Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a><a class='next' href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management &rarr;</a></nav>
+<li>Step Functions (Standard vs Express), Workflows/Composer, Logic Apps/Durable Functions.</li>
+<li>Saga compensations are business actions; design them first.</li>
+<li>Coarse steps, idempotency keys, payload references not documents.</li>
+<li>Human tasks need timers and escalation; parked state is cheap.</li>
+<li>Definitions as code, versioned, with in-flight execution strategy.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20</li>
+<li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
+<li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
+</ul></article><nav class='pager'><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>&larr; Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a><a class='next' href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

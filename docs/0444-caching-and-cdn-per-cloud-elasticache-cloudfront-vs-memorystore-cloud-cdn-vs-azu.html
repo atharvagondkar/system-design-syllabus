@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN · System Design Syllabus</title>
+<title>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a class='active' href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a class='active' href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -531,59 +531,72 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azure-cache-front-door-cdn">Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</h1>
+<main><article><h1 id="caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azure-managed-redis-front-door-cdn">Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</h1>
 <blockquote>18.3 Data, messaging &amp; edge per cloud · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Managed Redis topology, CDN cache keys/invalidation, edge compute options. Follow-ups: semantic/prompt caching placement and cache stampede across regions.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Caching and CDN services per cloud — ElastiCache (Redis/Valkey/Memcached) + CloudFront, Memorystore (Redis/Valkey) + Cloud CDN, Azure Managed Redis (successor to the retiring Azure Cache for Redis) + Front Door CDN — place data closer to compute or users to cut latency and origin load. The design work is invalidation, stampede protection and deciding what must never be cached.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |       ElastiCache/CloudFront vs        |
+           | Memorystore/Cloud CDN vs Azure Managed |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>A cache is a bet that data will be re-read before it changes. CDN caching bets on geography (static and cacheable dynamic content at edge PoPs); in-memory caches bet on repeated hot keys near the application. Both fail the same way: stale data served confidently, or a thundering herd when a hot key expires.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Patterns: cache-aside (app checks cache, loads on miss, populates), read-through/write-through (cache library manages loading), write-behind (async persistence, risky), and TTL-based expiry everywhere. Invalidation options in order of reliability: TTL (simple, bounded staleness), explicit purge/invalidate on write, versioned keys (deploy/data version in key), and event-driven invalidation via pub/sub or change streams.</p>
 <ul>
-<li><strong>Managed Redis topology, CDN cache keys/invalidation, edge compute options. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Semantic/prompt caching placement and cache stampede across regions</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>CloudFront</strong>: edge locations, Lambda@Edge/CloudFront Functions for request manipulation, origin shield to consolidate origin fetches, signed URLs/cookies for private content, cache policies separating cache key from origin headers.</li>
+<li><strong>Cloud CDN</strong>: backed by global external load balancer, cache modes (static, force-cache, bypass), signed URLs, integration with Cloud Armor and Media CDN for streaming.</li>
+<li><strong>Front Door CDN</strong>: anycast edge, rules engine for rewrite/redirect/header logic, Private Link origins, WAF integration; Azure CDN classic profiles being consolidated into Front Door.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Redis/Valkey tier: cluster mode sharding, replicas with automatic failover, persistence options (snapshots/AOF) — but treat cache as disposable; data structures (sorted sets, streams, pub/sub) tempt people into using it as a database without database durability discipline. Memorystore (Valkey/Redis) and Azure Managed Redis offer Redis/Valkey-compatible tiers with HA (Azure Cache for Redis is retiring; new Azure workloads should use Azure Managed Redis); ElastiCache adds Serverless scaling and Global Datastore cross-region replication.</p>
+<pre><code>hit_ratio_needed: origin_load = request_rate × (1 − hit_ratio)  → 95% hit ratio cuts origin load 20×
+stampede_guard: request coalescing / lock per key / stale-while-revalidate with probabilistic early refresh
+cache_key = tenant + resource + version + variant   (omitting tenant/variant = cross-user data leak)</code></pre>
+<p>Negative caching (caching 404/empty results briefly) protects origins from lookup storms for nonexistent keys. Jittered TTLs prevent synchronised expiry. Cache warming after deploys or failovers avoids cold-cache origin overload — a classic secondary outage.</p>
+<p>Cache observability separates guessing from engineering: hit ratio by key prefix, eviction rate, memory fragmentation, hot-key detection, and CDN cache-status breakdown (hit, miss, expired, bypass) by path. Alert on hit-ratio collapse, which usually signals a deploy that changed cache keys or headers, before origin overload pages. Cache poisoning defences belong in the same review: only cache responses with explicit cache headers, strip Set-Cookie from shared-cacheable responses, and validate that error responses are cached briefly or not at all, so a transient origin failure is not memorised at the edge for every user.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical e-commerce product pages: 50k rps peak, catalogue changes a few times per minute, personalised pricing for logged-in users. Design: CDN caches anonymous page shells and static assets (TTL 60 s + stale-while-revalidate, purge on catalogue publish), personalised fragments fetched via API and cached per-user at edge only with private cache headers — or not at all. Redis caches product aggregates and inventory counts with 5-second TTL plus event invalidation on stock changes; inventory display tolerates seconds of staleness, checkout revalidates against the database. Hit ratio target 95% at CDN, 90% in Redis; origin sized for miss traffic plus a cold-cache scenario at 3× miss rate. Stampede lock on the top-100 product keys during flash sales.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>CDN</td><td>CloudFront</td><td>Cloud CDN / Media CDN</td><td>Front Door CDN</td></tr>
+<tr><td>In-memory cache</td><td>ElastiCache Redis/Valkey, Serverless</td><td>Memorystore Valkey/Redis</td><td>Azure Managed Redis</td></tr>
+<tr><td>Edge compute</td><td>CloudFront Functions, Lambda@Edge</td><td>Cloud CDN + serverless backends</td><td>Front Door rules engine</td></tr>
+<tr><td>Private origin</td><td>Origin access control, VPC origins</td><td>Private backends via LB</td><td>Private Link origins</td></tr>
+<tr><td>Purge</td><td>Invalidations (paths/wildcards)</td><td>Cache invalidation API</td><td>Purge API/rules</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Caching authenticated/personalised responses in shared caches (data leak); cache key missing variant dimensions (language, currency, device); TTL-only invalidation for data with correctness requirements; hot-key stampede on expiry; Redis used as primary store without persistence/backup discipline; CDN origin overload after mass purge; negative results cached so long that new content appears broken.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you invalidate reliably?</strong> A: Versioned keys or purge-on-write for correctness-critical data, TTL as backstop, event-driven invalidation where change streams exist; measure staleness, do not assume.</p>
+<p><strong>Q: Cache stampede defences?</strong> A: Request coalescing, per-key locks, stale-while-revalidate, probabilistic early expiration, jittered TTLs.</p>
+<p><strong>Q: Redis cluster resharding/downtime?</strong> A: Online resharding with replicas; clients must handle MOVED/ASK redirects; test failover behaviour of the client library.</p>
+<p><strong>Q: What never gets cached?</strong> A: Auth tokens validation results beyond seconds, payment state, anything where stale reads violate invariants — or cache with explicit risk sign-off.</p>
+<p><strong>Q: Multi-region cache coherence?</strong> A: Accept regional staleness with TTLs, replicate invalidation events, or pin writes to one region; strong coherence defeats the purpose.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>CloudFront / Cloud CDN / Front Door; ElastiCache / Memorystore / Azure Managed Redis.</li>
+<li>Cache-aside + TTL + purge/versioned keys; jitter and stampede guards mandatory.</li>
+<li>Cache key includes tenant/variant; personalised data never in shared cache.</li>
+<li>Hit ratio maths sizes the origin; plan cold-cache load.</li>
+<li>Cache is disposable — durability belongs in the database.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20</li>
+<li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
+<li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
+<li>Microsoft Learn, Azure Cache for Redis retired features / retirement (migrate to Azure Managed Redis): https://learn.microsoft.com/en-us/azure/azure-cache-for-redis/cache-retired-features</li>
 </ul></article><nav class='pager'><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>&larr; Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a><a class='next' href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

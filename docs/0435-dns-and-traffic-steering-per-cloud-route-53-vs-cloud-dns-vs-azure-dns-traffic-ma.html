@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,69 @@
 </aside>
 <main><article><h1 id="dns-and-traffic-steering-per-cloud-route-53-vs-cloud-dns-vs-azure-dns-traffic-manager-front-door">DNS and traffic steering per cloud: Route 53 vs Cloud DNS vs Azure DNS/Traffic Manager/Front Door</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>DNS and traffic steering per cloud: Route 53 vs Cloud DNS vs Azure DNS/Traffic Manager/Front Door is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Health-checked failover, latency/geo routing, weighted canary DNS and TTL realities. Follow-ups: multi-region active-active steering and why DNS failover is slower than you think.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Cloud DNS and traffic steering decide which endpoint a client reaches: authoritative DNS (Route 53, Cloud DNS, Azure DNS), health-checked failover, latency/geo routing, and global load balancing at L7 (CloudFront/ALB, Google Cloud Load Balancing, Azure Front Door / Traffic Manager). DNS steering is coarse and cached; anycast L7 steering is precise and fast.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |     Route 53 vs Cloud DNS vs Azure     |
+           |     DNS/Traffic Manager/Front Door     |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Every request starts with a name lookup. Whoever controls resolution and the first hop controls failover speed, regional affinity and a surprising amount of perceived performance. The design question is how much steering happens in DNS (TTL-bound, client-cached) versus at a global anycast edge (per-request, health-aware).</p>
+<h2 id="how-it-works">How it works</h2>
+<p>DNS layer:</p>
 <ul>
-<li><strong>Health-checked failover</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Latency/geo routing, weighted canary DNS and TTL realities. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Multi-region active-active steering and why DNS failover is slower than you think</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>Route 53</strong>: public/private hosted zones, routing policies (weighted, latency, geolocation, failover, multivalue), health checks with calculated/child checks, Resolver endpoints for hybrid DNS forwarding, DNSSEC signing.</li>
+<li><strong>Cloud DNS</strong>: public/private zones, routing policies (weighted, geo, failover with health checks), DNS peering/forwarding to on-prem, DNSSEC; integrates with Service Directory for service discovery.</li>
+<li><strong>Azure DNS</strong>: public/private zones, alias records to Azure resources; Traffic Manager adds DNS-based steering (priority, weighted, performance, geographic, subnet) with endpoint health probing.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break DNS and traffic steering per cloud: Route 53 vs Cloud DNS vs Azure DNS/Traffic Manager/Front Door into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply DNS and traffic steering per cloud: Route 53 vs Cloud DNS vs Azure DNS/Traffic Manager/Front Door under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether DNS and traffic steering per cloud: Route 53 vs Cloud DNS vs Azure DNS/Traffic Manager/Front Door is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Edge/global LB layer: Azure Front Door and Google Cloud global external Application Load Balancer are anycast — one IP, requests land at the nearest PoP and are proxied to healthy backends with per-request decisions. AWS equivalent pattern combines CloudFront (anycast CDN) with ALB origins, or Global Accelerator (anycast IPs for TCP/UDP to regional endpoints). Front Door/Cloud LB/Global Accelerator fail over in seconds without waiting for DNS TTLs; Traffic Manager/Route 53 failover is bounded by TTL plus resolver/client caching behaviour you do not control.</p>
+<p>Private DNS is half the job: private hosted zones / private zones / Azure Private DNS zones resolve internal services and private endpoints; hybrid forwarding rules send on-prem domains to corporate resolvers and cloud domains back. Split-horizon (same name, different answers inside vs outside) must be deliberate and documented.</p>
+<pre><code>failover_time_dns ≈ health_check_interval × threshold + TTL + client_cache_slack
+failover_time_anycast ≈ health_check_interval × threshold (seconds, no TTL term)
+record_ttl_tradeoff: low TTL = faster steering, more query volume/cost and resolver load</code></pre>
+<p>Cost and observability round out the design: DNS query volume pricing rewards sensible TTLs and resolver caching; query logging (Route 53 Resolver query logs, Cloud DNS logging, Azure DNS analytics) feeds security detection for tunnelling and DGA domains. Synthetic monitoring should resolve and connect from user geographies, asserting the returned region and certificate, because steering bugs are invisible from inside the cloud. Change management for DNS deserves production-grade review — a bad record change is a self-inflicted global outage with TTL-delayed recovery.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical global API in 3 regions, RTO under 60 seconds for regional loss. DNS-only design: health checks 10 s × 3 failures + TTL 60 s + misbehaving resolvers caching beyond TTL → realistic failover 2–5 minutes for some clients. Anycast design: Front Door / global LB / Global Accelerator health-probes origins every 5–10 s and shifts traffic per-request; existing connections break but new requests land in healthy regions within ~30 s. Decision: anycast edge for the API, DNS latency routing only for non-HTTP or region-pinned services, TTL 60 s on failover records, and synthetic probes from multiple geographies verifying the whole path — because health checks from one vantage point lie.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Authoritative DNS</td><td>Route 53</td><td>Cloud DNS</td><td>Azure DNS</td></tr>
+<tr><td>DNS steering</td><td>Routing policies + health checks</td><td>Routing policies</td><td>Traffic Manager</td></tr>
+<tr><td>Anycast L7</td><td>CloudFront + ALB</td><td>Global external ALB</td><td>Front Door</td></tr>
+<tr><td>Anycast L4</td><td>Global Accelerator</td><td>Global LB (TCP/SSL proxy)</td><td>Front Door / LB patterns</td></tr>
+<tr><td>Hybrid DNS</td><td>Resolver endpoints/rules</td><td>Forwarding/peering zones</td><td>Private DNS Resolver</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>TTL set to 300–3600 s on failover records; health checks probing a static page while the app is down; private endpoint DNS zones not linked to all VNets/VPCs; split-horizon drift between internal and external zones; geo-routing sending users to a region lacking their data residency; DNSSEC misconfiguration taking a domain offline; assuming clients honour TTLs (mobile SDKs and JVMs cache aggressively).</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: DNS failover vs anycast — when is DNS enough?</strong> A: RTO in minutes, non-HTTP protocols, or cost-sensitive setups; anycast when RTO is seconds or per-request steering/WAF at edge is needed.</p>
+<p><strong>Q: Active-active multi-region entry?</strong> A: Anycast edge with latency-based backend selection and health gating; DNS latency routing as the coarser alternative; data layer must support the write pattern either way.</p>
+<p><strong>Q: Private DNS for hybrid?</strong> A: Conditional forwarding both directions, private zones linked to hub and spokes, resolver endpoints in hub with redundancy; test resolution from on-prem and each spoke.</p>
+<p><strong>Q: Weighted routing for canary?</strong> A: Works at DNS granularity with TTL caveats; prefer L7 weights (ALB/Front Door/Cloud LB) for precise percentages and instant rollback.</p>
+<p><strong>Q: Protect DNS itself?</strong> A: DNSSEC, registrar lock, separate account/subscription for zones, change auditing and alerting — DNS compromise is total traffic compromise.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain DNS and traffic steering per cloud: Route 53 vs Cloud DNS vs Azure DNS/Traffic Manager/Front Door in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Route 53 / Cloud DNS / Azure DNS + Traffic Manager for DNS steering.</li>
+<li>Anycast (Front Door, global LB, Global Accelerator/CloudFront) fails over in seconds; DNS in TTL-time.</li>
+<li>Health checks must exercise real dependencies, from multiple vantage points.</li>
+<li>Private DNS + hybrid forwarding is half the design; test from every network segment.</li>
+<li>Low TTL on failover records; never trust client caching behaviour.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0434-hybrid-connectivity-direct-connect-vs-cloud-interconnect-vs-expressroute-vpn-fal.html'>&larr; Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks</a><a class='next' href='0436-load-balancing-per-cloud-alb-nlb-vs-cloud-load-balancing-vs-azure-lb-app-gateway.html'>Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

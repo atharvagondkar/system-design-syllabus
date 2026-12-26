@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,59 +533,68 @@
 </aside>
 <main><article><h1 id="batch-and-hpc-style-compute-per-cloud">Batch and HPC-style compute per cloud</h1>
 <blockquote>18.1 Service mapping &amp; compute across clouds · Priority P2</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Batch and HPC-style compute per cloud is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>AWS Batch vs Cloud Run Jobs/GKE Batch vs Azure Batch/Container Instances for embeddings, evals and data pipelines. Follow-ups: queue fairness, spot mixing, and cost per million documents embedded.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Batch and HPC-style compute runs large numbers of finite jobs — simulations, rendering, genomics, ETL, model training sweeps — on fleets that scale from zero to thousands of nodes and back, using AWS Batch, GCP Batch / Cluster Toolkit, and Azure Batch (plus CycleCloud for traditional HPC schedulers).</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           | Batch and HPC-style compute per cloud  |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Unlike services, batch work has a deadline and a total work quantity, not a latency SLO per request. That makes it the natural home for spot capacity, queue-based admission and aggressive bin-packing: throughput per dollar over a window is the metric.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Common shape: jobs submitted to queues with priority; a scheduler matches job resource requirements (vCPU, memory, GPU, licences) to pools; compute environments scale out on spot/on-demand mixes and scale to zero when queues drain. Array jobs fan one submission into thousands of tasks with an index environment variable.</p>
 <ul>
-<li><strong>AWS Batch vs Cloud Run Jobs/GKE Batch vs Azure Batch/Container Instances for embeddings</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Evals and data pipelines. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Queue fairness</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Spot mixing, and cost per million documents embedded</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>AWS Batch</strong>: job queues → compute environments (Fargate or EC2/spot fleets), job definitions as container specs, fair-share scheduling, multi-node parallel jobs with placement groups and EFA for tightly coupled MPI. Integrates with Step Functions for workflows and S3 for data staging.</li>
+<li><strong>GCP Batch</strong>: managed job scheduling on Compute Engine VMs/containers, supports GPUs, spot, custom machine types; for classic HPC, Cluster Toolkit blueprints deploy Slurm clusters with Filestore/Parallelstore. Deadline-driven autoscaling is a first-class concept.</li>
+<li><strong>Azure Batch</strong>: pools of VMs, job/task model with task dependencies, low-priority (spot) nodes; CycleCloud provisions Slurm/PBS/Grid Engine clusters for MPI workloads with InfiniBand VM series.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Batch and HPC-style compute per cloud into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Batch and HPC-style compute per cloud under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Batch and HPC-style compute per cloud is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Tightly coupled HPC (MPI, CFD, weather) differs from embarrassingly parallel batch: it needs low-latency interconnect, gang scheduling (all nodes or none), and shared parallel filesystems (FSx for Lustre, Parallelstore, Azure NetApp Files / Managed Lustre). Loosely coupled work needs only object storage and idempotent tasks.</p>
+<pre><code>nodes_needed = total_core_hours / (window_hours × utilisation × cores_per_node)
+spot_effective_throughput = nominal × (1 − interruption_rate × restart_cost_fraction)</code></pre>
+<p>Checkpointing converts interruptions from job loss to lost minutes; frameworks (PyTorch checkpointing, MPI ULFM, application-level restart files) must be designed in, not bolted on.</p>
+<p>Cost governance for batch is queue economics: each queue gets a budget, a spot/on-demand mix and a maximum concurrency, and jobs carry project tags so core-hours land on the right cost centre. Deadline-aware scheduling inverts the usual logic — instead of asking how fast jobs can run, ask the latest start time and cheapest capacity mix that still finishes, then let the scheduler buy spot in cheap windows. Preemption policies let urgent production ETL displace exploratory sweeps, with checkpointed state making displacement cheap. Report cost per completed job and deadline hit-rate together; either metric alone invites gaming.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical genomics pipeline: 50,000 samples × 2 core-hours = 100k core-hours, 24-hour deadline. At 85% utilisation need ~4,900 cores sustained ≈ 160 nodes of 32 vCPU. All-spot at 70% discount with 3% hourly interruption and 15-minute task granularity: expected rework ≈ 3% × 7.5 min average loss per task-hour ≈ 0.4% — trivial. Cost comparison (hypothetical): on-demand $0.05/core-hour → $5,000; spot $0.015 → $1,500. The design work is task granularity (5–30 min tasks balance overhead vs rework), data staging (reference genome cached on node-local SSD), and queue fairness between teams.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS Batch</th><th>GCP Batch</th><th>Azure Batch / CycleCloud</th></tr></thead><tbody>
+<tr><td>Serverless option</td><td>Fargate compute envs</td><td>Container jobs on VMs</td><td>Container tasks on pools</td></tr>
+<tr><td>MPI/HPC path</td><td>Multi-node jobs, EFA, FSx Lustre</td><td>Cluster Toolkit + Slurm</td><td>CycleCloud + Slurm/PBS</td></tr>
+<tr><td>Scheduling</td><td>Fair-share, priorities</td><td>Priorities, deadlines</td><td>Job priorities, task deps</td></tr>
+<tr><td>Spot integration</td><td>Spot fleets, capacity-optimised</td><td>Spot VMs</td><td>Low-priority nodes</td></tr>
+<tr><td>Workflow pairing</td><td>Step Functions</td><td>Workflows / Composer</td><td>Data Factory / Logic Apps</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Tasks too large (one interruption loses hours) or too small (scheduler overhead dominates); data gravity ignored — compute far from the dataset, egress dominates; licence servers as hidden single points of failure for commercial solvers; no per-team quotas, one sweep starves production ETL; assuming spot capacity exists in one AZ/pool at deadline time; output written only at job end, so failures lose everything.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Batch vs Kubernetes Jobs?</strong> A: Managed batch wins for queueing, spot fleet management and scale-to-zero without operating a cluster; K8s Jobs/Argo Workflows win when the platform already exists and jobs need cluster-local services.</p>
+<p><strong>Q: Deadline at risk, queue deep. Options?</strong> A: Widen spot pools across AZs/instance types, fall back to on-demand for the tail, preempt low-priority queues, split remaining work finer.</p>
+<p><strong>Q: MPI job won't scale past 64 nodes.</strong> A: Check interconnect (EFA/InfiniBand actually enabled), placement, parallel filesystem throughput, and Amdahl fraction in the code before buying more nodes.</p>
+<p><strong>Q: Cost attribution per project?</strong> A: Queue-per-team with tags/labels propagated to compute, budgets and showback on core-hours consumed.</p>
+<p><strong>Q: Data staging strategy?</strong> A: Stage-in from object storage to local NVMe/parallel FS, cache shared references, write results incrementally with checksums.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Batch and HPC-style compute per cloud in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Batch metric: throughput per dollar before a deadline; spot is the default fuel.</li>
+<li>Task granularity 5–30 min; checkpoint anything longer.</li>
+<li>MPI needs gang scheduling + interconnect + parallel FS; embarrassingly parallel needs object storage.</li>
+<li>AWS Batch / GCP Batch / Azure Batch; Slurm via Cluster Toolkit / CycleCloud.</li>
+<li>Fair-share queues and quotas prevent one team starving the fleet.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20</li>
+<li>AWS Documentation, Create an Amazon EKS Auto Mode cluster: https://docs.aws.amazon.com/eks/latest/userguide/create-cluster-auto.html</li>
+<li>Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0427-vms-and-gpu-fleets-per-cloud-instance-families-spot-preemptible-reservations.html'>&larr; VMs and GPU fleets per cloud: instance families, spot/preemptible, reservations</a><a class='next' href='0429-container-registries-image-supply-chain-and-signing-per-cloud.html'>Container registries, image supply chain and signing per cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

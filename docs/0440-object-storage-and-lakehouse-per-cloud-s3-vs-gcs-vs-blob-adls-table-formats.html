@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,68 @@
 </aside>
 <main><article><h1 id="object-storage-and-lakehouse-per-cloud-s3-vs-gcs-vs-blob-adls-table-formats">Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats</h1>
 <blockquote>18.3 Data, messaging &amp; edge per cloud · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Storage classes, lifecycle, versioning/object lock, Iceberg/Delta on each cloud, and egress/request cost traps. Follow-ups: RAG corpus storage design and deletion/GDPR propagation.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Object storage — S3, Cloud Storage (GCS), Azure Blob/ADLS Gen2 — is the durable, cheap foundation for data lakes, backups, artifacts and static content. Lakehouse table formats (Apache Iceberg, Delta Lake, Hudi) layer transactions, schema evolution and time travel over Parquet files in object storage, queried by engines like Athena, BigQuery, Spark, Trino and Fabric/Synapse.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           | S3 vs GCS vs Blob/ADLS + table formats |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Object storage inverts database economics: storage is nearly free and infinitely scalable, compute is rented per query. The table format is what makes a pile of files behave like a database table — atomic commits, partition pruning and safe concurrent writers — without moving data into a proprietary warehouse.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Storage classes and lifecycle: hot/standard for active data, infrequent-access and archive tiers (Glacier, Archive storage, Azure Archive) at steep discounts with retrieval latency/cost; lifecycle policies transition and expire objects automatically. Durability is engineered via erasure coding/replication across AZs (11 nines design targets); availability and consistency: strong read-after-write consistency is now standard on S3/GCS/Blob. Versioning, object lock/immutability (S3 Object Lock, GCS retention policies, Azure immutable blob) protect against deletion and ransomware.</p>
+<p>Lakehouse mechanics: data files (Parquet) plus metadata (Iceberg manifests/snapshots, Delta transaction log) define table state; writers commit atomically by swapping metadata pointers; readers see consistent snapshots; compaction merges small files; partition evolution and hidden partitioning (Iceberg) avoid directory-layout lock-in. Catalogs (AWS Glue Data Catalog, BigQuery metastore/Dataplex, Unity Catalog, Microsoft Fabric OneLake) govern discovery, access and lineage.</p>
+<p>Per-cloud shape:</p>
 <ul>
-<li><strong>Storage classes</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Versioning/object lock, Iceberg/Delta on each cloud, and egress/request cost traps. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>RAG corpus storage design and deletion/GDPR propagation</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>AWS</strong>: S3 + Iceberg/Delta, Athena serverless SQL, EMR/Glue Spark, Redshift Spectrum; S3 Tables (managed Iceberg) and Table Buckets simplify maintenance.</li>
+<li><strong>GCP</strong>: GCS + BigQuery (external tables over Iceberg/Delta, BigLake for governance), Dataproc Spark, Dataflow; BigQuery native storage vs lakehouse openness is the recurring decision.</li>
+<li><strong>Azure</strong>: ADLS Gen2 (hierarchical namespace) + Delta Lake native to Fabric/Synapse/Databricks, OneLake as the unified store, PolyBase/external tables for SQL engines.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Governance: fine-grained access at table/row/column level (Lake Formation, BigLake/Dataplex, Purview + Fabric), encryption with CMK, and data-quality checks on ingest. Small-file problem, partition skew and un-compacted delete files are the performance killers; table maintenance (compaction, snapshot expiry, orphan cleanup) is a scheduled job, not an afterthought.</p>
+<pre><code>scan_cost ≈ bytes_scanned × per_TB_rate   (partition pruning + column projection cut bytes_scanned 10–100×)
+storage_cost ≈ GB_months × class_rate      (archive ≈ 1/20th of standard, retrieval priced separately)</code></pre>
+<p>Ingestion patterns shape the lake: batch file drops with manifest checks, streaming micro-batches committing every few minutes, and CDC streams applying upserts/deletes through the table format. Each needs schema contracts — producers version their schemas, consumers tolerate additive change, breaking change ships as a new table version. Data-quality expectations (row counts, null rates, referential checks) run on every commit and quarantine failing partitions instead of poisoning downstream dashboards. Lineage from source to dashboard, captured by the catalog, turns 'why is this number wrong' from archaeology into a lookup.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical clickstream lake: 2 TB/day raw JSON → Parquet/Iceberg partitioned by date/hour, ~300 GB/day compressed. Retention: hot 90 days (~27 TB), infrequent 1 year, archive beyond. Queries: Athena/BigQuery on-demand scanning pruned partitions — a daily aggregation touching 300 GB costs roughly $1.50 at $5/TB (hypothetical list) versus a provisioned warehouse cluster idling. Streaming ingest via Kinesis/Dataflow/Event Hubs into Iceberg with 5-minute commits; compaction hourly; schema evolution handled by format, with contract tests on producers. The design review focuses on partition cardinality (hourly = 8,760 partitions/year, fine; per-user partitioning would explode metadata).</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>S3</th><th>GCS</th><th>Blob / ADLS Gen2</th></tr></thead><tbody>
+<tr><td>Namespace</td><td>Flat (+ S3 Express directory buckets)</td><td>Flat (+ hierarchical namespace option)</td><td>Flat Blob; hierarchical ADLS</td></tr>
+<tr><td>Table format gravity</td><td>Iceberg (S3 Tables), Delta</td><td>Iceberg/Delta via BigLake</td><td>Delta native (Fabric/Databricks)</td></tr>
+<tr><td>Serverless SQL</td><td>Athena</td><td>BigQuery</td><td>Synapse serverless / Fabric</td></tr>
+<tr><td>Immutability</td><td>Object Lock</td><td>Retention policies, bucket lock</td><td>Immutable blob policies</td></tr>
+<tr><td>Archive tier</td><td>Glacier Flexible/Deep Archive</td><td>Archive storage</td><td>Archive access tier</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Thousands of tiny files from streaming writers without compaction; partition explosion; lifecycle rules deleting data under legal hold; public bucket policies and pre-signed URL leakage; treating object storage as a filesystem for random writes; no catalog/governance so the lake becomes a swamp of unknown tables; egress costs when compute lives in another cloud/region than the data.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Iceberg vs Delta vs Hudi?</strong> A: Iceberg for engine neutrality and partition evolution; Delta where Databricks/Fabric is the platform; Hudi for upsert-heavy CDC patterns — all provide ACID over object storage.</p>
+<p><strong>Q: Lakehouse vs warehouse?</strong> A: Lakehouse for openness, mixed engines, ML access to raw data; warehouse for governed BI performance and simplicity; many estates run both with shared storage.</p>
+<p><strong>Q: GDPR deletion in a lake?</strong> A: Partition/bucket by subject where feasible, delete files via format-level deletes plus compaction to physically purge, crypto-shredding for archive tiers.</p>
+<p><strong>Q: Consistency for concurrent writers?</strong> A: Optimistic concurrency on metadata commits; partition writers by key range to reduce conflicts; test conflict retry behaviour.</p>
+<p><strong>Q: Cost control?</strong> A: Lifecycle tiers, compaction, partition pruning, query result caching, per-team scan budgets and alerts.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>S3/GCS/Blob: 11-nines durability design, strong consistency, lifecycle tiers.</li>
+<li>Iceberg/Delta/Hudi add ACID, time travel, schema evolution over Parquet.</li>
+<li>Compaction and snapshot expiry are mandatory maintenance jobs.</li>
+<li>Scan cost = bytes after pruning; partition design is cost design.</li>
+<li>Catalog + fine-grained access prevents data swamp.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20</li>
+<li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
+<li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0439-managed-relational-nosql-per-cloud-rds-aurora-dynamodb-vs-cloud-sql-alloydb-span.html'>&larr; Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB</a><a class='next' href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

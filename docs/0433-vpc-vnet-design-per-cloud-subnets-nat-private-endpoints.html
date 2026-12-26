@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,67 @@
 </aside>
 <main><article><h1 id="vpc-vnet-design-per-cloud-subnets-nat-private-endpoints">VPC/VNet design per cloud: subnets, NAT, private endpoints</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>VPC/VNet design per cloud: subnets, NAT, private endpoints is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>AWS VPC vs GCP VPC (global, shared VPC) vs Azure VNet; private endpoints/PrivateLink/Private Service Connect, NAT costs, IP planning. Follow-ups: private access to managed AI/data services with zero public egress, and IP exhaustion at scale.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>VPC/VNet design defines private network topology in cloud: address ranges, subnets across availability zones, routing, NAT and internet egress, and private endpoints to managed services. AWS VPC, GCP VPC and Azure VNet differ in scope — GCP VPCs are global with regional subnets; AWS VPCs and Azure VNets are regional — which reshapes multi-region and hub-and-spoke designs.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |    subnets, NAT, private endpoints     |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>IP addressing is the one decision that is painful to reverse: overlapping CIDRs block peering, mergers and hybrid connectivity for years. Design addressing like a scarce global resource, keep workloads private by default, and treat every internet path as an explicit, inspected decision.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Baseline pattern: per environment/account, a VPC/VNet with public subnets (load balancers, NAT) and private subnets (workloads, data) across 3 AZs; route tables send internet egress via NAT gateways (AWS), Cloud NAT (GCP) or NAT Gateway/Azure Firewall (Azure); no inbound internet to workloads. IPv6 dual-stack where supported reduces NAT dependence and address pressure.</p>
+<p>Address planning: allocate from a central IPAM (AWS IPAM, GCP IPAM features, Azure IPAM via Virtual Network Manager) with non-overlapping blocks per account/region/environment, sized for pod-IP networking if Kubernetes uses VPC-native addressing. A /16 per VPC with /20–/24 subnets is a common starting point; container platforms can consume thousands of IPs, so size subnets for pods, not nodes.</p>
+<p>Private service access:</p>
 <ul>
-<li><strong>AWS VPC vs GCP VPC (global, shared VPC) vs Azure VNet</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Private endpoints/PrivateLink/Private Service Connect, NAT costs, IP planning. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Private access to managed AI/data services with zero public egress, and IP exhaustion at scale</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>AWS PrivateLink</strong>: interface endpoints (ENIs with private IPs) for AWS services and your own services; gateway endpoints for S3/DynamoDB. Endpoint policies restrict which buckets/APIs are reachable.</li>
+<li><strong>GCP Private Service Connect</strong>: endpoints to Google APIs and producer services; Private Google Access for VMs without public IPs; VPC Service Controls perimeter around APIs.</li>
+<li><strong>Azure Private Link / Private Endpoints</strong>: private IPs for PaaS services inside the VNet; Private DNS zones resolve service FQDNs to private addresses — DNS integration is where most private-endpoint designs break.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break VPC/VNet design per cloud: subnets, NAT, private endpoints into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply VPC/VNet design per cloud: subnets, NAT, private endpoints under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether VPC/VNet design per cloud: subnets, NAT, private endpoints is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hub-and-spoke: central hub VPC/VNet (Transit Gateway, Network Connectivity Center / VPC peering + Shared VPC, Virtual WAN / hub VNet) hosts firewalls, DNS, VPN/Direct Connect termination and shared services; spokes attach per workload. Egress inspection and centralised NAT reduce cost and give one place to enforce allowlists — at the price of hub throughput and blast radius, so design hub AZ redundancy and bandwidth headroom.</p>
+<pre><code>usable_ips(subnet) = 2^(32−prefix) − reserved (AWS 5, Azure 5, GCP 4 per subnet)
+nat_cost ≈ hourly_per_gateway × AZs + GB_processed × per_GB_rate   (centralising NAT trades HA for cost)</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: EKS platform, 3 AZs, up to 150 nodes × 110 pods max. Pod IPs needed ≈ 16,500 plus node/LB overhead → private subnets of /19 each (8,190 usable) per AZ from a /16 VPC, or enable prefix delegation to cut IP consumption. S3/DynamoDB via gateway endpoints (free, avoids NAT data charges); ECR, STS, Secrets Manager via interface endpoints so nodes need no internet path; egress to package registries through a central NAT + firewall allowlist in the hub. The design review catches the classic bug: endpoint private DNS enabled in the workload VPC but DNS resolution centralised in the hub without forwarding rules — services resolve to public IPs and traffic hairpins or fails.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS VPC</th><th>GCP VPC</th><th>Azure VNet</th></tr></thead><tbody>
+<tr><td>Scope</td><td>Regional</td><td>Global, regional subnets</td><td>Regional</td></tr>
+<tr><td>Private service access</td><td>PrivateLink, gateway endpoints</td><td>Private Service Connect, PGA</td><td>Private Link endpoints</td></tr>
+<tr><td>Hub construct</td><td>Transit Gateway</td><td>NCC, Shared VPC</td><td>Virtual WAN, hub VNet</td></tr>
+<tr><td>NAT</td><td>NAT Gateway per AZ</td><td>Cloud NAT (regional)</td><td>NAT Gateway / Azure Firewall</td></tr>
+<tr><td>Firewalling</td><td>Security groups + NACLs, Network Firewall</td><td>Firewall rules, Cloud NGFW</td><td>NSGs, Azure Firewall</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Overlapping CIDRs discovered during peering or acquisition; subnets too small for Kubernetes pod IPs; single NAT gateway as AZ-failure chokepoint; private endpoints without private DNS; security groups/NSGs opened to 0.0.0.0/0 "temporarily"; egress uncontrolled so compromised workloads exfiltrate freely; IPv6 forgotten until address exhaustion; route table asymmetry breaking return traffic through firewalls.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How many subnets and what sizes?</strong> A: Per AZ: public (LB/NAT), private-app, private-data; size from workload IP math including pods and endpoints, with headroom and IPAM governance.</p>
+<p><strong>Q: Private-only workload still needs patches/packages.</strong> A: Egress via hub proxy/firewall allowlist or internal artifact mirrors; never direct internet from data subnets.</p>
+<p><strong>Q: Multi-region networking difference GCP vs AWS?</strong> A: One global GCP VPC spans regions (subnets per region); AWS needs per-region VPCs joined by Transit Gateway peering / Cloud WAN — routing and CIDR planning differ accordingly.</p>
+<p><strong>Q: Cost traps in VPC design?</strong> A: NAT data processing, cross-AZ traffic, interface endpoint hourly charges per AZ, data transfer out — model them in the design, not after the bill.</p>
+<p><strong>Q: Micro-segmentation approach?</strong> A: Security groups/NSGs referencing groups not CIDRs, network policies in Kubernetes, identity-aware proxies for admin access; zero standing inbound rules.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain VPC/VNet design per cloud: subnets, NAT, private endpoints in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>GCP VPC global; AWS/Azure regional. IPAM-governed, non-overlapping CIDRs.</li>
+<li>Private subnets for workloads; NAT/firewall egress only; no inbound internet.</li>
+<li>PrivateLink ≈ Private Service Connect ≈ Private Link — plus private DNS, always.</li>
+<li>Size subnets for pod IPs; reserve endpoint IPs.</li>
+<li>Hub-and-spoke for inspection/DNS/egress, engineered for AZ failure.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0432-iam-compared-aws-iam-vs-gcp-iam-vs-microsoft-entra-id-rbac.html'>&larr; IAM compared: AWS IAM vs GCP IAM vs Microsoft Entra ID + RBAC</a><a class='next' href='0434-hybrid-connectivity-direct-connect-vs-cloud-interconnect-vs-expressroute-vpn-fal.html'>Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

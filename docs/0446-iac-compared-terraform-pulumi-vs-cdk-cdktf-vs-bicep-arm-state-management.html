@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a class='active' href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,60 +533,69 @@
 </aside>
 <main><article><h1 id="iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management">IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</h1>
 <blockquote>18.4 IaC, CI/CD &amp; release engineering · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>State backends and locking, module design, drift detection, policy-as-code (OPA/Sentinel/Config rules) and multi-account/project targeting. Follow-ups: importing existing resources, state corruption recovery, and IaC for GPU/AI stacks.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Infrastructure as Code declares cloud resources in versioned files applied by an engine that diffs desired vs actual state: Terraform/OpenTofu and Pulumi (multi-cloud), AWS CDK (generates CloudFormation), CDKTF (deprecated and archived 2025-12-10; do not adopt for new work), and Azure Bicep/ARM, plus GCP's Terraform provider and Config Connector. State management — where the record of what exists lives, who can lock it, how drift is detected — is the operational core.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |    Terraform/Pulumi vs CDK/CDKTF vs    |
+           |      Bicep/ARM, state management       |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>IaC turns infrastructure into software: reviewed, tested, repeatable across environments. The engine choice matters less than module design, state hygiene and policy guardrails. Most IaC pain is state pain: corrupted, locked, drifted or shared state files.</p>
+<h2 id="how-it-works">How it works</h2>
 <ul>
-<li><strong>State backends and locking</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Module design</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Drift detection, policy-as-code (OPA/Sentinel/Config rules) and multi-account/project targeting. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Importing existing resources</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>State corruption recovery, and IaC for GPU/AI stacks</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>Terraform/OpenTofu</strong>: HCL, provider ecosystem for every cloud, plan/apply workflow, state backends (S3+DynamoDB lock, GCS, Azure Blob) with locking and versioning. Modules encapsulate patterns; workspaces or separate state per environment (separate state preferred for blast radius). Drift detection via scheduled plan; import blocks for adopting existing resources.</li>
+<li><strong>Pulumi</strong>: general-purpose languages (TypeScript, Python, Go), same provider model, state in Pulumi Cloud or self-managed backends; appeals to developers, risks overly clever code where declarative HCL would be clearer.</li>
+<li><strong>CDK / CDKTF</strong>: CDK synthesises CloudFormation — AWS-native, constructs library (L2/L3 patterns), stack/StackSets deployment; CDKTF generated Terraform config from code but was deprecated/archived on 2025-12-10 with no further fixes; treat existing CDKTF as legacy to migrate to Terraform/HCL or Pulumi. CloudFormation itself: change sets, drift detection, StackSets for multi-account rollout.</li>
+<li><strong>Bicep/ARM</strong>: Bicep compiles to ARM templates, Azure-native, what-if deployments, deployment stacks for lifecycle management; no state file — Azure Resource Manager is the state, which removes state-locking problems and adds template-scope quirks.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>State discipline: remote state with locking, encryption and versioning; one state per environment/component (network, data, app tiers split so a bad apply cannot take everything); never hand-edit state except via <code>state mv/rm</code> with review; secrets in state are plaintext-equivalent — encrypt backend, restrict access, mark sensitive outputs.</p>
+<pre><code>blast_radius(apply) ∝ resources_in_state × privilege_of_apply_role
+pipeline: fmt/lint → validate → policy check (OPA/Sentinel/checkov) → plan artifact → approval → apply with saved plan</code></pre>
+<p>Policy as code gates plans: no public buckets, encryption required, allowed regions/instance types, tagging mandatory. Testing: unit tests for modules (terraform test, Terratest), plan assertions in CI, ephemeral environments for module changes.</p>
+<p>Module design is API design: inputs with validation, outputs consumers actually need, sensible defaults encoding organisational policy (encryption, logging, tags), and examples that run in CI. Golden modules for VPC, cluster, database and service patterns let application teams self-serve without re-litigating security settings, while escape hatches are explicit variables rather than forks. Versioning follows semantic rules — breaking changes bump major versions with migration notes — and consumers pin versions, upgrading deliberately instead of absorbing surprise changes on every plan. The platform team's product is these modules plus the pipeline around them; measure adoption and time-to-first-deploy, not lines of HCL.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical platform: landing zone + 40 services across dev/stage/prod on AWS with some GCP analytics. Structure: modules repo (vpc, eks, rds, service) versioned semantically; live repo with per-environment directories and separate state per component; Atlantis/GitHub Actions runs plan on PR, apply on merge with saved plan artifact and environment protection rules. Policy checks block public S3, unencrypted volumes, missing tags. Drift job nightly: plan with <code>-detailed-exitcode</code>, alert on unexpected diffs, auto-remediate only tagged-safe resources. Incident lesson encoded: a shared single state for all prod once locked during an apply and blocked an emergency change — hence state splitting by component.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Terraform/OpenTofu</th><th>Pulumi</th><th>CDK/CloudFormation</th><th>Bicep/ARM</th></tr></thead><tbody>
+<tr><td>Language</td><td>HCL</td><td>TS/Python/Go/etc.</td><td>TS/Python/etc. → CFN</td><td>Bicep DSL → ARM</td></tr>
+<tr><td>Clouds</td><td>All</td><td>All</td><td>AWS</td><td>Azure</td></tr>
+<tr><td>State</td><td>File you manage (remote backend)</td><td>Backend (cloud/self)</td><td>Service-managed stacks</td><td>Service-managed (ARM)</td></tr>
+<tr><td>Ecosystem</td><td>Largest provider/module registry</td><td>Growing, code reuse</td><td>AWS constructs</td><td>Azure modules (AVM)</td></tr>
+<tr><td>Risk</td><td>State management burden</td><td>Over-abstraction</td><td>AWS lock-in, CFN limits</td><td>Azure lock-in</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Local state files committed to git; one mega-state for the whole estate; apply from laptops with admin credentials; modules without version pinning so every plan changes everything; secrets readable in state by broad audiences; manual console changes creating drift nobody reconciles; <code>count</code>-based resources renumbering and destroying on list changes (use <code>for_each</code> with stable keys).</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Terraform vs native (CDK/Bicep)?</strong> A: Multi-cloud or existing skills favour Terraform; single-cloud teams may prefer native constructs and service-managed state — decide per estate, standardise, avoid both for the same resources.</p>
+<p><strong>Q: State locking contention?</strong> A: Split state by component/environment, short applies, queue applies in CI, break-glass unlock procedure with audit.</p>
+<p><strong>Q: Importing existing infrastructure?</strong> A: Inventory, import blocks/resources incrementally, plan until clean, then enforce policy; never big-bang rewrite of production state.</p>
+<p><strong>Q: Secrets in IaC?</strong> A: Reference secret managers, never plaintext variables in git; state backend encrypted and access-logged; rotate anything that touched state broadly.</p>
+<p><strong>Q: Drift response?</strong> A: Detect nightly, classify (emergency fix vs unauthorised), codify or revert within SLA, alert on security-relevant drift immediately.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Terraform/OpenTofu multi-cloud; Pulumi code-first; CDK→CloudFormation; Bicep→ARM.</li>
+<li>Remote locked encrypted state, split by environment/component.</li>
+<li>Plan artifacts + policy checks + approval before apply; no laptop applies.</li>
+<li>Modules versioned and pinned; <code>for_each</code> stable keys over <code>count</code>.</li>
+<li>Drift detection scheduled; state contains secrets — guard it accordingly.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
+<li>HashiCorp Developer, CDK for Terraform (deprecated 2025-12-10): https://developer.hashicorp.com/terraform/cdktf</li>
 </ul></article><nav class='pager'><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>&larr; Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a><a class='next' href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a class='active' href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,59 +533,69 @@
 </aside>
 <main><article><h1 id="messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-vs-service-bus-event-hubs-event-grid">Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</h1>
 <blockquote>18.3 Data, messaging &amp; edge per cloud · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Queue vs log vs event-bus semantics, ordering, exactly-once claims, replay and schema registry per cloud. Follow-ups: agent task queues with visibility timeouts and poison-message handling.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Messaging and event services per cloud cover queues (SQS, Pub/Sub subscriptions, Service Bus queues), pub/sub fan-out (SNS, Pub/Sub topics, Event Grid), event buses (EventBridge, Eventarc, Event Grid) and streaming logs (Kinesis/MSK, Pub/Sub + Dataflow, Event Hubs). The design axes are delivery semantics, ordering, retention/replay and throughput shape.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |   SQS/SNS/EventBridge/Kinesis/MSK vs   |
+           | Pub/Sub/Dataflow vs Service Bus/Event  |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Queues decouple producers from consumers and absorb bursts; streams retain an ordered log for replay and multiple independent consumers; event buses route facts to interested parties. Picking the wrong primitive — a queue where replay is needed, a stream where work distribution is needed — creates the compensating complexity that fills architecture diagrams.</p>
+<h2 id="how-it-works">How it works</h2>
 <ul>
-<li><strong>Queue vs log vs event-bus semantics</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Exactly-once claims</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Replay and schema registry per cloud. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Agent task queues with visibility timeouts and poison-message handling</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>AWS</strong>: SQS standard (at-least-once, best-effort ordering, visibility timeout, DLQ) and FIFO (ordering + deduplication within message groups, throughput limits higher with high-throughput mode); SNS fan-out to SQS/Lambda/HTTP; EventBridge bus with content filtering, schema registry, archive/replay; Kinesis Data Streams (sharded, ordered per partition key, retention up to 365 days) and MSK (managed Kafka) for log semantics.</li>
+<li><strong>GCP</strong>: Pub/Sub topics/subscriptions (at-least-once, ordering keys, exactly-once delivery option per subscription, dead-letter topics, 31-day retention max with seek/replay); Eventarc for event routing from Google sources; Dataflow (Beam) for stream processing; Managed Service for Apache Kafka for Kafka semantics.</li>
+<li><strong>Azure</strong>: Service Bus queues/topics (sessions for ordering, duplicate detection, transactions, scheduled delivery); Event Grid (push-based event routing, MQTT broker option); Event Hubs (Kafka-compatible streaming, partitions, capture to storage); Queue Storage for simple large-scale queues.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Semantics that decide designs: at-least-once everywhere by default → idempotent consumers with dedupe keys; ordering only within a key/session/partition → choose keys that match the invariant (per order, per device), accepting hot-key limits; visibility/ack deadlines must exceed p99 processing time or redelivery storms follow; DLQs need alarms and redrive tooling, not just existence.</p>
+<pre><code>consumer_capacity = partitions_or_concurrency × per_consumer_throughput
+lag_growth = ingest_rate − consume_rate  (alert on lag age, not just depth)
+dedupe_window must exceed max redelivery horizon</code></pre>
+<p>Stream processing (Flink, Dataflow, Spark Structured Streaming, ksqlDB) adds windowing, watermarks and stateful joins; exactly-once end-to-end requires transactional sinks or idempotent writes — the broker alone cannot promise it.</p>
+<p>Event design standards prevent the usual sprawl: past-tense fact names (OrderPlaced, PaymentFailed), envelope with event id, timestamp, schema version, correlation and causation ids, and payloads carrying identifiers rather than whole aggregates where consumers can fetch current state. Producers publish via transactional outbox so database commits and events cannot diverge; consumers store processed event ids for dedupe. Contract tests in CI verify producers and consumers against the registry, so a schema change fails a build instead of a production consumer at midnight.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical order platform: 20k orders/minute peak, per-order event ordering required, fraud scoring needs replayable history, notifications are fire-and-forget. Design: order events to a partitioned stream (Kinesis/MSK, Pub/Sub ordering keys, Event Hubs) keyed by order_id, retained 7 days; consumers: fulfilment (consumer group), fraud (stream processing with state), analytics (capture to lake). Notification tasks go to a queue (SQS/Service Bus) with DLQ and idempotent senders. EventBridge/Event Grid carries domain facts (OrderPlaced) to loosely coupled subscribers with schema versioning. Lag alert: oldest unprocessed message age &gt; 2 minutes pages; DLQ depth &gt; 0 tickets with redrive runbook.</p>
+<p>Throughput testing with production-shaped keys and payload sizes belongs in load tests, because partition and ordering behaviour only reveals itself under realistic skew.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Queue</td><td>SQS (+FIFO)</td><td>Pub/Sub subscriptions</td><td>Service Bus, Queue Storage</td></tr>
+<tr><td>Fan-out/bus</td><td>SNS, EventBridge</td><td>Pub/Sub, Eventarc</td><td>Event Grid, Service Bus topics</td></tr>
+<tr><td>Stream log</td><td>Kinesis, MSK (Kafka)</td><td>Pub/Sub seek, Managed Kafka</td><td>Event Hubs (Kafka API)</td></tr>
+<tr><td>Ordering</td><td>FIFO groups, partition keys</td><td>Ordering keys</td><td>Sessions, partitions</td></tr>
+<tr><td>Replay</td><td>Kinesis retention, EventBridge archive</td><td>Pub/Sub seek (≤31 days)</td><td>Event Hubs retention/capture</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Non-idempotent consumers double-charging on redelivery; visibility timeout shorter than processing time; single partition key hot-spotting throughput; DLQ without monitoring becoming a silent data graveyard; ordering assumed globally instead of per key; payloads stuffed into messages instead of claim-check pattern with object storage; schema changes breaking consumers without registry/versioning.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Queue vs stream for job processing?</strong> A: Queue for work distribution with per-message ack/DLQ; stream when multiple consumers need the same ordered history or replay.</p>
+<p><strong>Q: Exactly-once claims?</strong> A: Achieve effectively-once with idempotent producers/consumers, transactional outbox and dedupe stores; broker features narrow but do not close the gap.</p>
+<p><strong>Q: Poison message handling?</strong> A: Max receive count → DLQ, alarm, inspect, fix, redrive; circuit-break consumer if error rate spikes.</p>
+<p><strong>Q: Cross-region events?</strong> A: Replicate topics/queues with regional consumers and idempotent processing; accept ordering loss across regions, design invariants accordingly.</p>
+<p><strong>Q: Backpressure strategy?</strong> A: Scale consumers on lag age, shed low-priority traffic, producer rate limits, load-level with queue depth budgets.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
-</ul></article><nav class='pager'><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>&larr; Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a><a class='next' href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN &rarr;</a></nav>
+<li>SQS/Pub/Sub/Service Bus for queues; Kinesis/MSK/Event Hubs for replayable logs; EventBridge/Eventarc/Event Grid for routing facts.</li>
+<li>At-least-once default: idempotent consumers, dedupe keys, DLQs with alarms.</li>
+<li>Ordering is per key/session/partition — choose keys by invariant.</li>
+<li>Alert on lag age; size partitions for peak consumer throughput.</li>
+<li>Claim-check pattern for large payloads; schema registry for evolution.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20</li>
+<li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
+<li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
+</ul></article><nav class='pager'><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>&larr; Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a><a class='next' href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,73 @@
 </aside>
 <main><article><h1 id="landing-zones-and-account-project-subscription-hierarchy-design">Landing zones and account/project/subscription hierarchy design</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Landing zones and account/project/subscription hierarchy design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>AWS Organizations/OUs/accounts (Control Tower, SCPs) vs GCP org/folders/projects (org policies) vs Azure management groups/subscriptions/resource groups (Azure Policy). Follow-ups: blast-radius isolation per team/env, guardrails vs freedom, and vending new accounts/projects safely.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>A landing zone is the pre-built foundation of accounts/projects/subscriptions, identity, networking, policy and logging into which workloads are deployed safely by default. Hierarchy design decides blast radius, billing, policy inheritance and quota boundaries before the first workload arrives.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |           Landing zones and            |
+           | account/project/subscription hierarchy |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Think of it as city planning: zones for production, non-production, shared services, security tooling and sandbox experimentation, each with its own walls. Retrofitting hierarchy after hundreds of workloads exist is the most expensive migration nobody budgets for.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>The hierarchy per cloud:</p>
 <ul>
-<li><strong>AWS Organizations/OUs/accounts (Control Tower, SCPs) vs GCP org/folders/projects (org policies) vs Azure management groups/subscriptions/resource groups (Azure Policy). Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Blast-radius isolation per team/env</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Guardrails vs freedom, and vending new accounts/projects safely</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>AWS</strong>: Organizations with Organizational Units (OUs) — typically Security, Infrastructure, Workloads (Prod/Non-Prod), Sandbox, Suspended. Accounts are the isolation unit: one account per workload/environment is the norm. Service Control Policies (SCPs) cap permissions per OU/account; Control Tower automates account vending with guardrails; IAM Identity Center for human access; centralised CloudTrail/Config aggregation into a log-archive account.</li>
+<li><strong>GCP</strong>: Organization → Folders (by environment/business unit) → Projects. Projects are the billing/quota/IAM boundary; Organization Policies constrain services, regions and sharing; Shared VPC lets a host project own networking while service projects run workloads. VPC Service Controls add data-exfiltration perimeters around sensitive projects.</li>
+<li><strong>Azure</strong>: Management Groups → Subscriptions → Resource Groups. Azure Policy and RBAC inherit down management groups; subscriptions are billing/quota boundaries; resource groups are lifecycle containers. Landing-zone accelerators (CAF/ALZ) deploy hub networking, policy and logging as code. Policy initiatives enforce diagnostics, allowed regions, and deny public exposure.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Landing zones and account/project/subscription hierarchy design into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Landing zones and account/project/subscription hierarchy design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
+<p>Cross-cutting design decisions:</p>
 <ul>
-<li>How would you measure whether Landing zones and account/project/subscription hierarchy design is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
+<li><strong>Account vending</strong>: self-service request → automated provisioning with baseline (logging, backup, policy, network attachment, tags) in minutes; manual tickets create shadow estates.</li>
+<li><strong>Network hub</strong>: central transit (Transit Gateway / Network Connectivity Center / Virtual WAN) with inspection, DNS and egress control; spokes per workload account.</li>
+<li><strong>Policy as code</strong>: guardrails in version control, tested in a sandbox OU/folder/management group, rolled out with exemptions that expire.</li>
+<li><strong>Tagging/labels</strong>: cost centre, owner, environment, data classification — enforced at creation, reported weekly; untagged spend is unowned spend.</li>
 </ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<pre><code>blast_radius(account) = workloads_in_account × shared_credentials × shared_network_paths
+design goal: one workload compromise or quota exhaustion cannot cascade</code></pre>
+<p>Identity sits above the hierarchy: one workforce identity provider federated into all clouds, permission sets/roles defined centrally, break-glass accounts with hardware MFA and alerting on every use. Human access is short-lived and just-in-time for production, with approvals recorded; long-lived access keys for people are denied by policy. Workload identity is separate and scoped per service. The landing zone also owns the boring defaults that decide audit outcomes: encryption with managed keys, backup policies, diagnostic settings shipped to the log account, and public-access blocks applied at the highest level the cloud allows, so a new account is compliant before its first workload deploys.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical scale-up: 60 engineers, 25 services, PCI scope for payments. Design: AWS Organizations with Security OU (log archive, audit), Infrastructure OU (network hub, shared CI), Workloads-Prod OU with one account per service tier (payments isolated for PCI), Workloads-NonProd, Sandbox with budget caps and auto-nuke after 30 days. SCPs deny leaving the org, disabling CloudTrail, and using unapproved regions. New service = vended account in 15 minutes with VPC spoke, logging and backup baseline. The payments account's isolation shrinks PCI audit scope to one account instead of the estate — the hierarchy pays for itself at audit time.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>Hierarchy</td><td>Org → OU → Account</td><td>Org → Folder → Project</td><td>MG → Subscription → RG</td></tr>
+<tr><td>Guardrail mechanism</td><td>SCPs + Control Tower</td><td>Org Policies + VPC-SC</td><td>Azure Policy + RBAC inheritance</td></tr>
+<tr><td>Network sharing</td><td>Transit Gateway, RAM sharing</td><td>Shared VPC</td><td>Hub VNet / Virtual WAN</td></tr>
+<tr><td>Vending automation</td><td>Control Tower / AFT</td><td>Project factory (Terraform)</td><td>ALZ + subscription vending</td></tr>
+<tr><td>Identity centre</td><td>IAM Identity Center</td><td>Cloud Identity / Workspace</td><td>Entra ID</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>One giant production account (quota, blast radius, audit scope all maximal); sandbox accounts with production data or no expiry; policy exemptions without owners or end dates; hub network as single point of failure or throughput bottleneck; hierarchy mirroring the org chart so re-orgs force migrations; logging that workloads can disable; vending so slow that teams route around it.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Account per service or per team?</strong> A: Per workload/environment where isolation, quota or compliance demands; per team for small related services — balance vending overhead against blast radius.</p>
+<p><strong>Q: How do guardrails avoid blocking delivery?</strong> A: Preventive policies only for irreversible/security-critical actions; detective rules with SLAs for the rest; exemptions with expiry and owner.</p>
+<p><strong>Q: Multi-cloud landing zones?</strong> A: Same zone concepts, native mechanisms per cloud, common policy intent expressed per cloud; do not force one cloud's hierarchy onto another.</p>
+<p><strong>Q: M&amp;A estate integration?</strong> A: Separate OU/folder/MG with restricted trust, inventory first, migrate into standard vending over time.</p>
+<p><strong>Q: Measure landing-zone health?</strong> A: Vending lead time, % workloads on baseline, policy exemption count/age, untagged spend, audit findings per account.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Landing zones and account/project/subscription hierarchy design in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Accounts/projects/subscriptions are the blast-radius and billing unit — one per workload/environment.</li>
+<li>OUs/folders/management groups carry inherited guardrails (SCP / Org Policy / Azure Policy).</li>
+<li>Vending automation + hub networking + central logging = landing zone minimum.</li>
+<li>Sandbox with budgets and expiry; security/log accounts isolated and immutable.</li>
+<li>Hierarchy by environment and risk, not by org chart.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0430-choosing-a-cloud-workload-data-gravity-team-commercial-factors.html'>&larr; Choosing a cloud: workload, data gravity, team, commercial factors</a><a class='next' href='0432-iam-compared-aws-iam-vs-gcp-iam-vs-microsoft-entra-id-rbac.html'>IAM compared: AWS IAM vs GCP IAM vs Microsoft Entra ID + RBAC &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

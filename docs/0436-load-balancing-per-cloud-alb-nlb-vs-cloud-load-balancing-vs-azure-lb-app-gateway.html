@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,67 @@
 </aside>
 <main><article><h1 id="load-balancing-per-cloud-alb-nlb-vs-cloud-load-balancing-vs-azure-lb-app-gateway-front-door">Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>L4 vs L7, global anycast vs regional, WAF integration, WebSocket/SSE streaming behaviour for LLM tokens. Follow-ups: sticky sessions, connection draining during deploys, and streaming timeouts killing long generations.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="definition">Definition</h2>
+<p>Cloud load balancing distributes traffic across backends with health checking, TLS termination and (at L7) content-based routing: AWS ALB/NLB/GWLB, Google Cloud Load Balancing (global and regional, external and internal), Azure Load Balancer (L4), Application Gateway (L7 regional) and Front Door (L7 global).</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |   ALB/NLB vs Cloud Load Balancing vs   |
+           |    Azure LB/App Gateway/Front Door     |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Pick the layer first: L4 for raw TCP/UDP throughput and client-IP preservation, L7 for HTTP routing, auth and WAF. Then pick scope: regional for data-residency and simplicity, global anycast for latency and fast regional failover. Most design errors are layer/scope mismatches, not product ignorance.</p>
+<h2 id="how-it-works">How it works</h2>
 <ul>
-<li><strong>Global anycast vs regional, WAF integration, WebSocket/SSE streaming behaviour for LLM tokens. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Sticky sessions</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Connection draining during deploys, and streaming timeouts killing long generations</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li><strong>AWS</strong>: ALB (L7 HTTP/gRPC/WebSocket, path/host routing, Cognito/OIDC auth, WAF attachment), NLB (L4, static IPs, ultra-low latency, TLS passthrough or termination, client IP preservation), Gateway LB (appliance insertion). Cross-zone balancing, target groups by instance/IP/Lambda. ALB scales automatically but pre-warming matters for sudden spikes; NLB handles millions of flows.</li>
+<li><strong>GCP</strong>: one product family with global external Application LB (anycast, Cloud CDN + Cloud Armor WAF), regional external/internal ALB, internal passthrough NLB, and proxy NLBs. Global LB backends span regions with latency-based selection; URL maps route by host/path/header. Internal ALB for service-to-service L7 inside VPC.</li>
+<li><strong>Azure</strong>: Standard Load Balancer (L4, zonal/zone-redundant), Application Gateway v2 (L7 regional, WAF, autoscaling, private frontend options), Front Door (global L7 anycast, CDN + WAF, Private Link origins). NAT Gateway complements outbound SNAT port management.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Key mechanics: health checks (interval, thresholds, path that reflects real readiness), connection draining/deregistration delay for deploys, sticky sessions (cookie-based at L7; flow-hash at L4 — prefer stateless apps), TLS policy and certificate automation (ACM, Google-managed certs, Key Vault integration), HTTP/2 and gRPC support, WebSocket idle timeouts.</p>
+<p>Capacity pitfalls: SNAT port exhaustion behind L4/NAT (each flow consumes a port per destination), ALB capacity units and new-connection rate limits, backend connection reuse (keep-alive) to avoid churn, and uneven AZ distribution when cross-zone is off.</p>
+<pre><code>new_connections_per_second ≈ rps / requests_per_connection (keep-alive raises the denominator)
+snat_ports_needed ≈ concurrent_flows_to_same_destination (per source IP; 64k hard ceiling)</code></pre>
+<p>Observability per load balancer: request count, target response time, healthy host count, 4xx/5xx split between LB-generated and backend-generated errors, and TLS handshake failures. Alert on healthy-host count dropping toward the minimum needed for peak, not only on error rate — by the time errors spike, capacity is already gone. For internal service-to-service traffic, decide deliberately between internal L7 balancing, service mesh, and client-side balancing with discovery; running all three by accident multiplies failure modes and debugging time.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: API at 30k rps peak, p99 budget 300 ms, WebSocket notifications, gRPC internal services. Design: global L7 edge (Front Door / global ALB / CloudFront+ALB) terminating TLS with WAF and rate limiting; regional ALBs routing /api vs /ws with longer idle timeouts for sockets; internal L7 or NLB for gRPC with HTTP/2 load balancing awareness (L4 balancing pins all streams of one connection to one backend — a classic gRPC scaling bug, fixed by L7 balancing or client-side LB). Health endpoint checks DB/cache reachability with a shallow/deep split so a downstream blip does not drain every backend at once. Connection draining 30 s aligns with deploy rollout and client retry behaviour.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS</th><th>GCP</th><th>Azure</th></tr></thead><tbody>
+<tr><td>L7 regional</td><td>ALB</td><td>Regional external/internal ALB</td><td>Application Gateway</td></tr>
+<tr><td>L7 global</td><td>CloudFront + ALB</td><td>Global external ALB</td><td>Front Door</td></tr>
+<tr><td>L4</td><td>NLB</td><td>Passthrough/proxy NLB</td><td>Standard LB</td></tr>
+<tr><td>WAF pairing</td><td>AWS WAF</td><td>Cloud Armor</td><td>WAF on AppGW/Front Door</td></tr>
+<tr><td>Static IP / private</td><td>NLB static; ALB private</td><td>Forwarding rules; internal LB</td><td>Frontend IPs; private AppGW</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Health checks too shallow (static 200) or too deep (cascading drains); gRPC over L4 pinning; SNAT exhaustion presenting as random timeouts; idle timeouts killing long-poll/WebSocket/database connections; sticky sessions hiding stateful bugs until AZ loss; TLS certificates expiring because automation was assumed; load balancer in one AZ for a multi-AZ service; client IP lost behind proxies without X-Forwarded-For handling in logs and rate limits.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: ALB vs NLB for a payment API?</strong> A: ALB for HTTP semantics, WAF and auth; NLB if static IPs, client-IP preservation or non-HTTP protocols are required — sometimes NLB in front of ALB for both.</p>
+<p><strong>Q: Global LB data-residency risk?</strong> A: Anycast may route to another region; constrain backend selection by geo/policy where residency applies, or stay regional with DNS steering.</p>
+<p><strong>Q: Sudden 10× traffic spike?</strong> A: LBs scale but not instantly in all cases; pre-warm/request capacity, cache at CDN, shed load with rate limits, autoscale backends on request count per target.</p>
+<p><strong>Q: mTLS to backends?</strong> A: TLS re-encryption with backend cert validation (ALB/AppGW/Front Door options vary), or service mesh for east-west; document where plaintext exists.</p>
+<p><strong>Q: Zero-downtime deploys behind LB?</strong> A: Blue/green target groups or weighted listener rules, draining, health-gated cutover, automated rollback on error-rate alarms.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>L7 for HTTP routing/WAF/auth; L4 for TCP/UDP, static IP, client-IP preservation.</li>
+<li>Global anycast (Front Door, GCP global ALB, CloudFront/Global Accelerator) vs regional scope is the second decision.</li>
+<li>gRPC needs L7 or client-side balancing; L4 pins connections.</li>
+<li>Watch SNAT ports, idle timeouts, health-check depth.</li>
+<li>Draining + weighted cutover = safe deploys.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0435-dns-and-traffic-steering-per-cloud-route-53-vs-cloud-dns-vs-azure-dns-traffic-ma.html'>&larr; DNS and traffic steering per cloud: Route 53 vs Cloud DNS vs Azure DNS/Traffic Manager/Front Door</a><a class='next' href='0437-api-gateways-per-cloud-api-gateway-vs-apigee-api-gateway-vs-apim.html'>API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

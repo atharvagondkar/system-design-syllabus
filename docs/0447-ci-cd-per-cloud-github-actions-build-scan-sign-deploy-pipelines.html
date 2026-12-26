@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a class='active' href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,71 @@
 </aside>
 <main><article><h1 id="ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines">CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</h1>
 <blockquote>18.4 IaC, CI/CD &amp; release engineering · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>CodePipeline/CodeBuild vs Cloud Build/Cloud Deploy vs Azure Pipelines/GitHub Actions; artifact promotion and environment gates. Follow-ups: eval gates for prompt/model changes in the same pipeline as code.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>CodePipeline/CodeBuild vs Cloud Build/Cloud Deploy vs Azure Pipelines/GitHub Actions</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Artifact promotion and environment gates. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Eval gates for prompt/model changes in the same pipeline as code</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
+<h2 id="definition">Definition</h2>
+<p>CI/CD pipelines build, test, scan, sign and deploy software: GitHub Actions as the common control plane, plus native services (CodePipeline/CodeBuild, Cloud Build, Azure Pipelines) and deploy engines (Argo CD, CodeDeploy, Cloud Deploy, Azure DevOps environments). The pipeline is where supply-chain security and release safety are enforced mechanically.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |  build, scan, sign, deploy pipelines   |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>A pipeline is a factory with quality gates: every commit produces an immutable artifact with provenance; promotion moves that artifact through environments with increasing scrutiny. If a human can deploy something the pipeline did not build and sign, the gates are decoration.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>Reference pipeline stages:</p>
 <ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
+<li><strong>Build</strong>: hermetic-ish builds with pinned dependencies, dependency caching, SBOM generation; produce container image or package once.</li>
+<li><strong>Test</strong>: unit, integration, contract tests; coverage and flaky-test quarantine with ownership.</li>
+<li><strong>Scan</strong>: SAST, dependency CVE scan, secret scanning, IaC scanning (checkov/tfsec), container image scan; policy gates with expiring waivers.</li>
+<li><strong>Sign/attest</strong>: cosign keyless signing, SLSA provenance, push to registry by digest.</li>
+<li><strong>Deploy</strong>: GitOps or pipeline-driven rollout to staging, smoke tests, progressive delivery to production with automated rollback on SLO burn.</li>
 </ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Identity: CI assumes cloud roles via OIDC federation (GitHub Actions → AWS IAM role / GCP Workload Identity Federation / Azure federated credentials) — no stored cloud keys. Permissions scoped per repo/environment; production deploy roles separate from build roles; environment protection rules require approvals for prod.</p>
+<p>Per-cloud natives: AWS CodePipeline/CodeBuild/CodeDeploy (blue/green for ECS/EC2/Lambda traffic shifting); GCP Cloud Build + Cloud Deploy (promotion pipelines, canary strategies, Skaffold); Azure Pipelines with environments, approvals, deployment strategies (canary, blue-green) and Azure Artifacts. GitHub Actions dominates for code hosting gravity; runners self-hosted for private network/GPU builds with ephemeral isolation.</p>
+<pre><code>pipeline_lead_time = queue + build + test + scan + deploy   (optimise the bottleneck stage, parallelise tests)
+change_failure_rate and deployment_frequency (DORA) measure the system, not individual heroics</code></pre>
+<p>Caching and parallelism decide developer experience: layer caches, test sharding, affected-target selection in monorepos (Bazel/Nx/Turbo), and merge queues to keep main green without serialising the company.</p>
+<p>Release governance scales with risk: trunk-based development with short-lived branches for most services, release branches only where app-store or customer constraints demand them, and change records generated from pipeline metadata instead of manual tickets. Artifact retention keeps signed images and provenance for every production deployment long enough for audit and rollback windows. Pipeline performance is a product metric — queue time, feedback time and flake rate reviewed weekly — because slow pipelines quietly teach engineers to batch changes, which raises change-failure rate more than any single gate lowers it. Small, frequent, automated releases are the safety strategy.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: 300 engineers, monorepo, 80 deploys/day to Kubernetes. GitHub Actions with OIDC to AWS, ephemeral self-hosted runners in VPC, affected-service detection so a commit builds only impacted images, test sharding across 16 runners (45 min → 6 min), image scan + sign, Argo CD syncs staging automatically, production via progressive rollout (5% → 25% → 100% with error-rate gates). DORA tracking: deployment frequency, lead time, change failure rate (~8%), time to restore. Flaky tests quarantined automatically after 3 flakes with a 7-day fix SLA; a flaky suite that blocks deploys trains engineers to bypass gates.</p>
+<p>Build reproducibility strengthens every gate: pinned base images and dependency lockfiles, deterministic tool versions, and provenance tying artifact to commit and builder identity, so a scan result or signature actually describes the thing being deployed.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>GitHub Actions</th><th>AWS native</th><th>GCP native</th><th>Azure Pipelines</th></tr></thead><tbody>
+<tr><td>Build</td><td>Hosted/self-hosted runners</td><td>CodeBuild</td><td>Cloud Build</td><td>Microsoft/self-hosted agents</td></tr>
+<tr><td>Deploy</td><td>Via tools (Argo, kubectl)</td><td>CodeDeploy blue/green</td><td>Cloud Deploy promotion</td><td>Environments, strategies</td></tr>
+<tr><td>Cloud auth</td><td>OIDC federation</td><td>IAM roles</td><td>WIF</td><td>Federated credentials</td></tr>
+<tr><td>Strength</td><td>Ecosystem, code proximity</td><td>AWS integration</td><td>GKE/Cloud Run flow</td><td>Enterprise governance, boards</td></tr>
+<tr><td>Watch-out</td><td>Runner security, cost at scale</td><td>Console sprawl</td><td>Smaller action ecosystem</td><td>YAML complexity</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>Long-lived cloud keys in CI secrets; pipeline scripts curling unpinned tools from the internet; scan gates waived permanently; building separate artifacts per environment; deploy credentials able to modify pipeline definitions; self-hosted runners persistent and shared across repos (cross-contamination); no rollback automation so failed deploys wait for humans.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Secure GitHub Actions to cloud?</strong> A: OIDC federation with subject claims scoped to repo/environment, short-lived tokens, least-privilege roles, pinned action versions by SHA.</p>
+<p><strong>Q: Monorepo pipeline scaling?</strong> A: Affected-target graphs, remote build cache, merge queues, test impact analysis; split pipelines per deployable unit.</p>
+<p><strong>Q: Where do database migrations run?</strong> A: As a pipeline stage with expand-contract discipline, backward-compatible schema first, gated separately from app rollout.</p>
+<p><strong>Q: Rollback strategy?</strong> A: Redeploy previous signed digest (fast, known), feature flags for behaviour, migrations designed reversible or forward-fixable.</p>
+<p><strong>Q: Pipeline as compliance evidence?</strong> A: Signed provenance, scan reports, approval records retained and queryable per artifact digest.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Build once, sign, promote the same digest through environments.</li>
+<li>OIDC federation for CI cloud access; no stored keys.</li>
+<li>Gates: tests, SAST/SCA/secrets/IaC scans, policy with expiring waivers.</li>
+<li>Progressive delivery with automated rollback on SLO signals.</li>
+<li>DORA metrics + flaky-test discipline keep the factory honest.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html</li>
+<li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>&larr; IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a><a class='next' href='0448-gitops-and-progressive-delivery-argo-cd-flux-blue-green-canary-feature-flags.html'>GitOps and progressive delivery: Argo CD/Flux, blue/green, canary, feature flags &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
