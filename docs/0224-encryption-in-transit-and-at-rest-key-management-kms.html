@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,54 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="encryption-in-transit-and-at-rest-key-management-kms">Encryption in transit and at rest; key management (KMS)</h1>
-<blockquote>11.2 Data protection &amp; abuse · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Encryption in transit and at rest; key management (KMS) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Envelope encryption, key rotation, who can decrypt what. Baseline expectation in any design.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Envelope encryption</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Key rotation, who can decrypt what. Baseline expectation in any design</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Encryption in transit and at rest; key management (KMS) into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Encryption in transit and at rest; key management (KMS) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Encryption in transit and at rest; key management (KMS) is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Encryption in transit protects data moving over networks, principally TLS 1.2+ with strong cipher suites and certificate validation; encryption at rest protects stored data on disks, databases, and object storage, typically AES-256 with keys managed by a KMS (key management service). Envelope encryption ties them together: data keys encrypt the data, a key-encryption key in the KMS encrypts the data keys, and the KMS enforces access policy, auditing, and rotation. The cryptography is rarely the weak point — key management, certificate lifecycle, and plaintext copies in logs and backups are.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Encryption answers 'what if someone obtains the bytes?' — a tapped network, a stolen disk, a leaked snapshot. It does not answer 'what if someone obtains valid credentials?', which is why encryption complements access control rather than replacing it. The operational heart is keys: whoever controls the keys controls the data, so keys live in dedicated hardware-backed services with strict policy, while data keys rotate routinely and plaintext keys exist only in memory, briefly.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Client] ==TLS==&gt; [Service] ==TLS==&gt; [DB / storage]
+[Data at rest] --envelope encryption--&gt; [DEK] --wrapped by--&gt; [KMS key]</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>TLS terminates at load balancers or services with certificates from automated issuance (ACME/Let's Encrypt externally, internal PKI for service-to-service, mTLS where workload identity matters). TLS 1.3 removes obsolete ciphers and shortens handshakes; HSTS prevents downgrade; certificate expiry monitoring prevents the classic self-inflicted outage. End-to-end questions matter: TLS to the load balancer with plaintext behind it is a trust decision about the internal network, increasingly rejected in favour of re-encryption or mTLS throughout.</p>
+<p>At rest, storage-level encryption (cloud volumes, object storage SSE) is table stakes and protects against media theft, not application compromise. Envelope encryption per tenant or per dataset enables crypto-shredding — deleting a tenant's key renders their data unrecoverable, satisfying erasure duties — and limits blast radius of a single key compromise.</p>
+<pre><code>envelope: KEK (in KMS/HSM) encrypts DEK; DEK encrypts data; store wrapped DEK with data
+rotation: new DEKs for new data; re-wrap or re-encrypt on schedule/compromise
+access: KMS policy + audit log every decrypt; separate duties for key admins</code></pre>
+<p>Field-level or client-side encryption protects the most sensitive attributes (payment tokens, health data) even from database administrators and application-tier compromise, at the cost of searchability and key-distribution complexity. Backups, replicas, search indexes, caches, and logs must inherit the same protection, or encryption is theatre with plaintext copies beside it. Algorithm agility — versioned ciphertext formats — allows migration when standards evolve, as post-quantum transition planning now requires.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a SaaS platform encrypts each tenant's database with a per-tenant data key wrapped by a KMS master key. When a tenant churns and requests erasure, deleting their wrapped key crypto-shreds all copies including backups within minutes, instead of hunting rows across snapshots. When an engineer needs production data access for debugging, KMS policy denies decrypt permission to human roles entirely — applications decrypt, people do not — and every decrypt call is audit-logged. A leaked database snapshot, meanwhile, is ciphertext without KMS access. The architecture's value came from key policy and granularity, not from AES itself, which everyone has.</p>
+<p>Key hierarchy design should separate duties: security teams own KMS policy, application teams own data keys through automation, and neither can unilaterally decrypt production data alone. Decrypt-call patterns are a detection signal — volume anomalies or unusual principals requesting decryption often precede or accompany data theft, and alerting on them turns the KMS into a sensor. Cryptographic inventory — where algorithms, key lengths, and certificate types are used — is becoming mandatory preparation for post-quantum migration, which will be a multi-year programme for large estates.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Strengths</th><th>Costs / when it loses</th></tr></thead><tbody>
+<tr><td>TLS everywhere + mTLS internal</td><td>Protects data in motion; workload identity bonus</td><td>Certificate lifecycle automation mandatory; termination points are trust decisions</td></tr>
+<tr><td>Storage-level at-rest encryption</td><td>Transparent, cheap, compliance baseline</td><td>Does not stop credential/application compromise; shared keys, coarse granularity</td></tr>
+<tr><td>Envelope encryption per tenant</td><td>Crypto-shredding, blast-radius limits, KMS-audited access</td><td>Key management complexity; decrypt latency and KMS availability coupling</td></tr>
+<tr><td>Field/client-side encryption</td><td>Protects sensitive fields even from DB/app compromise</td><td>Search/sort limitations; key distribution and recovery complexity</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Encryption in transit and at rest; key management (KMS) in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Plaintext copies in logs, backups, search indexes, or analytics exports beside encrypted primaries.</li>
+<li>Keys stored with the data they protect — in the same database, repo, or config — negating encryption entirely.</li>
+<li>Certificate expiry unmonitored, causing an avoidable outage that pressures teams into disabling validation.</li>
+<li>TLS terminated at the edge with plaintext internally across a network assumed friendly without justification.</li>
+<li>KMS permissions granted broadly to human roles, making key policy decorative.</li>
+<li>Ciphertext formats without versioning, blocking algorithm migration and key rotation.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q1. What does at-rest encryption actually protect against?</strong> Media/snapshot theft and unauthorised storage access — not application or credential compromise, which needs access control and field-level protection.</p>
+<p><strong>Q2. Why envelope encryption?</strong> Data keys encrypt data, KMS-held keys wrap data keys: scalable rotation, per-tenant granularity, crypto-shredding, and audited decrypt access.</p>
+<p><strong>Q3. Where should TLS terminate?</strong> As close to the workload as feasible; edge termination with plaintext behind it is an explicit trust decision, increasingly replaced by mTLS throughout.</p>
+<p><strong>Q4. How does crypto-shredding help erasure?</strong> Deleting a tenant's key renders all their ciphertext, including backups, unrecoverable without hunting every copy.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>TLS 1.2+/1.3 in transit, HSTS, automated certs, expiry monitoring.</li>
+<li>AES-256 at rest via envelope encryption: KEK in KMS wraps per-dataset DEKs.</li>
+<li>KMS policy + audit on every decrypt; humans do not hold decrypt rights.</li>
+<li>Per-tenant keys enable crypto-shredding for erasure.</li>
+<li>Encrypt backups, indexes, logs too — plaintext copies void the design.</li>
 </ul></article><nav class='pager'><a href='0223-rate-limiting-and-abuse-prevention-for-auth-endpoints.html'>&larr; Rate limiting and abuse prevention for auth endpoints</a><a class='next' href='0225-secrets-management-and-rotation.html'>Secrets management and rotation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
