@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,61 +532,65 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="gpu-fleet-autoscaling-and-capacity-maths-for-ai-apis">GPU fleet autoscaling and capacity maths for AI APIs</h1>
-<blockquote>17.7 LLM serving latest: vLLM &amp; beyond · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>GPU fleet autoscaling and capacity maths for AI APIs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Sizing replicas from tokens/sec, concurrency and KV memory; cold-start/model-load time, spot capacity, and multi-region GPU scarcity. Cost angle: utilisation vs latency SLO — the queueing maths that decides your margin per request.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Sizing replicas from tokens/sec</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Concurrency and KV memory</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Cold-start/model-load time</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Spot capacity, and multi-region GPU scarcity. Cost angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Utilisation vs latency SLO — the queueing maths that decides your margin per request</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break GPU fleet autoscaling and capacity maths for AI APIs into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply GPU fleet autoscaling and capacity maths for AI APIs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether GPU fleet autoscaling and capacity maths for AI APIs is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>GPU fleet capacity planning and autoscaling for AI APIs means sizing and dynamically adjusting GPU replica counts so token demand is served within latency SLOs at acceptable cost. Capacity maths converts demand (requests, input/output token rates, concurrency, length mix) into GPUs via measured per-GPU throughput at SLO; autoscaling adjusts replicas on leading signals despite slow GPU startup (model loading takes minutes), scarcity, and cost.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| demand forecast    |     | GPU fleet          |     | serving replicas   |
+|                    | --&gt; | autoscaler         | --&gt; |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- cost per token ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Web autoscaling reacts in seconds; GPU autoscaling reacts in minutes on scarce, expensive hardware. By the time a new replica loads a 70B model, the traffic spike may be over — or the queue may have melted down. So AI capacity is mostly forecasting, headroom policy and admission control, with autoscaling as the slow outer loop and queueing/prioritisation as the fast inner loop.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Demand model: peak requests/sec, input tokens/request distribution, output tokens/request, prefix-cache hit fraction, concurrency implied by Little's law (L = λW). Supply model: measured per-replica sustainable prefill tokens/sec and decode tokens/sec at TTFT/TPOT SLOs for that mix — never vendor headline numbers.</p>
+<pre><code>prefill_load = req/s * avg_input_tokens * (1 - hit_fraction)
+decode_load  = req/s * avg_output_tokens
+replicas &gt;= max(prefill_load / prefill_tok_s_per_replica,
+                decode_load  / decode_tok_s_per_replica,
+                concurrency  / max_concurrent_per_replica)
+fleet = replicas * headroom(1.3-2x by burstiness) + failure/AZ redundancy</code></pre>
+<p>Autoscaling signals: queue wait time and waiting requests (leading), KV-cache pressure and preemptions, tokens/sec utilisation vs measured ceiling; GPU utilisation alone is a lagging, misleading signal. Scale-up triggers must anticipate: time-of-day forecasts, scheduled events, rate of queue growth. Scale-down must be conservative: draining replicas with in-flight long generations, keeping warm pool for spikes, respecting spot/preemptible capacity risks.</p>
+<p>Admission control and load shedding protect SLOs when demand exceeds fleet: priority queues (interactive over batch), per-tenant rate limits in tokens (not just requests — token-based limits match cost physics), graceful degradation (smaller model route, shorter max output, cached responses), and honest 429/queue-position responses over silent timeouts.</p>
+<p>Economics: cost per million tokens and per successful task by route; reserved vs on-demand vs spot mix; multi-region capacity where data rules allow; model routing (small model for easy traffic) as capacity multiplier. Cold-start optimisation: weight caching on node, fast loading (parallel shard load, streaming), pre-warmed pools for predictable peaks.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: an AI API peaks at 120 req/s, avg 2,400 input tokens (55% prefix-cached), 450 output tokens. Prefill load = 120×2,400×0.45 ≈ 130k tok/s; decode load = 54k tok/s. Measured per replica (2-GPU TP) at SLO: prefill 28k tok/s, decode 9k tok/s. Replicas needed: prefill 4.6, decode 6.0 → 6 replicas; headroom 1.5x for burstiness → 9; plus one AZ redundancy → 10 replicas (20 GPUs) at peak, scaling to 4 overnight. Autoscaler: forecast-based pre-scaling for morning ramp, queue-wait trigger for unplanned spikes, 15-minute scale-down cooldown, warm pool of 2. Token-based tenant rate limits prevent one customer consuming the fleet; batch jobs route to a separate spot-backed pool with preemption-tolerant retries. Cost per successful task tracked weekly against routing changes.</p>
+<p>Forecasting discipline separates calm fleets from firefighting: maintain demand forecasts by route with known-event calendars (launches, marketing pushes, customer onboarding), review forecast error weekly, and tie reserved-capacity purchases to forecast confidence. GPU scarcity planning — multi-cloud or multi-region options, model-size fallback tiers, queue-based degradation — should be rehearsed before a provider capacity crunch, because negotiating capacity during an incident rarely succeeds.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Strategy</th><th>Responsiveness</th><th>Cost</th><th>Risk</th></tr></thead><tbody>
+<tr><td>Fixed peak fleet</td><td>Instant</td><td>Highest</td><td>Idle off-peak</td></tr>
+<tr><td>Forecast pre-scaling</td><td>Good for diurnal</td><td>Medium</td><td>Forecast error</td></tr>
+<tr><td>Reactive queue-based</td><td>Minutes lag</td><td>Lower</td><td>Spike meltdown</td></tr>
+<tr><td>Spot/preemptible pool</td><td>Variable</td><td>Lowest</td><td>Preemption, scarcity</td></tr>
+<tr><td>Admission control/degradation</td><td>Instant protection</td><td>Low</td><td>User-visible limits</td></tr>
+<tr><td>Model routing to small models</td><td>Instant capacity gain</td><td>Lower</td><td>Quality per segment</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain GPU fleet autoscaling and capacity maths for AI APIs in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Sizing from average load or vendor tokens/sec instead of peak mix at SLO.</li>
+<li>Autoscaling on GPU utilisation, reacting after queues already exploded.</li>
+<li>Request-based rate limits while cost is token-driven; one long-context tenant drains the fleet.</li>
+<li>Scale-down flapping killing replicas mid-generation; no draining/cooldown.</li>
+<li>Ignoring cold-start time in scale-up maths; capacity arrives after the incident.</li>
+<li>No headroom for AZ/node failure; fleet sized exactly to peak is an outage plan.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Capacity maths walkthrough?</strong> A: Demand in prefill/decode token rates adjusted for cache hits; supply measured per replica at SLO; replicas from the binding constraint; headroom and redundancy on top.</p>
+<p><strong>Q: Autoscaling signals?</strong> A: Queue wait, waiting requests, KV pressure, token-rate vs ceiling; forecast pre-scaling for known ramps.</p>
+<p><strong>Q: Spike beyond fleet?</strong> A: Admission control, priority queues, token rate limits, degradation routes, honest backpressure.</p>
+<p><strong>Q: Spot GPUs for serving?</strong> A: Batch/async pools yes with retry design; interactive pools need reserved/on-demand base.</p>
+<p><strong>Q: Cost optimisation levers?</strong> A: Prefix caching, model routing, quantisation, batching efficiency, reserved mix, scale-to-zero for dev.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Size from token rates (prefill net of cache hits, decode) vs measured per-replica throughput at SLO.</li>
+<li>Little's law for concurrency; headroom 1.3–2x by burstiness plus failure redundancy.</li>
+<li>Autoscale on queue/KV/token signals with forecast pre-scaling; cold starts take minutes.</li>
+<li>Token-based rate limits, priority queues, degradation routes protect SLOs.</li>
+<li>Track cost per successful task; routing and caching are capacity multipliers.</li>
 </ul></article><nav class='pager'><a href='0408-sglang-radixattention-vs-vllm-pagedattention-tensorrt-llm-dynamo-llm-d.html'>&larr; SGLang RadixAttention vs vLLM PagedAttention; TensorRT-LLM, Dynamo, llm-d</a><a class='next' href='0410-edge-and-local-serving-awareness-llama-cpp-gguf-on-device-models.html'>Edge and local serving awareness: llama.cpp, GGUF, on-device models &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

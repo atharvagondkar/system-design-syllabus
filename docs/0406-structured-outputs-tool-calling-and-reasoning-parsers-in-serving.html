@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,59 +532,60 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="structured-outputs-tool-calling-and-reasoning-parsers-in-serving">Structured outputs, tool calling and reasoning parsers in serving</h1>
-<blockquote>17.7 LLM serving latest: vLLM &amp; beyond · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Structured outputs, tool calling and reasoning parsers in serving is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Grammar/JSON-schema-constrained decoding (xgrammar/guidance-style), tool-call parsing per model family, and reasoning-trace separation. Failure angle: constraint overhead per token and schemas that fight the model's natural distribution.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Grammar/JSON-schema-constrained decoding (xgrammar/guidance-style)</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Tool-call parsing per model family, and reasoning-trace separation. Failure angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Constraint overhead per token and schemas that fight the model's natural distribution</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Structured outputs, tool calling and reasoning parsers in serving into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Structured outputs, tool calling and reasoning parsers in serving under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Structured outputs, tool calling and reasoning parsers in serving is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Structured-output serving constrains model generation to a formal schema — JSON Schema, regex, or grammar — so outputs parse reliably into typed data. Tool calling is the structured-output special case where the model emits function names and arguments for the harness to execute. Reasoning parsers separate a model's thinking content from its final answer in the serving layer, exposing each through the API appropriately. All three are correctness-critical seams between probabilistic generation and deterministic software.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| model output       |     | structured/tool    |     | validated          |
+|                    | --&gt; | parser             | --&gt; | JSON/tool call     |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- repair or reject ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Downstream code cannot consume "probably JSON". Constrained decoding moves format compliance from hope (prompting) to guarantee (masking invalid tokens during sampling), at some cost in flexibility and occasionally quality. Tool calling adds semantics: the right function, valid arguments, and a harness that validates before executing. Reasoning parsers decide what users and logs see of the model's internal process.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Constrained decoding mechanics: a grammar/schema compiles to a finite-state machine or pushdown structure; at each step, tokens that cannot lead to a valid completion are masked (logit bias to -inf) before sampling. Engines integrate libraries such as XGrammar, Outlines or llguidance; vLLM/SGLang expose guided JSON/regex/choice. Costs: grammar compilation per schema (cache it), per-step mask computation (must overlap GPU work to avoid TPOT inflation), and interaction with speculative decoding and batching (different requests, different grammars).</p>
+<p>Design choices: strict schema vs loose (required fields only, additionalProperties), enum constraints for classification, string pattern constraints, numeric ranges. Over-constraining harms quality: forcing early commitment to a field order or format can degrade reasoning; letting the model reason first, then emit structured output, usually beats schema-first. Also plan for semantic validity beyond syntax: schema-valid arguments can still be wrong (valid date, wrong date) — harness validation and confirmation gates remain necessary.</p>
+<p>Tool calling serving: model emits tool name + JSON arguments (native function-calling format or parsed from text); server validates against tool schemas, returns tool_calls to client or executes via harness; tool results return as messages; parallel tool calls and tool-choice controls (auto/none/required/specific) shape behaviour. Streaming partial tool arguments requires incremental JSON parsing on the client.</p>
+<p>Reasoning parsers: models emit think blocks or channel markers; the server splits reasoning_content from content, optionally stripping reasoning from history to save context, and ensuring reasoning tokens are billed/accounted correctly. Parser bugs leak chain-of-thought to users or swallow final answers — test with truncated generations (max_tokens hit mid-think) and malformed markers.</p>
+<pre><code>constrained step: logits -&gt; mask invalid tokens (grammar state) -&gt; sample -&gt; advance state
+guarantee: syntactic validity; NOT semantic correctness</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: an invoice-extraction API moves from prompt-only JSON (94% parse rate, retry loop for failures) to grammar-constrained decoding with a cached compiled schema. Parse rate becomes 100%, retries vanish, p95 latency falls 18% despite mask overhead, and cost per document drops 22%. Two quality guards: field-order in the schema is arranged so identifying fields precede totals (letting the model ground before computing), and a semantic validator checks line items sum to total, routing mismatches to a review queue (1.8% of documents) instead of trusting schema validity. Tool-calling variant for the same platform validates arguments against per-tool schemas and rejects unknown fields, catching a class of hallucinated parameters before execution.</p>
+<p>Operationally, schema and tool-definition changes are API changes: version them, test old clients against new schemas, and monitor structured-output failure classes (truncation at max tokens is the most common silent breaker — a schema-valid prefix that never completes). Set max-token budgets with schema size in mind, and design consumers to handle partial/streamed structures explicitly. Metrics per schema — completion rate, validator rejection rate, repair frequency — reveal where schemas fight the model.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Approach</th><th>Format guarantee</th><th>Quality impact</th><th>Overhead</th><th>Use when</th></tr></thead><tbody>
+<tr><td>Prompt-only</td><td>None</td><td>None</td><td>Retries on failure</td><td>Human-read output</td></tr>
+<tr><td>JSON mode</td><td>Valid JSON, not schema</td><td>Minimal</td><td>Low</td><td>Loose structure</td></tr>
+<tr><td>Grammar-constrained</td><td>Schema-valid</td><td>Possible if over-constrained</td><td>Mask computation</td><td>Machine-consumed output</td></tr>
+<tr><td>Post-hoc repair</td><td>Best effort</td><td>None</td><td>Parser complexity</td><td>Legacy, tolerant consumers</td></tr>
+<tr><td>Native tool calling</td><td>Schema-checked calls</td><td>Trained behaviour</td><td>Harness validation</td><td>Agent actions</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Structured outputs, tool calling and reasoning parsers in serving in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Schema-valid but semantically wrong output trusted without validation.</li>
+<li>Over-constrained schemas forcing premature commitment, degrading reasoning quality.</li>
+<li>Grammar compilation per request destroying TTFT; cache compiled schemas.</li>
+<li>Mask computation on CPU serialising decode steps, inflating TPOT.</li>
+<li>Reasoning parser leaking think content to end users or into stored history.</li>
+<li>Tool arguments streamed and executed before complete JSON validation.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How does constrained decoding work?</strong> A: Grammar state machine masks tokens that cannot lead to valid output at each sampling step; guarantees syntax, not semantics.</p>
+<p><strong>Q: Quality risks of strict schemas?</strong> A: Field-order commitment and format pressure can hurt reasoning; reason first, structure after; keep schemas as loose as consumers allow.</p>
+<p><strong>Q: Tool-call safety in serving?</strong> A: Schema validation, unknown-field rejection, argument bounds, harness confirmation for irreversible actions.</p>
+<p><strong>Q: Reasoning parser edge cases?</strong> A: Truncation mid-think, missing markers, reasoning in history/billing, leakage to users.</p>
+<p><strong>Q: Performance overhead sources?</strong> A: Grammar compile (cache), per-step mask computation (overlap with GPU), interaction with speculation/batching.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Constrained decoding masks invalid tokens per grammar state: syntax guaranteed, semantics not.</li>
+<li>Cache compiled grammars; overlap mask computation; watch TPOT.</li>
+<li>Reason first, structure after; loosen schemas to consumer needs.</li>
+<li>Validate tool arguments in harness; schema-valid ≠ safe to execute.</li>
+<li>Reasoning parsers: split think/answer, handle truncation, prevent leakage.</li>
 </ul></article><nav class='pager'><a href='0405-parallelism-for-inference-tensor-pipeline-expert-data-context.html'>&larr; Parallelism for inference: tensor, pipeline, expert, data, context</a><a class='next' href='0407-multi-lora-serving-multimodal-pooling-serving-and-openai-compatible-apis.html'>Multi-LoRA serving, multimodal/pooling serving and OpenAI-compatible APIs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

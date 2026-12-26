@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,60 +532,67 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="case-design-an-enterprise-mcp-gateway">Case: design an enterprise MCP gateway</h1>
-<blockquote>17.9 Latest AI case playbooks · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Case: design an enterprise MCP gateway is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Approved server registry, OAuth/token brokering, tool pinning, per-team allowlists, rate limits, audit and rollout. Follow-ups: tool poisoning incident, shadow MCP servers, and latency budget of the gateway hop.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="prompt-objective-and-constraints">Prompt, objective and constraints</h2>
+<p>Design an enterprise gateway through which all AI agents and assistants access MCP (Model Context Protocol) tool servers — internal systems (CRM, ticketing, code, data warehouse) and approved third-party servers — with centralised security, policy, observability and cost control. Objective: enable broad tool access for agents without each team wiring credentials and security independently, and without shadow MCP servers bypassing controls. Constraints: regulated data, multiple identity providers/tenants, existing MCP clients (IDEs, chat assistants, agent frameworks), latency-sensitive interactive use, audit requirements.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| enterprise hosts   |     | MCP gateway +      |     | internal MCP       |
+|                    | --&gt; | registry           | --&gt; | servers            |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- revoke in seconds ----+</code></pre>
+<h2 id="clarifying-questions">Clarifying questions</h2>
 <ul>
-<li><strong>Approved server registry, OAuth/token brokering</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Per-team allowlists</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Audit and rollout. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Tool poisoning incident, shadow MCP servers, and latency budget of the gateway hop</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li>Scale: users/agents, tool calls/day, servers count? Assume 20k employees, 150 approved servers, 3M tool calls/day, peak 300 calls/sec.</li>
+<li>Deployment: cloud, on-prem, hybrid? Assume hybrid — some servers must run near internal systems; gateway federates.</li>
+<li>Risk tiers: read-only vs state-changing vs irreversible tools; data classifications per server.</li>
+<li>Client types and auth: interactive user-delegated vs autonomous agent workloads.</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Case: design an enterprise MCP gateway into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Case: design an enterprise MCP gateway under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
+<h2 id="structure-of-the-answer">Structure of the answer</h2>
+<p>Server registry and approval → identity and token brokering → policy enforcement (allowlists, scopes, confirmation) → protocol handling (MCP transports, tool definition pinning) → observability/audit → operations (rollout, incident response, shadow-server discovery).</p>
+<h2 id="quantified-model-solution">Quantified model solution</h2>
+<p><strong>Registry and approval.</strong> Central catalogue of MCP servers: owner, version, tool definitions (name/description/schema) hashed and pinned at approval, data classification, permission scopes, egress destinations. Definition changes block pending re-approval with diff review — the rug-pull defence. Per-team/role allowlists determine which servers/tools each client population sees; tool lists are filtered per caller, reducing both risk and context bloat (150 servers × 20 tools = 3,000 tool definitions is unusable context; filtered views show tens).</p>
+<p><strong>Identity and token brokering.</strong> Users authenticate via enterprise IdP (OIDC/SAML); agents present workload identity plus user-delegated grant where applicable. The gateway brokers downstream credentials: OAuth token exchange/on-behalf-of for SaaS APIs, vaulted secrets for internal systems, short-lived audience-bound tokens per call. Clients and agents never see raw downstream credentials. Effective permission = user grant ∩ agent policy ∩ tool scope ∩ resource policy.</p>
+<p><strong>Policy enforcement.</strong> Per-tool scopes (read/write/delete, resource constraints, value caps), argument validation against schemas plus semantic rules (recipient domains, amount limits), DLP scanning of arguments/results for secrets/PII, egress allowlists, rate limits per user/team/tool in calls and data volume, confirmation gates for irreversible actions with parameter display, idempotency keys for state-changing calls.</p>
+<p><strong>Protocol and performance.</strong> Gateway speaks MCP to clients (streamable HTTP/SSE; stdio servers wrapped/hosted in managed runtime with sandboxing — restricted filesystem/network, resource limits). Hypothetical budget: gateway adds p95 ≤ 25ms per call (auth cached, policy compiled, DLP streaming where possible) against tool latencies 50ms–3s; 300 calls/sec peak is modest for stateless replicas; connection management for long-lived SSE sessions is the scaling concern, handled with sticky-free session state in Redis-class store and regional deployment near users/servers.</p>
+<p><strong>Observability and audit.</strong> Every call logged: caller chain (user/agent/grant), server/tool definition version, argument hash plus vaulted payload for reconstruction, policy decisions, latency, outcome. Dashboards per server/tool/team: volume, error rate, denial rate, data volume egress. Anomaly alerts: novel destinations, volume spikes, denial storms (possible injection probing). Audit retention per regulatory need, tamper-evident storage.</p>
+<p><strong>Shadow MCP control.</strong> Endpoint/network discovery for unapproved servers, IDE/client configuration management pushing gateway endpoints, egress rules so direct server connections fail, and a fast approval path so teams are not incentivised to bypass.</p>
+<p><strong>Deployment mapping.</strong> AWS: EKS/ECS gateway, ALB, IAM + Secrets Manager/KMS, DynamoDB/Postgres registry, ElastiCache sessions, WAF. GCP: GKE/Cloud Run, Cloud Load Balancing, IAM/Secret Manager, Cloud SQL, Memorystore. Azure: AKS/Container Apps, API Management or App Gateway, Entra ID, Key Vault, Azure SQL/Cosmos, Azure Managed Redis. On-prem/hybrid: same gateway container near internal systems, federated registry/policy sync.</p>
+<h2 id="alternatives-and-when-each-wins">Alternatives and when each wins</h2>
+<p><strong>Direct client-to-server connections with endpoint management</strong> wins for tiny, trusted, read-only deployments — zero gateway latency/complexity, but no central policy, audit or credential brokering. <strong>Per-team gateways</strong> win when domains have genuinely different compliance regimes and central team is a bottleneck, at the cost of inconsistent policy. <strong>Central enterprise gateway</strong> wins at scale with mixed risk tiers, regulated data and audit needs — the stated constraints.</p>
+<h2 id="scaling">Scaling</h2>
+<p>Stateless gateway replicas behind load balancers; policy and registry cached with push invalidation (revocation must propagate in seconds); session state externalised; regional cells for latency and data residency; per-server circuit breakers and bulkheads so one failing MCP server cannot cascade; load shedding by priority (interactive over batch agents). Watch DLP scanning cost at high payload volumes — tier inspection by data classification.</p>
+<h2 id="traps">Traps</h2>
 <ul>
-<li>How would you measure whether Case: design an enterprise MCP gateway is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
+<li>Approving servers once with silent auto-updates; rug pulls inherit trust.</li>
+<li>Tool descriptions treated as trusted instructions in client context.</li>
+<li>Gateway brokering credentials but not scoping them per tool/resource.</li>
+<li>Showing all tools to all callers: context bloat plus unnecessary attack surface.</li>
+<li>Audit logs without definition versions, making past-call reconstruction impossible.</li>
+<li>Approval process so slow that shadow servers proliferate.</li>
 </ul>
-<h2 id="common-traps">Common traps</h2>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Tool poisoning incident response?</strong> A: Pinning blocks changed definitions; revoke server version at gateway, audit historical calls under prior definitions, rotate brokered credentials, notify owners/users.</p>
+<p><strong>Q: Shadow MCP servers?</strong> A: Discovery, network egress control, managed client config, and a fast approval lane; measure bypass attempts.</p>
+<p><strong>Q: Latency budget of the gateway hop?</strong> A: p95 ≤ ~25ms added via auth/policy caching and compiled policies; DLP tiered by classification; regional deployment.</p>
+<p><strong>Q: Local stdio servers?</strong> A: Host in managed sandboxed runtime or wrap with endpoint agent enforcing same policy/audit; never unsandboxed with user credentials.</p>
+<p><strong>Q: Per-team allowlists vs global?</strong> A: Global registry, team/role-scoped views and scopes; least privilege by default, expansion by approval.</p>
+<h2 id="rubric">Rubric</h2>
+<p>Strong answers: registry with pinned definitions and re-approval, identity + token brokering with scoped grants, per-caller tool filtering, argument/DLP/egress policy, confirmation gates, complete audit with versions, shadow-server control, quantified latency/scale. Weak answers: a reverse proxy with API keys and logging, ignoring definition integrity and credential scoping.</p>
+<h2 id="60-90-second-closing">60–90 second closing</h2>
+<p>"The gateway is the control plane for tool access: servers are registered, vetted and pinned by definition hash, so rug pulls block pending re-approval. Callers authenticate as users or agents with delegated grants; the gateway brokers short-lived, scoped downstream credentials so clients never hold raw secrets. Policy — allowlists, per-tool scopes, argument validation, DLP, egress rules, confirmation for irreversible actions — is enforced per call, and every call is audit-logged with definition versions. Filtered tool views keep context usable and attack surface small. With p95 overhead around 25ms and regional stateless replicas, it scales to enterprise volume while making shadow servers both detectable and unnecessary."</p>
+<h2 id="primary-sources">Primary sources</h2>
 <ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
-</tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
-<ul>
-<li>Explain Case: design an enterprise MCP gateway in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Model Context Protocol, Architecture overview (host/client/server, <code>server/discover</code>, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture</li>
+<li>Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/</li>
+<li>Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/</li>
+<li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
+<li>AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html</li>
+<li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
+<li>Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference</li>
 </ul></article><nav class='pager'><a href='0417-case-design-a-multi-agent-platform-a2a-mcp-gateway.html'>&larr; Case: design a multi-agent platform (A2A + MCP + gateway)</a><a class='next' href='0419-case-design-a-rag-platform-v2-hybrid-agentic-citations.html'>Case: design a RAG platform v2 (hybrid + agentic + citations) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-and-constraints'>Prompt, objective and constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#alternatives-and-when-each-wins'>Alternatives and when each wins</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

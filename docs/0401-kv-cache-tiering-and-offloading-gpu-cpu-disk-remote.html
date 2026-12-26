@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,60 +532,61 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="kv-cache-tiering-and-offloading-gpu-cpu-disk-remote">KV-cache tiering and offloading: GPU → CPU → disk → remote</h1>
-<blockquote>17.7 LLM serving latest: vLLM &amp; beyond · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>KV-cache tiering and offloading: GPU → CPU → disk → remote is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Offloading KV beyond HBM (LMCache-style tiers), reuse across replicas, and transfer bandwidth maths. Failure angle: offload thrash when working set exceeds tiers; correctness across model/LoRA versions sharing cached blocks.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Offloading KV beyond HBM (LMCache-style tiers)</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Reuse across replicas, and transfer bandwidth maths. Failure angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Offload thrash when working set exceeds tiers</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Correctness across model/LoRA versions sharing cached blocks</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break KV-cache tiering and offloading: GPU → CPU → disk → remote into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply KV-cache tiering and offloading: GPU → CPU → disk → remote under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether KV-cache tiering and offloading: GPU → CPU → disk → remote is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>KV-cache tiering stores attention key/value tensors across a memory hierarchy — GPU HBM, host CPU RAM, local NVMe, and remote/distributed stores — moving blocks between tiers based on reuse likelihood, instead of discarding them when GPU memory fills. Offloading is the movement mechanism; tiering is the policy. The goal is to preserve expensive prefill computation for prefixes, long contexts and multi-turn conversations that will be reused, at far lower cost per gigabyte than HBM.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| GPU KV cache       | --&gt; | CPU / disk tier    | --&gt; | remote KV store    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- evict / reload ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>GPU memory is the scarcest, most expensive tier, yet most cached KV is idle most of the time: a conversation paused while the user reads, a shared system prompt between bursts, a document queried intermittently. Tiering treats HBM as a cache of a cache — hot blocks on GPU, warm blocks in CPU RAM (tens of GB, PCIe/NVLink bandwidth), cold blocks on disk or remote storage (cheap, slower). Reuse then costs a transfer instead of a full re-prefill.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Block management extends prefix caching: blocks have identity (chained hashes), location metadata, reference counts and eviction priority. When GPU blocks are needed, instead of dropping unreferenced blocks, the engine demotes them to CPU memory asynchronously; CPU tier evicts to disk/remote under its own policy. On a prefix match, blocks are promoted back — ideally overlapped with prefill of the unmatched suffix so transfer latency hides behind compute.</p>
+<p>Transfer economics decide viability:</p>
+<pre><code>KV bytes per token = 2 (K and V) * layers * kv_heads * head_dim * bytes_per_elem
+example: 80 layers, 8 KV heads, 128 dim, FP16 -&gt; ~327KB/token
+10k-token prefix ≈ 3.3GB; at 25GB/s effective PCIe ≈ 130ms to reload
+re-prefill of 10k tokens on a large model: often 0.5-2s of GPU time</code></pre>
+<p>So CPU-tier reload can beat recompute by several times for long prefixes, while disk (a few GB/s) and remote (network-bound, plus serialisation) suit only very long or very expensive contexts, or cross-replica sharing where recompute is the alternative. GQA/MQA shrink KV per token (fewer KV heads), KV quantisation shrinks bytes further, both shifting the break-even toward recompute for short prefixes and toward tiering for capacity.</p>
+<p>Policy design: admission (which blocks deserve demotion vs drop — shared prefixes and long contexts first), eviction (LRU with size/cost awareness; a block's value is recompute cost saved × reuse probability), promotion (fetch on match, prefetch predicted continuations), and coherence (model/adapter identity in keys; invalidation on version change). Systems in this space include vLLM's KV offloading connectors, LMCache-style layered caches, and Mooncake-style disaggregated KV stores; the architecture pattern matters more than the brand.</p>
+<p>Operational concerns: host memory pinning and NUMA placement, transfer contention with model loading and tensor-parallel traffic, backpressure so demotion never stalls decode, and metrics per tier — hit rate, promotion latency, bytes moved, evictions by tier.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a legal-document QA service has 40k-token shared matter files queried in bursts by different associates. GPU-only prefix cache holds ~30 matters; hit-token fraction 35%. Adding a CPU tier (512GB host RAM per node) holds ~150 matters; hit fraction rises to 71%, TTFT p95 for repeat matters falls from 6.5s to 1.4s (promotion overlapped with suffix prefill), and prefill GPU load drops enough to remove 3 of 12 GPUs. A disk tier was evaluated and rejected: reload of a 40k context (~13GB at FP16 KV for their model) from NVMe took ~2.5s, still better than 6.5s recompute, but burst patterns meant CPU tier already captured most reuse; disk added operational complexity for ~4 points of hit rate. KV quantisation to FP8 later halved transfer sizes and made the CPU tier effectively twice as large.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Tier</th><th>Capacity</th><th>Bandwidth</th><th>Reload vs recompute</th><th>Best for</th></tr></thead><tbody>
+<tr><td>GPU HBM</td><td>10s of GB</td><td>TB/s</td><td>Instant</td><td>Hot prefixes, active requests</td></tr>
+<tr><td>CPU RAM</td><td>100s of GB</td><td>10s of GB/s</td><td>Usually wins for long prefixes</td><td>Warm conversations, shared docs</td></tr>
+<tr><td>Local NVMe</td><td>TBs</td><td>GB/s</td><td>Wins for very long contexts</td><td>Cold but valuable prefixes</td></tr>
+<tr><td>Remote/distributed</td><td>Elastic</td><td>Network-bound</td><td>Wins vs recompute at scale</td><td>Cross-replica sharing, fleet cache</td></tr>
+<tr><td>Recompute</td><td>Infinite</td><td>GPU compute</td><td>Baseline</td><td>Short prefixes, low reuse</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain KV-cache tiering and offloading: GPU → CPU → disk → remote in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Tiering short prefixes where transfer and bookkeeping cost more than recompute.</li>
+<li>Synchronous promotion stalling decode; transfers must overlap compute and respect priorities.</li>
+<li>Eviction policy blind to recompute cost, keeping cheap blocks and dropping expensive long-context blocks.</li>
+<li>Host memory pressure destabilising the node (OOM, swapping) because KV tier competes with everything else.</li>
+<li>Cross-tenant blocks in shared tiers without salt/isolation, widening the leak surface.</li>
+<li>Metrics only on GPU hit rate, hiding that CPU-tier hits are doing the work — or not.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: When does offloading beat recompute?</strong> A: When transfer time for the KV bytes is below prefill time saved — typically long prefixes, large models, fast interconnect; compute both sides with your KV bytes/token.</p>
+<p><strong>Q: What gets demoted vs dropped?</strong> A: Blocks with high recompute cost and reuse probability: shared prefixes, long contexts, active conversations; short unique suffixes are dropped.</p>
+<p><strong>Q: How do GQA and KV quantisation change the design?</strong> A: They shrink bytes/token, making tiers hold more and transfers faster, but also make recompute relatively cheaper for short prefixes.</p>
+<p><strong>Q: Remote KV store risks?</strong> A: Network contention, serialisation overhead, consistency/versioning, tenant isolation, and tail latency on promotion.</p>
+<p><strong>Q: Metrics per tier?</strong> A: Hit-token fraction, promotion latency, bytes moved, eviction counts, and TTFT split by hit tier.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Tier KV across HBM → CPU → disk → remote; demote instead of drop, promote on match.</li>
+<li>Break-even: transfer time vs prefill time saved; long prefixes favour tiering.</li>
+<li>KV bytes/token = 2 × layers × KV heads × head dim × element bytes.</li>
+<li>Policy: admission/eviction by recompute cost × reuse probability; overlap transfers with compute.</li>
+<li>Isolate tenants per tier; key by model identity; measure hits per tier.</li>
 </ul></article><nav class='pager'><a href='0400-prefix-caching-mechanics-block-hashing-cache-salts-hit-economics.html'>&larr; Prefix caching mechanics: block hashing, cache salts, hit economics</a><a class='next' href='0402-disaggregated-prefill-decode-and-encode-serving-design.html'>Disaggregated prefill/decode (and encode) serving design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

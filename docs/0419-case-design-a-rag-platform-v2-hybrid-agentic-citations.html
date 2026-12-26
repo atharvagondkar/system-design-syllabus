@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,60 +533,55 @@
 </aside>
 <main><article><h1 id="case-design-a-rag-platform-v2-hybrid-agentic-citations">Case: design a RAG platform v2 (hybrid + agentic + citations)</h1>
 <blockquote>17.9 Latest AI case playbooks · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Case: design a RAG platform v2 (hybrid + agentic + citations) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Ingestion, hybrid retrieval, reranking, agentic search, ACL-aware indexes, citation verification and retrieval evals. Follow-ups: freshness SLA, permission leaks, CAG for the stable core corpus, and cost per answered query.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>Design an enterprise RAG platform serving 50,000 employees over 20M documents (wikis, tickets, code, PDFs, chat exports), where every answer carries verifiable citations, respects source ACLs, reflects edits within 15 minutes, and handles multi-hop questions ("which services owned by teams that migrated off X still page on Y?"). Constraints: p95 answer latency under 6s for simple queries, 20s for agentic ones; no answer may cite a document the asker cannot open; cost target under $0.05 per answered query at 200k queries/day (hypothetical scale).</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| documents + ACLs   |     | hybrid/agentic     |     | grounded answer +  |
+|                    | --&gt; | retrieval          | --&gt; | citations          |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- eval + freshness ----+</code></pre>
+<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
 <ul>
-<li><strong>Hybrid retrieval</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Agentic search, ACL-aware indexes</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Citation verification and retrieval evals. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Freshness SLA</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Permission leaks, CAG for the stable core corpus, and cost per answered query</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li>Corpus mix and churn: how many documents change daily, and are deletions/ACL revocations in the freshness SLA or only additions?</li>
+<li>Identity source: SSO groups synced how often? Are ACLs document-level, space-level, or row-level?</li>
+<li>Answer contract: must the system abstain when evidence is weak, and what citation granularity — document, chunk, or sentence span?</li>
+<li>Query mix: percentage simple lookup vs multi-hop vs summarisation; languages; expected peak QPS.</li>
+<li>Model policy: hosted API allowed for employee data, or VPC/self-hosted only? Data residency regions?</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Case: design a RAG platform v2 (hybrid + agentic + citations) into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Case: design a RAG platform v2 (hybrid + agentic + citations) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
+<h2 id="structure-of-the-answer">Structure of the answer</h2>
+<p>Walk five planes: ingestion (connectors → parse → chunk → embed → index, with ACL metadata), retrieval (hybrid lexical+dense, ACL pre-filter, rerank), reasoning (router: single-shot vs agentic loop with a step budget), generation with citation binding and verification, and the eval/feedback plane that gates every index or prompt change. State the non-negotiable early: permission filtering happens before ranking, never as a post-filter on generated text.</p>
+<h2 id="quantified-model-solution">Quantified model solution</h2>
+<p>Ingestion: connectors emit change events (CDC/webhooks) into a queue; a parser normalises to text plus structure (headings, tables, code fences); chunking is structure-aware at 400–800 tokens with 10–15% overlap, parent sections stored separately for context expansion. Each chunk row carries <code>doc_id, version, acl_group_ids[], updated_at, source_uri, span_offsets</code>. Embedding model dimension 1,024–3,072; store vectors in a sharded ANN index (HNSW, efSearch tuned for recall@50 ≥0.95 against brute force on a sample).</p>
+<p>Hypothetical maths: 20M docs × 6 chunks avg = 120M chunks. At 1,536 dims × 2 bytes (fp16) = 3 KB/vector → 360 GB raw, ~500 GB with graph overhead; shard by tenant/space across ~16 nodes. Daily churn 1% = 1.2M chunks re-embedded; at 5,000 chunks/s batch embedding that is 4 minutes of pipeline capacity — freshness is a queueing problem, not a compute one, so budget p95 ingest lag and alert at 10 minutes.</p>
+<p>Retrieval: query rewrite (expand acronyms from a glossary), then parallel BM25 and dense search, each pre-filtered by the asker's group IDs (bitmap/roaring filter inside the index, not after top-k). Fuse with reciprocal rank fusion, <code>score = Σ 1/(60 + rank_i)</code>, take top 50, cross-encoder rerank to top 8, expand to parent sections capped at ~6k tokens. Router sends multi-hop or low-confidence queries to an agent loop: plan sub-questions, retrieve per hop, max 4 hops / 12 tool calls, each hop ACL-filtered identically.</p>
+<p>Generation: the model must emit claims tagged with chunk IDs; a verifier checks each cited span actually supports the claim (entailment model or LLM judge on sampled traffic, deterministic span-existence check on all traffic). Unsupported claims are stripped or trigger one regeneration; if top rerank score &lt; threshold (tuned, e.g. 0.35), abstain with "not found in sources you can access" — wording that neither confirms nor denies restricted documents exist.</p>
+<p>Cost per query (hypothetical): embedding+rerank $0.001, generation 7k in / 600 out tokens at mid-tier prices ≈ $0.01–0.02, agentic queries 3–5× that; blended under $0.05 requires routing ≥70% single-shot and caching stable-core answers (CAG-style preloaded context for the top 500 policy docs, refreshed on change).</p>
+<h2 id="two-alternates-and-when-each-wins">Two alternates, and when each wins</h2>
+<p><strong>Managed search + hosted models</strong> (e.g. a cloud vector/search service plus API LLM): wins when time-to-value and ops headcount dominate and data can leave the VPC. <strong>Self-hosted open models + own index</strong>: wins under strict residency, very high query volume where per-token pricing dominates, or when embedding/reranker fine-tuning on internal jargon is the differentiator. A hybrid — self-hosted retrieval, hosted generation with redaction — is common but adds a trust boundary to audit.</p>
+<h2 id="scaling-and-cloud-mapping">Scaling and cloud mapping</h2>
+<p>Scale ingestion workers and index shards independently; cache query embeddings and ACL group expansions (TTL 60s, invalidated on group change). AWS: S3 raw store, OpenSearch Serverless or pgvector on Aurora, Bedrock models, SQS/Kinesis for change events. GCP: Cloud Storage, Vector Search / Agent Retrieval (formerly Vertex AI Vector Search 2.0) / AlloyDB, Gemini, Pub/Sub. Azure: Blob/ADLS, Foundry IQ (Azure AI Search), Foundry Models, Event Hubs. Keep the ACL filter and citation verifier in your own service layer on every cloud — that logic is the product.</p>
+<h2 id="traps">Traps</h2>
+<p>Post-filtering ACLs after retrieval (leaks via ranking and starves results); chunking tables/code as prose; treating freshness as batch-nightly; citations that point to whole documents; evaluating only answer quality, not retrieval recall per source; letting the agent loop browse without a budget; ignoring deleted-document tombstones in caches.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: A revocation must take effect in 60 seconds. How?</strong> A: ACL changes are high-priority events on a separate lane; index filter bitmaps update in place, answer cache keyed by group-set hash is invalidated, and in-flight generations re-check ACLs before returning citations.</p>
+<p><strong>Q: Recall is fine overall but terrible for code search.</strong> A: Split indexes by modality with code-specific chunking (AST-aware) and embeddings; route by intent; measure recall@k per corpus slice, not globally.</p>
+<p><strong>Q: How do you prove citations are faithful?</strong> A: Span-level entailment checks, sampled human audit, and a golden set where the correct citation is known; report citation precision/recall as release gates.</p>
+<p><strong>Q: When does agentic retrieval hurt?</strong> A: Simple lookups — extra hops add latency, cost and drift. Route by predicted complexity and require each hop to add new evidence.</p>
+<p><strong>Q: Embedding model upgrade?</strong> A: Dual-index, shadow-evaluate on golden queries, cut over by alias; never mix vector spaces in one index.</p>
+<h2 id="rubric-and-60-90s-closing">Rubric and 60–90s closing</h2>
+<p>Strong answers quantify chunks, index size and cost/query, put ACLs inside retrieval, bind citations to spans with verification, and gate changes on retrieval evals. Close: "Hybrid ACL-filtered retrieval, rerank, a budgeted agent only for multi-hop, span-verified citations with abstention, and freshness treated as a queueing SLA — that is the platform; models and vector stores are swappable parts."</p>
+<h2 id="primary-sources">Primary sources</h2>
 <ul>
-<li>How would you measure whether Case: design a RAG platform v2 (hybrid + agentic + citations) is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
-</tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
-<ul>
-<li>Explain Case: design a RAG platform v2 (hybrid + agentic + citations) in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20</li>
+<li>Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
+<li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
+<li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0418-case-design-an-enterprise-mcp-gateway.html'>&larr; Case: design an enterprise MCP gateway</a><a class='next' href='0420-case-design-an-eval-and-observability-platform-for-agents.html'>Case: design an eval and observability platform for agents &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#two-alternates-and-when-each-wins'>Two alternates, and when each wins</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-and-60-90s-closing'>Rubric and 60–90s closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

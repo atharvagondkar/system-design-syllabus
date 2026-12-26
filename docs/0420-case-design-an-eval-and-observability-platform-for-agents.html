@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,61 +533,56 @@
 </aside>
 <main><article><h1 id="case-design-an-eval-and-observability-platform-for-agents">Case: design an eval and observability platform for agents</h1>
 <blockquote>17.9 Latest AI case playbooks · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Case: design an eval and observability platform for agents is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Trace ingestion, span model, online judges, golden sets, CI gates, dashboards and alerting. Follow-ups: sampling strategy, judge cost blow-up, PII in traces, and proving a prompt change actually helped.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>Design the evaluation and observability platform for a fleet of production agents: every run traced end-to-end, quality scored offline before release and online after, regressions caught before users report them, and any bad answer replayable. Scale (hypothetical): 40 agent types, 2M runs/day, average 12 steps/run, 30-day hot retention, strict PII rules on traces.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| agent traces       |     | eval +             |     | scores/alerts      |
+|                    | --&gt; | observability      | --&gt; |                    |
+|                    |     | platform           |     |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- fix + regression ----+</code></pre>
+<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
 <ul>
-<li><strong>Trace ingestion</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Online judges</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Golden sets, CI gates</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Dashboards and alerting. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Sampling strategy</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Judge cost blow-up, PII in traces, and proving a prompt change actually helped</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li>What decisions must evals gate: model swaps, prompt changes, tool changes, retrieval index releases — all of them?</li>
+<li>Ground truth availability: labelled sets per agent, human review capacity, acceptable judge-model cost?</li>
+<li>Trace sensitivity: can prompts/tool payloads be stored raw, or must redaction happen at emission?</li>
+<li>Latency budget for online scoring: synchronous guardrails vs asynchronous quality scoring?</li>
+<li>Failure taxonomy owners: who acts on an alert at 3 a.m., and what is the rollback mechanism?</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Case: design an eval and observability platform for agents into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Case: design an eval and observability platform for agents under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
+<h2 id="structure-of-the-answer">Structure of the answer</h2>
+<p>Four layers: instrumentation (OpenTelemetry-style spans for model calls, tool calls, retrievals, guardrails), storage (hot trace store + columnar analytics + object storage for payloads), evaluation (offline golden sets, online sampled scoring, human review queues), and control (release gates, canaries, alerts, replay). Emphasise one idea throughout: a trace is the unit of debugging, an eval set is the unit of release safety, and the two must join on run ID and version stamps (prompt, model, tool schema, index version).</p>
+<h2 id="quantified-model-solution">Quantified model solution</h2>
+<p>Emission: an SDK wraps model/tool calls, emitting spans with <code>run_id, step_id, parent_id, agent_version, prompt_hash, model_id, tokens_in/out, latency_ms, tool_name, status</code>. Payloads go to object storage; spans carry pointers plus redacted previews. Sampling: 100% of errors and guardrail trips, 100% of runs for low-volume agents, 5–10% head-based sample for high-volume happy paths, tail-based retention for slow runs (p95+).</p>
+<p>Hypothetical volume: 2M runs × 12 spans = 24M spans/day; at ~1.5 KB/span metadata = 36 GB/day, ~1.1 TB for 30 days hot — columnar storage with compression cuts this 5–10×. Payloads: 2M × 40 KB avg = 80 GB/day to object storage with lifecycle to cold after 30 days, delete at 13 months.</p>
+<p>Offline evals: per-agent golden sets of 200–2,000 cases, versioned like code, run in CI on any prompt/model/tool/index change. Scorers in tiers: deterministic (schema validity, tool-call correctness, citation existence, cost/latency ceilings), model-graded rubrics (faithfulness, task completion) with judge prompts versioned and calibrated against human labels (report judge–human agreement, target Cohen's κ ≥ 0.7 before trusting a judge for gating), and human review for disagreements and new failure classes. Gate rule example: no release if task success drops &gt;2 points or any safety scorer regresses, with paired statistical tests rather than eyeballing means — with n=500 and p≈0.8, the standard error is ~1.8 points, so small deltas are noise.</p>
+<p>Online: asynchronous scoring on the sampled stream (faithfulness, refusal correctness, user-feedback join), drift monitors on input mix and tool-error rates, SLO dashboards per agent (success rate, p95 latency, cost/run, escalation rate). Canary: new version takes 1%→10%→50% traffic with automatic rollback if online success or guardrail-trip rate breaches thresholds for two consecutive windows.</p>
+<p>Replay: any stored run can be re-executed against a candidate version with recorded tool responses (deterministic mode) or live tools (exploratory mode), diffing step-by-step decisions. This turns production failures into new golden cases with one click — the flywheel that keeps eval sets representative.</p>
+<h2 id="two-alternates-and-when-each-wins">Two alternates, and when each wins</h2>
+<p><strong>Buy (hosted LLM-observability vendor)</strong>: wins early — tracing UI, eval runners and annotation queues in weeks; loses on data residency, per-span pricing at high volume, and custom scorers tied to internal systems. <strong>Build on OpenTelemetry + warehouse</strong>: wins at scale and under strict PII/residency, and joins naturally with product analytics; costs a small platform team. The pragmatic path is OTel-shaped emission from day one so the backend stays replaceable.</p>
+<h2 id="scaling-and-cloud-mapping">Scaling and cloud mapping</h2>
+<p>Ingest through a queue/stream with backpressure — observability must never block the agent; SDK buffers and drops payloads before dropping spans. AWS: ADOT collectors, S3 payloads, Athena/Redshift analytics, Step Functions for eval runs. GCP: Cloud Trace/Monitoring, BigQuery, Cloud Run jobs. Azure: Application Insights/Azure Monitor, ADLS + Synapse/Fabric, Container Apps jobs. Keep judge models behind the same gateway as production models so cost and rate limits are visible in one place.</p>
+<h2 id="traps">Traps</h2>
+<p>Logging prompts without redaction; eval sets that only contain easy cases; a single aggregate quality score hiding per-slice regressions; judge models grading their own outputs unchecked; sampling that drops exactly the rare failures you need; version stamps missing so regressions cannot be bisected; alerts on raw volume instead of rates.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you detect a silent quality drop after a model-provider update?</strong> A: Pin model versions where possible; run golden sets nightly against the pinned endpoint; online sampled scoring with change-point alerts per agent.</p>
+<p><strong>Q: Human labelling is the bottleneck. Fix?</strong> A: Label disagreements and low-confidence cases first (active learning), use judges for the bulk, audit judge accuracy weekly on a small human-labelled slice.</p>
+<p><strong>Q: Traces contain secrets from tool outputs.</strong> A: Redact at emission with pattern + entropy detectors, encrypt payloads with per-tenant keys, role-based trace access with audit logs, short raw-payload retention.</p>
+<p><strong>Q: Offline evals pass, production fails. Why?</strong> A: Distribution shift — mine production traces for uncovered intents, add them to golden sets, and track eval-set coverage against live input clusters.</p>
+<p><strong>Q: Cost of online scoring?</strong> A: Score a sample, use small judge models, deterministic checks first; budget scoring at 2–5% of generation spend (hypothetical target).</p>
+<h2 id="rubric-and-60-90s-closing">Rubric and 60–90s closing</h2>
+<p>Strong answers join traces, versions and evals on one ID, tier scorers with judge calibration, show sampling/volume maths, and close the loop from production failure to golden case. Close: "Instrument every step, sample smartly, gate releases on versioned golden sets with calibrated judges, canary with auto-rollback, and make every bad run replayable — observability is what turns agents from demos into operable systems."</p>
+<h2 id="primary-sources">Primary sources</h2>
 <ul>
-<li>How would you measure whether Case: design an eval and observability platform for agents is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
-</tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
-<ul>
-<li>Explain Case: design an eval and observability platform for agents in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20</li>
+<li>Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
+<li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
+<li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0419-case-design-a-rag-platform-v2-hybrid-agentic-citations.html'>&larr; Case: design a RAG platform v2 (hybrid + agentic + citations)</a><a class='next' href='0421-case-design-llm-inference-at-scale-with-vllm-disaggregated-multi-region.html'>Case: design LLM inference at scale with vLLM (disaggregated, multi-region) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#two-alternates-and-when-each-wins'>Two alternates, and when each wins</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-and-60-90s-closing'>Rubric and 60–90s closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

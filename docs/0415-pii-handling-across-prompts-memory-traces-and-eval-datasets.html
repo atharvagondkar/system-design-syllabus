@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,60 +532,61 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="pii-handling-across-prompts-memory-traces-and-eval-datasets">PII handling across prompts, memory, traces and eval datasets</h1>
-<blockquote>17.8 AI security at system level · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>PII handling across prompts, memory, traces and eval datasets is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Minimisation, redaction/tokenisation before model calls, per-user memory isolation, and PII leakage via traces/eval sets. Compliance angle: deletion requests must reach vector indexes, memories, caches and logs — design the propagation path.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Redaction/tokenisation before model calls</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Per-user memory isolation, and PII leakage via traces/eval sets. Compliance angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Deletion requests must reach vector indexes</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Caches and logs — design the propagation path</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break PII handling across prompts, memory, traces and eval datasets into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply PII handling across prompts, memory, traces and eval datasets under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether PII handling across prompts, memory, traces and eval datasets is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>PII handling in AI systems is the lifecycle discipline for personally identifiable information as it flows through prompts, retrieved context, agent memory, traces/logs, eval datasets and fine-tuning data: minimisation, lawful basis and consent, redaction/tokenisation, access control, retention and deletion, and breach readiness. AI systems multiply PII copies — every trace, dataset and memory store is another database of personal data with its own risk.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| PII in prompt      |     | memory/trace/eval  |     | redact + retain    |
+|                    | --&gt; | stores             | --&gt; | policy             |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- deletion ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>A prompt containing a customer's details does not stay in the prompt. It lands in provider logs, your traces, judge-grading payloads, eval cases mined from failures, annotation queues and long-term memory. Each copy needs a purpose, a retention limit and a deletion path, or the organisation accumulates unmapped personal-data sprawl that privacy law and breach impact will eventually price.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Data-flow mapping first: enumerate where PII enters (user input, retrieval, tools, memory), where it is processed (model provider — check retention/training terms and region), and where it persists (traces, datasets, annotations, backups, vector stores). Classify sensitivity (identifiers, financial, health, location, credentials) and apply handling tiers.</p>
+<p>Controls by stage: input — detect and redact/tokenise PII before model calls where the task allows (replace names/account numbers with placeholders, rehydrate in output); retrieval — ACL-filtered search so users only retrieve their own data, chunk-level permissions; memory — explicit consent for long-term memory, user-visible/editable memories, expiry; traces — redaction before storage, tiered retention, restricted access, audit; eval datasets — scrubbed cases, synthetic substitutes where possible, provenance and deletion propagation; annotation — minimised exposure, vendor terms, secure tooling.</p>
+<p>Rights and compliance mechanics: deletion requests must find PII across traces, datasets, memories and vector stores (pseudonymous subject keys enable this); data-residency constraints on model providers and trace storage; purpose limitation (support transcripts reused for training need a basis); provider contracts covering retention, sub-processors and training use. Embeddings are not anonymisation: vectors can leak source content and remain personal data.</p>
+<pre><code>PII copies = prompts + provider logs + traces + judge payloads + eval sets + memory + backups
+each copy needs: purpose + owner + retention + deletion path + access control</code></pre>
+<p>Detection quality: pattern detectors for structured identifiers, NER models for names/addresses, measured recall on labelled samples; redaction failures are expected, so layer with access control and retention limits.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a healthcare-adjacent support agent. Mapping finds patient details in prompts, traces (30-day retention), judge payloads to a third-party model, and 1,200 eval cases mined from real conversations. Remediation: input redaction tokenises names, dates and record numbers before model calls (task quality unchanged on evals, since reasoning rarely needs true identifiers); judge grading moves to a contracted zero-retention endpoint with redacted payloads; eval cases are scrubbed and 300 replaced with synthetic equivalents; trace payload retention cut to 7 days with role-based access; memory features require explicit opt-in with a user-facing memory manager. A deletion drill verifies one subject's data is removed from traces, datasets, memory and vector store within policy time. Residual risk documented: free-text clinical details that redaction misses, mitigated by access control and short retention.</p>
+<p>Vendor management is a PII control: model, judge, annotation and observability providers each receive personal data, so contracts must cover purpose, retention, training use, sub-processors, region and deletion — verified, not assumed from marketing pages. Maintain a register of which provider sees which data classes, and re-check terms on renewal, since provider defaults change. Where terms cannot meet requirements, redaction or self-hosting must close the gap technically.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Control</th><th>Protection</th><th>Quality/UX cost</th><th>Limits</th></tr></thead><tbody>
+<tr><td>Input redaction/tokenisation</td><td>Strong, upstream</td><td>Possible context loss</td><td>Detector recall</td></tr>
+<tr><td>Provider zero-retention terms</td><td>Contractual</td><td>Vendor choice limits</td><td>Your own copies remain</td></tr>
+<tr><td>Trace redaction + short retention</td><td>Breach impact cut</td><td>Debugging harder</td><td>Derived datasets</td></tr>
+<tr><td>Synthetic eval data</td><td>Removes real PII</td><td>Realism gap</td><td>Generation quality</td></tr>
+<tr><td>ACL-filtered retrieval</td><td>Prevents cross-user leaks</td><td>Index complexity</td><td>Permission sync lag</td></tr>
+<tr><td>Memory consent + controls</td><td>User trust, compliance</td><td>Feature friction</td><td>Stored memory still sensitive</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain PII handling across prompts, memory, traces and eval datasets in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Eval datasets and annotation queues exempted from privacy controls, becoming permanent PII archives.</li>
+<li>Assuming embeddings or hashed ids are anonymous.</li>
+<li>Provider terms unexamined: prompts retained or used for training by default.</li>
+<li>Long-term memory storing sensitive disclosures users never agreed to persist.</li>
+<li>Redaction measured by precision while recall failures leak identifiers at volume.</li>
+<li>Deletion requests impossible because copies were never mapped.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Where does PII accumulate in an AI feature?</strong> A: Prompts, provider logs, traces, judge payloads, eval/annotation sets, memory, vector stores, backups — map every copy.</p>
+<p><strong>Q: Redact before model call or after?</strong> A: Before, where task allows, with tokenisation/rehydration; measure quality impact on evals.</p>
+<p><strong>Q: Eval data privacy?</strong> A: Scrub real cases, prefer synthetic, provenance + deletion propagation, restricted access.</p>
+<p><strong>Q: Memory design?</strong> A: Opt-in, visible/editable, expiring, sensitivity-filtered; never silently persist sensitive disclosures.</p>
+<p><strong>Q: Deletion request execution?</strong> A: Pseudonymous subject keys across stores, propagation to derived data and backups per policy, audit trail.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Map every PII copy; each needs purpose, retention, access control, deletion path.</li>
+<li>Tokenise/redact upstream; check provider retention/training/region terms.</li>
+<li>Traces and eval sets are personal-data stores — redact, tier, restrict.</li>
+<li>Embeddings are not anonymisation; ACL-filter retrieval.</li>
+<li>Memory: consent, visibility, expiry. Drill deletion end-to-end.</li>
 </ul></article><nav class='pager'><a href='0414-data-exfiltration-paths-through-allowed-tools-and-outputs.html'>&larr; Data exfiltration paths through allowed tools and outputs</a><a class='next' href='0416-audit-trails-and-accountability-for-agent-actions.html'>Audit trails and accountability for agent actions &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

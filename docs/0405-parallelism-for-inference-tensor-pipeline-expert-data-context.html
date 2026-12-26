@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,60 +532,65 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="parallelism-for-inference-tensor-pipeline-expert-data-context">Parallelism for inference: tensor, pipeline, expert, data, context</h1>
-<blockquote>17.7 LLM serving latest: vLLM &amp; beyond · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Parallelism for inference: tensor, pipeline, expert, data, context is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Choosing and combining TP/PP/EP/DP/CP for dense vs MoE models across nodes; all-to-all and all-reduce communication costs. Scaling angle: expert parallelism load imbalance from hot experts; latency cost of crossing node boundaries.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Choosing and combining TP/PP/EP/DP/CP for dense vs MoE models across nodes</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>All-to-all and all-reduce communication costs. Scaling angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Expert parallelism load imbalance from hot experts</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Latency cost of crossing node boundaries</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Parallelism for inference: tensor, pipeline, expert, data, context into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Parallelism for inference: tensor, pipeline, expert, data, context under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Parallelism for inference: tensor, pipeline, expert, data, context is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Inference parallelism distributes a model and its workload across multiple GPUs. Tensor parallelism (TP) shards individual layers' matrices across GPUs that cooperate on every token. Pipeline parallelism (PP) assigns different layers to different GPUs, streaming requests through stages. Expert parallelism (EP) places mixture-of-experts (MoE) experts on different GPUs and routes tokens to them. Data parallelism (DP) replicates the whole model across replicas handling independent requests. Context/sequence parallelism shards long sequences or KV across GPUs.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| model shards       |     | tensor/pipeline/ex |     | collectives        |
+|                    | --&gt; | pert parallel      | --&gt; |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- throughput/latency ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Each strategy attacks a different constraint: TP attacks per-token latency and single-GPU memory, PP attacks memory with cheaper interconnect, EP attacks MoE capacity, DP attacks throughput, context parallelism attacks very long sequences. They compose — a large MoE deployment might run DP across nodes, TP within a node, EP across a rack — and each composition adds communication that must be hidden or paid for.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Tensor parallelism: column-parallel then row-parallel linear layers with all-reduce communication per layer (typically two all-reduces per transformer block). Latency-critical and communication-heavy: needs NVLink-class bandwidth within a node; TP degree usually equals GPUs per node (2/4/8). Attention heads and KV are sharded across TP ranks, reducing per-GPU KV.</p>
+<p>Pipeline parallelism: layers partitioned into stages; micro-batching fills pipeline bubbles. Communication is point-to-point activation transfers, far cheaper than all-reduce, so PP can span nodes on slower interconnect. Costs: pipeline bubble idle time, uneven stage memory/compute (embedding/LM head), and latency added per stage. For inference with continuous batching, bubbles are mitigated by many concurrent requests.</p>
+<p>Expert parallelism: MoE routers send each token to top-k experts; EP places experts across GPUs with all-to-all communication. Challenges: load imbalance (popular experts hotspot), all-to-all latency at decode's small batch sizes, and combining EP with TP/DP layouts (attention DP + expert EP is a common pattern in large MoE serving, e.g. DeepSeek-style deployments). Capacity factors and token dropping policies trade quality for balance.</p>
+<p>Data parallelism: independent replicas behind a router; near-linear throughput scaling, no communication, but each replica must hold the full model (or TP shard). Prefix-cache locality argues for smart routing over pure round-robin.</p>
+<p>Context parallelism: sequence sharded across GPUs with ring-style attention communication; enables contexts whose KV exceeds one GPU, at communication cost per token. Related: KV sharding across TP ranks already helps; dedicated CP matters at extreme lengths.</p>
+<pre><code>choose by constraint:
+ model doesn't fit / TPOT too high -&gt; TP (within node)
+ model huge, interconnect slow    -&gt; PP across nodes
+ MoE capacity                       -&gt; EP + attention DP
+ throughput                         -&gt; DP replicas
+ extreme context                    -&gt; CP / KV sharding
+communication per token: TP all-reduce &gt;&gt; EP all-to-all &gt; PP point-to-point &gt; DP none</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: serving a 405B-class dense model. BF16 weights ~810GB; FP8 ~405GB. Single node 8x80GB=640GB: TP=8 with FP8 fits weights plus KV headroom, all-reduce over NVLink, TPOT acceptable for interactive use. Scaling throughput: DP replicas of the TP=8 group behind prefix-aware routing. A second deployment of a large MoE model (600B total, 40B active) uses attention data-parallel across 16 GPUs with expert parallelism across the same group: weights fit via EP sharding, but expert load imbalance at decode batch sizes requires capacity tuning and redundant experts for hot routes. Pipeline parallelism is chosen only for an offline batch-scoring job spanning two nodes on Ethernet, where latency is irrelevant and PP's cheap communication wins.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Strategy</th><th>Shards</th><th>Communication</th><th>Latency effect</th><th>Scales</th></tr></thead><tbody>
+<tr><td>Tensor (TP)</td><td>Layer matrices</td><td>All-reduce per layer</td><td>Reduces TPOT</td><td>Within node</td></tr>
+<tr><td>Pipeline (PP)</td><td>Layers</td><td>Point-to-point</td><td>Adds stage latency</td><td>Across nodes</td></tr>
+<tr><td>Expert (EP)</td><td>MoE experts</td><td>All-to-all</td><td>Router-dependent</td><td>Rack scale</td></tr>
+<tr><td>Data (DP)</td><td>Requests</td><td>None</td><td>Neutral</td><td>Fleet</td></tr>
+<tr><td>Context (CP)</td><td>Sequence/KV</td><td>Ring attention</td><td>Helps extreme length</td><td>Within/across node</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Parallelism for inference: tensor, pipeline, expert, data, context in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>TP across slow interconnect: all-reduce latency destroys TPOT gains.</li>
+<li>TP degree larger than needed, wasting GPUs that DP replicas would use better for throughput.</li>
+<li>PP stage imbalance and bubbles leaving GPUs idle.</li>
+<li>EP hotspots: a few experts saturate while others idle; no capacity/redundancy strategy.</li>
+<li>DP routing ignoring prefix-cache locality, halving effective capacity.</li>
+<li>Composing TP+PP+EP without measuring where communication time actually goes.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: TP or PP for a model that does not fit one GPU?</strong> A: TP within a node if NVLink available and latency matters; PP when spanning nodes or latency-tolerant. Often TP inside, PP/DP outside.</p>
+<p><strong>Q: Why does TP need fast interconnect?</strong> A: All-reduce per layer per token; latency and bandwidth directly add to TPOT.</p>
+<p><strong>Q: MoE serving layout?</strong> A: Attention DP + expert EP commonly; manage all-to-all cost and expert load imbalance with capacity factors/redundant experts.</p>
+<p><strong>Q: Throughput scaling once model fits?</strong> A: DP replicas with prefix-aware routing; TP only as large as memory/latency requires.</p>
+<p><strong>Q: Extreme context serving?</strong> A: KV sharding via TP, context parallelism, KV quantisation/tiering; watch per-token communication.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>TP: shard layers, all-reduce, NVLink, latency+memory. PP: shard layer stack, cheap comms, bubbles.</li>
+<li>EP: shard MoE experts, all-to-all, imbalance risk. DP: replicas for throughput.</li>
+<li>CP: shard sequence/KV for extreme contexts.</li>
+<li>Compose deliberately; measure communication share of TPOT.</li>
+<li>Right-size TP; extra GPUs usually earn more as DP replicas.</li>
 </ul></article><nav class='pager'><a href='0404-quantisation-latest-fp8-nvfp4-mxfp4-awq-gptq-and-kv-cache-quantisation.html'>&larr; Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation</a><a class='next' href='0406-structured-outputs-tool-calling-and-reasoning-parsers-in-serving.html'>Structured outputs, tool calling and reasoning parsers in serving &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,61 +533,56 @@
 </aside>
 <main><article><h1 id="case-design-a-coding-agent-harness-sandbox-tools-memory-approvals">Case: design a coding-agent harness (sandbox, tools, memory, approvals)</h1>
 <blockquote>17.9 Latest AI case playbooks · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Case: design a coding-agent harness (sandbox, tools, memory, approvals) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Repo context engineering, sandboxed execution, subagents, skills, checkpoints and human approvals. Follow-ups: malicious repo instructions, secret exfiltration, long-run compaction, and eval design for agent quality.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
+<h2 id="prompt-and-objective">Prompt and objective</h2>
+<p>Design a coding-agent harness used by 5,000 engineers: the agent reads a repo, plans, edits files, runs tests and shell commands, and opens pull requests — inside a sandbox, with human approvals for risky actions, memory across sessions, and full audit. Constraints: no production credentials ever reachable, p95 step latency dominated by model calls, cost ceiling per task, and every action attributable (hypothetical scale).</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| coding task        |     | harness + sandbox  |     | patch + tests      |
+|                    | --&gt; | + tools            | --&gt; |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- human approval ----+</code></pre>
+<h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
 <ul>
-<li><strong>Repo context engineering</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Sandboxed execution</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Checkpoints and human approvals. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Malicious repo instructions</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Secret exfiltration</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Long-run compaction, and eval design for agent quality</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
+<li>Autonomy level: suggest-only, edit-with-approval, or autonomous PRs with review at merge?</li>
+<li>Repo sizes and languages; monorepo or many repos; build/test times?</li>
+<li>What may the agent run: arbitrary shell, allowlisted commands, network egress to package registries?</li>
+<li>Secrets policy: which credentials exist in dev environments and how are they brokered?</li>
+<li>Data boundary: hosted model allowed on source code, or self-hosted only?</li>
 </ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Case: design a coding-agent harness (sandbox, tools, memory, approvals) into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Case: design a coding-agent harness (sandbox, tools, memory, approvals) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
+<h2 id="structure-of-the-answer">Structure of the answer</h2>
+<p>Five components: orchestrator (agent loop, planning, budgets), tool layer (file read/edit, search, shell, git, test runner — each a typed, permissioned tool), sandbox (ephemeral isolated workspace per task), memory (repo index, session state, long-term learnings), and control plane (approvals, policy, audit, evals). The design centre: the model proposes, the harness disposes — every effect passes through policy checks the model cannot talk its way around.</p>
+<h2 id="quantified-model-solution">Quantified model solution</h2>
+<p>Sandbox: one microVM/container per task (Firecracker/gVisor-class isolation), repo cloned at a pinned commit into an overlay filesystem, CPU/memory/time limits (e.g. 4 vCPU, 16 GB, 30 min wall clock), egress denied except an allowlist proxy for package registries and docs, no cloud metadata endpoint, credentials injected as short-lived scoped tokens (git push to a bot branch only, 15-minute TTL). Snapshots let a paused task resume; teardown destroys the overlay, keeping only the diff, logs and trace.</p>
+<p>Tools are narrow and typed: <code>read_file(path, range)</code>, <code>apply_patch(diff)</code>, <code>search(pattern)</code>, <code>run_tests(target)</code>, <code>shell(cmd)</code> behind policy. Patch-based edits beat full-file rewrites for reviewability and token cost. Context management: repo map (symbol index + file tree summaries), retrieval over code chunks, and compaction when the transcript approaches the window — keep the plan, open hypotheses and failing test output; drop raw file dumps. Hypothetical budget: 200k-token context, task ceiling $2–5 of model spend, max 60 tool steps, loop detection on repeated identical calls.</p>
+<p>Approvals: risk-tiered. Read/search/test = auto. Edits inside the sandbox = auto (nothing leaves). Push branch, open PR, install packages, any network write, touching CI config or migrations = human approval with a rendered diff and the agent's stated reason. Approval fatigue is a security bug: batch low-risk items, show risk-relevant excerpts, and measure approval rate — if humans approve &gt;98% blindly, the tiering is wrong.</p>
+<p>Memory: three scopes — task state (plan, scratchpad), repo memory (conventions, build commands, flaky tests, learned from merged PRs and corrections), user preferences. Repo memory is written only from verified outcomes (merged PR, human correction), never from the agent's own unverified claims, and is itself reviewable in version control.</p>
+<p>Verification loop: after edits, run targeted tests (tests covering changed files via coverage map), then lint/typecheck; feed failures back for at most N repair iterations. The PR description includes plan, diff summary, test evidence and residual risks. Evals: a benchmark suite of historical issues with known fixes (SWE-bench-style, internal), run on every harness/model change; online metrics: PR merge rate, review-comment rate, revert rate, cost per merged PR.</p>
+<h2 id="two-alternates-and-when-each-wins">Two alternates, and when each wins</h2>
+<p><strong>IDE-embedded assistant</strong> (agent in the developer's environment): wins for interactive pair-programming and zero sandbox ops; loses on isolation, audit and unattended batch tasks. <strong>Cloud autonomous agent</strong> (this design): wins for ticket-to-PR automation, migrations and parallel attempts (best-of-k with test-based selection); costs sandbox infrastructure and stricter policy. Many orgs run both, sharing the tool/policy layer.</p>
+<h2 id="scaling-and-cloud-mapping">Scaling and cloud mapping</h2>
+<p>Sandbox fleet is the scaling unit: warm pools of pre-cloned images per major repo cut start latency from minutes to seconds. AWS: Firecracker on EC2/bare metal or EKS with Kata, S3 for artifacts, Bedrock/self-hosted models. GCP: GKE Sandbox (gVisor), Artifact Registry, Gemini Enterprise Agent Platform (formerly Vertex AI). Azure: AKS with Kata/confidential containers, Azure OpenAI in Microsoft Foundry. Keep the policy engine and audit log in your control plane regardless of cloud; emit OpenTelemetry traces per step for the eval platform.</p>
+<h2 id="traps">Traps</h2>
+<p>Shell access with real credentials; prompt-injection via issue text, README or test output steering the agent (treat all repo content as untrusted data, never instructions); approving on diffs too large to review; memory poisoning from unverified writes; test suites the agent can edit to pass (protect test files or require approval); infinite repair loops burning budget; no kill switch per agent version.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: The agent deletes files outside the repo. Prevention?</strong> A: Sandbox filesystem is the boundary — overlay only, no host mounts, syscall filtering; policy denies destructive shell patterns as defence in depth, not as the primary control.</p>
+<p><strong>Q: How do you stop it gaming tests?</strong> A: Hold-out tests it cannot see, diff checks flagging test edits, mutation/coverage checks on changed code, human review at merge regardless.</p>
+<p><strong>Q: Parallel attempts worth it?</strong> A: For hard tasks, best-of-4 with test-based selection raises success materially at ~4× cost; route by task difficulty estimate, not uniformly.</p>
+<p><strong>Q: A malicious dependency script runs during install.</strong> A: Egress allowlist, install in sandbox with no credentials, lockfile pinning, script execution disabled where the ecosystem allows.</p>
+<p><strong>Q: Measure whether it actually helps.</strong> A: Merge rate, cycle time ticket→merge, revert rate, reviewer effort — versus a control group, not raw PR count.</p>
+<p>Capacity planning (hypothetical): 5,000 engineers × 2 tasks/day = 10k tasks; average 12 minutes sandbox life → ~200 concurrent sandboxes at peak with a 3× burst factor. At 4 vCPU/16 GB each that is 800 vCPU of fleet — small; the binding constraints are model rate limits and test-suite CPU, so schedule tasks with a fair-share queue per team and cache build artifacts keyed by commit + lockfile hash to avoid recompiling the world per task. Warm pools per top-20 repos (pre-cloned, dependencies installed) cut time-to-first-edit from minutes to under 30 seconds, which matters more for adoption than raw task throughput.</p>
+<h2 id="rubric-and-60-90s-closing">Rubric and 60–90s closing</h2>
+<p>Strong answers isolate execution, tier approvals by risk, verify with tests the agent cannot weaken, and budget steps/cost explicitly. Close: "Typed tools, disposable sandboxes with brokered credentials, risk-tiered approvals, verified memory, and test-gated PRs — the model is replaceable; the harness is the safety case."</p>
+<h2 id="primary-sources">Primary sources</h2>
 <ul>
-<li>How would you measure whether Case: design a coding-agent harness (sandbox, tools, memory, approvals) is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
-</tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
-<ul>
-<li>Explain Case: design a coding-agent harness (sandbox, tools, memory, approvals) in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20</li>
+<li>Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment</li>
+<li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
+<li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
+<li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0421-case-design-llm-inference-at-scale-with-vllm-disaggregated-multi-region.html'>&larr; Case: design LLM inference at scale with vLLM (disaggregated, multi-region)</a><a class='next' href='0423-cloud-service-mapping-fluency-aws-gcp-azure-equivalents-table.html'>Cloud service-mapping fluency: AWS ↔ GCP ↔ Azure equivalents table &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#two-alternates-and-when-each-wins'>Two alternates, and when each wins</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-and-60-90s-closing'>Rubric and 60–90s closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
