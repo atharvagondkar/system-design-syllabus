@@ -1,0 +1,43 @@
+---
+title: Home
+group: Start here
+order: 0
+---
+# System Design Syllabus
+
+System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
+
+**477 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+
+## Sections
+
+- **1 · Interview method & communication** — 18 pages
+- **2 · Fundamentals** — 24 pages
+- **3 · Load balancing & traffic** — 21 pages
+- **4 · Caching** — 17 pages
+- **5 · Databases** — 34 pages
+- **6 · Distributed systems theory** — 28 pages
+- **7 · Async & streaming** — 21 pages
+- **8 · Storage & files** — 16 pages
+- **9 · Real-time & geo** — 17 pages
+- **10 · Reliability & SRE** — 20 pages
+- **11 · Security & privacy** — 20 pages
+- **12 · Observability** — 14 pages
+- **13 · Architecture patterns** — 22 pages
+- **14 · Data engineering for systems** — 14 pages
+- **15 · AI/ML system design** — 24 pages
+- **16 · Case playbooks & pattern recognition** — 20 pages
+- **17 · Latest AI systems design** — 92 pages
+- **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
+
+## How to use this
+
+1. Read in sidebar order for a structured pass, or search for a topic before an interview.
+2. For each page: intuition first, then deep dive, then say the mastery check out loud.
+3. Cases and questions: attempt before reading the solution sections.
+
+## Sourcing and honesty
+
+- Hypothetical numbers are labelled as teaching data.
+- Interview questions are tagged reported vs practice-style; practice items carry no company attribution and nothing here is leaked.
+- Syllabus lesson pages are structured study lessons built from the syllabus topic detail; depth varies by topic and pages are expanded over time.
