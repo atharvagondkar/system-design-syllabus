@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,59 +532,60 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="eval-system-design-offline-online-and-shadow-pipelines">Eval system design: offline, online and shadow pipelines</h1>
-<blockquote>17.5 Evals as a system · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Eval system design: offline, online and shadow pipelines is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Golden-set offline evals in CI, online scoring of sampled production traces, shadow evaluation of candidate models/prompts. Interview angle: evals are a data pipeline with sampling, labelling, storage and alerting — design it like one, with cost per eval run.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Golden-set offline evals in CI, online scoring of sampled production traces, shadow evaluation of candidate models/prompts. Interview angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Evals are a data pipeline with sampling</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Storage and alerting — design it like one, with cost per eval run</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Eval system design: offline, online and shadow pipelines into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Eval system design: offline, online and shadow pipelines under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Eval system design: offline, online and shadow pipelines is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>An eval system is the pipeline that measures whether an AI feature meets quality, safety, latency and cost targets before and after release. Offline evaluation runs a candidate prompt, model or harness against a fixed dataset with known expected behaviour. Online evaluation scores live production traffic, usually sampled, against rubrics, user signals or delayed outcomes. Shadow evaluation sends a copy of live inputs to a candidate that users never see, so its outputs can be compared with the incumbent on identical requests. The three modes answer different questions: offline asks "did we regress on known cases?", shadow asks "how would the candidate behave on today's real distribution?", online asks "are users actually getting good outcomes now?"</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| datasets/traces    |     | offline + online   |     | shadow pipeline    |
+|                    | --&gt; | eval               | --&gt; |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- gate / rollback ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Treat evals as a data pipeline, not a notebook. Inputs arrive from datasets and production traces; graders transform them into scores; scores aggregate into release decisions and alerts. Like any pipeline it needs sampling policy, schema versioning, idempotent reruns, backpressure when graders are slow, and a cost budget per run. A single accuracy number without slice breakdowns, sample size and grader identity is operationally useless.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Components: (1) dataset store with immutable versions and splits; (2) runner that executes the system under test with pinned prompt/model/harness versions and records raw outputs; (3) graders — deterministic checks (exact match, schema validity, tool-call arguments), model judges, and human labels; (4) results store keyed by run id, case id and grader version; (5) analysis layer computing aggregates with confidence intervals; (6) gates that block promotion.</p>
+<p>For a pass-rate metric, uncertainty is binomial:</p>
+<pre><code>p_hat = passes / n
+SE = sqrt(p_hat * (1 - p_hat) / n)
+95% CI ≈ p_hat ± 1.96 * SE</code></pre>
+<p>At n=400 and p=0.9, SE≈1.5%, so a 1-point "improvement" is noise. Paired comparison on identical cases (shadow or offline A/B) is far more sensitive: use McNemar's test or a paired bootstrap on per-case score differences, because case difficulty cancels out.</p>
+<p>Sampling online traffic must be stratified, not uniform: oversample rare but high-risk slices (refunds, medical terms, non-English, long contexts) and reweight when reporting population estimates. Deterministic graders run on 100% of traffic cheaply; judge graders run on a sample sized by the detection target. To detect a drop from 92% to 90% pass rate with 80% power you need roughly 3,200 graded samples per arm — that number, multiplied by judge cost, sets the sampling rate.</p>
+<p>Shadow mode needs traffic mirroring with PII handling, side-effect suppression (candidate tool calls must be stubbed or read-only), and a divergence report: agreement rate, cases where candidate wins/loses per judge, latency and token deltas.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a support copilot handles 200,000 conversations/day. Offline suite: 1,200 golden cases, run on every prompt change; candidate pass rate 91.2% vs incumbent 90.4%, paired bootstrap CI for the difference [+0.1, +1.5] points — a real but small gain. Shadow: 5% of live traffic (10,000/day) mirrored for 3 days; judge prefers candidate in 54% of disagreements, but candidate p95 latency is 6.8s vs 4.9s and tokens/task up 18%. Online after a 10% canary: thumbs-down rate 2.1% vs 2.3% control, escalation rate unchanged. Decision: ship with a latency fix queued, because quality gain is consistent across all three modes while cost/latency regressions are bounded and monitored. Total eval spend: offline runs $40/day, shadow judging 30,000 cases at $0.01 = $300, online judging 2% sample = $40/day.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mode</th><th>Distribution</th><th>Ground truth</th><th>Latency of signal</th><th>Main risk</th></tr></thead><tbody>
+<tr><td>Offline</td><td>Frozen, curated</td><td>Known labels</td><td>Minutes</td><td>Stale, unrepresentative</td></tr>
+<tr><td>Shadow</td><td>Live, real</td><td>Judge/incumbent only</td><td>Hours</td><td>No user outcome; side effects</td></tr>
+<tr><td>Online canary</td><td>Live, real</td><td>User behaviour + judges</td><td>Hours–days</td><td>Real users see regressions</td></tr>
+<tr><td>Online scoring (no canary)</td><td>Live</td><td>Judges, delayed labels</td><td>Hours</td><td>Detects drift, cannot attribute cause</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Eval system design: offline, online and shadow pipelines in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Grader drift: upgrading the judge model silently moves every score; pin judge version and re-baseline.</li>
+<li>Leakage: golden cases copied from prompts or few-shot examples inflate offline scores.</li>
+<li>Slice blindness: aggregate improves while a small high-value slice collapses; always report worst slices.</li>
+<li>Shadow side effects: candidate actually sending emails or writing records during mirroring.</li>
+<li>Sampling bias: grading only completed conversations misses abandonment, the strongest negative signal.</li>
+<li>Metric gaming: optimising judge-pleasing verbosity while task success falls; keep an outcome metric in the loop.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How large must the offline set be?</strong> A: Size it from the smallest regression you must catch. Detecting a 2-point drop near 90% pass needs ~1,500–3,000 paired cases; below ~400 cases only gross breakage is visible, so use it as a smoke suite plus shadow for sensitivity.</p>
+<p><strong>Q: Judge and users disagree — who wins?</strong> A: Users, for release decisions; then fix the judge rubric using the disagreeing cases as calibration data. Track judge–human agreement as its own metric.</p>
+<p><strong>Q: How do you eval a non-deterministic agent?</strong> A: Run k trials per case and report pass@k and pass^k (all k succeed); the gap measures reliability, which matters more than best-case success.</p>
+<p><strong>Q: What do you do when evals pass but complaints rise?</strong> A: Assume distribution shift or a missing slice; mine complaints into new golden cases, check online slice metrics, and add the failure class to shadow divergence review.</p>
+<p><strong>Q: Cost of evals is exploding?</strong> A: Tier graders — deterministic first, small judge for screening, large judge only on disagreements and high-risk slices; cache graded outputs by content hash.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Offline = regression on known cases; shadow = candidate on live inputs, no user impact; online = real outcomes.</li>
+<li>Report n, CI and slices with every score; paired tests beat unpaired for candidate comparison.</li>
+<li>Pin dataset, prompt, model, harness and judge versions per run; results are immutable.</li>
+<li>Stratify online sampling toward risk; reweight for population estimates.</li>
+<li>Suppress side effects in shadow; mirror with PII controls.</li>
 </ul></article><nav class='pager'><a href='0380-retrieval-at-scale-sharding-freshness-acls-and-deletion.html'>&larr; Retrieval at scale: sharding, freshness, ACLs and deletion</a><a class='next' href='0382-golden-datasets-construction-coverage-contamination-refresh.html'>Golden datasets: construction, coverage, contamination, refresh &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,60 +532,62 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="prefix-caching-mechanics-block-hashing-cache-salts-hit-economics">Prefix caching mechanics: block hashing, cache salts, hit economics</h1>
-<blockquote>17.7 LLM serving latest: vLLM &amp; beyond · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Prefix caching mechanics: block hashing, cache salts, hit economics is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Hash-chained KV blocks reused across requests sharing system prompts/tool schemas/history; LoRA/multimodal/salt components of the hash. Cost angle: hit ratio as a first-class metric; prompt design (stable prefixes first) as a serving optimisation.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Hash-chained KV blocks reused across requests sharing system prompts/tool schemas/history</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>LoRA/multimodal/salt components of the hash. Cost angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Hit ratio as a first-class metric</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Prompt design (stable prefixes first) as a serving optimisation</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Prefix caching mechanics: block hashing, cache salts, hit economics into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Prefix caching mechanics: block hashing, cache salts, hit economics under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Prefix caching mechanics: block hashing, cache salts, hit economics is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Prefix caching reuses KV-cache computation for shared prompt prefixes across requests: if a new request begins with the same tokens as a previous one (system prompt, few-shot examples, shared document, conversation history), the engine skips prefill for those tokens and reuses stored KV blocks. In vLLM-style paged designs, blocks are identified by hashing their token contents (chained with parent block hashes), reference-counted, and evicted LRU when memory is needed. Cache salts are per-tenant/request namespace keys mixed into hashes to isolate sharing where reuse would leak information.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| prompt prefix      |     | block hash + cache |     | KV cache hit/miss  |
+|                    | --&gt; | salt               | --&gt; |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- hit economics ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Most production prompts share large prefixes: identical system prompts, tool definitions, retrieved documents, multi-turn history. Recomputing their KV for every request is burning GPU on identical arithmetic. Prefix caching converts that repeated compute into memory lookups — but shared caches create correctness, isolation and timing-side-channel questions that must be designed, not discovered.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Mechanics: the token sequence is divided into blocks (e.g. 16 tokens). Each block's hash combines its token ids with the hash of the preceding block, so identical text at different positions or after different prefixes hashes differently — reuse is valid only for true common prefixes. On request arrival, the engine walks blocks from the start, matching hashes to cached blocks, and prefills only the unmatched suffix. Blocks are reference-counted while in use; unreferenced blocks sit in an eviction pool (LRU) until memory pressure reclaims them. Partial final blocks are not shared until filled, since their contents may diverge.</p>
+<p>Hit economics:</p>
+<pre><code>saved_prefill_tokens = matched_prefix_length
+TTFT_saved ≈ matched_tokens / prefill_tokens_per_sec
+capacity_gain ≈ 1 / (1 - hit_token_fraction)   # rough, prefill-bound regimes
+cost: KV memory held for cached blocks vs blocks available for running requests</code></pre>
+<p>Hit rate depends on prompt structure: stable shared prefix first, dynamic content last. Putting a timestamp, user name or request id at the front destroys all downstream matching — the single most common self-inflicted wound. Routing matters too: requests sharing prefixes should land on the same replica (consistent hashing / prefix-aware routing) or hits scatter across the fleet.</p>
+<p>Isolation and salts: in multi-tenant serving, cross-tenant prefix hits can leak existence/timing information (a fast TTFT reveals someone cached that prefix) and, in buggy implementations, content. Cache salts namespace hashes per tenant or trust domain, sacrificing cross-tenant hits for isolation. Within a tenant, sharing is usually desired. Also consider: cached blocks must be invalidated correctly when model/adapter changes — keying by model identity is essential in multi-model serving.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a support agent prompt = 2,800-token system+tools prefix, 600-token retrieved context (semi-shared), 200-token user turn. Initially a per-request session id sits in the first line; hit rate 4%. Restructuring prompts (static prefix first, session id moved into the user turn) and enabling prefix-aware routing lifts matched tokens to ~2,600/request average. Prefill load falls ~68%, TTFT p95 from 1.9s to 0.7s, and peak fleet requirement drops from 14 to 9 GPUs. Multi-tenancy: enterprise tenants get per-tenant salts (hit rate within tenant stays high; cross-tenant sharing disabled), accepting slightly lower aggregate hits for isolation. Monitoring: hit-token fraction, matched-length distribution, eviction rate — a hit-rate drop alert later catches a prompt-template regression within an hour.</p>
+<p>Cache warming and persistence are operational extensions: pre-populating shared prefixes at replica startup avoids cold-start TTFT spikes after deploys, and persisting cache blocks to CPU/disk tiers lets restarts and scale-out events retain hit rates. Both need the same isolation discipline as the live cache — warmed or persisted blocks carry tenant and model identity. Measure cold vs warm TTFT separately so deploy impact is visible and warming effectiveness can be verified rather than assumed.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Design choice</th><th>Hit rate</th><th>Isolation</th><th>Risk</th></tr></thead><tbody>
+<tr><td>Global shared cache</td><td>Highest</td><td>None</td><td>Timing leaks across tenants</td></tr>
+<tr><td>Per-tenant salt</td><td>High within tenant</td><td>Strong</td><td>Lower aggregate sharing</td></tr>
+<tr><td>Per-request salt (no sharing)</td><td>Zero</td><td>Maximum</td><td>Pays full prefill always</td></tr>
+<tr><td>Prefix-aware routing</td><td>Higher effective hits</td><td>Neutral</td><td>Load imbalance if hot prefix</td></tr>
+<tr><td>Random routing</td><td>Hits scattered</td><td>Neutral</td><td>Cache duplicated per replica</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Prefix caching mechanics: block hashing, cache salts, hit economics in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Dynamic fields early in the prompt silently zeroing hit rate.</li>
+<li>Reporting request hit rate instead of token hit fraction; matching 16 tokens of 4,000 is not a hit that matters.</li>
+<li>Cache memory starving running requests, causing preemptions that erase prefill savings.</li>
+<li>Cross-tenant sharing without salts in regulated contexts; timing side channels.</li>
+<li>Stale blocks reused across model/LoRA changes due to incomplete cache keying.</li>
+<li>Hot-prefix routing imbalance overloading one replica while others idle.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How does block hashing ensure correctness?</strong> A: Hash chains include parent hash, so a block matches only if the entire preceding prefix matches; partial blocks are not shared.</p>
+<p><strong>Q: Why salts?</strong> A: Namespace isolation between tenants/trust domains, preventing cross-tenant reuse and timing leakage, at some hit-rate cost.</p>
+<p><strong>Q: Prompt design rules for caching?</strong> A: Static shared content first, dynamic content last; stable tool/system text; avoid timestamps/ids up front.</p>
+<p><strong>Q: Hit rate dropped after a deploy — checks?</strong> A: Prompt template diff, routing changes, cache memory/eviction pressure, model keying.</p>
+<p><strong>Q: When is prefix caching not worth it?</strong> A: Little shared prefix, memory-constrained serving where cache blocks cause preemptions, or strict isolation requirements.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Reuse KV blocks for common prefixes via chained block hashes; prefill only the suffix.</li>
+<li>Static-first prompt structure and prefix-aware routing drive hit-token fraction.</li>
+<li>Salts isolate tenants; key cache by model/adapter identity.</li>
+<li>Monitor hit-token fraction, matched length, evictions; alert on decay.</li>
+<li>Cache memory trades against running-request capacity.</li>
 </ul></article><nav class='pager'><a href='0399-chunked-prefill-and-scheduler-token-budgets-in-vllm.html'>&larr; Chunked prefill and scheduler token budgets in vLLM</a><a class='next' href='0401-kv-cache-tiering-and-offloading-gpu-cpu-disk-remote.html'>KV-cache tiering and offloading: GPU → CPU → disk → remote &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

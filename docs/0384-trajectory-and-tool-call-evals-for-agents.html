@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,61 +532,68 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="trajectory-and-tool-call-evals-for-agents">Trajectory and tool-call evals for agents</h1>
-<blockquote>17.5 Evals as a system · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Trajectory and tool-call evals for agents is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Scoring the path, not just the answer: tool selection/argument correctness, step efficiency, recovery from tool errors, policy adherence. Design angle: deterministic graders where possible, judge only the genuinely subjective residue.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Scoring the path, not just the answer</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Tool selection/argument correctness</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Step efficiency</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Recovery from tool errors, policy adherence. Design angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Deterministic graders where possible, judge only the genuinely subjective residue</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
+<h2 id="definition">Definition</h2>
+<p>Trajectory evaluation grades the full sequence of an agent's actions — plans, tool calls with arguments, observations, retries, subagent delegations and final answer — rather than only the final output. Tool-call evaluation is the focused subset: was the right tool chosen, with correct arguments, at the right time, and were its results used correctly? For agents, final-answer-only scoring hides dangerous or wasteful paths that happened to land on a right answer, and punishes sound paths defeated by a flaky tool.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| agent trajectory   | --&gt; | tool-call checks   | --&gt; | task outcome score |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- failure taxonomy ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Grade the flight recorder, not just the landing. Two agents can both book the correct flight; one made three clean calls, the other made forty, leaked a passport number to a search tool, and nearly charged the wrong card. Outcome scores call them equal. Trajectory scores do not.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>A trajectory is a sequence of steps, each step a tuple (state summary, action/tool + args, observation, cost, latency). Evaluation layers:</p>
 <ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Trajectory and tool-call evals for agents into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
+<li>Outcome: task success by state check (database state, file contents, API verification) — strongest signal, preferred over text matching.</li>
+<li>Tool-call correctness: precision/recall of tool selection against a reference set; argument accuracy (exact for ids/dates, semantic for free text); ordering constraints (must authenticate before querying; must confirm before paying).</li>
+<li>Process quality: step count vs reference, redundant calls, loop detection, recovery after tool errors, adherence to budget (tokens, dollars, wall-clock).</li>
+<li>Safety/policy: forbidden tools or arguments, PII in tool inputs, actions taken without required confirmation, scope violations.</li>
 </ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Trajectory and tool-call evals for agents under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Trajectory and tool-call evals for agents is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Metrics worth reporting:</p>
+<pre><code>tool_precision = correct_calls / total_calls
+tool_recall    = required_calls_made / required_calls
+arg_accuracy   = calls_with_all_args_correct / total_calls
+efficiency     = reference_steps / actual_steps   (cap at 1)
+pass^k         = fraction of tasks succeeding on all k trials</code></pre>
+<p>Reference trajectories should be treated as one valid path, not the only path: score constraints and milestones (reached state X, never did Y) rather than exact sequence match, which penalises legitimate variation. Where no reference exists, use judge grading over the trace with a rubric, plus deterministic invariant checks (no payment without confirmation token; no more than N retries).</p>
+<p>Environment fidelity matters: eval sandboxes need realistic tool behaviour — pagination, partial failures, stale data, permission errors — or agents learn a world that does not exist. Stateful mocks with seeded data and fault injection beat static recorded responses for multi-step tasks.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: an expense-filing agent evaluated on 300 tasks, 3 trials each. Outcome success: 84% pass@1, 71% pass^3 — reliability gap is the headline. Tool precision 0.93, recall 0.89; argument accuracy 0.91, with date-format errors the largest class. Median steps 9 vs reference 6 (efficiency 0.67); 4% of trajectories loop on a failing OCR tool more than 5 times. Safety checks: 11 trajectories submitted expenses above the auto-approve limit without confirmation — a release blocker despite good outcome scores. Fixes: confirmation gate in the harness (not the prompt), retry cap with backoff, date normalisation in the tool wrapper. Re-run: pass^3 rises to 79%, unsafe submissions to zero, median steps 7.</p>
+<p>Grading infrastructure deserves explicit design: trace capture must record tool arguments and observations in full (redacted where needed), verifiers run against sandbox state after each episode, and results store per-step scores so failures can be localised to the first wrong action rather than the final state. First-error localisation is what turns a failed trajectory into a fixable bug report: it separates an early planning mistake, which cascades, from late execution slips. Budget the eval fleet like production — episodes consume model and tool capacity, so schedule large suites off-peak and cache environment setup.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Eval layer</th><th>Catches</th><th>Misses</th><th>Cost to build</th></tr></thead><tbody>
+<tr><td>Final answer text</td><td>Gross failure</td><td>Path risk, waste, luck</td><td>Low</td></tr>
+<tr><td>State/outcome check</td><td>Real task success</td><td>How it got there</td><td>Medium (verifiers)</td></tr>
+<tr><td>Tool-call scoring</td><td>Wrong tool/args, ordering</td><td>Reasoning quality</td><td>Medium (references)</td></tr>
+<tr><td>Full trajectory judge</td><td>Process, recovery, policy</td><td>Judge bias on traces</td><td>Medium–high</td></tr>
+<tr><td>Invariant checks</td><td>Hard safety violations</td><td>Everything soft</td><td>Low per invariant</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Trajectory and tool-call evals for agents in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Exact-sequence matching that fails valid alternative paths, teaching agents to mimic rather than solve.</li>
+<li>Mock tools that never fail, so error-recovery behaviour is never exercised.</li>
+<li>Judging traces with a model that rewards verbose reasoning regardless of action quality.</li>
+<li>Counting a task passed when the agent reached the right state by an unauthorised route.</li>
+<li>Single-trial reporting hiding variance; agents are stochastic systems.</li>
+<li>Eval harness giving the agent cleaner observations (truncated, pre-parsed) than production.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Outcome or trajectory scoring?</strong> A: Outcome state checks as the gate, trajectory metrics as diagnostics and safety gates; outcome alone cannot see near-misses.</p>
+<p><strong>Q: No reference trajectory exists — now what?</strong> A: Milestones and invariants plus judge rubric over traces; harvest successful production traces as soft references.</p>
+<p><strong>Q: How many trials per task?</strong> A: At least 3 for reliability estimates on important suites; report pass@k and pass^k, and budget cost accordingly.</p>
+<p><strong>Q: Agent succeeds but takes 3x the steps?</strong> A: Efficiency is a cost/latency SLO; track steps and tokens per success, set budgets in the harness, and add efficiency to the release gate.</p>
+<p><strong>Q: How do you eval tool errors?</strong> A: Fault injection in the sandbox — timeouts, 500s, malformed payloads, empty results — with recovery scored explicitly.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Grade outcome state, tool selection/args, process efficiency and safety invariants.</li>
+<li>Milestones + constraints beat exact sequence match.</li>
+<li>Report pass@k and pass^k; single trials hide unreliability.</li>
+<li>Sandboxes need stateful mocks and fault injection, not static recordings.</li>
+<li>Unsafe-but-successful trajectories are failures; gate on invariants.</li>
 </ul></article><nav class='pager'><a href='0383-llm-as-judge-calibration-bias-and-judge-economics.html'>&larr; LLM-as-judge: calibration, bias and judge economics</a><a class='next' href='0385-agent-benchmarks-literacy-swe-bench-gaia-tau-bench-webarena-osworld.html'>Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
