@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,62 +533,60 @@
 </aside>
 <main><article><h1 id="orchestrator-worker-supervisor-pattern-design">Orchestrator–worker / supervisor pattern design</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Orchestrator–worker / supervisor pattern design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Central planner decomposes, delegates to scoped specialists, synthesises; subagents get isolated context, restricted tools and structured return formats. Scaling angle: fan-out width vs synthesis bottleneck, stragglers, and partial-failure policy (retry, substitute, degrade).</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Central planner decomposes</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Delegates to scoped specialists, synthesises</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Subagents get isolated context</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Restricted tools and structured return formats. Scaling angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Fan-out width vs synthesis bottleneck</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Stragglers, and partial-failure policy (retry</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Substitute, degrade)</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Orchestrator–worker / supervisor pattern design into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Orchestrator–worker / supervisor pattern design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Orchestrator–worker / supervisor pattern design is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>The <strong>orchestrator–worker</strong> (supervisor) pattern has one lead agent that decomposes a task, delegates subtasks to worker agents — often specialised by prompt, tools, or model — collects their results, and synthesises the final output. Workers do not talk to each other; all coordination flows through the orchestrator, which owns the plan, the budget, and accountability for the answer. It is the hub-and-spoke topology, as opposed to peer-to-peer swarms or a fixed pipeline.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| orchestrator       |     | worker agents      |     | shared result      |
+|                    | --&gt; | (scoped)           | --&gt; | store              |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- supervisor checks ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Think of a tech lead with a team of contractors: the lead writes briefs, checks deliverables, and integrates. The pattern works because decomposition and synthesis are themselves the hard reasoning, and they stay in one context that sees the whole problem, while execution — searching, coding a module, analysing a dataset — is parallelised into fresh contexts that cannot pollute each other. Anthropic's multi-agent research system is the canonical public example: a lead agent plans, spawns search subagents in parallel, then synthesises, with a separate citation pass.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>A robust implementation has five moving parts. <strong>(1) Decomposition:</strong> the orchestrator turns the request into subtasks with explicit briefs — objective, output format, sources/tools to use, boundaries ("do not investigate X, another worker owns it"), and effort budget. Vague briefs are the top cause of duplicated or missing work. <strong>(2) Worker contracts:</strong> each worker returns a structured result (findings, evidence links, confidence, open questions), not free-form prose the orchestrator must re-parse. <strong>(3) Scheduling:</strong> independent subtasks run in parallel with a concurrency cap; dependent ones wait. <strong>(4) Synthesis and gap-checking:</strong> the orchestrator merges results, detects contradictions and uncovered areas, and may spawn a second round targeted at gaps. <strong>(5) Budget enforcement:</strong> global token, step, and time caps, subdivided per worker.</p>
+<pre><code>orchestrator: plan -&gt; briefs[] (objective, format, tools, budget)
+workers (parallel, capped): execute -&gt; structured results
+orchestrator: synthesise -&gt; gap? spawn round 2 : final answer
+total_cost = orchestrator_tokens + sum(worker_tokens)   # enforce &lt;= run_budget</code></pre>
+<p>Model tiering is a major lever: a frontier model orchestrates (planning and synthesis are judgement-heavy), cheaper/faster models execute well-specified worker tasks. Workers should also have least-privilege tools — search workers read-only, only a designated worker writes. State lives with the orchestrator (or a shared store it controls); workers are stateless and disposable, which makes retries safe: re-run a failed worker with the same brief rather than resuming a corrupted session.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: "Compare five vendors for our data platform" — the orchestrator creates five vendor briefs plus one pricing brief, runs them six-wide in parallel. Each worker spends a hypothetical 25k tokens searching and reading; the orchestrator spends 30k planning and synthesising. Total ≈ 180k tokens. Sequential single-agent execution would spend fewer tokens (say 90k, no repeated instructions) but take roughly the sum of six research passes; at a hypothetical 40 seconds each, that is 4 minutes versus about 55 seconds wall-clock for the parallel version plus synthesis. If one worker returns thin evidence, the orchestrator's gap check spawns one follow-up brief (another 25k tokens) rather than redoing everything. The design decision to defend: paying 2× tokens for 4× latency improvement and per-vendor depth, because the product is an interactive report.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Pattern</th><th>Coordination</th><th>Strength</th><th>Weakness</th></tr></thead><tbody>
+<tr><td>Orchestrator–worker</td><td>Hub-and-spoke, lead owns plan</td><td>Parallelism + one accountable synthesis</td><td>Orchestrator bottleneck; brief quality critical</td></tr>
+<tr><td>Swarm / handoffs</td><td>Peer routing, control passes</td><td>Flexible, conversational routing</td><td>No global plan; loops possible</td></tr>
+<tr><td>Fixed pipeline</td><td>Predefined stages</td><td>Predictable, testable</td><td>Cannot adapt decomposition to task</td></tr>
+<tr><td>Single agent + parallel tool calls</td><td>One loop</td><td>Simplest, coherent</td><td>Context fills; limited specialisation</td></tr>
+<tr><td>Hierarchical supervisors</td><td>Tree of orchestrators</td><td>Scales to very large tasks</td><td>Budget/accountability diffuse</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Orchestrator–worker / supervisor pattern design in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Under-specified briefs:</strong> workers duplicate each other or miss the actual question; include objective, format, boundaries, and effort in every brief.</li>
+<li><strong>Orchestrator context drowning:</strong> if workers return raw dumps instead of distilled, structured results, synthesis quality collapses — cap result size.</li>
+<li><strong>Silent worker failure:</strong> a timed-out worker treated as "no findings" biases the synthesis; surface failures explicitly and decide retry vs proceed.</li>
+<li><strong>Over-decomposition:</strong> spawning workers for subtasks smaller than the brief overhead; set a minimum subtask size.</li>
+<li><strong>Unbounded rounds:</strong> gap-checking loops forever; cap rounds and require each round to target named gaps.</li>
+<li><strong>Workers with write access by default:</strong> parallel writers conflict; default read-only, single-writer for mutations.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you write a good worker brief?</strong> A: Objective in one sentence, exact output schema, tools/sources allowed, explicit non-goals to prevent overlap, effort/token budget, and what "done" looks like.</p>
+<p><strong>Q: What if two workers contradict each other?</strong> A: The orchestrator compares evidence quality and recency, may spawn a targeted verification brief, and reports residual uncertainty rather than averaging claims.</p>
+<p><strong>Q: How do you choose worker count?</strong> A: By independence and budget: one worker per genuinely independent slice, concurrency capped by provider limits and cost; more workers than slices buys duplication.</p>
+<p><strong>Q: Which model where?</strong> A: Strongest model for orchestration/synthesis; cheaper models for well-specified execution; escalate a worker only when its brief proves hard.</p>
+<p><strong>Q: How is this different from a swarm?</strong> A: Control never leaves the orchestrator; workers cannot route to each other. That gives a global plan and budget at the price of a central bottleneck.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Hub-and-spoke: orchestrator plans, briefs, budgets, synthesises; workers execute statelessly.</li>
+<li>Brief = objective + output format + tools + boundaries + budget.</li>
+<li>Structured, size-capped worker results; never raw dumps.</li>
+<li>Frontier model orchestrates, cheaper models execute; read-only workers by default.</li>
+<li>Gap-check round, capped; retry failed workers from the same brief.</li>
+<li>Cost = orchestrator + Σ workers; enforce a run-level ceiling.</li>
 </ul></article><nav class='pager'><a href='0345-when-multi-agent-beats-single-agent-and-when-it-loses.html'>&larr; When multi-agent beats single-agent (and when it loses)</a><a class='next' href='0347-handoffs-and-swarm-routing.html'>Handoffs and swarm routing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

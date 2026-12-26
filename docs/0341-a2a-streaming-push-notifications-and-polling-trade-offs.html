@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,59 +532,59 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="a2a-streaming-push-notifications-and-polling-trade-offs">A2A streaming, push notifications and polling trade-offs</h1>
-<blockquote>17.1 Agent protocols: MCP, A2A &amp; interoperability · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>A2A streaming, push notifications and polling trade-offs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>SSE status/artifact streaming vs webhook push vs polling for long tasks, across JSON-RPC/gRPC/HTTP+JSON bindings. Scaling angle: connection fan-out for thousands of concurrent delegated tasks, webhook auth/replay, and backpressure when consumers are slow.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>SSE status/artifact streaming vs webhook push vs polling for long tasks, across JSON-RPC/gRPC/HTTP+JSON bindings. Scaling angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Connection fan-out for thousands of concurrent delegated tasks</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Webhook auth/replay, and backpressure when consumers are slow</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break A2A streaming, push notifications and polling trade-offs into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply A2A streaming, push notifications and polling trade-offs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether A2A streaming, push notifications and polling trade-offs is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>A2A clients track long-running tasks three ways: streaming (Server-Sent Events delivering status and artefact updates as they happen), push notifications (server webhooks to a client-registered callback on state changes), and polling (client periodically fetches task state). The trade-off is latency and freshness versus connection management, reachability, and operational complexity, chosen per task duration and client topology — interactive UI, backend service, or batch automation.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| client agent       |     | stream (SSE) /     |     | remote agent task  |
+|                    | --&gt; | push webhook       | --&gt; |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- poll = reconciliation ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Streaming is watching the kitchen pass: immediate, but you must stay at the counter. Push is a text when your table is ready: efficient, but the restaurant needs your number and you must trust the text. Polling is walking up to ask every few minutes: simple and robust, wasteful and slow to notice. Real systems mix them: stream while the user watches, push for background completion, poll as the reconciliation backstop.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Streaming: client opens SSE stream on message send or task subscription; server emits events — status updates, artefact chunks (append semantics), final state — with event IDs for resumability after disconnect. Requirements: heartbeat comments to survive proxies, disable response buffering, backpressure policy for slow consumers, and reconnect with last-event-ID to avoid missing transitions. Streaming suits interactive clients and incremental artefacts (draft text, partial results).</p>
+<p>Push notifications: client registers a webhook URL and auth (bearer token, signed payloads) per task/context; server POSTs state-change notifications with retry/backoff on failure. Requirements: client must be publicly reachable (problematic for laptops/mobile — hence push via platform services or relay), verify signatures to prevent spoofed completions, deduplicate notifications (at-least-once delivery), and handle ordering (notifications may arrive out of order; include state timestamp/sequence and fetch task on doubt).</p>
+<p>Polling: GET task at intervals with exponential backoff and jitter; simple, firewall-friendly, works everywhere; cost is request volume and detection latency (average half the poll interval). Polling with conditional requests/ETags reduces payload. Numbers: 100k concurrent tasks polled every 10 s = 10k QPS of mostly no-change responses; every 60 s = 1.7k QPS with up to a minute's completion delay. Hybrid design: stream/push for timeliness, slow poll (minutes) as reconciliation to catch missed events, because every push/stream system eventually drops something.</p>
+<pre><code>streaming: SSE events, resumable IDs, heartbeats; best latency, connection cost
+push:      webhook POST, signed, retried, dedupe; needs reachable client
+polling:   GET task, backoff+jitter, ETag; simple, detection lag = interval/2 avg
+hybrid:    push/stream primary + slow poll reconciliation</code></pre>
+<p>Security across modes: task access authorised per identity; webhook URLs validated against SSRF (no internal addresses); notification payloads minimal (task ID + state), details fetched over authenticated channel.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a research-agent platform runs 20k concurrent tasks averaging 15 minutes. Interactive web clients stream status and partial artefacts over SSE with resumable event IDs; disconnects reconnect and replay missed events. Backend integrators register signed webhooks; the platform retries failed deliveries for 24 h with backoff and includes sequence numbers. A reconciliation poller checks tasks with no update in 10 minutes, catching the small fraction of lost notifications. Polling-only clients are rate-limited to 30 s intervals with ETag support. Result: median completion-notice latency under 2 s for streaming/push clients, bounded polling load, and no task silently lost.</p>
+<p>Choosing modes per task rather than per integration is the mature pattern: short tasks poll once or stream, long interactive tasks stream then fall back to push when the client disconnects, and batch delegations rely on webhooks with reconciliation. Cost accounting should include connection holding, webhook retry infrastructure, and polling load at peak concurrency, not just happy-path latency. Clients also need deadline policy: if no terminal state arrives by a budget, cancel, escalate, or proceed with partial artefacts according to the task's value. Testing must cover disconnect/reconnect, duplicate and out-of-order notifications, and webhook endpoint downtime, because those paths run rarely and fail silently.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mode</th><th>Notice latency</th><th>Client requirement</th><th>Server cost</th><th>Failure handling</th></tr></thead><tbody>
+<tr><td>Streaming SSE</td><td>immediate</td><td>hold connection, reconnect logic</td><td>connections, fan-out</td><td>resume by event ID</td></tr>
+<tr><td>Push webhook</td><td>seconds</td><td>public endpoint, signature verify</td><td>retry queues</td><td>at-least-once, dedupe, reorder</td></tr>
+<tr><td>Polling</td><td>interval/2 average</td><td>none special</td><td>request volume</td><td>inherently self-healing</td></tr>
+<tr><td>Hybrid push + slow poll</td><td>seconds, with backstop</td><td>webhook + timer</td><td>moderate</td><td>reconciliation catches loss</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
+<p>SSE through buffering proxies appearing frozen; missing heartbeats killed by idle timeouts. Webhook spoofing without signature verification triggering fake completions. Notification storms on mass state changes without rate limiting. Polling at fixed 1 s intervals from thousands of clients creating self-DDoS. Assuming push delivery is exactly-once or ordered. Streaming artefact chunks without append/identity semantics, corrupting incremental deliverables on reconnect.</p>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Mobile client, long task?</strong> A: Platform push (APNs/FCM) as wake-up plus poll/fetch on open; raw webhooks cannot reach the device.</p>
+<p><strong>Q: Guarantee no missed completion?</strong> A: Push/stream primary, slow reconciliation poll, terminal-state retention so late fetch still works.</p>
+<p><strong>Q: Webhook security?</strong> A: Signed payloads, timestamp tolerance, SSRF validation of callback URLs, minimal payload + authenticated fetch.</p>
+<p><strong>Q: Polling interval choice?</strong> A: From task duration distribution and load budget; backoff as task ages, jitter always.</p>
+<p><strong>Q: Streaming reconnect duplicates?</strong> A: Event IDs and artefact chunk identity; client applies idempotently.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
-<li>Explain A2A streaming, push notifications and polling trade-offs in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Stream for interactive, push for backend, poll as universal backstop.</li>
+<li>SSE: heartbeats, no proxy buffering, resumable event IDs.</li>
+<li>Webhooks: signed, retried, deduped, sequence-checked; SSRF-validate URLs.</li>
+<li>Poll load = tasks/interval; backoff + jitter + ETags.</li>
+<li>Hybrid wins: timely notice plus reconciliation, terminal states retained.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/</li>
+<li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0340-a2a-task-lifecycle-states-messages-vs-artifacts-contextid.html'>&larr; A2A task lifecycle: states, messages vs artifacts, contextId</a><a class='next' href='0342-mcp-a2a-composition-mcp-inside-an-a2a-agent-a2a-agent-as-mcp-tool-mcp-server-del.html'>MCP ↔ A2A composition: MCP inside an A2A agent, A2A agent as MCP tool, MCP server delegating via A2A &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

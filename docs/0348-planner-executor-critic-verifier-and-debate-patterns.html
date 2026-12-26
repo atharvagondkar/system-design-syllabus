@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,60 +533,59 @@
 </aside>
 <main><article><h1 id="planner-executor-critic-verifier-and-debate-patterns">Planner–executor, critic/verifier and debate patterns</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Planner–executor, critic/verifier and debate patterns is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Separate planning from execution; independent verifier/critic agents, self-consistency voting and debate — and their token cost multipliers. Interview angle: verification only pays when the checker is cheaper or more reliable than the generator; correlated errors defeat naive debate.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Separate planning from execution</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Independent verifier/critic agents</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Self-consistency voting and debate — and their token cost multipliers. Interview angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Verification only pays when the checker is cheaper or more reliable than the generator</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Correlated errors defeat naive debate</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Planner–executor, critic/verifier and debate patterns into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Planner–executor, critic/verifier and debate patterns under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Planner–executor, critic/verifier and debate patterns is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Three composable reasoning patterns. <strong>Planner–executor</strong> separates deciding <em>what to do</em> (a plan: ordered steps with dependencies) from <em>doing it</em> (executing steps, often with tools), so the plan can be inspected, revised, or approved before execution. <strong>Critic/verifier</strong> adds a second pass — a model, a set of checks, or executable tests — that evaluates a draft or result against criteria and triggers revision. <strong>Debate</strong> runs multiple agents arguing different positions over rounds, with a judge (or majority vote) selecting the outcome. All three trade extra model calls for reliability on tasks where a single pass is error-prone.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| planner            | --&gt; | executor + tools   | --&gt; | critic/verifier    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- revise or accept ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Humans separate these roles for a reason: the person who wrote the code is blind to its bugs, and a plan reviewed before execution is cheaper than a mess cleaned up after. The catch is that an LLM critic shares the generator's blind spots — same training, similar failure modes — so verification only adds real signal when it uses different information: executed tests, retrieved sources, formal checks, a different model family, or a rubric decomposed into independently checkable claims. Debate similarly helps when agents genuinely explore different solution paths; if they converge instantly, you paid several times for one opinion.</p>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Planner–executor.</strong> The planner emits a structured plan (steps, dependencies, expected outputs, tools). Executors run steps — sequentially, or in parallel where the dependency graph allows — and report results; on failure, the planner replans from the current state rather than restarting. Variants: plan-and-solve (plan once, execute all), ReAct (interleave reasoning and acting, no upfront plan), and plan-then-ReAct per step. Planning pays when steps are expensive, irreversible, or need approval; it wastes tokens when the task is short or the environment is so dynamic the plan is obsolete after step one.</p>
+<p><strong>Critic/verifier.</strong> The generator produces a candidate; the verifier scores it against a rubric or runs checks; below threshold, the generator revises with the critique. Loop at most k times, then escalate or return best-so-far. Verification strength, weakest to strongest: same-model self-critique; different model as judge; rubric-decomposed claim checking; tool-grounded checks (tests pass, SQL executes, citations resolve, numbers recompute).</p>
+<p><strong>Debate.</strong> n agents produce independent answers, then critique each other's over r rounds, then a judge picks or synthesises. Cost scales as roughly n × r model calls. It shows gains on reasoning benchmarks, but for production the cheaper cousin — self-consistency (sample k answers, majority vote) — often captures much of the benefit without inter-agent persuasion dynamics, where a confident wrong agent can talk others out of correct answers.</p>
+<pre><code>plan = planner(task); for step in topo_order(plan): result = executor(step)
+draft -&gt; verifier(draft, rubric) -&gt; pass? ship : revise(draft, critique), max k rounds
+debate cost ~ n_agents x r_rounds calls; self-consistency cost ~ k samples</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a code-change agent. Single pass succeeds (tests green) 55% of the time. Add a verifier that actually runs the test suite and feeds failures back for up to 3 revision rounds: suppose each round fixes half the remaining failures — success rises to roughly 55% + 22.5% + 11% ≈ 89% within three rounds, at about 2.2× average model cost because successful first attempts exit early. Contrast a same-model critic asked "is this code correct?" without running anything: it approves most drafts, including broken ones, adding cost for little gain. The lesson to state: verification grounded in execution is a different species from verification grounded in opinion. For a maths-word-problem feature, hypothetical self-consistency with k=5 samples at temperature 0.7 might lift accuracy from 78% to 86% at 5× inference cost — worth it only if the answer's value justifies it.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Pattern</th><th>Extra cost</th><th>Reliability mechanism</th><th>Best fit</th><th>Weakness</th></tr></thead><tbody>
+<tr><td>Planner–executor</td><td>Planning tokens, replans</td><td>Inspectable plan, dependency parallelism</td><td>Long, expensive, approval-gated tasks</td><td>Stale plans in dynamic environments</td></tr>
+<tr><td>Critic (opinion)</td><td>1–3 extra calls</td><td>Fresh-eyes review</td><td>Writing quality, rubric scoring</td><td>Shared blind spots, sycophancy</td></tr>
+<tr><td>Verifier (grounded)</td><td>Tool/test execution</td><td>Objective pass/fail signal</td><td>Code, data, citations, calculations</td><td>Only checks what is checkable</td></tr>
+<tr><td>Debate</td><td>n × r calls</td><td>Diverse paths + adjudication</td><td>Hard reasoning, contested judgements</td><td>Persuasion of correct agents; cost</td></tr>
+<tr><td>Self-consistency</td><td>k samples</td><td>Majority vote over samples</td><td>Short-answer reasoning</td><td>No new information; k× cost</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Planner–executor, critic/verifier and debate patterns in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Plan worship:</strong> executing a plan whose assumptions the environment already invalidated; replan triggers must be explicit.</li>
+<li><strong>Critic sycophancy:</strong> the judge approves fluent but wrong drafts; decompose rubrics and require evidence per criterion.</li>
+<li><strong>Revision loops that degrade:</strong> each "improvement" round makes it worse; keep best-so-far by verifier score, cap rounds.</li>
+<li><strong>Debate groupthink or bullying:</strong> agents converge on the most confident voice; collect independent first answers before any exchange.</li>
+<li><strong>Verifying the easy parts:</strong> checking format while the factual core goes unchecked; aim verification at the highest-risk claims.</li>
+<li><strong>Cost without measurement:</strong> adding a critic because it sounds rigorous, without eval showing lift per dollar.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: When is planning worth it versus pure ReAct?</strong> A: When steps are costly, irreversible, parallelisable, or need human approval — a plan is an inspectable artefact. For short exploratory tasks, ReAct's adaptivity wins.</p>
+<p><strong>Q: Why can a critic make things worse?</strong> A: Shared blind spots plus sycophancy: it approves wrong drafts and its revision requests can talk the generator out of correct answers. Grounded checks avoid this.</p>
+<p><strong>Q: Debate or self-consistency?</strong> A: Self-consistency first — cheaper, no persuasion dynamics. Debate when positions genuinely differ and a judge can weigh arguments, e.g. policy or design trade-offs.</p>
+<p><strong>Q: How many revision rounds?</strong> A: Cap at 2–3, exit on pass, keep best-so-far; measure marginal success per round on evals and stop where it flattens.</p>
+<p><strong>Q: Who verifies the verifier?</strong> A: Labelled eval sets for judge accuracy, agreement with human ratings, and periodic audits; a judge below human agreement thresholds gates nothing.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Planner–executor: plan as artefact; replan on failure; parallelise independent steps.</li>
+<li>Verification hierarchy: self-critique &lt; different-model judge &lt; rubric claims &lt; executed checks.</li>
+<li>Debate cost ≈ n × r calls; self-consistency ≈ k samples, often enough.</li>
+<li>Cap revision rounds (2–3), keep best-so-far, exit early on pass.</li>
+<li>Independent first answers before debate exchange.</li>
+<li>Justify every extra call with measured lift per dollar.</li>
 </ul></article><nav class='pager'><a href='0347-handoffs-and-swarm-routing.html'>&larr; Handoffs and swarm routing</a><a class='next' href='0349-blackboard-shared-state-coordination-vs-message-passing.html'>Blackboard / shared-state coordination vs message passing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

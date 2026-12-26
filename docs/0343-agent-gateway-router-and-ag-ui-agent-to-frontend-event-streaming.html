@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,61 +533,67 @@
 </aside>
 <main><article><h1 id="agent-gateway-router-and-ag-ui-agent-to-frontend-event-streaming">Agent gateway/router and AG-UI: agent-to-frontend event streaming</h1>
 <blockquote>17.1 Agent protocols: MCP, A2A &amp; interoperability · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Agent gateway/router and AG-UI: agent-to-frontend event streaming is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Routing across agents/models/tools with policy, budgets and fallbacks; AG-UI-style typed event streams (run lifecycle, text deltas, tool calls, state snapshots/deltas) between agent backend and UI. Failure angle: partial state sync, reconnect/replay and human-in-the-loop interrupts over the stream.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Routing across agents/models/tools with policy</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Budgets and fallbacks</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>AG-UI-style typed event streams (run lifecycle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Tool calls, state snapshots/deltas) between agent backend and UI. Failure angle</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Partial state sync</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Reconnect/replay and human-in-the-loop interrupts over the stream</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Agent gateway/router and AG-UI: agent-to-frontend event streaming into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Agent gateway/router and AG-UI: agent-to-frontend event streaming under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Agent gateway/router and AG-UI: agent-to-frontend event streaming is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>An <strong>agent gateway/router</strong> is the control point between clients and a fleet of agents, models, and tools: it authenticates the caller, selects a route (which agent, model tier, or tool set), enforces token, cost, and rate budgets, applies policy, and handles fallback when a provider fails. <strong>AG-UI</strong> (Agent–User Interaction Protocol, from the CopilotKit team) is the complementary southbound-to-frontend protocol: a typed, streaming event vocabulary by which an agent backend reports what it is doing to a user interface while a run is still in progress. The gateway decides <em>where work goes</em>; AG-UI decides <em>how progress is rendered</em> — the agent-to-frontend leg MCP (tools) and A2A (agents) leave unspecified.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+--------------------+     +--------------------+     +--------------------+
+| frontend UI        |     | agent              |     | agent run (AG-UI   |
+|                    | --&gt; | gateway/router     | --&gt; | events)            |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- reconnect: replay/snapshot ----+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>A chat API returning one blob after 40 seconds is unusable for an agent that plans, calls tools, edits state, and may need approval midway. The UI needs streaming text, tool cards, updating state — and must survive a laptop lid closing. So treat the run as an append-only event log with typed events, and the UI as a reducer folding events into view state. The gateway, meanwhile, is where routing economics live: cheap model first, escalate on low confidence, never let one tenant burn the shared provider quota.</p>
+<h2 id="how-it-works">How it works</h2>
+<p><strong>Gateway responsibilities.</strong> (1) Identity and tenancy: verify the token, attach tenant, user, and session IDs to every downstream call for tracing and billing. (2) Routing: rules or a classifier map intent, latency budget, data-residency, and context length to a target; e.g. summarisation to a small model, code repair to a frontier model with tools. (3) Budgets: per-request caps on tokens, tool calls, wall-clock, and dollars, checked <em>before</em> each model call, not after the invoice. (4) Resilience: timeouts per hop, retries only on idempotent steps, circuit breakers per provider, and fallback chains that degrade model tier rather than fail the run. (5) Policy: PII redaction, tool allowlists per tenant, and audit logging of prompts, tool arguments, and decisions.</p>
+<p><strong>AG-UI event model.</strong> A run emits lifecycle events (<code>RUN_STARTED</code>, <code>RUN_FINISHED</code>, <code>RUN_ERROR</code>, optionally <code>STEP_STARTED</code>/<code>STEP_FINISHED</code> per sub-step), text streaming (<code>TEXT_MESSAGE_START</code>, repeated <code>TEXT_MESSAGE_CONTENT</code> deltas, <code>TEXT_MESSAGE_END</code>), tool activity (<code>TOOL_CALL_START</code>, <code>TOOL_CALL_ARGS</code> deltas, <code>TOOL_CALL_END</code>, then a tool-result message), and shared-state synchronisation (<code>STATE_SNAPSHOT</code> for the full state object, <code>STATE_DELTA</code> carrying JSON Patch operations). <code>MESSAGES_SNAPSHOT</code> resyncs conversation history; <code>CUSTOM</code> and <code>RAW</code> are escape hatches. Transport is usually HTTP with Server-Sent Events, or WebSockets when the client must send interrupts upstream; AG-UI is transport-agnostic and also supports webhook-style delivery. Every event belongs to a <code>threadId</code>/<code>runId</code> pair, which is what makes reconnect possible: the client reconnects, asks for events after its last sequence number (or a fresh snapshot), and re-folds.</p>
+<pre><code>client state S0 --STATE_SNAPSHOT--&gt; S1 --STATE_DELTA (JSON Patch)--&gt; S2 --delta--&gt; S3
+reconnect: send lastSeq -&gt; server replays events (lastSeq, now] or fresh snapshot if gap too old
+cost check before each model call: spent + est_next_call &lt;= min(request_budget, tenant_budget_left)</code></pre>
+<p>State deltas keep bandwidth small but create a correctness obligation: patches must apply to the exact base version, so include a state version and fall back to a snapshot on mismatch. Human-in-the-loop fits the same stream: the agent emits a tool call marked as requiring approval, pauses the run, and resumes when the UI posts the decision — the pause is a first-class run state, not a hung HTTP request.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a support copilot handles 300 concurrent runs. Each run averages 8 model calls and 5 tool calls over 45 seconds. The gateway routes 70% of first turns to a small model at a hypothetical $0.15 per run and escalates 30% to a frontier model at $1.20, giving a blended $0.465 per run versus $1.20 for frontier-everything — a 61% saving, assuming escalation quality holds. AG-UI traffic: text deltas at roughly 20 tokens/second are tiny, but state snapshots of a 200 KB ticket object sent on every tool result would be 5 × 200 KB = 1 MB per run; sending JSON Patch deltas averaging 2 KB instead cuts that to about 10 KB plus one initial snapshot. If 5% of clients disconnect mid-run, replay from last sequence number avoids restarting runs that have already spent, say, $0.80 of model budget each.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Option</th><th>Strength</th><th>Weakness</th><th>Choose when</th></tr></thead><tbody>
+<tr><td>AG-UI typed events over SSE</td><td>Rich UI state, tool cards, approvals; simple one-way transport</td><td>Client must implement a reducer; snapshot/delta versioning discipline</td><td>Interactive agent products with shared state</td></tr>
+<tr><td>Plain token streaming (OpenAI-style SSE deltas)</td><td>Trivial to adopt</td><td>No tool/state/approval semantics; UI infers everything</td><td>Chat-only surfaces</td></tr>
+<tr><td>WebSocket custom protocol</td><td>Bidirectional, low latency</td><td>You invent event types, replay, and versioning yourself</td><td>Real-time collaboration, voice</td></tr>
+<tr><td>Polling a run-status endpoint</td><td>Works through any proxy, easy retries</td><td>Laggy UX, wasted requests, no token streaming</td><td>Background/batch agents</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Agent gateway/router and AG-UI: agent-to-frontend event streaming in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Delta without versioning:</strong> a missed <code>STATE_DELTA</code> silently corrupts the UI's copy of state; the user then approves an action against stale data. Version every state and snapshot on mismatch.</li>
+<li><strong>Budget checked after the call:</strong> a single long-context frontier call can exceed the whole request budget; estimate input tokens before dispatch.</li>
+<li><strong>Fallback that changes semantics:</strong> retrying a non-idempotent tool call (send email, charge card) on a second provider can double-execute. Fallback is safe for model calls, dangerous for side effects.</li>
+<li><strong>Treating the stream as the record:</strong> events are for rendering; persist the run's messages, tool results, and decisions in a store, or reconnect after server restart loses everything.</li>
+<li><strong>Unbounded event retention:</strong> replay logs grow; cap retention by time/size and degrade to snapshot-only resync.</li>
+<li><strong>Leaking internals:</strong> raw tool arguments may contain secrets or other tenants' data; the gateway must filter what reaches the frontend.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why not just stream tokens and let the UI parse?</strong> A: Parsing prose for tool calls and state is brittle and unversionable. Typed events separate text, tool activity, and state, so the UI renders each correctly and the protocol can evolve additively.</p>
+<p><strong>Q: How do you handle a client disconnecting mid-run?</strong> A: The run continues server-side under its <code>runId</code>; events are logged with sequence numbers. On reconnect the client presents its last sequence; the server replays the gap or sends <code>STATE_SNAPSHOT</code> plus <code>MESSAGES_SNAPSHOT</code> if the gap expired.</p>
+<p><strong>Q: Where does routing intelligence live — gateway or agent?</strong> A: Coarse, policy-driven routing (tenant, cost tier, residency, provider health) in the gateway; fine-grained decisions needing task context (escalate because the draft failed verification) inside the agent, which can request escalation through the gateway.</p>
+<p><strong>Q: How do you stop one tenant starving others at the provider?</strong> A: Per-tenant token and concurrency quotas at the gateway, queueing with fairness (e.g. weighted fair queueing), and reserving headroom so interactive traffic is not blocked by batch runs.</p>
+<p><strong>Q: SSE or WebSockets for AG-UI?</strong> A: SSE when the flow is mostly server-to-client and approvals/interrupts can be separate POSTs; WebSockets when the client sends frequent upstream signals such as voice frames or collaborative edits.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Gateway = auth, routing, budgets, policy, fallback, audit; AG-UI = typed agent-to-frontend events.</li>
+<li>Event families: run lifecycle, text deltas, tool calls, <code>STATE_SNAPSHOT</code>/<code>STATE_DELTA</code> (JSON Patch), messages snapshot.</li>
+<li>Reconnect = <code>threadId</code> + <code>runId</code> + last sequence number; replay or snapshot.</li>
+<li>Check budget before each model call: <code>spent + estimated_next &lt;= cap</code>.</li>
+<li>Fallback freely for model calls; never blindly for side-effecting tools.</li>
+<li>Persist run state server-side; the event stream is a view, not the database.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>Model Context Protocol, Architecture overview (host/client/server, <code>server/discover</code>, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture</li>
+<li>Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/</li>
+<li>Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/</li>
+<li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
+<li>AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html</li>
 </ul></article><nav class='pager'><a href='0342-mcp-a2a-composition-mcp-inside-an-a2a-agent-a2a-agent-as-mcp-tool-mcp-server-del.html'>&larr; MCP ↔ A2A composition: MCP inside an A2A agent, A2A agent as MCP tool, MCP server delegating via A2A</a><a class='next' href='0344-acp-anp-agent-skills-skill-md-and-agents-md-awareness.html'>ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
