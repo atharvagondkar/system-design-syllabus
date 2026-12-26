@@ -7,63 +7,80 @@ order: 349
 
 > 17.2 Multi-agent systems design · Priority P1
 
-## Why this matters
+## Definition
 
-Blackboard / shared-state coordination vs message passing is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**Blackboard coordination** gives agents a shared state store — the blackboard — where they read and write structured entries (facts, partial results, hypotheses, tasks) and react to changes, without addressing each other directly. **Message passing** coordinates by explicit messages between named agents: requests, results, handoffs. The blackboard pattern comes from 1970s–80s AI (HEARSAY-II speech understanding), where independent "knowledge sources" incrementally built up a shared interpretation. In modern agent systems the blackboard is usually a database or key-value store with a schema, versioning, and change notifications; message passing is queues, RPC, or handoff tool calls.
 
-## Core intuition
+## Diagram
 
-Agents read/write shared state (graph state, artifacts, DB) instead of chatting: data-flow vs conversation-flow design. Failure angle: write contention, stale reads, memory poisoning and versioning of shared artifacts.
+```text
++--------------------+     +--------------------+     +--------------------+
+| agents write       |     | blackboard (shared |     | agents             |
+|                    | --> | state)             | --> | read/subscribe     |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- vs message passing ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Message passing is email: directed, ordered per sender, but you must know who needs to know. A blackboard is a shared lab notebook on the wall: anyone can see the current state of the problem, add a finding, or notice that a needed piece just appeared. The notebook wins when the set of contributors and the order of contributions are unpredictable — opportunistic problem solving. Email wins when workflow is known and accountability matters: this request, to this agent, answered by this time. Most production systems end up hybrid: messages for control, shared state for data.
 
-- **Agents read/write shared state (graph state** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Artifacts, DB) instead of chatting** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Data-flow vs conversation-flow design. Failure angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Write contention** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Memory poisoning and versioning of shared artifacts** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+A workable blackboard needs more engineering than "a shared dict". **Schema:** typed sections (e.g. `facts`, `hypotheses`, `tasks`, `decisions`) with entry structure — author, timestamp, confidence, provenance, supersedes-links. **Concurrency control:** agents write concurrently, so use optimistic locking with version numbers or append-only entries; last-writer-wins silently destroys findings. **Triggering:** agents either poll, subscribe to change events (pub/sub on section updates), or a scheduler wakes agents whose preconditions match new entries — the classic knowledge-source activation model. **Visibility control:** which agents may read/write which sections; a writer agent should not overwrite the verifier's verdicts. **Compaction:** the board grows; summarise or archive stale entries so agents are not re-reading the entire history every activation — reading cost is the hidden tax.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Blackboard / shared-state coordination vs message passing into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+entry = {id, section, author, version, confidence, provenance, payload, supersedes?}
+write: compare-and-swap on version; append-only for facts/findings
+activation: on new entry matching agent's subscription -> schedule agent
+read cost per activation ~ size of relevant sections -> index + summarise
+```
 
-## Worked example (hypothetical)
+Message passing has the opposite profile: delivery semantics (at-least-once, ordering per channel), backpressure via queues, and clear request/response correlation — but state is scattered across agents' contexts, and a new agent joining mid-task must be briefed by someone. The hybrid that recurs in practice: an orchestrator sends task messages, workers write results to shared state, and the orchestrator reads state to decide next steps. LangGraph-style state graphs formalise this: nodes (agents) read and update a shared typed state object, with reducers defining how concurrent updates merge.
 
-Suppose a team must apply Blackboard / shared-state coordination vs message passing under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: an incident-investigation system with agents for logs, metrics, deploys, and tickets. With message passing, a coordinator must know to ask the deploy agent after the metrics agent finds an anomaly at 14:03 — every investigative path is pre-scripted. With a blackboard, the metrics agent posts `anomaly: error_rate spike 14:03, service=checkout`; that entry triggers the deploy agent (subscribed to anomalies) which posts `deploy: checkout v482 at 13:58`; that triggers the log agent to fetch errors for v482. No coordinator scripted that chain. Costs: if the board accumulates 300 entries averaging 200 tokens and each activation reads its subscribed sections totalling 8,000 tokens, 40 activations cost 320k read tokens — so section indexing and summarising resolved hypotheses are not optional. Hypothetical numbers, but the shape is real: blackboards trade coordination simplicity for read amplification.
 
-- How would you measure whether Blackboard / shared-state coordination vs message passing is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Dimension | Blackboard / shared state | Message passing |
+|---|---|---|
+| Coupling | Agents coupled to schema, not each other | Agents coupled to recipients and protocols |
+| Workflow | Emergent, opportunistic | Explicit, traceable request/response |
+| Adding an agent | Subscribe to sections; no rewiring | Update senders/routing |
+| Accountability | Diffuse — who owns the answer? | Clear per message |
+| Consistency risk | Concurrent writes, stale reads | Duplicated/out-of-order delivery |
+| Cost profile | Read amplification as board grows | Briefing cost for new participants |
+| Debugging | Inspect board state at time T | Replay message log |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Unstructured board:** free-text entries no agent can reliably parse; schema and provenance are what make it a system rather than a chat log.
+- **Write conflicts:** two agents updating the same hypothesis; append-only entries with supersedes-links beat in-place edits.
+- **Trigger storms:** every entry wakes every agent, which writes entries that wake everyone again; subscription filters, debounce, and activation budgets.
+- **Stale-state decisions:** an agent acts on a board snapshot that changed mid-reasoning; version checks before committing actions.
+- **Nobody owns completion:** emergent systems may never declare done; a designated finisher agent or explicit completion criteria on the board.
+- **Confidentiality bleed:** shared state tempts over-sharing; per-section ACLs, especially with multi-tenant data.
+
+## Interview follow-ups
+
+**Q: When does a blackboard beat an orchestrator?** A: When the investigative path is unpredictable and contributors are heterogeneous — incident response, research synthesis — so pre-scripting who asks whom is impossible.
+
+**Q: How do you stop read costs exploding?** A: Sectioned schema with indexes, subscriptions so agents read only relevant sections, summarisation of resolved entries, and passing deltas rather than full board state.
+
+**Q: How do agents know when to act?** A: Change subscriptions with precondition matching, plus a scheduler enforcing activation budgets; polling only as a fallback.
+
+**Q: Who declares the task finished?** A: Explicit completion criteria evaluated by a designated agent or the runtime — never left to emergence.
+
+**Q: Is LangGraph state a blackboard?** A: Close cousin: typed shared state with reducers for merging node updates, but control flow is an explicit graph rather than opportunistic activation.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Blackboard / shared-state coordination vs message passing in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Blackboard = shared typed state, opportunistic activation; message passing = directed, accountable.
+- Entries need author, version, confidence, provenance; append-only beats overwrite.
+- Subscriptions + activation budgets prevent trigger storms.
+- Read amplification is the tax: index, section, summarise.
+- Hybrid default: messages for control, shared state for data.
+- Completion must be owned explicitly.

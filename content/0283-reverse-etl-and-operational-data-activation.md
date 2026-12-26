@@ -7,59 +7,71 @@ order: 283
 
 > 14.2 Serving data & ML features · Priority P2
 
-## Why this matters
+## Definition
 
-Reverse ETL and operational data activation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Reverse ETL moves modelled data from the warehouse/lakehouse back into operational systems — CRM, marketing automation, support tools, ad platforms, product databases — so analytical insight drives action where work happens. Operational data activation is the broader goal: scores, segments, and aggregates computed centrally become fields, audiences, and triggers in the tools teams already use. Products like Hightouch and Census popularised the pattern; the engineering core is reliable, incremental, identity-aware sync.
 
-## Core intuition
+## Intuition
 
-Warehouse-to-CRM sync, identity resolution basics.
+Warehouses became the place where the complete customer picture is assembled, but sales reps live in Salesforce and marketers in ad platforms. Reverse ETL closes the loop: instead of exporting CSVs and manual uploads, governed pipelines push warehouse truth into operational tools continuously. The intuition is that data value decays with distance from the decision — activation shortens that distance.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Warehouse: segments/scores] --> [Reverse ETL sync] --> [CRM / ads / app]
+   diff-based upserts + deletes; respect suppression/opt-out
+```
 
-- **Warehouse-to-CRM sync, identity resolution basics** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+A sync defines a source model (SQL over warehouse), a destination object (CRM contact, audience list), a primary key for matching, and a schedule or trigger. Execution modes: **full refresh** (replace destination set), **incremental upsert** (only changed rows, detected via updated_at watermark or change capture), and **audience diffing** (add/remove members to match target segment). Identity resolution maps warehouse entities to destination records: deterministic keys (email, account ID) first, probabilistic matching only with care, because a wrong match writes one customer's data onto another's record.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Reverse ETL and operational data activation into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+sync cost ~= changed_rows x destination API cost per row (rate-limited!)
+incremental detection: WHERE updated_at > last_watermark (with overlap window)
+idempotency: upsert by stable key; rerun converges destination to source
+deletion policy: rows leaving segment -> remove/archive/flag, explicitly chosen
+```
 
-## Worked example (hypothetical)
+Destination APIs are the bottleneck: CRM rate limits (often thousands of calls/day on low tiers, bulk APIs for volume), eventual consistency, and field-length/type constraints. Observability mirrors forward ETL: rows synced, rejected, match rate, lag; alerting when match rate drops (identity breakage) or source model goes stale. Governance: PII minimisation per destination, consent/suppression lists honoured before activation, and audit logs of what was pushed where — activation is where privacy mistakes become external.
 
-Suppose a team must apply Reverse ETL and operational data activation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a B2B SaaS computes product-usage health scores nightly for 200k accounts and pushes them to the CRM for sales prioritisation, plus a churn-risk audience to the ad platform for suppression. Full refresh would write 200k records nightly against a hypothetical CRM bulk limit of 100k/day — infeasible. Incremental design: watermark on score-computed timestamp, only accounts whose score changed by >2 points or crossed a band sync — hypothetically ~6k rows/night, well within limits. Match on account external ID; unmatched rows (1.2%) quarantined to a report rather than fuzzy-matched. Audience sync uses diffing: add newly at-risk, remove recovered, so ad spend stops targeting churned accounts within a day. Failure drill: warehouse model breaks and produces null scores — validation gate (null rate, row-count delta) blocks sync, CRM keeps yesterday's values, owners paged.
 
-- How would you measure whether Reverse ETL and operational data activation is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Approach | Freshness | Reliability | Effort | Fits |
+| --- | --- | --- | --- | --- |
+| Reverse ETL platform | Minutes–daily | Managed retries, diffing | Low | CRM/ads activation |
+| Custom API jobs | Any | You own edge cases | High | Unusual destinations |
+| Event streaming to tools | Seconds | Complex ordering | High | Real-time triggers |
+| CSV/manual upload | Days | Human error | Low | One-offs only |
+| Warehouse-native sharing | Minutes | High | Medium | Partner/data-app sharing |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Identity mismatches** writing scores or PII onto the wrong customer record — the highest-severity failure; deterministic keys, match-rate monitoring, no silent fuzzy matching.
+- **Syncing garbage at scale**: broken upstream model faithfully propagated to every tool; validation gates before activation.
+- **Rate-limit blowouts** from full refreshes; incremental/diff syncs and bulk APIs are mandatory design, not optimisation.
+- **Deletion blindness**: customers who churned, opted out, or requested erasure remain in audiences because sync only adds; deletion semantics per destination must be explicit.
+- **Consent violations**: activating data for marketing without suppression-list checks creates legal exposure.
+- **Loop creation**: destination changes sync back into warehouse and re-trigger activation endlessly; mark activation-written fields and exclude from triggers.
+- Stale-source activation: pushing week-old segments because the source model silently stopped refreshing.
+
+## Interview follow-ups
+
+**Q: Incremental vs full refresh — decide how?** A: Destination rate limits and change rate: if changed rows are a small fraction, incremental upsert with watermark plus periodic full reconciliation to catch drift.
+**Q: How do you handle records deleted from source segment?** A: Diff-based removal where API supports it, else flag/archive field; never leave suppression audiences additive-only.
+**Q: Identity resolution strategy?** A: Deterministic keys with coverage metrics; probabilistic only for low-risk activation with confidence thresholds and audit.
+**Q: Freshness requirement is 5 minutes. Design change?** A: Streaming/micro-batch source model, change-data-capture triggers, destination webhook/API limits become the constraint — negotiate SLA against them honestly.
+**Q: Privacy controls?** A: Field-level minimisation per destination, consent checks in source model, erasure propagation list, audit log of every sync.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Reverse ETL and operational data activation in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Warehouse truth → operational tools via governed, incremental, idempotent syncs.
+- Identity matching is the risk centre: deterministic keys, match-rate alerts.
+- Destination rate limits shape design: diffing and bulk APIs over full refresh.
+- Validation gates before activation; stale or null models must not propagate.
+- Deletions and consent/suppression are explicit sync semantics.
+- Audit what was pushed, where, when — activation is externally visible.

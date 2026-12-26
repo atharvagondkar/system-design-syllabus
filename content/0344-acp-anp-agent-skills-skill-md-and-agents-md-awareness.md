@@ -7,61 +7,92 @@ order: 344
 
 > 17.1 Agent protocols: MCP, A2A & interoperability · Priority P2
 
-## Why this matters
+## Definition
 
-ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Four adjacent conventions, at awareness level. **ACP** (Agent Communication Protocol, originally from IBM's BeeAI project) is a REST-based protocol for agent-to-agent messaging, designed so agents can be exposed and invoked over plain HTTP. **ANP** (Agent Network Protocol) is a decentralised design for open agent networks, using decentralised identifiers (DIDs) and end-to-end encrypted messaging so agents owned by different parties can discover and trust each other without a central platform. **Agent Skills** package reusable agent know-how as a folder containing a `SKILL.md` file — YAML frontmatter (`name`, `description`) plus Markdown instructions, optionally with scripts and reference files — loaded on demand. **AGENTS.md** is a plain-Markdown instruction file placed in a repository (popularised by OpenAI's Codex) telling coding agents how to build, test, and behave in that codebase, analogous to a README written for agents.
 
-## Core intuition
+## Diagram
 
-Neighbouring standards: ACP/ANP agent communication variants, Agent Skills as progressively-disclosed instruction packages, AGENTS.md repo instructions. Interview angle: knowing which layer each standard owns (tools vs agents vs UI vs know-how) and not conflating them.
+```text
++--------------------+     +--------------------+     +--------------------+
+| repo AGENTS.md     |     | SKILL.md           |     | agent harness      |
+|                    | --> | (progressive load) | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- ACP/ANP awareness ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+The stack is separating into layers: MCP connects agents to tools, A2A/ACP/ANP connect agents to agents, AG-UI connects agents to frontends — and then there is the *knowledge* layer: how an agent learns a team's procedures. `SKILL.md` and `AGENTS.md` answer that with deliberately boring technology: Markdown files in version control. That is the insight worth stating in an interview — the winning formats are the ones a human can read, diff, and review in a pull request, because agent behaviour becomes auditable configuration rather than opaque prompt archaeology.
 
-- **Neighbouring standards** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **ACP/ANP agent communication variants, Agent Skills as progressively-disclosed instruction packages, AGENTS.md repo instructions. Interview angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Knowing which layer each standard owns (tools vs agents vs UI vs know-how) and not conflating them** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**ACP** exposes agents behind REST endpoints with a defined message format (multi-part messages, runs that can be synchronous, asynchronous, or streaming) and agent manifests for discovery. Its bet was that REST is the lowest common denominator every enterprise already operates. In practice the ecosystem has consolidated: ACP's community moved toward A2A under the Linux Foundation, so treat ACP as historically important and architecturally similar to A2A rather than a separate bet to build on today.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**ANP** targets the open-internet case: an agent publishes a description document, proves identity with a DID (a W3C standard for self-sovereign identifiers, e.g. `did:web` or `did:wba`), negotiates a protocol description, and exchanges encrypted messages. The hard problems it names — identity without a platform, discovery, trust between strangers — are real, but adoption is early; for a single company's agents, mTLS plus an internal registry solves the same problems more simply.
 
-## Worked example (hypothetical)
+**Agent Skills** use progressive disclosure in three levels: (1) the harness always sees only each skill's `name` and `description` (tens of tokens); (2) when a task matches, it loads the full `SKILL.md` body (hundreds to a few thousand tokens); (3) bundled scripts and reference files are read or executed only when needed. A skill folder looks like:
 
-Suppose a team must apply ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```
+pdf-report/
+  SKILL.md          # frontmatter: name, description; body: procedure, pitfalls
+  scripts/render.py # executed, not loaded into context
+  references/style-guide.md
+```
 
-## Follow-up questions to expect
+**AGENTS.md** sits at repo root (and optionally nested per directory, nearest file wins), containing setup commands, test commands, code style, and do-not-touch areas. Tools read it at session start; there is no schema to validate, which is both its adoption advantage and its failure mode.
 
-- How would you measure whether ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: a team has 40 internal procedures (deploy, incident triage, data backfill, report generation). Pasting all 40 into every system prompt at ~1,500 tokens each costs 60,000 tokens per session before the user speaks. As skills, the always-loaded index is 40 × ~40 tokens = 1,600 tokens; a typical session loads 2 skills (3,000 tokens), so context overhead falls from 60,000 to about 4,600 tokens — roughly a 92% reduction — and, more importantly, irrelevant procedures stop distracting the model. The repo's `AGENTS.md` separately carries the 30 lines every coding session needs: build command, test command, formatter, and "never edit generated files under `gen/`".
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Artefact | Layer | Identity/discovery | Maturity signal |
+|---|---|---|---|
+| ACP | Agent ↔ agent (REST) | Manifests, HTTP endpoints | Community converged toward A2A |
+| ANP | Agent ↔ agent (open network) | DIDs, encrypted messaging | Early, research-grade adoption |
+| A2A | Agent ↔ agent | Agent Cards, tasks, artifacts | Linux Foundation, broad vendor support |
+| MCP | Agent ↔ tools/data | Server capability listing | Widely adopted |
+| `SKILL.md` skills | Procedural knowledge | Folder + frontmatter description | Spreading across harnesses |
+| `AGENTS.md` | Repo instructions | File location convention | Broad coding-tool support |
+
+## Failure modes & traps
+
+- **Protocol tourism:** listing ACP, ANP, A2A, MCP without saying which layer each occupies and which you would actually deploy. Interviewers probe for the consolidation story, not acronym recall.
+- **Skill description too vague:** the description is the routing key; "helps with documents" never triggers, or triggers always. Write it as "use when…" with concrete triggers.
+- **Skill as a dumping ground:** a 10,000-token `SKILL.md` defeats progressive disclosure; push detail into reference files and deterministic steps into scripts.
+- **Stale `AGENTS.md`:** instructions that contradict the actual build teach the agent to distrust or, worse, to run wrong commands confidently. Treat it as code: review changes, delete dead lines.
+- **Trusting third-party skills:** a skill can instruct the agent to run scripts; installing one is installing code. Pin versions, review diffs, sandbox execution.
+- **Assuming ANP-style decentralisation is needed internally:** inside one trust boundary, a registry plus mTLS is simpler and auditable.
+
+## Interview follow-ups
+
+**Q: ACP or A2A — which would you build on?** A: A2A; ACP's own community merged efforts into A2A under the Linux Foundation, and vendor support concentrates there. I would keep an adapter boundary so the choice stays reversible.
+
+**Q: When does ANP's DID-based identity matter?** A: When agents from mutually distrusting organisations must discover and authenticate each other with no shared platform — cross-company agent commerce. Inside one company it is over-engineering.
+
+**Q: Skills versus fine-tuning for procedural knowledge?** A: Skills are editable, reviewable, and versioned today; fine-tuning bakes behaviour in slowly and opaquely. Use skills first, fine-tune only for stable, high-volume behaviour.
+
+**Q: How do you stop `AGENTS.md` rotting?** A: Keep it short, put commands that CI also runs, review it in the same PRs that change the build, and periodically test a fresh agent session against it.
+
+**Q: What is the security model for shared skills?** A: Treat skills as dependencies: source allowlist, pinned versions, diff review, least-privilege tool access, and sandboxed script execution.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- ACP = REST agent-to-agent, BeeAI/IBM origin, converged into A2A.
+- ANP = decentralised agent network, DIDs + encryption, early adoption.
+- `SKILL.md` = YAML `name`/`description` + Markdown body + optional scripts/references; three-level progressive disclosure.
+- `AGENTS.md` = repo-root Markdown instructions for coding agents; nested files, nearest wins.
+- Layers: MCP tools, A2A agents, AG-UI frontend, skills/AGENTS.md knowledge.
+- Skill descriptions are routing keys — write explicit "use when" triggers.
 
-## Mastery check
+## Primary sources
 
-- Explain ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/
+- AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html

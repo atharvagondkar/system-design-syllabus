@@ -7,61 +7,82 @@ order: 378
 
 > 17.4 The RAG family: types & when each wins · Priority P2
 
-## Why this matters
+## Definition
 
-RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Retrieval beyond flat text chunks. **RAPTOR** recursively clusters chunks and summarises them into a tree: leaf chunks, cluster summaries, summaries of summaries — retrieval can match at any level, from specific detail to corpus theme. **Multimodal RAG** indexes images, tables, and page layouts alongside text; **ColPali** embeds document page images directly with a vision-language model using ColBERT-style late interaction, skipping OCR/parsing pipelines. **Vectorless / tree-based retrieval** (e.g. PageIndex-style) navigates a document's table-of-contents tree with LLM reasoning instead of embeddings. **Grep-style search** uses exact string/regex matching over corpora or codebases — the agent-era rediscovery that lexical search over files often beats embeddings for precise lookups.
 
-## Core intuition
+## Diagram
 
-Recursive summary trees, page-image late-interaction retrieval for PDFs/slides, document-tree navigation, and agentic grep/glob/read over files with no index. Interview angle: the honest 'do you even need embeddings?' branch of the decision table.
+```text
++--------------------+     +--------------------+     +--------------------+
+| documents/pages    |     | tree / ColPali /   |     | selected evidence  |
+|                    | --> | grep search        | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- generate ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Flat chunk retrieval assumes relevance lives in uniform text fragments. Real documents have hierarchy (sections, chapters), visual structure (tables, figures, layouts that OCR destroys), and exact identifiers (function names, error codes) that embeddings blur. Each technique here restores one lost dimension: RAPTOR restores hierarchy, ColPali restores layout, tree navigation restores document structure and reasoning, grep restores exactness. The mature system combines them behind a router rather than crowning one.
 
-- **Recursive summary trees, page-image late-interaction retrieval for PDFs/slides** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Document-tree navigation, and agentic grep/glob/read over files with no index. Interview angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **The honest 'do you even need embeddings?' branch of the decision table** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**RAPTOR:** embed leaf chunks → cluster (e.g. Gaussian mixture, soft clustering allowing overlap) → LLM-summarise each cluster → embed summaries → repeat upward. Query retrieves across all levels (collapsed tree) or traverses top-down. Thematic questions match high-level summaries; detail questions match leaves. Costs: summarisation at ingestion, tree maintenance on updates.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**ColPali/multimodal:** pages rendered as images → vision encoder produces per-patch embeddings → late interaction scoring (sum over query tokens of max patch similarity, as in ColBERT) → top pages passed to a vision-language model for answering. No OCR, tables/figures preserved visually. Costs: per-patch vector storage (thousands of vectors per page before compression), VLM generation cost, weaker exact-text matching than BM25.
 
-## Worked example (hypothetical)
+**Vectorless tree retrieval:** build a hierarchical index from document structure (headings, page ranges, node summaries); at query time an LLM reasons over the tree — which sections could contain the answer — drills down, and extracts relevant pages. Interpretable path, strong on long structured documents (financial filings, manuals), but LLM calls per navigation step add latency/cost.
 
-Suppose a team must apply RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Grep-style:** exact/regex search with context lines, as coding agents use over repositories. Deterministic, instant, perfect for identifiers and known strings; useless for paraphrase. In agent loops, grep + file reading is a retrieval strategy that competes with embeddings whenever the corpus is files and queries contain exact terms.
 
-## Follow-up questions to expect
+```
+RAPTOR: chunks -> cluster -> summarise -> cluster -> summarise (tree); retrieve any level
+ColPali: page image -> patch embeddings -> late interaction -> VLM answers from page images
+Tree: TOC hierarchy + node summaries -> LLM navigates -> extract pages
+Grep: regex over files -> exact matches with context; agent reads around hits
+```
 
-- How would you measure whether RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: a financial-filings assistant over 2,000 annual reports. Questions split: exact figures in tables (multimodal/tree), thematic risk summaries (RAPTOR high-level nodes), specific clause lookups (grep/BM25), narrative QA (hybrid RAG). ColPali-style page retrieval finds the income-statement page visually intact where OCR had scrambled columns; tree navigation locates "Risk Factors" sections deterministically; RAPTOR summaries answer "main themes across reports" without sampling five chunks. Routing by question type sends each to its mechanism; a single flat vector index would have been mediocre at all four. Storage note, hypothetical: ColPali patch vectors for 2,000 reports × 200 pages × ~1,000 patches is 400M vectors before compression — pooling/quantisation is mandatory, and that cost decides where multimodal indexing is applied selectively.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Technique | Restores | Indexing cost | Query cost | Weakness |
+|---|---|---|---|---|
+| RAPTOR | Hierarchy/themes | Clustering + summarisation | Low | Tree maintenance on updates |
+| ColPali multimodal | Layout, tables, figures | Patch embeddings, large storage | VLM generation | Exact-text matching, storage |
+| Vectorless tree | Document structure, reasoning path | Tree + node summaries | LLM navigation steps | Latency, structured docs only |
+| Grep-style | Exactness | None (files as-is) | Instant | No semantic matching |
+| Flat hybrid RAG | General text relevance | Embeddings + BM25 | Low | Hierarchy/layout/exactness gaps |
+
+## Failure modes & traps
+
+- **Multimodal storage explosion:** per-patch vectors without pooling/quantisation bankrupt the index budget.
+- **RAPTOR summary drift:** cluster summaries blur specifics; detail questions must still reach leaves.
+- **Tree navigation latency:** LLM reasoning per level adds seconds; cache paths, limit depth.
+- **Grep-only retrieval:** paraphrased questions find nothing; pair with semantic search.
+- **OCR pipeline assumed necessary:** for layout-heavy documents, page-image retrieval may beat parse-then-chunk entirely.
+- **One mechanism for all questions:** route by question type; each technique has a slice where it dominates.
+
+## Interview follow-ups
+
+**Q: What does RAPTOR add over flat RAG?** A: Hierarchical summaries so thematic questions match cluster-level nodes while detail questions match leaves.
+
+**Q: Why ColPali instead of OCR + text RAG?** A: Layout, tables, and figures survive as page images; late interaction over patches retrieves pages without parsing losses — at storage cost.
+
+**Q: When does grep beat embeddings?** A: Exact identifiers, code, error strings, known phrases — deterministic and instant; embeddings blur precisely these.
+
+**Q: Vectorless tree retrieval trade-off?** A: Interpretable structure-guided navigation on long documents, paid in LLM navigation latency per query.
+
+**Q: How do you combine these?** A: Router by question type over shared corpus, fusing evidence with citations to pages/chunks/files.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- RAPTOR: cluster-summarise tree; retrieve at any abstraction level.
+- ColPali: page-image patch embeddings + late interaction; no OCR; storage-heavy.
+- Tree retrieval: LLM navigates TOC hierarchy; interpretable, slower.
+- Grep: exact match supremacy for identifiers/code; pair with semantic search.
+- Route by question type; no single mechanism covers hierarchy, layout, and exactness.
+- Budget multimodal storage with pooling/quantisation.

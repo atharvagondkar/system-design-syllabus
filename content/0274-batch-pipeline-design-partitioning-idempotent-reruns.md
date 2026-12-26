@@ -7,60 +7,73 @@ order: 274
 
 > 14.1 Pipelines & quality · Priority P1
 
-## Why this matters
+## Definition
 
-Batch pipeline design: partitioning, idempotent reruns is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+A batch pipeline processes a bounded chunk of data on a schedule — hourly, daily — transforming inputs into output tables or files. Sound batch design rests on two pillars: partitioning, which divides data into independently processable and replaceable slices (usually by date), and idempotency, which guarantees that rerunning the same partition produces the same output with no duplicates or side effects. Together they make backfills, retries, and late-data restatement routine instead of terrifying.
 
-## Core intuition
+## Intuition
 
-Date partitioning, backfills, exactly-once file outputs, small-files problem.
+Treat each partition as a pure function: output(partition) = f(input(partition), code_version). If that holds, failure recovery is "run it again", backfill is "run it for old dates", and correctness checking is "compare partition checksums". Every batch horror story — duplicated revenue, half-written tables, un-rerunnable jobs — traces to violating that purity with appends, wall-clock dependencies, or shared mutable state.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Source] --> [Partition by date] --> [Transform] --> [Atomic overwrite]
+   rerun same partition = same output (idempotent, no appends)
+```
 
-- **Date partitioning** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Exactly-once file outputs, small-files problem** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Partition by the natural query and arrival dimension, almost always event/ingest date, sometimes plus a coarse key (country, tenant tier). Partition size targets: files of roughly 128 MB–1 GB for columnar formats; too many small files destroy query performance through metadata and open-file overhead (the small-files problem), too few huge partitions make reruns expensive and parallelism poor. Write pattern for idempotency is **partition overwrite / atomic swap**: write to a staging location, validate, then atomically replace the target partition (table-format commit in Iceberg/Delta, or rename swap in object storage). Readers see old or new, never half.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Batch pipeline design: partitioning, idempotent reruns into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+partitions_touched(backfill) = days x partitions_per_day
+rerun cost ~= partition_bytes / throughput_per_worker / parallelism
+file count target: partition_bytes / 256 MB  (order of magnitude)
+exactly-once output = deterministic transform + atomic partition commit
+                     + dedupe/merge keys for row-level identity
+```
 
-## Worked example (hypothetical)
+Scheduling uses data-aware orchestration: a task runs when its input partitions are complete (sensors/watermarks), not merely when the clock says so. Late data policy decides how many trailing partitions each run restates — e.g., every daily run reprocesses the last 3 days to absorb late arrivals. Backfills run the same code path as normal runs with a date range parameter; a separate backfill code path is a bug farm. Resource isolation matters: backfills get capped concurrency so they cannot starve the production schedule or the warehouse.
 
-Suppose a team must apply Batch pipeline design: partitioning, idempotent reruns under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: daily orders pipeline, 2 TB/day raw events compressing to 300 GB/day columnar, partitioned by date. At 256 MB target files, that is ~1,200 files/day — healthy. A transform bug corrupts 14 days of gold revenue. Fix and backfill: 14 partitions × 300 GB = 4.2 TB scanned; at a hypothetical aggregate throughput of 2 GB/s, ~35 minutes of compute, run with concurrency cap 4 partitions at once to protect the warehouse. Because writes are partition overwrites, the backfill can be rerun after a mid-run failure with zero cleanup. Contrast the append-only version: duplicates require manual dedupe queries and nobody trusts the result. Validation per partition: row count within expected band, sum(revenue) reconciled to source control total within 0.01%, null-rate checks — failing partitions do not publish.
 
-- How would you measure whether Batch pipeline design: partitioning, idempotent reruns is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Choice | Pros | Cons | Use when |
+| --- | --- | --- | --- |
+| Date partitioning | Pruning, easy backfill | Hot partition if skewed | Default for event data |
+| Hash/key partitioning | Even parallelism | No date pruning | Joins, per-tenant processing |
+| Partition overwrite | Idempotent, atomic | Rewrites whole slice | Default write pattern |
+| Merge/upsert | Handles late updates | Costlier, key management | Mutable entities, CDC |
+| Append-only | Fast writes | Duplicates on rerun | Immutable raw landing only |
+| Full-table rebuild | Simple | Cost grows with history | Small dimension tables |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Small-files problem**: streaming micro-batches or over-partitioning (date × hour × country × ...) creates millions of tiny files; queries spend longer listing than reading. Compact regularly.
+- **Non-deterministic transforms**: `now()`, random sampling without seed, or unordered `LIMIT` make reruns differ from originals and break reconciliation.
+- **Partial publish**: writing directly into the live partition; a crash leaves half data visible. Stage, validate, atomic-swap.
+- **Clock-based scheduling**: job runs at 02:00 whether upstream landed or not, publishing empty partitions that downstream treats as truth.
+- **Backfill storms**: uncapped historical reruns saturate compute and delay today's SLA; cap and prioritise.
+- **Skewed partitions**: one tenant/country is 60% of volume; that partition dominates runtime — sub-partition or salt the key.
+- Silent schema change in inputs shifting column meanings mid-backfill; pin schema version per run.
+
+## Interview follow-ups
+
+**Q: How do you guarantee exactly-once output from at-least-once execution?** A: Deterministic transform plus atomic partition overwrite (or merge on stable keys); retries replace, never append, so duplicates cannot accumulate.
+**Q: Late data arrives 5 days after the partition published. Policy?** A: Restatement window: rerun trailing N partitions each cycle, or trigger targeted rerun on late-arrival detection; beyond the window, book corrections as adjustments and say so.
+**Q: Partition granularity trade-off?** A: Finer partitions prune better and rerun cheaper but multiply files and metadata; target 128 MB–1 GB files and partition only on columns queries actually filter.
+**Q: How do you validate a backfill?** A: Row counts, control-total reconciliation, checksum/sample comparisons vs previous version, and downstream dashboard spot checks before declaring done.
+**Q: Daily batch vs streaming for this dataset?** A: Freshness SLA decides; if stakeholders act on hourly data, micro-batch/stream; daily batch is cheaper and simpler to make correct.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Batch pipeline design: partitioning, idempotent reruns in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Partition = pure function slice; rerun and backfill are the same operation.
+- Write via staging + validation + atomic partition overwrite; never append to curated tables.
+- Target 128 MB–1 GB files; compact small files; watch partition skew.
+- Schedule on data completeness, not clock time; restate a trailing window for late data.
+- Cap backfill concurrency; validate counts and control totals before publish.
+- Deterministic code only: no wall-clock or unseeded randomness in transforms.

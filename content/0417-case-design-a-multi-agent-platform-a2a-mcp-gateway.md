@@ -5,65 +5,78 @@ order: 417
 ---
 # Case: design a multi-agent platform (A2A + MCP + gateway)
 
-> 17.9 Latest AI case playbooks · Priority P0
+## Prompt, objective and constraints
+Design a platform where multiple specialised agents — internal teams' agents and selected external partner agents — discover each other, delegate tasks, and use tools, safely and observably. Objective: let product teams ship agents that compose (research → analysis → action) without each team rebuilding identity, tool access, budgets, tracing and evals. Constraints: multi-tenant, regulated data in some domains, agents from different vendors/frameworks, cost must be attributable per team/task, and a misbehaving agent must be containable in minutes.
 
-## Why this matters
+## Diagram
 
-Case: design a multi-agent platform (A2A + MCP + gateway) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| clients            |     | agent gateway      |     | specialist agents  |
+|                    | --> | (A2A+MCP)          | --> | + tools            |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- policy/budget/audit ----+
+```
 
-## Core intuition
+## Clarifying questions
+- Scale: how many agents, tasks/day, concurrency, task duration (seconds vs hours)? Assume 200 registered agents, 500k tasks/day, p95 task 3 minutes, some long-running async tasks.
+- Trust boundaries: internal only or external agents too? Assume internal plus vetted partners, cross-org delegation with scoped authority.
+- Action risk: read-only advice or state-changing tools (payments, emails, record updates)? Assume both, tiered by impact.
+- Latency/cost SLOs and data-residency requirements per domain.
 
-Agent registry/discovery, delegation lifecycle, tool gateway, budgets, tracing and evals as one platform design. Follow-ups: cross-vendor trust, runaway cost, a rogue agent, and migrating a monolith agent onto it.
+## Structure of the answer
+Registry and identity → delegation protocol (A2A) → tool gateway (MCP) → policy/budget enforcement → tracing/evals → operations (rollout, kill switches, incident response). State the core principle early: the platform owns trust, routing and accounting; agents own task logic.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Quantified model solution
+**Registry and identity.** Every agent registers with a signed agent card: identity, owner, capabilities/skills, input/output schemas, data classifications handled, SLOs, version. Workload identity (mTLS) per agent service; registry entries versioned, changes to capabilities or permissions require owner approval. Discovery via capability search with policy filtering — an agent only sees agents/tools its tenant and data classification allow.
 
-## Deep dive
+**Delegation (A2A).** Task lifecycle: submitted → working → input-required → completed/failed/canceled, with async notifications (webhooks/polling) for long tasks and streaming for interactive ones. Delegation carries an attenuated authority grant: scopes, spend cap, expiry, data-classification ceiling. Sub-delegation only narrows. Depth and fan-out limits (e.g. depth ≤ 4, fan-out ≤ 16) plus per-task budgets prevent runaway recursion.
 
-- **Agent registry/discovery** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Delegation lifecycle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Tracing and evals as one platform design. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Cross-vendor trust** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **A rogue agent, and migrating a monolith agent onto it** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Tool gateway (MCP).** All tool access flows through a gateway fronting MCP servers: approved server registry with pinned tool definitions, per-tool permission scopes, argument validation, egress allowlists, rate limits, idempotency keys for state-changing tools, and confirmation gates for irreversible actions. Agents never hold raw downstream credentials; the gateway brokers tokens per call based on the task grant.
 
-## How to reason about it in an interview
+**Budgets and accounting.** Per-task token/dollar/tool-call budgets enforced in the platform runtime, not prompts. Hypothetical maths: 500k tasks/day, avg 6 model calls + 9 tool calls per task, avg model cost $0.012/call → ~$36k/day model spend; platform must attribute this per team/task/agent version and hard-stop tasks at budget (default cap e.g. $2/task, team-configurable). Gateway overhead budget: p95 added latency ≤ 30ms per tool call against tool latencies of 100ms–2s.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Case: design a multi-agent platform (A2A + MCP + gateway) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Tracing and evals.** One trace tree per task across agents/models/tools/retrievers with version attribution; sampled judge grading plus outcome signals; failure mining into regression suites per agent; platform-level SLOs on task success, cost/task, delegation failure rate.
 
-## Worked example (hypothetical)
+**Safety and containment.** Kill switches per agent, per tool, per tenant; quarantine mode (read-only) for suspect agents; anomaly detection on spend, tool patterns, egress; audit trail of delegations, approvals and state-changing calls with grant chain.
 
-Suppose a team must apply Case: design a multi-agent platform (A2A + MCP + gateway) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Deployment mapping.** AWS: EKS/ECS for agents and gateway, API Gateway/ALB ingress, IAM roles per agent, Secrets Manager/KMS, DynamoDB/Postgres registry, SQS/EventBridge for async tasks, OpenTelemetry to CloudWatch/X-Ray or external backend. GCP: GKE/Cloud Run, Apigee/API Gateway, IAM service accounts, Pub/Sub, Cloud SQL/Spanner, Secret Manager. Azure: AKS/Container Apps, API Management, Entra ID managed identities, Service Bus, Cosmos DB/Azure SQL, Key Vault. The design is cloud-portable; identity and queue primitives differ.
 
-## Follow-up questions to expect
+## Alternatives and when each wins
+**Monolith agent with many tools** wins when one team, one domain, low composition need — far simpler; platform overhead unjustified below ~5 agents or single trust boundary. **Decentralised peer-to-peer agents without gateway** wins for open ecosystems with no central operator, but sacrifices uniform policy, accounting and containment; acceptable only for read-only/low-risk tasks. The platform design wins when many teams, mixed trust, state-changing tools and cost accountability coexist.
 
-- How would you measure whether Case: design a multi-agent platform (A2A + MCP + gateway) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Scaling
+Stateless gateway and registry read replicas scale horizontally; task state in partitioned store by task id; async queue absorbs bursts with priority lanes; per-tenant rate limits in tokens and tasks; regional cells for data residency and blast-radius isolation; model/tool capacity managed per pool with queue-wait autoscaling. Bottlenecks to watch: gateway connection fan-out, trace ingestion volume (tail sampling), registry consistency for permission changes (strong consistency for revocation, eventual for discovery metadata).
 
-## Common traps
+## Traps
+- Agents holding downstream credentials directly, bypassing gateway policy and audit.
+- Delegation without attenuation: subagents inherit full authority, one injection owns the chain.
+- No budgets in runtime; runaway recursion discovered via invoice.
+- Registry as documentation only — capability/permission changes unversioned and unapproved.
+- Tracing that breaks at agent boundaries, making cross-agent failures undebuggable.
+- Confirmation gates without parameter display, training rubber-stamping.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Rogue/compromised agent — containment?** A: Kill switch per agent identity, revoke its grants at gateway (immediate), quarantine tenant if needed, audit its delegation/tool history, rotate credentials it touched.
+**Q: Cross-vendor trust?** A: Signed agent cards, mTLS identity, scoped/attenuated grants, data-classification ceilings, contractual + technical controls; external agents get narrower scopes and read-only defaults.
+**Q: Runaway cost prevention?** A: Per-task/team budgets enforced in runtime, depth/fan-out limits, anomaly alerts on spend velocity, hard stops.
+**Q: Migrating a monolith agent onto the platform?** A: Wrap as a registered agent first (identity, tracing, gateway tools), then extract subagents incrementally behind the same task API.
+**Q: Gateway as single point of failure?** A: Stateless replicated gateway, regional cells, cached policy with safe defaults, bypass only for pre-approved read-only paths if at all.
 
-## Cheat sheet
+## Rubric
+Strong answers: clear trust model (identity, attenuated delegation), gateway-mediated tools with pinned definitions, runtime budgets, end-to-end tracing/evals, containment/kill switches, quantified scale and cost, and explicit alternatives. Weak answers: agent framework features without identity/policy/accounting, or protocols named without lifecycle and failure handling.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## 60–90 second closing
+"The platform owns trust and accounting; agents own task logic. Agents register with signed cards and workload identity, delegate via A2A with attenuated, expiring grants and depth/budget limits, and reach tools only through an MCP gateway that pins tool definitions, brokers credentials, validates arguments and gates irreversible actions. Every task gets one trace tree, a hard budget and an audit chain, so cost and accountability are attributable per team. Kill switches and quarantine contain a rogue agent in minutes. Start monolith if you have one team and one trust boundary; adopt the platform when composition, mixed trust and state-changing tools make central policy worth its overhead."
 
-## Mastery check
+## Primary sources
 
-- Explain Case: design a multi-agent platform (A2A + MCP + gateway) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/
+- AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference

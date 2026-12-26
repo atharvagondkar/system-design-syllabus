@@ -5,65 +5,74 @@ order: 332
 ---
 # MCP transports: stdio vs Streamable HTTP
 
-> 17.1 Agent protocols: MCP, A2A & interoperability · Priority P0
+## Definition
+MCP defines two standard transports: stdio, where the host launches the server as a local subprocess and exchanges newline-delimited JSON-RPC over its stdin/stdout, and Streamable HTTP, where a remote server exposes a single HTTP endpoint accepting POSTed JSON-RPC messages and optionally streaming responses via Server-Sent Events. Transport choice determines deployment topology, authentication, scalability, and trust boundary: stdio implies local code execution with user privileges; HTTP implies a network service needing auth, TLS, and multi-tenancy design.
 
-## Why this matters
+## Diagram
 
-MCP transports: stdio vs Streamable HTTP is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| host subprocess    |     | JSON-RPC messages  |     | remote server      |
+| (stdio)            | --> |                    | --> | (Streamable HTTP)  |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- SSE / subscriptions ----+
+```
 
-## Core intuition
+## Intuition
+Stdio is a plug-in on your desk: zero network, zero auth ceremony, but the server code runs as you, so installing it is an act of trust like running any binary. Streamable HTTP is a web API: centrally operated, updatable, and scalable, but now identity, authorisation, rate limits, and session management are your problems. The protocol messages are the same; everything around them changes.
 
-Local subprocess stdio vs remote Streamable HTTP with SSE streaming, resumability and header-based routing. Failure angle: half-open streams, reconnect storms and load-balancer affinity; cost angle: long-lived connections per agent session.
+## How it works / Formal theory
+Stdio: host spawns the process, writes JSON-RPC messages to stdin, reads from stdout; stderr is for logging and must not carry protocol traffic. Lifecycle is process lifecycle: host terminates the child on shutdown. No ports, no auth — the trust decision was launching it. Configuration (command, args, env vars for API keys) lives in host settings; secrets in env are visible to the process and potentially to other local processes, a known weakness.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Streamable HTTP: client POSTs each JSON-RPC message to one endpoint (e.g. /mcp). Server responds either with a single JSON body or an SSE stream for incremental messages (progress, notifications, server-initiated requests). Sessions belong to handshake-era revisions (up to 2025-11-25), identified by a server-issued `Mcp-Session-Id` header, with an optional GET SSE stream for server-initiated messages. Revision 2026-07-28 removes the handshake, the session header and that GET stream: requests are self-contained, Streamable HTTP requests must carry `Mcp-Method` and `Mcp-Name` headers, and change notifications use an opt-in `subscriptions/listen` stream. Requirements: TLS, Origin header validation to prevent DNS-rebinding attacks against localhost servers, authentication (OAuth 2.1 for user-delegated access), and resumability ideas via event IDs on streams.
 
-## Deep dive
+```
+stdio:           host --spawn--> server process; stdin/stdout JSON-RPC lines
+streamable HTTP: POST /mcp  (JSON-RPC) -> JSON response OR text/event-stream
+                 optional GET /mcp -> SSE for server-initiated messages
+                 2026-07-28: Mcp-Method/Mcp-Name headers, no session; Origin + TLS + OAuth
+```
 
-- **Local subprocess stdio vs remote Streamable HTTP with SSE streaming** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Resumability and header-based routing. Failure angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Half-open streams** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Reconnect storms and load-balancer affinity** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Long-lived connections per agent session** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Scaling HTTP servers: stateless request handling scales horizontally; stateful sessions need sticky routing or shared session stores, which is why later revisions move stateless. Timeouts, heartbeats on SSE, proxy buffering (disable for streams), and load-balancer idle timeouts are the operational details that break naive deployments. Message size limits and backpressure matter when tools return large resources.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: a team ships an internal docs MCP server. Local stdio version wraps a CLI with the developer's own credentials — fine for individuals, but every laptop runs code with broad repo access and versions drift. They move to Streamable HTTP behind the corporate gateway: OAuth tokens identify the user, the server enforces per-user document permissions, one deployment updates for everyone, and audit logs centralise. Load: 2,000 developers, peak 300 tool calls/s; stateless handlers behind a load balancer with SSE for long-running search progress; p95 tool latency dominated by the search backend (200 ms), transport adds ~5 ms. Origin validation and TLS are enabled after a security review flags DNS rebinding against developer machines running local variants.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break MCP transports: stdio vs Streamable HTTP into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Operationally, transport choice also determines debugging: stdio servers can be exercised from a terminal with scripted JSON-RPC messages, while HTTP servers need request logging, trace propagation, and health endpoints that distinguish process liveness from upstream dependency readiness for load balancer decisions.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Aspect | stdio | Streamable HTTP |
+|---|---|---|
+| Deployment | local subprocess per host | central service, many clients |
+| Trust | code runs as user; install = trust | network service; authn/authz required |
+| Auth | env vars / inherited credentials | OAuth 2.1, scoped tokens |
+| Scaling | one user, one machine | horizontal, multi-tenant |
+| Updates | per-user package updates | server-side, instant |
+| Latency | minimal | network RTT + TLS |
+| Failure modes | process crash, version drift | proxies, SSE buffering, session affinity |
+| Audit | local only | central logging |
 
-Suppose a team must apply MCP transports: stdio vs Streamable HTTP under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+Logging to stdout in a stdio server corrupts the JSON-RPC stream — logs go to stderr. Local HTTP servers without Origin validation are vulnerable to DNS-rebinding from malicious websites. SSE through buffering proxies delivers nothing until the buffer flushes; disable proxy buffering and send heartbeats. Stateful sessions pinned to one node break rolling deploys. Secrets in stdio env config committed to dotfiles/repos. Assuming HTTP transport alone provides authorisation — authentication identifies the caller; per-tool/per-resource authorisation is still server logic.
 
-## Follow-up questions to expect
-
-- How would you measure whether MCP transports: stdio vs Streamable HTTP is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: When is stdio the right choice?** A: Local tools needing filesystem/OS access, single-user, offline; accept code-execution trust and per-user updates.
+**Q: Remote server for a whole company?** A: Streamable HTTP, OAuth, per-user authorisation, central audit, stateless scaling.
+**Q: Why single endpoint with optional SSE?** A: Simpler than separate REST+websocket surfaces; POST for requests, streaming only when server needs to push.
+**Q: Session affinity problems?** A: Sticky routing or shared session state; stateless revisions remove the issue by carrying context per request.
+**Q: Protect a localhost HTTP server?** A: Bind loopback, validate Origin, require auth token; treat browsers as attackers.
 
 ## Cheat sheet
+- stdio: subprocess, stdin/stdout JSON-RPC, stderr for logs, trust = code execution.
+- Streamable HTTP: POST /mcp -> JSON or SSE; 2026-07-28 adds Mcp-Method/Mcp-Name headers, removes sessions/GET stream, notifications via subscriptions/listen (legacy: optional GET stream).
+- Origin validation + TLS + OAuth for HTTP; DNS rebinding is the local-server threat.
+- Disable proxy buffering for SSE; heartbeats vs idle timeouts.
+- Stateless handlers scale; stateful sessions need affinity or shared store.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain MCP transports: stdio vs Streamable HTTP in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- Model Context Protocol, Transports (handshake-era stdio/Streamable HTTP baseline; superseded in part by 2026-07-28): https://modelcontextprotocol.io/specification/2025-06-18/basic/transports

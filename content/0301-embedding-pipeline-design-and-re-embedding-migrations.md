@@ -7,60 +7,77 @@ order: 301
 
 > 15.2 RAG, agents & ML platforms · Priority P1
 
-## Why this matters
+## Definition
 
-Embedding pipeline design and re-embedding migrations is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+An embedding pipeline converts documents and queries into vectors with a chosen embedding model, keeping indexes fresh as content changes, and migrates the corpus when the model changes. Re-embedding migration is the hard part: vectors from different models (or versions/dimensions) live in incomparable spaces, so the entire corpus must be re-embedded and re-indexed without downtime, mixed-space queries, or losing updates that arrive mid-migration.
 
-## Core intuition
+## Intuition
 
-Batch vs streaming embeddings, model-version migration without downtime, dual-index cutover.
+Embeddings are a derived view of your corpus, like a search index: rebuildable in principle, expensive at scale, and invalidated wholesale by model upgrades. Treat embedding model version as part of the data schema. The pipeline's job is continuous freshness for new content plus safe, verifiable, reversible wholesale rebuilds when the model improves.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Corpus] --> [Embedding model vN] --> [Index vN]  (version = schema)
+   migrate: dual-write / backfill to vN+1, cut over, never mix vectors
+```
 
-- **Batch vs streaming embeddings** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Model-version migration without downtime, dual-index cutover** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Pipeline shape: source changes (CDC/webhooks/batch diff) → chunking (versioned) → embedding workers (GPU batch inference or API calls, rate-limited, retrying) → index writer with metadata (doc version, chunk hash, embedding model version). Content hashing skips unchanged chunks: re-embedding only deltas cuts cost enormously on edit-heavy corpora. Batch embedding throughput maths:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Embedding pipeline design and re-embedding migrations into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+migration time = total_chunks / (workers x chunks_per_sec_per_worker)
+100M chunks, API at 5k chunks/s aggregate -> 20,000 s ~= 5.6 h (rate-limit bound)
+self-hosted: embedding model small; 1 GPU ~ 2-10k short chunks/s batched
+cost = chunks x tokens_per_chunk x price_per_token (API) or GPU-hours
+dual-index: build v2 index alongside v1; dual-write updates to both;
+  shadow-query v2; cutover reads; keep v1 for rollback window
+```
 
-## Worked example (hypothetical)
+Migration pattern is expand-contract: new index built from snapshot, change stream replayed into both indexes (dual-write or log tailing), validation (recall@k on labelled queries, probe documents), traffic cutover by config, old index retired after rollback window. Query-side embedding must switch atomically with index cutover — query vectors from model v1 against v2 index return garbage silently, the classic migration bug. Chunking changes force the same migration as model changes; bundle them deliberately rather than migrating twice.
 
-Suppose a team must apply Embedding pipeline design and re-embedding migrations under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: 40M chunks, embedding upgrade promises +4 points recall@10 and half the dimensions (1024→512, halving index memory). API embedding at hypothetical $0.02 per 1M tokens, mean chunk 400 tokens: 16B tokens → $320k list-price shock; self-hosted batch on rented GPUs: at 5k chunks/s/GPU, 40M chunks = 8,000 GPU-seconds ≈ 2.2 GPU-hours of pure inference — realistically a day with pipeline overhead, at trivial compute cost. The lesson: embedding compute is cheap; pipeline engineering, rate limits, and validation dominate. Plan: snapshot corpus, build v2 index over 2 days with dual-write of live updates (hypothetical 200k chunk changes/day replayed to both), shadow evaluation on 2k labelled queries confirms recall gain, cutover reads with query-embedding switch in same config flip, v1 retained 2 weeks. Rollback is a config flip, not a rebuild.
 
-- How would you measure whether Embedding pipeline design and re-embedding migrations is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Approach | Freshness | Cost | Complexity | Fits |
+| --- | --- | --- | --- | --- |
+| Batch re-embed (scheduled) | Hours–days | Low, predictable | Low | Slow-changing corpora |
+| Streaming incremental | Seconds–minutes | Always-on workers | Medium | Freshness-sensitive RAG |
+| Hash-skip deltas | Same as trigger | Saves most compute | Medium | Edit-heavy corpora |
+| Dual-index migration | No downtime | 2x index storage briefly | High | Model upgrades |
+| In-place re-embed | Risky window | Low | Low | Never at scale |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Mixed vector spaces**: query embedded with new model, index still old (or partial) — silent recall collapse; version-pin query+index together, assert in code.
+- **Lost updates during migration**: snapshot built, live edits applied only to old index; dual-write/change replay with reconciliation counts.
+- **Chunk-hash collisions with metadata changes**: content unchanged but ACLs changed; hash must cover permission-relevant metadata or handle separately.
+- **Rate-limit/API cost blowup** on full-corpus re-embedding via paid APIs without maths first.
+- **Validation by vibes**: cutover without labelled recall comparison and probe queries.
+- **Deletion resurrection**: documents deleted during migration reappear in new index from stale snapshot; tombstone replay ordered correctly.
+- Embedding worker backlog silently ageing freshness SLA; queue depth and lag alerts.
+
+## Interview follow-ups
+
+**Q: Zero-downtime embedding migration steps?** A: Dual-index build, dual-write/replay changes, shadow eval, atomic cutover of index+query model, rollback window, retire old.
+**Q: How do you avoid re-embedding unchanged content?** A: Content hash per chunk stored with vector; pipeline embeds only new/changed hashes.
+**Q: Streaming vs batch embedding?** A: Freshness SLA decides; streaming for minutes-level, batch for daily corpora; hybrid with batch backfill.
+**Q: Dimension reduction trade-off?** A: Halving dims halves index memory and speeds search; validate recall impact — modern models tolerate truncation (Matryoshka) well.
+**Q: Cost estimate for re-embedding 100M chunks?** A: Tokens total × API price vs GPU-hours at measured chunks/s; usually self-hosted batch wins by orders of magnitude.
+
+## Operational notes
+
+Pipeline observability should track embedding lag per source, chunks embedded per minute, hash-skip rate, index write errors, and freshness of the oldest unprocessed change. Those signals distinguish a healthy quiet corpus from a silently stalled connector. Cost reporting per source also matters: one noisy source re-embedding its entire corpus hourly can dominate spend, and hash-skip effectiveness is the metric that exposes it.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Embedding pipeline design and re-embedding migrations in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Embedding model version is schema; vectors from different models never mix.
+- Hash-skip unchanged chunks; dual-write during migrations; replay deletions.
+- Cut over index and query embedding atomically; keep rollback index.
+- Validate recall@k on labelled queries before cutover.
+- Embedding compute is cheap self-hosted; API rate limits/cost dominate otherwise.
+- Bundle chunking changes with model migrations to migrate once.

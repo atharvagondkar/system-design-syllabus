@@ -7,60 +7,77 @@ order: 287
 
 > 15.1 LLM inference serving · Priority P0
 
-## Why this matters
+## Definition
 
-LLM inference serving architecture is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+LLM inference serving is the system that turns prompts into generated tokens at scale: an API gateway handling auth, rate limits, and streaming; a router/scheduler assigning requests to GPU workers; and inference engines (vLLM, TensorRT-LLM, SGLang) running transformer forward passes with continuous batching and KV-cache management. Unlike classic web services, the scarce resource is GPU memory and memory bandwidth, requests have wildly variable cost (prompt length × output length), and latency decomposes into time-to-first-token (TTFT) and time-per-output-token (TPOT).
 
-## Core intuition
+## Intuition
 
-Gateway, router, GPU worker fleet, streaming responses; where queueing and batching happen. The defining modern design prompt.
+A transformer generates one token per forward pass, re-reading all model weights each time. Serving is therefore a batching and memory game: pack many sequences into each forward pass so weight reads are amortised, and manage the KV cache — the per-sequence memory of past tokens — so long contexts do not evict everyone else. The architecture exists to keep GPUs saturated with useful tokens while honouring per-request latency SLOs.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Request] --> [Gateway: auth, routing] --> [Scheduler: batching]
+                                              |
+                                              v
+                                    [GPU engine: prefill + decode]
+                                              |
+                                    [Stream tokens back: SSE]
+```
 
-- **Router, GPU worker fleet, streaming responses** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Where queueing and batching happen. The defining modern design prompt** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Request lifecycle: gateway authenticates, meters tokens, applies rate limits; router picks a worker by load, model, and prefix-cache affinity; engine schedules prefill (processing the prompt, compute-bound) then decode steps (one token per sequence per step, memory-bandwidth-bound), streaming tokens back via SSE. Core quantities:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break LLM inference serving architecture into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+TTFT = queue wait + prefill time;  TPOT = decode step time per token
+total latency = TTFT + output_tokens x TPOT
+KV cache bytes/token = 2 (K,V) x layers x kv_heads x head_dim x bytes/elem
+throughput ceiling (decode) ~= memory_bandwidth / weight_bytes x batch_size
+  e.g. 3 TB/s HBM, 140 GB weights (70B FP16): ~21 steps/s at batch 1,
+  each step yields batch_size tokens
+```
 
-## Worked example (hypothetical)
+Fleet design: model parallelism choices (tensor parallel across GPUs for large models, pipeline parallel across nodes), replica count from token throughput demand, autoscaling on queue depth and KV-cache utilisation rather than CPU. Queueing discipline matters: first-come-first-served lets one 100k-token prompt head-of-line block hundreds of chat requests; production schedulers chunk prefill and prioritise by SLO class. Multi-tenancy adds per-tenant token quotas, fairness, and isolation of noisy neighbours. Observability is token-native: TTFT/TPOT percentiles, tokens/s/GPU, cache hit rate, queue wait, preemption count.
 
-Suppose a team must apply LLM inference serving architecture under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: chat product, 2,000 requests/s peak, mean prompt 800 tokens, mean output 300 tokens, 70B model in FP8 (~70 GB weights) on H100-class GPUs (80 GB HBM, ~3 TB/s). Decode demand = 2,000 × 300 = 600k output tokens/s. If one GPU sustains, hypothetically, 3,000 output tokens/s at target TPOT (batch ~64, step time ~21 ms), decode alone needs 200 GPUs; prefill demand = 2,000 × 800 = 1.6M prompt tokens/s, at a hypothetical 20k tokens/s/GPU prefill rate another 80 GPUs of compute — in practice shared fleet with headroom and queueing, so plan ~300 GPUs at peak with autoscaling down off-peak. KV cache check: 70B-class model ≈ 0.3 MB/token FP16 KV (architecture-dependent); 64 sequences × 1,100 tokens ≈ 21 GB — fits beside 70 GB FP8 weights only with quantised KV or smaller batch, which is exactly the trade the scheduler negotiates continuously.
 
-- How would you measure whether LLM inference serving architecture is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Choice | Pros | Cons | Fits |
+| --- | --- | --- | --- |
+| Self-hosted vLLM fleet | Cost control, customisation | GPU ops, capacity risk | Steady high volume |
+| Managed API (provider) | Zero ops, elastic | Per-token price, lock-in | Spiky, early stage |
+| Serverless GPU endpoints | Scale to zero | Cold starts, weight loading | Intermittent models |
+| Tensor parallelism | Fits/latency for big models | Interconnect-sensitive | 70B+ low latency |
+| Disaggregated prefill/decode | Independent scaling | KV transfer complexity | Large-scale, mixed workloads |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Head-of-line blocking**: giant prompts stall decode for everyone; chunked prefill and admission control by token budget.
+- **KV-cache exhaustion**: long contexts evict/preempt sequences, recompute storms follow; cap context, price by tokens, monitor cache utilisation.
+- **Autoscaling on CPU/request count** instead of queue depth and token backlog — GPU signals are the truth.
+- **Cold model loading**: weights are tens of GB; new replicas take minutes, so scale ahead of demand curves, keep warm pools.
+- **Unbounded generation**: no max-token or timeout enforcement lets one request monopolise a batch slot; enforce budgets and cancellation propagation.
+- **Ignoring prefix-cache locality** in routing, recomputing shared system prompts on every request.
+- Capacity planned on average tokens while p95 prompt/output lengths drive the real load.
+
+## Interview follow-ups
+
+**Q: TTFT vs TPOT — optimise which?** A: Interactive chat feels TTFT first, then streaming smoothness (TPOT); batch jobs care about total throughput. State SLOs for both and design scheduling around them.
+**Q: How do you scale to 10x traffic?** A: More replicas, larger batch within latency budget, quantisation, prefix caching, model routing to smaller models for easy requests — in cost order.
+**Q: One tenant floods the API. Controls?** A: Token-based rate limits (TPM/RPM), per-tenant concurrency caps, priority queues with fairness, circuit breakers.
+**Q: Why is decode memory-bound but prefill compute-bound?** A: Decode reads all weights per token for tiny matrix-vector work; prefill processes many prompt tokens in parallel matrix-matrix multiplies that saturate FLOPs.
+**Q: GPU failure mid-generation?** A: Requests on that replica fail or restart elsewhere; streaming clients see interruption — retry policy and partial-output handling must be designed, not improvised.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain LLM inference serving architecture in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Latency = queue + prefill (TTFT) + output_tokens × TPOT; SLO both parts.
+- Decode is bandwidth-bound: batching amortises weight reads; KV cache is the memory constraint.
+- KV bytes/token = 2 × layers × kv_heads × head_dim × dtype bytes.
+- Schedule by token budget, chunk long prefills, route for prefix-cache affinity.
+- Autoscale on queue depth/KV utilisation; warm pools beat cold weight loads.
+- Meter and limit by tokens, not requests; enforce max output and cancellation.

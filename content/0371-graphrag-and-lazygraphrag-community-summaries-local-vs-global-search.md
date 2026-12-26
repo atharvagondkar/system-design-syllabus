@@ -7,62 +7,82 @@ order: 371
 
 > 17.4 The RAG family: types & when each wins · Priority P1
 
-## Why this matters
+## Definition
 
-GraphRAG and LazyGraphRAG: community summaries, local vs global search is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**GraphRAG** (Microsoft Research) builds a knowledge graph from a corpus — entities, relationships, and claims extracted by an LLM — detects communities of densely connected entities (Leiden algorithm), and pre-generates summaries for each community at multiple hierarchy levels. Queries are answered in two modes: **local search** explores the neighbourhood of specific entities for detail questions; **global search** map-reduces over community summaries to answer corpus-wide synthesis questions ("what are the main themes across all reports?"). **LazyGraphRAG** defers the expensive LLM work: it builds the graph structure cheaply with NLP extraction, and only summarises relevant subgraphs at query time, trading query latency for dramatically lower indexing cost.
 
-## Core intuition
+## Diagram
 
-LLM-extracted entity graph, Leiden communities, pre-summarised community reports for whole-corpus questions; lazy variants defer LLM work to query time to cut indexing cost. Cost angle: indexing spend vs query spend, and when graph methods lose to plain retrieval on single-hop facts. Source: microsoft/graphrag GitHub repo (research/maintenance mode), checked 2026-12-26, https://github.com/microsoft/graphrag
+```text
++--------------------+     +--------------------+     +--------------------+
+| documents          |     | entities +         |     | local/global       |
+|                    | --> | communities        | --> | search             |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- community summaries ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Vector RAG retrieves chunks that resemble the question; it cannot answer questions whose answer is spread across the whole corpus with no single chunk containing it — "summarise the main risks mentioned across 5,000 incident reports" retrieves 5 chunks and hallucinates representativeness. GraphRAG's bet: precompute the corpus's structure and community-level summaries so global questions become map-reduce over summaries, while local questions traverse entity relationships that chunk similarity misses ("how is supplier X connected to the outage?"). The cost is indexing: LLM extraction over every chunk is expensive, which is exactly what LazyGraphRAG attacks.
 
-- **LLM-extracted entity graph, Leiden communities, pre-summarised community reports for whole-corpus questions** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Lazy variants defer LLM work to query time to cut indexing cost. Cost angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Indexing spend vs query spend, and when graph methods lose to plain retrieval on single-hop facts. Source** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Microsoft/graphrag GitHub repo (research/maintenance mode), checked 2026-12-26, https://github.com/microsoft/graphrag** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Indexing (GraphRAG):** chunk documents → LLM extracts entities, relationships, and claims per chunk → merge/dedupe entities → build graph → Leiden community detection at several resolutions → LLM summarises each community → embed summaries and entity descriptions for retrieval. Indexing cost scales with corpus size and LLM extraction per chunk; updates require re-extraction and potentially re-clustering.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break GraphRAG and LazyGraphRAG: community summaries, local vs global search into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Local search:** identify entities mentioned in the query, gather their neighbourhood (relationships, claims, source chunks, community context), assemble into context, generate. Suits specific, entity-centric questions.
 
-## Worked example (hypothetical)
+**Global search:** take community summaries at a chosen hierarchy level, map: generate partial answers from batches of summaries, reduce: synthesise partials into the final answer. Suits thematic, corpus-wide questions. Cost per global query is high — many summary batches through the model — so it is routed, not default.
 
-Suppose a team must apply GraphRAG and LazyGraphRAG: community summaries, local vs global search under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**LazyGraphRAG:** extract graph structure with cheaper NLP (noun-phrase/concept extraction) without LLM summarisation at index time; at query time, retrieve relevant subgraph via graph traversal + vector search, then summarise only that subgraph with an LLM. Indexing cost drops by orders of magnitude in Microsoft's reporting; query cost rises but stays bounded, and quality reportedly approaches GraphRAG on local-style questions.
 
-## Follow-up questions to expect
+```
+GraphRAG index: chunks -> LLM extract entities/relations -> Leiden communities -> summarise communities
+local query: entities -> neighbourhood + claims + chunks -> answer
+global query: community summaries -> map partial answers -> reduce -> answer
+Lazy: cheap graph at index; LLM summarisation only over query-relevant subgraph
+```
 
-- How would you measure whether GraphRAG and LazyGraphRAG: community summaries, local vs global search is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: 8,000 analyst reports, leadership asks both "what did reports say about supplier X's capacity?" (local) and "what are the dominant themes this year?" (global). Vector RAG answers the first adequately and the second by sampling whichever chunks match "themes" — unrepresentative. GraphRAG indexing, hypothetically: extraction over ~60,000 chunks is the dominant cost (tens of thousands of LLM calls), plus community summarisation; global queries then map-reduce over a few hundred community summaries per question — expensive per query, so reserved for leadership synthesis. LazyGraphRAG variant: index cheaply, answer supplier questions by traversing X's subgraph and summarising it at query time; global questions still need broad summarisation, so route those to a periodic batch process. The decision hinges on query mix and corpus churn: high churn punishes GraphRAG's indexing cost.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Approach | Global synthesis | Local detail | Indexing cost | Query cost |
+|---|---|---|---|---|
+| Vector RAG | Poor — chunk sampling | Good | Low (embeddings) | Low |
+| GraphRAG local | N/A | Strong, relational | High (LLM extraction + summaries) | Moderate |
+| GraphRAG global | Strong, map-reduce summaries | N/A | High | High per query |
+| LazyGraphRAG | Moderate | Strong | Low (NLP extraction) | Moderate (query-time summary) |
+| RAPTOR/tree summaries | Moderate–strong | Moderate | Moderate | Low–moderate |
+
+## Failure modes & traps
+
+- **Indexing cost blindness:** LLM extraction over a large, churning corpus can dwarf query savings; model update cost before committing.
+- **Extraction errors become graph facts:** hallucinated entities/relations pollute communities and answers; dedupe and confidence filtering matter.
+- **Global search for local questions:** map-reducing summaries to answer a specific fact wastes money and loses detail; route by query type.
+- **Community summaries going stale:** corpus updates without re-clustering/summarising leave global answers describing last quarter.
+- **No provenance:** community summaries must trace to source chunks or global answers are unauditable.
+- **GraphRAG where vector RAG suffices:** entity-relational and global questions must be a real share of traffic to justify it.
+
+## Interview follow-ups
+
+**Q: What question class does GraphRAG exist for?** A: Corpus-wide synthesis and entity-relationship questions that chunk similarity cannot answer representatively.
+
+**Q: Local versus global search?** A: Local traverses entity neighbourhoods for specific questions; global map-reduces community summaries for thematic questions, at high per-query cost.
+
+**Q: What does LazyGraphRAG change?** A: Defers LLM summarisation to query time over the relevant subgraph; indexing becomes cheap NLP extraction, shifting cost to queries.
+
+**Q: When does GraphRAG lose?** A: High-churn corpora, mostly factoid queries, tight indexing budgets — vector/hybrid RAG wins on cost.
+
+**Q: How do you keep graph answers auditable?** A: Provenance from entities/claims/summaries back to source chunks, cited in answers.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain GraphRAG and LazyGraphRAG: community summaries, local vs global search in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- GraphRAG: LLM-extracted graph + Leiden communities + community summaries.
+- Local = entity neighbourhood; global = map-reduce over summaries.
+- LazyGraphRAG: cheap index, query-time subgraph summarisation.
+- Indexing cost and churn decide viability; route global queries sparingly.
+- Extraction quality and provenance gate answer trust.
+- Justify with real global/relational query share.

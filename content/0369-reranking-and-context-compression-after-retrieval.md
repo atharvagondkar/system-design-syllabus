@@ -7,63 +7,79 @@ order: 369
 
 > 17.4 The RAG family: types & when each wins · Priority P1
 
-## Why this matters
+## Definition
 
-Reranking and context compression after retrieval is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**Reranking** reorders retrieved candidates with a stronger, slower model than the first-stage retriever: typically a **cross-encoder** that reads query and passage together and outputs a relevance score, applied to the top 50–200 candidates to select the 5–10 that enter the prompt. **Context compression** then shrinks what enters the prompt — extracting relevant sentences, summarising chunks, or dropping redundancy — so the generation model sees dense evidence instead of bulk. Together they are the post-retrieval quality stage: retrieval optimises recall, reranking optimises precision at the top, compression optimises context spend.
 
-## Core intuition
+## Diagram
 
-Cross-encoder rerankers, listwise LLM reranking, relevance filtering and extractive compression before generation. Latency angle: rerank top-100 vs top-20; quality angle: reranker as the cheapest big win in most RAG stacks.
+```text
++--------------------+     +--------------------+     +--------------------+
+| candidate chunks   | --> | reranker           | --> | compress context   |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- answer with citations ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+First-stage retrieval (BM25, dense) scores query and document independently or lexically — fast enough for millions of documents, too crude to judge true relevance. A cross-encoder attends over both texts jointly, catching negation, entity match, and whether the passage actually answers the question. It is far too slow for the full corpus but perfect for reordering a shortlist. Compression then recognises that even a relevant 1,000-token chunk may contain 80 relevant tokens; paying prompt space and attention for the other 920 is waste that also dilutes grounding.
 
-- **Cross-encoder rerankers, listwise LLM reranking** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Relevance filtering and extractive compression before generation. Latency angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Rerank top-100 vs top-20** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Quality angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Reranker as the cheapest big win in most RAG stacks** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Pipeline:** hybrid retrieval returns top-N (N=50–200) → cross-encoder scores each (query, chunk) pair → sort → take top-k (k=5–10) → optionally compress → assemble prompt with citations. Cross-encoders are usually small transformer models (hundreds of millions of parameters) or API rerankers; latency is roughly linear in N, so N is a budget knob. LLM-as-reranker (listwise prompting) is stronger but slower and costlier; reserved for high-value queries. Late-interaction models (ColBERT) sit between bi-encoder and cross-encoder in cost/quality.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Reranking and context compression after retrieval into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Compression techniques:** extractive — select sentences most relevant to the query (embedding similarity or a small model); abstractive — summarise each chunk conditioned on the query; deduplication — drop near-identical chunks from overlapping sources; and ordering — place strongest evidence at context edges where attention is reliable. Compression must preserve citation mapping: every compressed fragment still points to its source chunk.
 
-## Worked example (hypothetical)
+```
+retrieve top-100 (recall) -> cross-encoder rerank -> top-8 (precision)
+-> compress each to relevant extract -> prompt (~8 x 150 tokens vs 8 x 800)
+metrics: recall@100 (stage 1), precision@8 / nDCG (rerank), faithfulness (generation)
+```
 
-Suppose a team must apply Reranking and context compression after retrieval under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Failure accounting:** if the right chunk is not in top-N, reranking cannot save it — stage-1 recall bounds everything. If reranking promotes fluent-but-wrong chunks, precision metrics on labelled data expose it. Compression errors are silent: dropping the qualifying sentence ("except for contractors") inverts meaning, so compression needs its own eval.
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Reranking and context compression after retrieval is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: policy QA, hybrid retrieval recall@100 = 94%, but precision@5 only 58% — the right clause is usually retrieved, buried under near-miss chunks. Adding a cross-encoder reranker over top-100 lifts precision@5 to 84% and answer correctness from 71% to 85% in this illustration, at a hypothetical added latency of 90ms and small per-query cost. Context compression then extracts query-relevant sentences from the top-8 chunks: prompt evidence falls from ~6,400 to ~1,600 tokens, cutting generation input cost and reducing distraction errors. Total added latency ~150ms against a large correctness gain — the standard production trade. If recall@100 were only 70%, the same reranker would cap out far lower; fix stage 1 first.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Stage/technique | Optimises | Cost | Limit |
+|---|---|---|---|
+| Hybrid retrieval top-100 | Recall | Milliseconds, index infra | Crude relevance judgement |
+| Cross-encoder rerank | Precision@k | ~50–200ms, per-pair compute | Cannot recover missing candidates |
+| LLM listwise rerank | Precision, reasoning | Seconds, token cost | Latency/cost for high volume |
+| Extractive compression | Context spend | Small model/embedding pass | May drop qualifiers |
+| Abstractive compression | Context spend, readability | Generation call | Hallucination risk in summary |
+| Deduplication | Diversity of evidence | Cheap similarity checks | Threshold tuning |
+
+## Failure modes & traps
+
+- **Reranking a shallow shortlist:** top-10 reranked cannot fix recall; retrieve deep (50–200), rerank to shallow.
+- **Compression dropping qualifiers:** exceptions and negations live in subordinate sentences; eval compression separately.
+- **Losing citation mapping:** compressed fragments must retain source pointers or grounding claims collapse.
+- **Reranker domain mismatch:** a general reranker may undervalue domain terminology; eval on labelled in-domain data.
+- **Latency stacking:** rewrite + retrieve + rerank + compress + generate must fit the budget end-to-end.
+- **Precision metrics without answer metrics:** reranking gains should show up in answer correctness, not only nDCG.
+
+## Interview follow-ups
+
+**Q: Why not cross-encode the whole corpus?** A: Cross-encoders score pairs jointly — millions of pairs per query is infeasible. Bi-encoders/BM25 shortlist, cross-encoder judges the shortlist.
+
+**Q: How deep should stage-1 retrieval go?** A: Deep enough that recall@N is high (50–200 typical), balanced against reranker latency which scales with N.
+
+**Q: Compression or just fewer chunks?** A: Fewer chunks risks losing evidence; compression keeps breadth while cutting bulk — but validate qualifier retention.
+
+**Q: LLM reranker versus cross-encoder?** A: Cross-encoder for volume/latency; LLM listwise for high-value, reasoning-heavy ranking where seconds are acceptable.
+
+**Q: What bounds reranking gains?** A: Stage-1 recall@N. Measure it first; fix retrieval before polishing order.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Reranking and context compression after retrieval in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Retrieve for recall (top-50–200), rerank for precision (top-5–10), compress for context spend.
+- Cross-encoder reads query+passage jointly; too slow for corpus, ideal for shortlist.
+- Compression: extractive/abstractive/dedupe; preserve citations and qualifiers.
+- Stage-1 recall@N caps all downstream quality.
+- Budget end-to-end latency across rewrite/retrieve/rerank/compress/generate.
+- Validate with precision@k and answer correctness, not vibes.

@@ -7,61 +7,73 @@ order: 271
 
 > 13.2 Tenancy, regions & platforms · Priority P2
 
-## Why this matters
+## Definition
 
-Rules engines and policy evaluation at scale is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+A rules engine evaluates declarative business or policy rules — pricing, eligibility, fraud checks, access control, content moderation — separately from application code, so rules can change, version, and be audited without redeploying services. Policy evaluation at scale adds the hard parts: evaluating thousands of rules per request within milliseconds, distributing rule updates to a fleet consistently, and recording exactly which rule version produced each decision. Examples span Drools/RETE engines, Open Policy Agent (OPA/Rego), AWS Verified Permissions/Cedar, and home-grown decision tables.
 
-## Core intuition
+## Intuition
 
-Compiled rules, evaluation latency, versioning and audit of decisions.
+Hard-coded `if` chains bury business policy in code reviews and release trains. A rules engine treats policy as data: authored by product, risk, or compliance teams, tested like code, rolled out like configuration. The intuition to convey is separation of *mechanism* (fast, correct evaluation) from *policy* (frequently changing, human-owned rules) — with auditability as a first-class output, because "why was this loan declined?" must have a reproducible answer.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Input facts] --> [Evaluator: compiled rule bundle vN] --> [Decision]
+   bundle distributed to sidecars; log bundle version per decision
+```
 
-- **Compiled rules** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Evaluation latency** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Versioning and audit of decisions** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Evaluation strategies differ by rule shape. **Decision tables / first-match lists** suit pricing tiers and eligibility: ordered rows, first match wins. **RETE networks** (Drools) compile many pattern-matching rules over facts into a shared discrimination network, so adding a fact incrementally updates partial matches instead of re-scanning all rules — cost scales with changes, not rule count. **Policy languages** (Rego, Cedar) evaluate authorisation queries against data, optimised for deny-by-default and formal analysability; Cedar policies can be machine-checked for properties like "no policy grants public access". At serving scale the pattern is: compile rules into an immutable bundle, distribute to sidecars/embedded evaluators, evaluate locally in-process to avoid a network hop:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Rules engines and policy evaluation at scale into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+decision = evaluate(bundle_version, input_facts)   # pure function
+latency budget: p99 evaluation < 1-5 ms in-process for request-path use
+audit record = {input_hash, bundle_version, matched_rules, decision, ts}
+rollout: bundle v42 -> 1% shadow -> compare vs v41 -> ramp -> full
+```
 
-## Worked example (hypothetical)
+Indexing matters: rules keyed by tenant, product, or geography are pre-filtered so a request evaluates only the relevant subset; naive O(rules × facts) evaluation collapses at 10k rules. Caching decisions is dangerous when inputs include time or balances; cache compiled bundles, not outcomes, unless inputs are fully captured in the key.
 
-Suppose a team must apply Rules engines and policy evaluation at scale under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a payments platform screens each transaction against 4,000 fraud and compliance rules at 5,000 TPS with a 20 ms screening budget. In-process evaluation with rules indexed by country and payment method reduces candidates to ~120 rules per transaction; compiled decision trees evaluate them in ~0.4 ms p99. Rule bundles ship every few minutes from a policy service; each evaluator reports its bundle version, and every decision logs version + matched rule IDs. A new rule blocking a BIN range is first shadow-evaluated: it would have declined 0.8% of traffic, of which manual review estimates 90% legitimate — the rule is narrowed before enforcement. Without shadowing, that false-positive rate would have cost, hypothetically, 40 declined good transactions per second at peak.
 
-- How would you measure whether Rules engines and policy evaluation at scale is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Approach | Expressiveness | Latency | Auditability | Best for |
+| --- | --- | --- | --- | --- |
+| Hard-coded logic | Full | Fastest | Code history only | Stable, engineering-owned logic |
+| Decision tables | Low–medium | Very fast | Excellent | Pricing, eligibility tiers |
+| RETE engine (Drools) | High | Fast, incremental | Good | Complex fact-pattern rules |
+| Policy language (OPA/Cedar) | High, analysable | Fast in-process | Excellent | AuthZ, compliance guardrails |
+| ML model scoring | Learned | ms–10s of ms | Weak | Fraud/risk ranking, not hard rules |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+Rules and ML compose: models score, rules enforce hard constraints and explainable cut-offs.
+
+## Failure modes & traps
+
+- **Rule conflicts and shadowing**: two rules match with opposite outcomes; undefined precedence makes behaviour order-dependent. Define conflict resolution (deny-overrides, priority, specificity) explicitly.
+- **Unbounded evaluation**: regex-heavy or cross-product rules blow the latency budget; enforce compile-time limits and per-evaluation timeouts with a safe default.
+- **Stale bundles**: evaluators running mixed versions during rollout produce inconsistent decisions; version-stamp every decision and bound staleness.
+- **No shadow mode**: a bad rule enforced instantly at full traffic is an outage you authored in a UI. Shadow, canary, and one-click rollback are mandatory.
+- **Audit gaps**: logging the decision without input snapshot and bundle version makes disputes and regulator queries unanswerable.
+- **Rules as a shadow codebase**: thousands of unowned, untested rules nobody dares delete; ownership, tests, and expiry reviews apply to policy too.
+- Default-allow on evaluator failure for security policy; fail-closed vs fail-open must be a deliberate per-policy choice.
+
+## Interview follow-ups
+
+**Q: Where does evaluation run — central service or sidecar?** A: Sidecar/embedded for request-path latency and availability; central service adds a hop and a dependency. Centralise authoring and distribution, decentralise evaluation.
+**Q: How do you prove why a decision happened six months ago?** A: Immutable bundle versions retained, decision log with input hash/snapshot, matched rules, and evaluator version; replay reproduces the outcome.
+**Q: Rules vs ML for fraud?** A: ML ranks risk; rules enforce non-negotiables (sanctions, velocity caps) and provide explainable declines. Feed rule outcomes back as labels/features.
+**Q: A rule change must take effect in 60 seconds globally. How?** A: Push-based bundle distribution with version acknowledgements, staleness alarms, and emergency deny-list channel separate from normal rollout.
+**Q: Testing strategy?** A: Unit tests per rule, golden decision suites run against every bundle, shadow comparison in production, and property checks (no allow without MFA) where the language supports them.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Rules engines and policy evaluation at scale in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Policy as versioned data; mechanism in code; decisions logged with bundle version + matched rules.
+- Index/filter rules before evaluating; compile to trees/RETE; evaluate in-process for <5 ms.
+- Shadow → canary → enforce; instant rollback; staleness bounds on evaluators.
+- Explicit conflict semantics: deny-overrides or priority, never accidental order.
+- Fail-open vs fail-closed is a per-policy decision, stated in advance.
+- Rules for hard constraints and explainability; ML for ranking; compose both.

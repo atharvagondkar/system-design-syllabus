@@ -5,63 +5,71 @@ order: 323
 ---
 # Search / typeahead family
 
-> 16.2 Canonical case families · Priority P0
+## Prompt, objective, constraints
+Design search with typeahead/autocomplete: as users type, suggest completions within tens of milliseconds; on submit, return ranked results. Objective: prefix data structures, index architecture, ranking signals, and caching under extreme read skew. Constraints: typeahead latency budget ~50-100 ms end-to-end, suggestions must be safe and fresh enough for trending queries, and full search must handle relevance, filters, and zero-result cases.
 
-## Why this matters
+## Diagram
 
-Search / typeahead family is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| query prefix       |     | typeahead          |     | sharded search     |
+|                    | --> | trie/cache         | --> | index              |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- click logs -> ranking ----+
+```
 
-## Core intuition
+## Clarifying questions
+Corpus type and size (web, products, internal docs)? Query volume and languages? Personalisation allowed? Freshness: how fast must new items/trending terms appear? Filters/facets and sorting? Safety/policy filtering for suggestions? Typo tolerance expectations?
 
-Inverted index, trie/prefix serving, ranking signals, index freshness.
+## Structure
+Offline: crawl/ingest → document processing → inverted index shards + suggestion index built from query logs and corpus terms. Online typeahead: edge/API cache → trie/prefix service sharded by prefix → ranking by popularity, recency, personalisation → safety filter. Online search: query understanding (spell, intent) → shard fan-out → merge/rank (BM25 + ML re-rank) → facets, snippets, result page cache for head queries.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Quantified model solution
+Hypothetical: 100M documents, 50k search QPS peak, typeahead at 5× search volume = 250k QPS because every keystroke (debounced) is a request. Typeahead cannot hit a database per keystroke: serve from in-memory tries sharded by first 1-2 characters, each node storing top-k completions per prefix precomputed from query-log frequencies with time decay. Suggestion data: distinct prefixes maybe 50M; storing top 10 completions each is too much, so store completions at terminal/popular prefixes and traverse trie nodes with cached top-k at hot prefixes only — memory in the tens of GB across shards, replicated for QPS. Client-side debouncing (100-150 ms), minimum prefix length, and caching per prefix at CDN/edge for head prefixes cut origin load by an order of magnitude; query distribution is Zipfian, so top prefixes dominate.
 
-## Deep dive
+Full search: inverted index sharded by document ID; each shard returns top-k; merger combines. Index size estimate: 100M docs × 200 terms × ~10 B/posting compressed ≈ 200 GB plus stored fields — a modest fleet. Ranking tiers: BM25 retrieval ~1,000 candidates, GBDT/ML re-rank top 100, cross-encoder top 50 if budget allows. Freshness: near-real-time indexing via segment merges (seconds-minutes) for documents; suggestion index rebuilt/stream-updated every minutes for trending terms, with decay so yesterday's spike fades. Spell correction via edit-distance candidates scored by frequency, applied conservatively.
 
-- **Inverted index** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Trie/prefix serving** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Ranking signals, index freshness** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Query-log mining is the flywheel: logged queries with clicks train spelling, suggestions, and ranking, but logs need privacy handling — aggregation thresholds, retention limits, and removal of rare personal queries before they can surface as suggestions. Federated search (blending results from products, docs, people) adds a blending layer with per-vertical rankers and intent-based allocation of result slots. Autocomplete for structured entities (people, places, tickers) merges entity suggestions with query completions, ranked jointly. Evaluation combines offline judged sets, interleaving experiments for ranking changes, and guardrail metrics for latency and zero-results, because small relevance wins that cost 100 ms usually lose in production.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
+| Choice | Wins when | Loses when |
+|---|---|---|
+| Trie with cached top-k | prefix latency, memory-bounded | updates/freshness complexity |
+| Inverted index prefix query | one system for both | per-keystroke cost at scale |
+| Edge-cached suggestions | head-prefix QPS offload | personalisation, freshness |
+| BM25 only | exact, explainable, cheap | synonyms, intent |
+| Hybrid BM25 + embeddings | recall, paraphrase | exact IDs, index cost |
+| Precomputed result pages | head-query latency | tail coverage, staleness |
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Search / typeahead family into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Scaling and cloud mapping
+Stateless query tier behind load balancer; index shards replicated for QPS, suggestion service in-memory with fast reload from snapshots. AWS: OpenSearch, ElastiCache, CloudFront for head caching, Kinesis for query logs. GCP: Agent Search (formerly Vertex AI Search) or self-hosted OpenSearch on GKE, Memorystore, Cloud CDN. Azure: Foundry IQ (Azure AI Search), Azure Managed Redis, Front Door. Multi-region: regional indexes with async document replication; typeahead served regionally from replicated tries.
 
-## Worked example (hypothetical)
+## Failure modes & traps
+Per-keystroke requests without debounce/cache melting the suggestion tier. Offensive or private suggestions mined from raw query logs without filtering and frequency thresholds. Trending-term staleness or, conversely, manipulation via query spam inflating suggestions. Personalised suggestions leaking across users through shared caches — cache keys must exclude personalisation or segment it. Shard fan-out tail latency: p99 of 50 shards is the max, so hedged requests and partial results matter. Zero-result dead ends without spell/semantic fallback.
 
-Suppose a team must apply Search / typeahead family under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: Suggestions update for a breaking event?** A: Streaming query-log aggregation with decay, minute-level trie/top-k refresh, manual blocklist/allowlist overrides.
+**Q: Personalised typeahead?** A: Blend global top-k with user history client- or session-side; keep shared caches global-only.
+**Q: Typo tolerance in typeahead?** A: Fuzzy prefix matching with edit distance on early characters, scored below exact-prefix matches.
+**Q: Shard is slow during search?** A: Deadline with partial results, hedged replica requests, replica health-based routing.
+**Q: Measure quality?** A: Suggestion acceptance rate, search success/reformulation rate, zero-result rate, NDCG on judged sets.
 
-## Follow-up questions to expect
-
-- How would you measure whether Search / typeahead family is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Rubric & closing
+Strong answers size keystroke QPS, precompute top-k per prefix, exploit Zipf caching, and separate suggestion freshness from document indexing. Closing: "Typeahead is served from sharded in-memory tries with precomputed top-k completions, edge-cached for head prefixes and refreshed from decayed query logs. Full search fans out to inverted-index shards, ranks in tiers from BM25 to ML re-ranking, and falls back semantically on zero results. Safety filtering and personalisation boundaries are explicit, and tail latency is managed with deadlines and partial results."
 
 ## Cheat sheet
+- Typeahead QPS ≈ 5× search QPS; debounce, min prefix, edge-cache head prefixes.
+- Trie + cached top-k at hot prefixes; rebuild from decayed query logs.
+- Search: shard fan-out, BM25 → ML re-rank tiers, partial results on deadline.
+- Filter suggestions (policy, privacy thresholds) before serving.
+- Zipf skew is the capacity plan: cache the head, compute the tail.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain Search / typeahead family in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq

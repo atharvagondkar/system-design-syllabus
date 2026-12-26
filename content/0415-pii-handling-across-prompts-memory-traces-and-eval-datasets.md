@@ -5,64 +5,70 @@ order: 415
 ---
 # PII handling across prompts, memory, traces and eval datasets
 
-> 17.8 AI security at system level · Priority P1
+## Definition
+PII handling in AI systems is the lifecycle discipline for personally identifiable information as it flows through prompts, retrieved context, agent memory, traces/logs, eval datasets and fine-tuning data: minimisation, lawful basis and consent, redaction/tokenisation, access control, retention and deletion, and breach readiness. AI systems multiply PII copies — every trace, dataset and memory store is another database of personal data with its own risk.
 
-## Why this matters
+## Diagram
 
-PII handling across prompts, memory, traces and eval datasets is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| PII in prompt      |     | memory/trace/eval  |     | redact + retain    |
+|                    | --> | stores             | --> | policy             |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- deletion ----+
+```
 
-## Core intuition
+## Intuition
+A prompt containing a customer's details does not stay in the prompt. It lands in provider logs, your traces, judge-grading payloads, eval cases mined from failures, annotation queues and long-term memory. Each copy needs a purpose, a retention limit and a deletion path, or the organisation accumulates unmapped personal-data sprawl that privacy law and breach impact will eventually price.
 
-Minimisation, redaction/tokenisation before model calls, per-user memory isolation, and PII leakage via traces/eval sets. Compliance angle: deletion requests must reach vector indexes, memories, caches and logs — design the propagation path.
+## How it works / Formal theory
+Data-flow mapping first: enumerate where PII enters (user input, retrieval, tools, memory), where it is processed (model provider — check retention/training terms and region), and where it persists (traces, datasets, annotations, backups, vector stores). Classify sensitivity (identifiers, financial, health, location, credentials) and apply handling tiers.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Controls by stage: input — detect and redact/tokenise PII before model calls where the task allows (replace names/account numbers with placeholders, rehydrate in output); retrieval — ACL-filtered search so users only retrieve their own data, chunk-level permissions; memory — explicit consent for long-term memory, user-visible/editable memories, expiry; traces — redaction before storage, tiered retention, restricted access, audit; eval datasets — scrubbed cases, synthetic substitutes where possible, provenance and deletion propagation; annotation — minimised exposure, vendor terms, secure tooling.
 
-## Deep dive
+Rights and compliance mechanics: deletion requests must find PII across traces, datasets, memories and vector stores (pseudonymous subject keys enable this); data-residency constraints on model providers and trace storage; purpose limitation (support transcripts reused for training need a basis); provider contracts covering retention, sub-processors and training use. Embeddings are not anonymisation: vectors can leak source content and remain personal data.
 
-- **Redaction/tokenisation before model calls** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Per-user memory isolation, and PII leakage via traces/eval sets. Compliance angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Deletion requests must reach vector indexes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Caches and logs — design the propagation path** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+```
+PII copies = prompts + provider logs + traces + judge payloads + eval sets + memory + backups
+each copy needs: purpose + owner + retention + deletion path + access control
+```
 
-## How to reason about it in an interview
+Detection quality: pattern detectors for structured identifiers, NER models for names/addresses, measured recall on labelled samples; redaction failures are expected, so layer with access control and retention limits.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break PII handling across prompts, memory, traces and eval datasets into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: a healthcare-adjacent support agent. Mapping finds patient details in prompts, traces (30-day retention), judge payloads to a third-party model, and 1,200 eval cases mined from real conversations. Remediation: input redaction tokenises names, dates and record numbers before model calls (task quality unchanged on evals, since reasoning rarely needs true identifiers); judge grading moves to a contracted zero-retention endpoint with redacted payloads; eval cases are scrubbed and 300 replaced with synthetic equivalents; trace payload retention cut to 7 days with role-based access; memory features require explicit opt-in with a user-facing memory manager. A deletion drill verifies one subject's data is removed from traces, datasets, memory and vector store within policy time. Residual risk documented: free-text clinical details that redaction misses, mitigated by access control and short retention.
 
-## Worked example (hypothetical)
+Vendor management is a PII control: model, judge, annotation and observability providers each receive personal data, so contracts must cover purpose, retention, training use, sub-processors, region and deletion — verified, not assumed from marketing pages. Maintain a register of which provider sees which data classes, and re-check terms on renewal, since provider defaults change. Where terms cannot meet requirements, redaction or self-hosting must close the gap technically.
 
-Suppose a team must apply PII handling across prompts, memory, traces and eval datasets under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Control | Protection | Quality/UX cost | Limits |
+|---|---|---|---|
+| Input redaction/tokenisation | Strong, upstream | Possible context loss | Detector recall |
+| Provider zero-retention terms | Contractual | Vendor choice limits | Your own copies remain |
+| Trace redaction + short retention | Breach impact cut | Debugging harder | Derived datasets |
+| Synthetic eval data | Removes real PII | Realism gap | Generation quality |
+| ACL-filtered retrieval | Prevents cross-user leaks | Index complexity | Permission sync lag |
+| Memory consent + controls | User trust, compliance | Feature friction | Stored memory still sensitive |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Eval datasets and annotation queues exempted from privacy controls, becoming permanent PII archives.
+- Assuming embeddings or hashed ids are anonymous.
+- Provider terms unexamined: prompts retained or used for training by default.
+- Long-term memory storing sensitive disclosures users never agreed to persist.
+- Redaction measured by precision while recall failures leak identifiers at volume.
+- Deletion requests impossible because copies were never mapped.
 
-- How would you measure whether PII handling across prompts, memory, traces and eval datasets is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Where does PII accumulate in an AI feature?** A: Prompts, provider logs, traces, judge payloads, eval/annotation sets, memory, vector stores, backups — map every copy.
+**Q: Redact before model call or after?** A: Before, where task allows, with tokenisation/rehydration; measure quality impact on evals.
+**Q: Eval data privacy?** A: Scrub real cases, prefer synthetic, provenance + deletion propagation, restricted access.
+**Q: Memory design?** A: Opt-in, visible/editable, expiring, sensitivity-filtered; never silently persist sensitive disclosures.
+**Q: Deletion request execution?** A: Pseudonymous subject keys across stores, propagation to derived data and backups per policy, audit trail.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain PII handling across prompts, memory, traces and eval datasets in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Map every PII copy; each needs purpose, retention, access control, deletion path.
+- Tokenise/redact upstream; check provider retention/training/region terms.
+- Traces and eval sets are personal-data stores — redact, tier, restrict.
+- Embeddings are not anonymisation; ACL-filter retrieval.
+- Memory: consent, visibility, expiry. Drill deletion end-to-end.

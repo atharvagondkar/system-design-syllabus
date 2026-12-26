@@ -5,62 +5,72 @@ order: 326
 ---
 # Ride-hailing / delivery matching family
 
-> 16.2 Canonical case families · Priority P0
+## Prompt, objective, constraints
+Design ride-hailing/delivery matching: riders request trips, nearby drivers receive offers, one accepts, both track each other live, trip completes with payment and rating. Objective: geospatial indexing, real-time location ingestion, matching under latency constraints, and surge/ETA systems. Constraints: matching decisions in seconds; driver locations update every few seconds; supply/demand imbalance is local and temporal; safety and fraud signals matter.
 
-## Why this matters
+## Diagram
 
-Ride-hailing / delivery matching family is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| rider + driver     |     | geo index +        |     | trip state machine |
+| location           | --> | matching           | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- ETA / surge feedback ----+
+```
 
-## Core intuition
+## Clarifying questions
+Scale: cities, drivers online, requests/minute peak? Vehicle classes and pooling/shared rides? Matching objective: nearest, ETA, fairness, utilisation? Pricing: upfront, metered, surge policy and caps? Delivery variant constraints (batching, time windows)? Offline/dead-zone behaviour? Safety: identity verification, trip sharing, emergency features?
 
-Geo indexing, matching loops, surge signals, trip state machines.
+## Structure
+Location ingestion: driver app → gateway → location service updating a geospatial index (geohash/S2/H3 cells) with TTL. Matching service: candidate drivers by expanding rings → ETA via routing engine → offer dispatch with timeout → accept locks trip. Trip service: state machine (requested → matched → arriving → in-trip → completed), live tracking pub/sub, payments, ratings. Supporting: pricing/surge computation per cell, maps/routing, notifications, fraud and safety systems.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Quantified model solution
+Hypothetical city-scale system: 500k drivers online peak nationally, location update every 4 s → 125k updates/s. Each update ~100 B → 12.5 MB/s ingest, trivial bandwidth; the cost is index writes and fan-out to tracking subscribers. Store latest location per driver in a geo-indexed in-memory store sharded by cell; history sampled to cold storage for analytics/disputes. Requests: 2M trips/day ≈ 23/s average, but peak hour and city concentration mean matching must handle thousands of requests/minute in one metro with p95 match decision under ~5 s including driver response time.
 
-## Deep dive
+Matching algorithm: query drivers in the rider's cell and neighbours, filter by status/vehicle, rank by ETA (routing estimate, not straight-line), offer to best driver with 10-15 s accept window, cascade to next on decline/timeout; batch matching (assign several riders/drivers jointly every few seconds, Hungarian-style optimisation) improves global ETA in dense areas at slight latency cost. Supply/demand per cell drives surge multiplier and driver repositioning incentives; surge computed on smoothed windows to avoid oscillation. Trip state transitions are idempotent and server-authoritative; both apps render from server state plus location stream. Payment: pre-authorise at match, capture at completion, fare from distance/time or upfront quote with adjustment rules.
 
-- **Matching loops** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Surge signals, trip state machines** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+ETA quality is a product feature: routing engine with live traffic, pickup-point snapping, and walking time at dense venues; inaccurate ETAs cause cancellations more than long honest ones.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
+| Choice | Wins when | Loses when |
+|---|---|---|
+| Greedy nearest-driver offer | simplicity, low latency | global suboptimality, driver cherry-picking |
+| Batch assignment (few-second windows) | dense markets, better total ETA | added wait, complexity |
+| Geohash cells | simple prefix queries | boundary effects, uneven cell sizes |
+| S2/H3 hierarchical cells | uniform, multi-resolution surge | library/ops complexity |
+| Push offers to drivers | fast acceptance | notification reliability, fairness |
+| Driver pull/broadcast board | driver autonomy (delivery) | race conditions, cherry-picking |
+| Upfront pricing | rider trust | traffic variance risk on platform |
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Ride-hailing / delivery matching family into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Scaling and cloud mapping
+Shard location and matching by geography; a metro is a natural partition, with cross-boundary handling at cell edges. AWS: API Gateway/ALB + ECS, ElastiCache geo structures or DynamoDB with geohash keys, Kinesis location stream, Location Service/maps. GCP: GKE, Memorystore, Pub/Sub, Maps Platform. Azure: AKS, Azure Managed Redis, Event Hubs, Azure Maps. Multi-region: city-home architecture; global services (accounts, payments) replicated, matching local to keep latency and failure blast radius small.
 
-## Worked example (hypothetical)
+## Failure modes & traps
+Stale driver locations matching riders to drivers who left — TTL expiry and freshness checks before offer. Boundary effects: nearest driver just across a cell border missed without neighbour expansion. Offer cascades serialising to 60 s waits — parallel offers with first-accept wins, carefully, or shorter windows. Surge oscillation from unsmoothed signals. GPS spoofing/fake trips for incentives — velocity plausibility, device signals, payout holds. Matching service outage stranding a city — degrade to broadcast mode, keep in-trip tracking independent.
 
-Suppose a team must apply Ride-hailing / delivery matching family under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: Driver accepts, then cancels repeatedly?** A: Acceptance/cancellation metrics affect priority and incentives; rider rematched automatically with priority boost.
+**Q: Airport queue fairness?** A: FIFO virtual queue by zone entry time, geofenced; matching overrides only by vehicle class.
+**Q: ETA vs distance ranking?** A: ETA from routing with traffic; straight-line misleads across rivers/highways.
+**Q: Pooling/shared rides?** A: Insertion-cost matching: detour added for existing passengers bounded by policy; complexity jumps, state assumptions.
+**Q: Location update cost at 10×?** A: Adaptive update rate (moving vs idle, in-trip vs available), delta compression, cell-level aggregation for surge.
 
-## Follow-up questions to expect
-
-- How would you measure whether Ride-hailing / delivery matching family is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Rubric & closing
+Strong answers size location ingest, index by cells with neighbour expansion, rank by ETA, and design offer cascades plus surge smoothing. Closing: "Driver locations stream into a cell-sharded geo index with TTL freshness; matching expands rings around the rider, ranks by routed ETA, and offers with short accept windows, batching assignments in dense areas. Trip state is server-authoritative and idempotent, pricing responds to smoothed cell-level supply and demand, and geography shards both scale and failure. Safety, fraud, and payment holds are built into the trip lifecycle, not bolted on."
 
 ## Cheat sheet
+- Location ingest: drivers × update rate; 500k/4s = 125k updates/s.
+- Geo cells (geohash/S2/H3) + neighbour expansion; rank by ETA, not distance.
+- Offer window 10-15 s, cascade or batch-assign in dense markets.
+- Surge from smoothed per-cell supply/demand; cap and explain.
+- TTL freshness before matching; server-authoritative trip state machine.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain Ride-hailing / delivery matching family in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq

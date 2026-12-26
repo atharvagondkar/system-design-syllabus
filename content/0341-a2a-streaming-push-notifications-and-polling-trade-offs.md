@@ -5,63 +5,71 @@ order: 341
 ---
 # A2A streaming, push notifications and polling trade-offs
 
-> 17.1 Agent protocols: MCP, A2A & interoperability · Priority P1
+## Definition
+A2A clients track long-running tasks three ways: streaming (Server-Sent Events delivering status and artefact updates as they happen), push notifications (server webhooks to a client-registered callback on state changes), and polling (client periodically fetches task state). The trade-off is latency and freshness versus connection management, reachability, and operational complexity, chosen per task duration and client topology — interactive UI, backend service, or batch automation.
 
-## Why this matters
+## Diagram
 
-A2A streaming, push notifications and polling trade-offs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| client agent       |     | stream (SSE) /     |     | remote agent task  |
+|                    | --> | push webhook       | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- poll = reconciliation ----+
+```
 
-## Core intuition
+## Intuition
+Streaming is watching the kitchen pass: immediate, but you must stay at the counter. Push is a text when your table is ready: efficient, but the restaurant needs your number and you must trust the text. Polling is walking up to ask every few minutes: simple and robust, wasteful and slow to notice. Real systems mix them: stream while the user watches, push for background completion, poll as the reconciliation backstop.
 
-SSE status/artifact streaming vs webhook push vs polling for long tasks, across JSON-RPC/gRPC/HTTP+JSON bindings. Scaling angle: connection fan-out for thousands of concurrent delegated tasks, webhook auth/replay, and backpressure when consumers are slow.
+## How it works / Formal theory
+Streaming: client opens SSE stream on message send or task subscription; server emits events — status updates, artefact chunks (append semantics), final state — with event IDs for resumability after disconnect. Requirements: heartbeat comments to survive proxies, disable response buffering, backpressure policy for slow consumers, and reconnect with last-event-ID to avoid missing transitions. Streaming suits interactive clients and incremental artefacts (draft text, partial results).
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Push notifications: client registers a webhook URL and auth (bearer token, signed payloads) per task/context; server POSTs state-change notifications with retry/backoff on failure. Requirements: client must be publicly reachable (problematic for laptops/mobile — hence push via platform services or relay), verify signatures to prevent spoofed completions, deduplicate notifications (at-least-once delivery), and handle ordering (notifications may arrive out of order; include state timestamp/sequence and fetch task on doubt).
 
-## Deep dive
+Polling: GET task at intervals with exponential backoff and jitter; simple, firewall-friendly, works everywhere; cost is request volume and detection latency (average half the poll interval). Polling with conditional requests/ETags reduces payload. Numbers: 100k concurrent tasks polled every 10 s = 10k QPS of mostly no-change responses; every 60 s = 1.7k QPS with up to a minute's completion delay. Hybrid design: stream/push for timeliness, slow poll (minutes) as reconciliation to catch missed events, because every push/stream system eventually drops something.
 
-- **SSE status/artifact streaming vs webhook push vs polling for long tasks, across JSON-RPC/gRPC/HTTP+JSON bindings. Scaling angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Connection fan-out for thousands of concurrent delegated tasks** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Webhook auth/replay, and backpressure when consumers are slow** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+```
+streaming: SSE events, resumable IDs, heartbeats; best latency, connection cost
+push:      webhook POST, signed, retried, dedupe; needs reachable client
+polling:   GET task, backoff+jitter, ETag; simple, detection lag = interval/2 avg
+hybrid:    push/stream primary + slow poll reconciliation
+```
 
-## How to reason about it in an interview
+Security across modes: task access authorised per identity; webhook URLs validated against SSRF (no internal addresses); notification payloads minimal (task ID + state), details fetched over authenticated channel.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break A2A streaming, push notifications and polling trade-offs into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: a research-agent platform runs 20k concurrent tasks averaging 15 minutes. Interactive web clients stream status and partial artefacts over SSE with resumable event IDs; disconnects reconnect and replay missed events. Backend integrators register signed webhooks; the platform retries failed deliveries for 24 h with backoff and includes sequence numbers. A reconciliation poller checks tasks with no update in 10 minutes, catching the small fraction of lost notifications. Polling-only clients are rate-limited to 30 s intervals with ETag support. Result: median completion-notice latency under 2 s for streaming/push clients, bounded polling load, and no task silently lost.
 
-## Worked example (hypothetical)
+Choosing modes per task rather than per integration is the mature pattern: short tasks poll once or stream, long interactive tasks stream then fall back to push when the client disconnects, and batch delegations rely on webhooks with reconciliation. Cost accounting should include connection holding, webhook retry infrastructure, and polling load at peak concurrency, not just happy-path latency. Clients also need deadline policy: if no terminal state arrives by a budget, cancel, escalate, or proceed with partial artefacts according to the task's value. Testing must cover disconnect/reconnect, duplicate and out-of-order notifications, and webhook endpoint downtime, because those paths run rarely and fail silently.
 
-Suppose a team must apply A2A streaming, push notifications and polling trade-offs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Mode | Notice latency | Client requirement | Server cost | Failure handling |
+|---|---|---|---|---|
+| Streaming SSE | immediate | hold connection, reconnect logic | connections, fan-out | resume by event ID |
+| Push webhook | seconds | public endpoint, signature verify | retry queues | at-least-once, dedupe, reorder |
+| Polling | interval/2 average | none special | request volume | inherently self-healing |
+| Hybrid push + slow poll | seconds, with backstop | webhook + timer | moderate | reconciliation catches loss |
 
-## Follow-up questions to expect
+## Failure modes & traps
+SSE through buffering proxies appearing frozen; missing heartbeats killed by idle timeouts. Webhook spoofing without signature verification triggering fake completions. Notification storms on mass state changes without rate limiting. Polling at fixed 1 s intervals from thousands of clients creating self-DDoS. Assuming push delivery is exactly-once or ordered. Streaming artefact chunks without append/identity semantics, corrupting incremental deliverables on reconnect.
 
-- How would you measure whether A2A streaming, push notifications and polling trade-offs is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Mobile client, long task?** A: Platform push (APNs/FCM) as wake-up plus poll/fetch on open; raw webhooks cannot reach the device.
+**Q: Guarantee no missed completion?** A: Push/stream primary, slow reconciliation poll, terminal-state retention so late fetch still works.
+**Q: Webhook security?** A: Signed payloads, timestamp tolerance, SSRF validation of callback URLs, minimal payload + authenticated fetch.
+**Q: Polling interval choice?** A: From task duration distribution and load budget; backoff as task ages, jitter always.
+**Q: Streaming reconnect duplicates?** A: Event IDs and artefact chunk identity; client applies idempotently.
 
 ## Cheat sheet
+- Stream for interactive, push for backend, poll as universal backstop.
+- SSE: heartbeats, no proxy buffering, resumable event IDs.
+- Webhooks: signed, retried, deduped, sequence-checked; SSRF-validate URLs.
+- Poll load = tasks/interval; backoff + jitter + ETags.
+- Hybrid wins: timely notice plus reconciliation, terminal states retained.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain A2A streaming, push notifications and polling trade-offs in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/

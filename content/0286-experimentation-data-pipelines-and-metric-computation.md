@@ -7,59 +7,75 @@ order: 286
 
 > 14.2 Serving data & ML features · Priority P2
 
-## Why this matters
+## Definition
 
-Experimentation data pipelines and metric computation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Experimentation pipelines turn assignment and event data into trustworthy experiment readouts: who was exposed to which variant, what they did afterwards, and whether metric differences are real. Core components are exposure logging, identity-consistent joins between assignments and events, metric computation with correct statistical units, variance reduction (CUPED and relatives), and guardrail monitoring. The pipeline's job is to make the statistics valid — most experiment failures are data failures wearing a lab coat.
 
-## Core intuition
+## Intuition
 
-Exposure joins, CUPED intuition, metric guardrails.
+An A/B test is a measurement instrument. Randomisation creates comparable groups only if assignment is logged faithfully, exposure is defined consistently, and metrics are computed over the randomised unit without contamination. The intuition: every pipeline shortcut — joining on the wrong key, counting pre-exposure events, peeking without correction — quietly breaks the causal claim the experiment exists to make.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Assignment + exposure log] --> [Metric computation per unit]
+                                      |
+                                      v
+                        [Effect + CI + SRM + guardrails readout]
+```
 
-- **Exposure joins, CUPED intuition, metric guardrails** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Flow: assignment service randomises by stable unit (user, account, device) with deterministic hashing (hash(unit, experiment_salt) mod buckets) so assignment is consistent without storage; **exposure events** log when a unit actually encounters the treatment; event streams join to exposures on unit + time window; metric layer aggregates per unit, then compares arms. Statistical essentials:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Experimentation data pipelines and metric computation into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+effect = mean_treatment - mean_control (per randomised unit)
+SE ~= sqrt(var_t/n_t + var_c/n_c);  MDE scales as ~ 2.8 x SE for 80% power
+sample ratio mismatch: chi-square test on arm sizes vs expected split
+CUPED: Y_adj = Y - theta x (X_pre - mean X_pre); var reduction = rho^2
+  rho = corr(pre-period metric, experiment metric); rho=0.7 -> ~49% var cut
+```
 
-## Worked example (hypothetical)
+CUPED uses pre-experiment covariate X to soak up variance, shrinking required sample size or duration — with the covariate measured strictly before assignment to avoid bias. Guardrail metrics (latency, crash rate, revenue per user) run alongside primary metrics with alerting thresholds. Sequential monitoring needs alpha-spending or always-valid methods; naive daily peeking at p<0.05 inflates false positives severalfold. Interference (network effects, shared inventory) violates unit independence and pushes design toward cluster randomisation or geo experiments. Metric definitions live in a governed layer (semantic/metrics layer) so every experiment computes "conversion" identically.
 
-Suppose a team must apply Experimentation data pipelines and metric computation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: checkout redesign test, baseline conversion 4.0%, traffic 200k users/day split 50/50. Detecting a +2% relative lift (4.00% → 4.08%) at 80% power needs, per arm, roughly n ≈ 16 × p(1−p) / δ² with δ=0.0008: ≈ 16 × 0.0384 / 6.4e-7 ≈ 960k users per arm — about 10 days. CUPED with pre-period purchase propensity at ρ=0.6 cuts variance 36%, reducing duration to ~6.5 days. Pipeline checks before readout: SRM chi-square p-value healthy (split 50.02/49.98), exposure logging rate equal across arms, no pre-exposure metric leakage, guardrails (payment error rate, p95 latency) flat. Result reported as effect with confidence interval, not a naked p-value, plus segment sanity checks that were pre-registered rather than fished.
 
-- How would you measure whether Experimentation data pipelines and metric computation is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Choice | Pros | Cons | Notes |
+| --- | --- | --- | --- |
+| User-level randomisation | Clean stats, high power | Needs stable identity | Default |
+| Session/device-level | More units | Contamination across sessions | Only if effect is session-local |
+| Cluster/geo randomisation | Handles interference | Far fewer units, low power | Marketplaces, network effects |
+| CUPED variance reduction | Shorter tests | Needs pre-period data | Standard at scale |
+| Fixed-horizon analysis | Simple, valid | Slow decisions | Pair with sequential methods |
+| Switchback experiments | Time-based units | Carryover effects | Pricing, dispatch systems |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Sample ratio mismatch** from assignment or logging bugs invalidating the test; SRM check is a hard gate, not a warning.
+- **Exposure definition drift**: counting assigned-but-never-exposed users dilutes effect; counting post-treatment-selected subsets biases it. Intention-to-treat vs per-protocol must be deliberate.
+- **Peeking and optional stopping** inflating false positives; use sequential boundaries or fixed horizons.
+- **Metric leakage**: events before exposure, or covariates measured after assignment, contaminating CUPED and outcomes.
+- **Identity joins**: user logs in mid-experiment, device-to-user stitching merges arms; randomise on the most stable unit available.
+- **Novelty/primacy effects**: short tests measuring reaction to change, not steady state; duration should cover weekly cycles.
+- **Multiple comparisons** across dozens of metrics/segments guaranteeing false wins; pre-register primary metric, correct or discount the rest.
+
+## Interview follow-ups
+
+**Q: SRM detected — what do you do?** A: Stop, do not read results; debug assignment/logging pipeline (redirects, bot filtering, exposure loss by arm); rerun after fix. SRM means randomisation is broken.
+**Q: How does CUPED work and when does it fail?** A: Regress outcome on pre-period covariate, analyse residuals; fails if covariate is post-treatment or weakly correlated (little gain, no bias if pre-period).
+**Q: Marketplace experiment with interference?** A: Cluster by geo or switchback by time; accept lower power, model carryover, lengthen duration.
+**Q: Stakeholder wants daily significance checks.** A: Offer sequential testing with alpha spending or always-valid confidence intervals; explain peeking inflation quantitatively.
+**Q: Primary metric flat, guardrail down 0.5%. Ship?** A: Pre-agreed guardrail thresholds decide; quantify trade in common units (revenue) and escalate rather than rationalising post hoc.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Experimentation data pipelines and metric computation in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Randomise on stable unit, hash-based assignment, log exposure faithfully.
+- Analyse per randomised unit; report effect + CI; MDE maths before launching.
+- SRM chi-square gate; exposure parity; no pre-exposure leakage.
+- CUPED: variance cut ≈ ρ² using pre-period covariate only.
+- Guardrails with thresholds; sequential methods if peeking.
+- Interference → cluster/geo/switchback designs; metric definitions governed centrally.

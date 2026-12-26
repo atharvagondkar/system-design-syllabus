@@ -3,65 +3,102 @@ title: Eval, observability and guardrails wiring per cloud AI platform
 group: 18 · Cloud deployment architecture: AWS · GCP · Azure
 order: 470
 ---
-# Eval, observability and guardrails wiring per cloud AI platform
 
-> 18.7 Deploying LLM & agent systems per cloud · Priority P1
+## Definition
 
-## Why this matters
+Eval, observability, and guardrails wiring is the production feedback system around an AI feature: traces that record each model, tool, and retrieval step; evaluations that score quality offline and online; and guardrails that filter inputs and outputs for safety, PII, and policy. Per cloud, the managed pieces include Bedrock Guardrails and model evaluation, Gemini Enterprise Agent Platform evaluation and Model Armor on GCP, and Foundry evaluations/guardrails (Content Safety) on Azure; the portable layer is OpenTelemetry instrumentation with GenAI semantic conventions exporting to your own backend.
 
-Eval, observability and guardrails wiring per cloud AI platform is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |   Eval, observability and guardrails   |
+           |      wiring per cloud AI platform      |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Native tracing/evals/guardrails (Bedrock Guardrails, platform evals, Foundry evaluations/content safety) vs vendor-neutral OTel + own eval pipeline. Follow-ups: avoiding double-paying for telemetry and keeping eval data portable.
+## Intuition
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+A traditional service fails loudly with 500s; an AI feature fails fluently with a confident wrong answer and a 200 status. Wiring exists to make quality observable: every response traceable to its prompt version, model version, retrieved chunks, and tool calls, and every change gated by measured quality rather than demo impressions. Guardrails are the runtime half, evals are the learning half, and traces are the evidence connecting them.
 
-## Deep dive
+## How it works / Formal theory
 
-- **Native tracing/evals/guardrails (Bedrock Guardrails** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Platform evals, Foundry evaluations/content safety) vs vendor-neutral OTel + own eval pipeline. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Avoiding double-paying for telemetry and keeping eval data portable** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Instrument the request path with spans: gateway, retrieval, rerank, model call, tool calls, guardrail checks. Attach attributes: prompt template version, model identifier, token counts, latency per span, cost estimate, user cohort, and eval scores when computed. Sample intelligently: keep all traces with errors, guardrail hits, or negative feedback; sample routine successes at a rate that bounds storage.
 
-## How to reason about it in an interview
+Eval design has three loops:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Eval, observability and guardrails wiring per cloud AI platform into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```text
+offline: golden dataset scored in CI on prompt/model/harness change; gate merge
+online:  sampled production traces scored by judges and heuristics; alert on drift
+human:   annotation queue for disagreements, new failure classes, judge calibration
+quality_slo = e.g. groundedness >= 0.92, refusal precision >= 0.98, p95 latency <= 4s
+```
 
-## Worked example (hypothetical)
+Guardrails layer: input checks for injection patterns, PII detection and redaction, topic and policy filters; output checks for groundedness against retrieved sources, PII leakage, format and schema validation, and tool-call argument validation before execution. Each guardrail decision is logged with its category and score so false positives are tunable. Judge models need calibration against human labels and bias checks, position and verbosity bias are documented failure modes, and judge cost must be budgeted as a fraction of serving cost.
 
-Suppose a team must apply Eval, observability and guardrails wiring per cloud AI platform under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Per cloud, managed guardrails integrate with the model endpoint and identity; self-hosted or third-party filters sit in the gateway. Either way, policy definitions and eval datasets should live in your repository, versioned, not only in a console.
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Eval, observability and guardrails wiring per cloud AI platform is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a support assistant ships a prompt change. CI runs 800 golden cases: groundedness rises 0.91 to 0.93, but refusal precision drops because the new prompt refuses billing questions it should answer. The gate blocks merge until a routing fix restores refusal precision. In production, 2% of traces are judge-scored hourly; a drift alert fires when groundedness drops 3 points after a provider model update, and the version attribution in traces identifies the new model build as the cause. Guardrail logs show PII redaction false positives on order numbers, so the pattern is tuned. Each loop catches a different failure class; none is redundant.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Layer | AWS | GCP | Azure | Portable option |
+|---|---|---|---|---|
+| Guardrails | Bedrock Guardrails | Model Armor | Content Safety | Gateway filters, open models |
+| Evals | Bedrock / AgentCore evaluations | Agent Platform evaluation | Foundry evaluations | Own harness + judge models |
+| Tracing | CloudWatch/X-Ray | Cloud Trace/Logging | Azure Monitor | OpenTelemetry GenAI conventions |
+| Feedback | Application logs | BigQuery analysis | App Insights | Own warehouse and annotation tool |
+
+Managed wiring is fastest inside one cloud; OpenTelemetry plus owned eval datasets keeps the evidence portable when models or clouds change.
+
+## Failure modes & traps
+
+- Traces that log full prompts with PII into a broadly accessible backend, creating a compliance incident.
+- Eval set that mirrors the demo questions, so gates pass while real user phrasing fails.
+- Judge model from the same family as the generator, sharing blind spots and inflating scores.
+- Guardrails tuned only for false negatives; false-positive refusals quietly destroy task completion.
+- No version attribution, so a quality drop cannot be tied to prompt, model, or index change.
+- Sampling that drops exactly the rare failure traces needed for debugging.
+
+## Interview follow-ups
+
+**Q: What are the three eval loops?** A: Offline golden sets gating changes in CI, online judge scoring of sampled production traces for drift, and human annotation for calibration and new failure classes.
+
+**Q: What goes in a trace?** A: Spans for retrieval, model, tools, and guardrails, with prompt/model versions, tokens, latency, cost, and scores; content redacted per data policy.
+
+**Q: How do you calibrate an LLM judge?** A: Compare against human-labelled sets, measure agreement per category, check position/verbosity bias, and re-calibrate on model or rubric change.
+
+**Q: Guardrail false positives: why care?** A: Over-refusal is a quality failure users feel immediately; log every decision with category and score so thresholds are tunable with data.
+
+**Q: Managed guardrails or gateway filters?** A: Managed for endpoint integration and maintained categories; gateway filters when policy must be identical across clouds or models.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Traces with version attribution are the evidence layer; OTel GenAI conventions.
+- Offline gates, online drift scoring, human calibration: three loops.
+- Keep all error/guardrail/feedback traces; sample routine successes.
+- Log guardrail decisions with scores; tune false positives too.
+- Own eval datasets and policy definitions in version control.
 
-## Mastery check
+## Primary sources
 
-- Explain Eval, observability and guardrails wiring per cloud AI platform in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html
+- AWS Documentation, Agentic AI Lens guardrails/evaluations (Bedrock Guardrails, AgentCore Evaluations/Observability): https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/agentsec04-bp01.html
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Google Cloud Documentation, Configure Model Armor on a gateway (Agent Gateway guardrails): https://cloud.google.com/gemini-enterprise-agent-platform/govern/configure-model-armor
+- Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/

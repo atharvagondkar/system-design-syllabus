@@ -5,62 +5,61 @@ order: 320
 ---
 # Social feed / timeline family
 
-> 16.2 Canonical case families · Priority P0
+## Prompt, objective, constraints
+Design a social feed/timeline: users follow accounts, publish posts, and read a ranked or chronological home timeline. Objective: fan-out strategy under power-law follower distributions, timeline storage, ranking, and freshness. Constraints: feed reads dominate writes by orders of magnitude; celebrity accounts break naive push; users expect their own post visible immediately and new posts from followees within seconds.
 
-## Why this matters
+## Clarifying questions
+Chronological or ranked feed? Follower distribution and celebrity threshold? Media in posts or text only? Feed size/depth (how far back)? Freshness SLO for new posts? Deletion/edit propagation? Multi-region and availability target? Notifications and search in scope or separate?
 
-Social feed / timeline family is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Structure
+Write path: post service → post store → fan-out service → timeline caches (per-user lists) → notification triggers. Read path: feed service merges precomputed timeline with pull-merged celebrity posts, hydrates post content, applies ranking/filtering (blocks, mutes, seen-state). Supporting: social graph store, media pipeline + CDN, ranking model service, async counters.
 
-## Core intuition
+## Diagram
 
-Fan-out hybrid, ranking, media handling, notification side-paths.
+```
+[Post] --fan-out on write--> [Followers' timelines] --+
+[Post] --celebrity: pull at read----------------------+--> [Rank/merge]
+                                                              |
+                                                              v
+                                                        [Home feed]
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Quantified model solution
+Hypothetical: 200M DAU, 500M posts/day, feed reads 20B/day (100/user/day). Reads ≈ 231k QPS average, ~700k peak; writes ≈ 5.8k posts/s. Median followers 150; mean much higher due to celebrities. Pure push fan-out: 500M × 150 ≈ 75B timeline inserts/day ≈ 870k inserts/s — heavy but shardable; the killer is variance: one post from a 50M-follower account is 50M inserts. Hybrid: push for accounts under, say, 100k followers; celebrity posts are pull-merged at read time from a per-author recent-posts list, so read merges at most a few dozen celebrity lists. Timeline storage: cap each timeline at 800 post IDs; 200M users × 800 × 8 B ≈ 1.28 TB plus overhead in Redis-like storage, sharded by user; inactive users' timelines expire and rebuild on return.
 
-## Deep dive
+Ranking: candidate pool = timeline entries + recommended content; score with a model (recency, affinity, predicted engagement) in tens of ms; chronological mode is the same pipeline with time sort. Read-your-writes: author's own post inserted into their timeline synchronously or merged at read. Counters (likes) are eventual, sharded, and hydrated asynchronously so a viral post does not hot-spot one row. Post content stored once, referenced by ID in timelines; hydration via cache with high hit ratio for hot posts.
 
-- **Fan-out hybrid** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Media handling, notification side-paths** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Feed quality measurement needs holdouts that ranking changes cannot contaminate: a small percentage of users pinned to a stable policy for weeks reveals retention effects that session engagement hides. Integrity systems run in the same path — spam and abuse classifiers score posts at write time, and enforcement actions (demote, remove, suspend) propagate as read-time filters so a viral harmful post can be suppressed without rewriting millions of timelines. Stories/ephemeral formats reuse the fan-out machinery with TTLs and seen-state instead of ranking. Finally, feed debugging tooling — why was this post shown, which candidate source, what score components — is a first-class requirement, because ranking incidents are otherwise undebuggable.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
+| Strategy | Wins when | Loses when |
+|---|---|---|
+| Push (fan-out on write) | read-heavy, modest followers | celebrity bursts, inactive-user waste |
+| Pull (fan-out on read) | huge follower counts, sparse reads | read latency, repeated merge cost |
+| Hybrid push/pull | power-law graph (the usual case) | complexity, two freshness paths |
+| Chronological | predictability, trust, simplicity | engagement, spam exposure |
+| Ranked | engagement, discovery | opacity, feedback loops, compute |
+| Precomputed timeline cache | p99 latency at scale | memory cost, invalidation on delete |
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Social feed / timeline family into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Scaling and cloud mapping
+Shard timelines and graph by user ID; fan-out workers consume a queue partitioned by author to smooth bursts, with backpressure that delays low-priority fan-out rather than dropping posts. AWS: DynamoDB/ElastiCache for timelines, Kinesis/Kafka (MSK) for fan-out, S3+CloudFront media. GCP: Bigtable/Firestore, Memorystore, Pub/Sub/Dataflow. Azure: Cosmos DB, Azure Cache for Redis, Event Hubs. Multi-region: replicate post store asynchronously; timelines regional, rebuilt from graph + posts; accept seconds of cross-region feed lag.
 
-## Worked example (hypothetical)
+## Failure modes & traps
+Celebrity post melting fan-out workers and delaying everyone (mitigate: pull threshold, per-author rate smoothing). Deleted/private posts lingering in precomputed timelines — filter at read against post status, and purge asynchronously. Inactive users consuming fan-out writes forever — skip or expire dormant timelines. Ranking feedback loops narrowing content. Hot post hydration stampede. Graph store hot partition for celebrity follower lists — paginate and cache counts approximately.
 
-Suppose a team must apply Social feed / timeline family under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: Where set the celebrity threshold?** A: From insert capacity: if one post's fan-out exceeds a set share of worker throughput or freshness SLO, pull-merge it; commonly 10k-1M followers.
+**Q: New user, empty feed?** A: Onboarding follows, popular/recommended content, location/topic suggestions until graph fills.
+**Q: Post visibility privacy change?** A: Read-time authorisation check on hydration; timeline entries are hints, not permissions.
+**Q: Feed freshness during fan-out backlog?** A: Prioritise active users and recent posts; pull-merge recent followee posts at read as a freshness bridge.
+**Q: Ranking model down?** A: Fall back to chronological merge; feed availability must not depend on the ranker.
 
-## Follow-up questions to expect
-
-- How would you measure whether Social feed / timeline family is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Rubric & closing
+Strong answers quantify fan-out with the follower distribution, choose hybrid with a derived threshold, cap timeline storage, and handle deletion/privacy at read. Closing: "Posts are stored once and fanned out to per-user timeline caches for normal accounts; celebrity posts merge at read time, bounding write bursts. Reads hydrate and rank a capped candidate set, counters are eventual, and privacy is enforced on every read. The system scales by sharding timelines and smoothing fan-out through queues, degrading to chronological order if ranking fails."
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Social feed / timeline family in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Hybrid fan-out: push below threshold, pull-merge celebrities at read.
+- Timeline cap ~800 IDs; 200M users ≈ 1.3 TB raw IDs.
+- Reads:writes often 40:1 or more; precompute for reads.
+- Privacy/deletion enforced at hydration, not trusted from timeline.
+- Ranker failure → chronological fallback; feed never hard-depends on ML.

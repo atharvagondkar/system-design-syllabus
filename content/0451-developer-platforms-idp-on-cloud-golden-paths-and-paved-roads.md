@@ -7,62 +7,90 @@ order: 451
 
 > 18.4 IaC, CI/CD & release engineering · Priority P2
 
-## Why this matters
+## Definition
 
-Developer platforms (IDP) on cloud: golden paths and paved roads is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+An internal developer platform (IDP) provides paved-road self-service — service templates, environments, pipelines, observability — so product teams ship without each becoming cloud experts. Golden paths are the opinionated, supported routes through the platform; everything off-path is possible but unsupported, or blocked where risk demands.
 
-## Core intuition
+## Diagram
 
-Backstage-style portals, service templates, ephemeral environments and cost guardrails. Follow-ups: platform team metrics and when the IDP becomes the bottleneck.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |      golden paths and paved roads      |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Platform engineering treats developers as customers and the platform as a product. The value is not abstraction for its own sake; it is collapsing the 40 decisions every new service needs (repo, CI, deploy, secrets, dashboards, alerts, ownership) into defaults that are secure and observable from commit one.
 
-- **Backstage-style portals** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Service templates** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Ephemeral environments and cost guardrails. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Platform team metrics and when the IDP becomes the bottleneck** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+Components of a credible IDP:
+- **Service catalogue/portal**: Backstage (most common) or cloud-native portals; ownership, docs, API specs, scorecards (security, reliability, cost) per service.
+- **Templates/scaffolding**: cookiecutter/Backstage templates generating repo, pipeline, IaC, dashboards, alerts, runbook skeleton — a new service deployable to staging in under an hour.
+- **Environment self-service**: ephemeral preview environments per PR, shared staging with data seeding, production accounts/projects vended from the landing zone.
+- **Golden-path runtime**: standard service shape (container on EKS/GKE/AKS or serverless containers), ingress, identity, secrets, config — platform-owned modules, versioned upgrades.
+- **Observability defaults**: structured logging, RED metrics, tracing, SLO dashboards and alert templates wired automatically; on-call routing from catalogue ownership.
+- **Guardrails**: policy checks in pipeline and admission, cost budgets per service, dependency/update automation (Renovate/Dependabot).
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Developer platforms (IDP) on cloud: golden paths and paved roads into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Team topology matters: a platform team with product management, roadmaps, support channels and adoption metrics — not a ticket queue of ex-ops engineers. Measure: time to first deploy, lead time, % services on golden path, developer satisfaction (surveys), toil tickets per month. Paved roads win by being easier than the alternative, not by mandate alone; mandates without usability create shadow platforms.
 
-## Worked example (hypothetical)
+```
+platform_value ≈ (services × decisions_automated × hours_saved) − platform_team_cost
+adoption is the multiplier: an unused platform automates nothing
+```
 
-Suppose a team must apply Developer platforms (IDP) on cloud: golden paths and paved roads under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Cloud building blocks: account/project vending (Control Tower, project factory, ALZ), service catalogues (AWS Service Catalog, Azure managed apps), Backstage on any cloud, Crossplane/Kratix-style control planes for self-service resources with policy. Buy vs build: portals and scaffolding increasingly bought (humanitec/port-style platforms), golden-path modules built because they encode your architecture.
 
-## Follow-up questions to expect
+Scorecards make platform value visible without shaming: each service graded on ownership, SLOs, security posture, dependency freshness and cost hygiene, with the golden path automatically satisfying most criteria. Leadership reviews scorecard trends, not individual teams, and platform investment follows the lowest-scoring, highest-pain areas. Documentation is part of the product — task-based guides, runnable examples, office hours — because a platform nobody can learn is a platform nobody adopts. Deprecation policy completes the lifecycle: old path versions get migration windows, automated upgrade tooling and a published end-of-support date, so the estate does not fragment across five generations of template.
 
-- How would you measure whether Developer platforms (IDP) on cloud: golden paths and paved roads is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: 400 engineers, 150 services, new-service setup takes 3 weeks of tickets. IDP programme: Backstage catalogue with ownership scorecards; template creates repo + pipeline + Terraform service module + dashboards in 20 minutes; preview environments per PR; production vending from landing zone in a day. Six months: median time-to-first-staging-deploy 2 hours, 70% services on golden path, platform team of 6 supporting via office hours and docs, not tickets. The remaining 30% off-path services are named with reasons (GPU, legacy, vendor) — the platform roadmap attacks the top two reasons rather than mandating migration.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Approach | Strength | Risk | Fit |
+|---|---|---|---|
+| Backstage + built modules | Flexible, catalogue + templates | Assembly/maintenance effort | Mid-large engineering orgs |
+| Commercial IDP platform | Fast time-to-value | Cost, abstraction leakage | Small platform teams |
+| Cloud-native catalogues | Integrated governance | Cloud-specific, narrower UX | Single-cloud estates |
+| Wiki + tickets (status quo) | No build cost | Slow, inconsistent, insecure defaults | Very small teams only |
+
+## Failure modes & traps
+
+Platform as mandate without usability, breeding shadow infrastructure; templates that generate code nobody can upgrade (template drift across 150 repos); catalogue data rotting because ownership is not enforced; platform team measured on features shipped instead of developer outcomes; golden path so rigid that legitimate needs (GPU, stateful, edge) have no supported route; building a portal before fixing pipelines and environments underneath.
+
+## Interview follow-ups
+
+**Q: How do you drive adoption without mandates?** A: Make the paved road measurably faster (time-to-deploy), migrate teams with pairing, publish scorecards, let off-path teams feel their own toil.
+
+**Q: Template upgrades across services?** A: Platform modules versioned and consumed as dependencies, automated upgrade PRs, compatibility windows — never copy-pasted scaffolding as the long-term mechanism.
+
+**Q: Platform team size?** A: Roughly 5–10% of engineering as a planning heuristic, adjusted by scope; underfunded platforms become ticket queues.
+
+**Q: Build vs buy portal?** A: Buy commodity catalogue/scaffolding if team is small; build the golden-path modules and guardrails that encode your architecture and compliance.
+
+**Q: Success metrics?** A: Lead time, deployment frequency, time-to-first-deploy, golden-path adoption, developer satisfaction, incident rate on vs off path.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- IDP = catalogue + templates + environments + golden-path runtime + observability defaults.
+- Paved roads win on usability; mandates alone create shadow platforms.
+- Templates generate dependencies on versioned modules, not frozen copies.
+- Measure developer outcomes: lead time, adoption, satisfaction.
+- Platform team run as product team with roadmap and support model.
 
-## Mastery check
+## Primary sources
 
-- Explain Developer platforms (IDP) on cloud: golden paths and paved roads in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html
+- Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks

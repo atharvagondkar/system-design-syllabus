@@ -3,66 +3,102 @@ title: Handover and operability: runbooks, SLOs, upgrades, customer-owned operat
 group: 18 · Cloud deployment architecture: AWS · GCP · Azure
 order: 475
 ---
-# Handover and operability: runbooks, SLOs, upgrades, customer-owned operations
 
-> 18.8 Forward-deployed & customer-environment architecture · Priority P1
+## Definition
 
-## Why this matters
+Handover and operability is the transfer of a deployed system, especially a forward-deployed or customer-cloud installation, to the team that will run it day to day, with the runbooks, SLOs, dashboards, upgrade procedures, and escalation paths needed to operate it without its builders. Customer-owned operations means the customer's staff hold the pager for infrastructure and first response, while the vendor supports the product layer under an agreed model. Operability is designed, not documented after the fact: health signals, safe defaults, and rehearsed procedures.
 
-Handover and operability: runbooks, SLOs, upgrades, customer-owned operations is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |  runbooks, SLOs, upgrades, customer-   |
+           |            owned operations            |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Deployment automation the customer can run, observability handover, upgrade/rollback playbooks and support boundaries. Follow-ups: operating 50 customer deployments with a small team — fleet management and config drift.
+## Intuition
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+A system is handed over when the receiving team can handle its three worst days, not its demo day: the failed upgrade, the expired certificate, the dependency outage at month-end peak. Documentation that has never been executed by the receiving team is a hypothesis. Real handover includes game days where customer operators run the runbooks while vendor engineers watch silently, because every ambiguity surfaces exactly then, while help is still in the room.
 
-## Deep dive
+## How it works / Formal theory
 
-- **Deployment automation the customer can run** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Observability handover** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Upgrade/rollback playbooks and support boundaries. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Operating 50 customer deployments with a small team — fleet management and config drift** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Define the operating model explicitly: who monitors what, who is paged for which alert, response-time commitments per severity, vendor escalation path, and change windows. SLOs are agreed per service, availability, latency, data freshness, with error budgets and a policy for what happens when budget burns: feature freeze, reliability sprint, or upgrade priority.
 
-## How to reason about it in an interview
+Runbooks follow a fixed shape: symptom, impact, diagnosis steps with exact commands or console paths, mitigation, escalation trigger, and post-incident data to capture. Each alert must link to a runbook; an alert without one is either deleted or becomes the next runbook written. Upgrade procedure: preflight checks, backup verification, staged rollout, health gates, rollback criteria and steps, and a compatibility matrix of supported versions.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Handover and operability: runbooks, SLOs, upgrades, customer-owned operations into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```text
+operability_score = alerts_with_runbooks / total_alerts
+                    x runbooks_rehearsed / runbooks_total
+                    x restore_tests_passed / restore_tests_due
+error_budget      = (1 - SLO) x window   e.g. 99.9% monthly = about 43 minutes
+```
 
-## Worked example (hypothetical)
+Knowledge transfer is scheduled work: architecture walkthroughs, shadowing during vendor-led incidents, reverse shadowing during customer-led ones, and a named customer owner per subsystem. Access and credentials transfer with least privilege and removal of vendor standing access, replaced by break-glass procedures both sides have tested.
 
-Suppose a team must apply Handover and operability: runbooks, SLOs, upgrades, customer-owned operations under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a vendor hands over an AI claims platform running in an insurer's cloud. The package includes 14 runbooks covering model endpoint throttling, queue backlog, certificate expiry, failed upgrade rollback, and data-sync lag; dashboards for SLO burn, cost per claim, and eval quality drift; and an upgrade rehearsal in staging where the insurer's operators perform the full procedure unaided. Two gaps surface: the rollback runbook assumes a database snapshot step nobody had automated, and the throttling alert pages the wrong team. Both are fixed before go-live. Ninety days later the insurer handles a model-provider outage using the degradation runbook, switching to a secondary model, without vendor involvement; that incident, not the handover meeting, is the proof of transfer.
 
-- How would you measure whether Handover and operability: runbooks, SLOs, upgrades, customer-owned operations is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Model | Customer operates | Vendor operates | Fits |
+|---|---|---|---|
+| Vendor-managed service | Nothing but usage | Everything | SaaS, low customer ops appetite |
+| Shared operations | Infra, first response | Product layer, escalations | Customer-cloud deployments |
+| Customer-owned | Everything, vendor on call for defects | Fixes and guidance | Regulated, skilled customer teams |
+| Build-operate-transfer | Takes over in phases | Initially all, then advisory | Large programmes with skills transfer |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+Shared operations fails when the boundary is vague; the RACI per alert and per change type is the actual contract.
+
+## Failure modes & traps
+
+- Runbooks written by builders, never executed by operators, full of assumed context and stale console paths.
+- Alerts with no owner or runbook, training operators to ignore the pager.
+- SLOs agreed without error-budget policy, so burn has no consequence until breach.
+- Upgrade path untested in the customer's environment, first exercised during a security patch under time pressure.
+- Vendor standing access left in place after handover, violating the customer's policy and the contract.
+- Knowledge concentrated in one customer engineer whose departure re-orphans the system.
+
+## Interview follow-ups
+
+**Q: How do you prove handover worked?** A: Customer operators execute runbooks and an upgrade unaided in rehearsal, then handle a real incident within SLO; documentation alone proves nothing.
+
+**Q: What belongs in a runbook?** A: Symptom, impact, diagnosis with exact steps, mitigation, escalation trigger, and evidence to capture; linked from the alert itself.
+
+**Q: How do SLOs and error budgets govern operations?** A: Budget burn triggers agreed consequences, reliability work or change freeze, before the SLO breaches; 99.9% monthly allows about 43 minutes of downtime.
+
+**Q: Where is the vendor/customer boundary?** A: Explicit RACI per alert and change type: customer owns infrastructure and first response, vendor owns product defects and guidance, with tested break-glass access.
+
+**Q: How do upgrades stay safe in customer-owned ops?** A: Preflight checks, verified backups, staged rollout with health gates, rehearsed rollback, and a supported-version matrix.
+
+Handover also needs a calendar: patch cadence, certificate renewal dates, backup restore test schedule, access review dates, and the next upgrade window, each with a named owner on the receiving side. Operability decays on schedule, so the recurring obligations transfer as dated commitments, not as advice in a closing presentation.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Handover = operators can run worst days unaided, rehearsed not documented.
+- Every alert links a runbook; every runbook has an owner and a rehearsal date.
+- SLOs need error-budget consequences agreed in advance.
+- RACI per alert/change type is the real operating contract.
+- Remove vendor standing access; test break-glass both ways.
 
-## Mastery check
+## Primary sources
 
-- Explain Handover and operability: runbooks, SLOs, upgrades, customer-owned operations in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html
+- AWS Documentation, Agentic AI Lens guardrails/evaluations (Bedrock Guardrails, AgentCore Evaluations/Observability): https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/agentsec04-bp01.html
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Google Cloud Documentation, Configure Model Armor on a gateway (Agent Gateway guardrails): https://cloud.google.com/gemini-enterprise-agent-platform/govern/configure-model-armor
+- Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/

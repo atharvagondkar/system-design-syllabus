@@ -5,63 +5,67 @@ order: 395
 ---
 # Trace sampling, redaction, retention and privacy for AI telemetry
 
-> 17.6 AI telemetry & observability · Priority P0
+## Definition
+Trace sampling, redaction and retention design decides which AI telemetry is kept, in what form, and for how long, balancing debuggability and eval value against storage cost and privacy/legal risk. Sampling selects a subset of traces (head-based at request start, tail-based after outcome known). Redaction removes or masks sensitive content — PII, secrets, regulated data — from prompts, tool arguments and outputs before storage. Retention tiers data by sensitivity and usefulness over time.
 
-## Why this matters
+## Diagram
 
-Trace sampling, redaction, retention and privacy for AI telemetry is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| raw traces         | --> | sample + redact    | --> | retained telemetry |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- privacy deletion ----+
+```
 
-## Core intuition
+## Intuition
+AI traces are unusually dangerous telemetry: they contain the actual content users typed, documents retrieved, and actions taken. Keeping everything forever maximises both debugging power and breach impact. The design goal is to keep the maximum signal per unit of risk: rich metadata for all requests, full payloads for a sampled, redacted, access-controlled subset, and short fuses on anything sensitive.
 
-Head vs tail sampling (keep failures/expensive runs), prompt/completion content capture opt-in, PII redaction before export, retention tiers. Cost angle: full-content traces are a storage and compliance liability — sample content, keep metadata.
+## How it works / Formal theory
+Sampling strategies: head sampling (decide at start, e.g. 5% of requests) is simple and unbiased but wastes budget on boring successes; tail sampling buffers spans and keeps traces matching policies — errors, slow, expensive, low judge score, safety-flagged — plus a small uniform baseline for unbiased estimation. Stratified sampling oversamples rare high-value segments (new model version, enterprise tenant, non-English) with sampling weights recorded for reweighting.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Redaction pipeline: pattern-based detectors (emails, phone, card numbers, API keys), NER models for names/addresses, allowlist-based field handling for tool arguments (store hashes or ids, not raw values), and format-preserving masking where structure matters for debugging. Redaction must run before persistence, ideally in the collector/SDK, and its own failure mode must be fail-closed for regulated data. Measure redactor precision/recall on labelled samples; a redactor that misses 2% of card numbers is a compliance incident waiting for volume.
 
-## Deep dive
+Retention tiers (illustrative): aggregated metrics 13+ months; span metadata (versions, tokens, latency, status) 90 days; redacted payloads 14–30 days; raw payloads, where legally permitted at all, hours–days in a restricted store. Deletion must propagate to derived datasets (eval sets mined from traces) and backups per policy; user deletion requests (GDPR/CCPA-style) require trace lookup by subject id, which itself must be stored as a pseudonymous key.
 
-- **Head vs tail sampling (keep failures/expensive runs)** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Prompt/completion content capture opt-in, PII redaction before export, retention tiers. Cost angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Full-content traces are a storage and compliance liability — sample content, keep metadata** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Access control: role-based access to payload stores, audit logging of trace views, break-glass process for incident debugging, and tenant isolation in multi-tenant systems.
 
-## How to reason about it in an interview
+```
+keep_probability(trace) = base_rate
+  raised to 1.0 if error / safety_flag / cost > threshold / latency > SLO
+  payload stored only after redaction; raw payload TTL << metadata TTL
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Trace sampling, redaction, retention and privacy for AI telemetry into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: an agent platform handling 2M tasks/day. Full traces average 60KB with payloads → 120GB/day raw. Policy: metadata for 100% (4KB/trace, 90 days ≈ 720GB), tail-sampled payloads: all errors/safety flags (~1.5%) plus 2% baseline ≈ 70k traces/day, redacted, 21-day retention ≈ 88GB. Redaction catches emails/cards/keys by pattern plus NER for names; quarterly audit on 2,000 sampled payloads finds residual PII in 0.3% of traces, mostly free-text addresses — a second-pass model is added for address-like spans. A user deletion request is executed via pseudonymous subject key across trace store and two derived eval datasets within the policy window, with the deletion itself audit-logged. Debugging capability is preserved: any incident class has full exemplars, and unbiased quality estimation uses the weighted baseline sample.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Strategy | Signal kept | Cost | Privacy risk | Bias |
+|---|---|---|---|---|
+| Keep everything | Maximum | Highest | Highest | None |
+| Head sampling 1–5% | Uniform subset | Low | Medium | Low |
+| Tail sampling | Failures/outliers rich | Medium | Medium | High (by design) |
+| Metadata only | Versions/tokens/latency | Lowest | Low | None |
+| Redacted payloads | Content minus PII | Medium | Low–medium | Redactor blind spots |
 
-Suppose a team must apply Trace sampling, redaction, retention and privacy for AI telemetry under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+- Sampling decisions that discard exactly the rare failure class later under investigation, with no baseline.
+- Redaction applied at query time instead of ingest, leaving raw PII in storage and backups.
+- Secrets in tool arguments (tokens, connection strings) persisted in traces and visible to all engineers.
+- Derived eval datasets exempted from retention/deletion, becoming a permanent PII copy.
+- Sampling weights not recorded, so quality estimates from tail-sampled traces are wildly pessimistic.
+- Trace access unaudited; insider browsing of user conversations undetectable.
 
-## Follow-up questions to expect
-
-- How would you measure whether Trace sampling, redaction, retention and privacy for AI telemetry is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Head vs tail sampling?** A: Tail for incident/eval value (keep errors, slow, expensive, low-score), plus a small head-sampled baseline for unbiased rates; record weights.
+**Q: Where does redaction run?** A: Before persistence, in SDK/collector, fail-closed for regulated classes; audited for residual PII.
+**Q: Retention design?** A: Tier by sensitivity: metrics longest, metadata medium, redacted payloads short, raw payloads shortest or never.
+**Q: User asks for deletion?** A: Pseudonymous subject key enables lookup across traces and derived datasets; propagate to backups per policy; audit the deletion.
+**Q: Debugging needs raw content — now what?** A: Break-glass access with approval, time-boxed, audit-logged; or reproduce from redacted payload plus structure-preserving masks.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Trace sampling, redaction, retention and privacy for AI telemetry in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Metadata for all; payloads sampled, redacted, access-controlled, short-lived.
+- Tail sampling keeps errors/outliers; keep a weighted uniform baseline for unbiased estimates.
+- Redact before storage; measure redactor recall; fail closed on regulated data.
+- Retention tiers by sensitivity; deletion propagates to derived datasets.
+- Audit trace access; tenant isolation; pseudonymous subject keys.

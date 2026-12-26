@@ -5,64 +5,71 @@ order: 400
 ---
 # Prefix caching mechanics: block hashing, cache salts, hit economics
 
-> 17.7 LLM serving latest: vLLM & beyond · Priority P0
+## Definition
+Prefix caching reuses KV-cache computation for shared prompt prefixes across requests: if a new request begins with the same tokens as a previous one (system prompt, few-shot examples, shared document, conversation history), the engine skips prefill for those tokens and reuses stored KV blocks. In vLLM-style paged designs, blocks are identified by hashing their token contents (chained with parent block hashes), reference-counted, and evicted LRU when memory is needed. Cache salts are per-tenant/request namespace keys mixed into hashes to isolate sharing where reuse would leak information.
 
-## Why this matters
+## Diagram
 
-Prefix caching mechanics: block hashing, cache salts, hit economics is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| prompt prefix      |     | block hash + cache |     | KV cache hit/miss  |
+|                    | --> | salt               | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- hit economics ----+
+```
 
-## Core intuition
+## Intuition
+Most production prompts share large prefixes: identical system prompts, tool definitions, retrieved documents, multi-turn history. Recomputing their KV for every request is burning GPU on identical arithmetic. Prefix caching converts that repeated compute into memory lookups — but shared caches create correctness, isolation and timing-side-channel questions that must be designed, not discovered.
 
-Hash-chained KV blocks reused across requests sharing system prompts/tool schemas/history; LoRA/multimodal/salt components of the hash. Cost angle: hit ratio as a first-class metric; prompt design (stable prefixes first) as a serving optimisation.
+## How it works / Formal theory
+Mechanics: the token sequence is divided into blocks (e.g. 16 tokens). Each block's hash combines its token ids with the hash of the preceding block, so identical text at different positions or after different prefixes hashes differently — reuse is valid only for true common prefixes. On request arrival, the engine walks blocks from the start, matching hashes to cached blocks, and prefills only the unmatched suffix. Blocks are reference-counted while in use; unreferenced blocks sit in an eviction pool (LRU) until memory pressure reclaims them. Partial final blocks are not shared until filled, since their contents may diverge.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Hit economics:
 
-## Deep dive
+```
+saved_prefill_tokens = matched_prefix_length
+TTFT_saved ≈ matched_tokens / prefill_tokens_per_sec
+capacity_gain ≈ 1 / (1 - hit_token_fraction)   # rough, prefill-bound regimes
+cost: KV memory held for cached blocks vs blocks available for running requests
+```
 
-- **Hash-chained KV blocks reused across requests sharing system prompts/tool schemas/history** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **LoRA/multimodal/salt components of the hash. Cost angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Hit ratio as a first-class metric** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Prompt design (stable prefixes first) as a serving optimisation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Hit rate depends on prompt structure: stable shared prefix first, dynamic content last. Putting a timestamp, user name or request id at the front destroys all downstream matching — the single most common self-inflicted wound. Routing matters too: requests sharing prefixes should land on the same replica (consistent hashing / prefix-aware routing) or hits scatter across the fleet.
 
-## How to reason about it in an interview
+Isolation and salts: in multi-tenant serving, cross-tenant prefix hits can leak existence/timing information (a fast TTFT reveals someone cached that prefix) and, in buggy implementations, content. Cache salts namespace hashes per tenant or trust domain, sacrificing cross-tenant hits for isolation. Within a tenant, sharing is usually desired. Also consider: cached blocks must be invalidated correctly when model/adapter changes — keying by model identity is essential in multi-model serving.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Prefix caching mechanics: block hashing, cache salts, hit economics into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: a support agent prompt = 2,800-token system+tools prefix, 600-token retrieved context (semi-shared), 200-token user turn. Initially a per-request session id sits in the first line; hit rate 4%. Restructuring prompts (static prefix first, session id moved into the user turn) and enabling prefix-aware routing lifts matched tokens to ~2,600/request average. Prefill load falls ~68%, TTFT p95 from 1.9s to 0.7s, and peak fleet requirement drops from 14 to 9 GPUs. Multi-tenancy: enterprise tenants get per-tenant salts (hit rate within tenant stays high; cross-tenant sharing disabled), accepting slightly lower aggregate hits for isolation. Monitoring: hit-token fraction, matched-length distribution, eviction rate — a hit-rate drop alert later catches a prompt-template regression within an hour.
 
-## Worked example (hypothetical)
+Cache warming and persistence are operational extensions: pre-populating shared prefixes at replica startup avoids cold-start TTFT spikes after deploys, and persisting cache blocks to CPU/disk tiers lets restarts and scale-out events retain hit rates. Both need the same isolation discipline as the live cache — warmed or persisted blocks carry tenant and model identity. Measure cold vs warm TTFT separately so deploy impact is visible and warming effectiveness can be verified rather than assumed.
 
-Suppose a team must apply Prefix caching mechanics: block hashing, cache salts, hit economics under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Design choice | Hit rate | Isolation | Risk |
+|---|---|---|---|
+| Global shared cache | Highest | None | Timing leaks across tenants |
+| Per-tenant salt | High within tenant | Strong | Lower aggregate sharing |
+| Per-request salt (no sharing) | Zero | Maximum | Pays full prefill always |
+| Prefix-aware routing | Higher effective hits | Neutral | Load imbalance if hot prefix |
+| Random routing | Hits scattered | Neutral | Cache duplicated per replica |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Dynamic fields early in the prompt silently zeroing hit rate.
+- Reporting request hit rate instead of token hit fraction; matching 16 tokens of 4,000 is not a hit that matters.
+- Cache memory starving running requests, causing preemptions that erase prefill savings.
+- Cross-tenant sharing without salts in regulated contexts; timing side channels.
+- Stale blocks reused across model/LoRA changes due to incomplete cache keying.
+- Hot-prefix routing imbalance overloading one replica while others idle.
 
-- How would you measure whether Prefix caching mechanics: block hashing, cache salts, hit economics is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: How does block hashing ensure correctness?** A: Hash chains include parent hash, so a block matches only if the entire preceding prefix matches; partial blocks are not shared.
+**Q: Why salts?** A: Namespace isolation between tenants/trust domains, preventing cross-tenant reuse and timing leakage, at some hit-rate cost.
+**Q: Prompt design rules for caching?** A: Static shared content first, dynamic content last; stable tool/system text; avoid timestamps/ids up front.
+**Q: Hit rate dropped after a deploy — checks?** A: Prompt template diff, routing changes, cache memory/eviction pressure, model keying.
+**Q: When is prefix caching not worth it?** A: Little shared prefix, memory-constrained serving where cache blocks cause preemptions, or strict isolation requirements.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Prefix caching mechanics: block hashing, cache salts, hit economics in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Reuse KV blocks for common prefixes via chained block hashes; prefill only the suffix.
+- Static-first prompt structure and prefix-aware routing drive hit-token fraction.
+- Salts isolate tenants; key cache by model/adapter identity.
+- Monitor hit-token fraction, matched length, evictions; alert on decay.
+- Cache memory trades against running-request capacity.

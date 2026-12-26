@@ -3,65 +3,94 @@ title: Migration patterns: rehost, replatform, refactor, retire — and strangle
 group: 18 · Cloud deployment architecture: AWS · GCP · Azure
 order: 461
 ---
-# Migration patterns: rehost, replatform, refactor, retire — and strangler fig
 
-> 18.6 Multi-cloud, hybrid & migration · Priority P1
+## Definition
 
-## Why this matters
+Cloud migration patterns describe how much of an application changes as it moves. The classic set, from AWS's 7 Rs, includes retire (switch off), retain (keep on premises), rehost (lift-and-shift to cloud VMs), relocate (move hypervisor-level, such as VMware to cloud), replatform (lift, tinker, and shift, for example to a managed database), repurchase (replace with SaaS), and refactor (re-architect for cloud-native services). The strangler fig pattern is an incremental replacement strategy: route traffic through a facade, implement new slices behind it one at a time, and shrink the legacy system until it can be retired.
 
-Migration patterns: rehost, replatform, refactor, retire — and strangler fig is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           | rehost, replatform, refactor, retire - |
+           |           and strangler fig            |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-6/7 Rs applied with sequencing, dual-run and data-sync strategies, strangler-fig incremental replacement. Follow-ups: migrating a stateful system with zero-downtime cutover and rollback.
+## Intuition
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Migration is a portfolio decision, not a per-application beauty contest. Most estates contain applications nobody should refactor: stable, low-change systems whose value is that they work. Rehosting them buys data-centre exit and hardware refresh avoidance quickly. Refactoring pays only where change velocity, scale elasticity, or unit cost will repay months of engineering. The strangler fig exists because big-bang rewrites of revenue systems have a notorious failure record; slicing by business capability keeps the system earning while it changes underneath.
 
-## Deep dive
+## How it works / Formal theory
 
-- **6/7 Rs applied with sequencing** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Dual-run and data-sync strategies, strangler-fig incremental replacement. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Migrating a stateful system with zero-downtime cutover and rollback** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Assess each application on business criticality, change frequency, technical health, licence constraints, data gravity, and coupling. Score the options with total cost over a horizon, including the cost of running both sides during transition:
 
-## How to reason about it in an interview
+```text
+option_cost = migration_effort + dual_run_months x dual_run_cost
+            + run_cost_per_year x horizon + risk_premium
+refactor if (annual_saving + velocity_value) x horizon > refactor_cost - rehost_cost
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Migration patterns: rehost, replatform, refactor, retire — and strangler fig into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Rehosting needs landing-zone foundations first: network, identity, backup, and observability, plus right-sizing because on-premises VMs are typically over-provisioned. Replatforming swaps self-managed components for managed equivalents, database to RDS/Cloud SQL/Azure SQL, queue to a managed broker, cutting patching toil without changing application logic. Refactoring decomposes along domain boundaries, introduces event-driven integration, and adopts serverless or container platforms.
 
-## Worked example (hypothetical)
+Strangler fig mechanics: put a routing layer (API gateway, reverse proxy, or DNS-weighted facade) in front of the legacy system; for each capability, build the new implementation, synchronise data (change data capture from legacy tables is common), shift a slice of traffic, compare outputs, then cut over fully and delete the legacy slice. The facade also absorbs protocol translation so clients never change twice.
 
-Suppose a team must apply Migration patterns: rehost, replatform, refactor, retire — and strangler fig under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a retailer has 120 applications and a data-centre lease ending in 18 months. Discovery finds 15 can retire, 70 rehost as-is, 25 replatform onto managed databases, and 10 justify refactor, including the order platform. The order platform migrates by strangler fig: a gateway fronts the legacy monolith; product catalogue reads move first (low risk, cacheable), then basket, then checkout last because it touches payments. Change data capture keeps the new order store fed from legacy tables during transition, and shadow traffic compares totals before each cutover. Dual-run cost is budgeted for nine months. The lease deadline is met by the rehost wave, while refactor value arrives on its own schedule instead of blocking the exit.
 
-- How would you measure whether Migration patterns: rehost, replatform, refactor, retire — and strangler fig is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Pattern | Speed | Change risk | Cloud benefit captured | Fits |
+|---|---|---|---|---|
+| Retire | Fastest | None after switch-off | Full saving | Unused or duplicated apps |
+| Rehost | Weeks per wave | Low | Data-centre exit, elasticity limited | Stable, low-change systems |
+| Replatform | Weeks-months | Medium-low | Managed services cut toil | Self-managed DB/queue burden |
+| Repurchase | Medium | Process change risk | SaaS feature velocity | Commodity functions like CRM |
+| Refactor | Months+ | Highest | Elasticity, velocity, unit cost | Differentiating, fast-changing systems |
+| Strangler fig | Incremental | Spread over slices | Progressive, revenue-safe | Large monoliths that cannot stop |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+The common failure is choosing refactor for everything, which converts a migration programme into a multi-year rewrite with a lease deadline attached.
+
+## Failure modes & traps
+
+- Lift-and-shift of over-provisioned VMs at cloud list prices, producing a bill higher than the data centre and a backlash against the programme.
+- Licence traps: software licensed per core or per socket can explode in cost or breach terms on cloud instance shapes.
+- Data gravity ignored: the application moves but its database stays, and every query pays WAN latency.
+- Dual-run without an end date: both systems live for years, doubling cost and halving clarity about which is authoritative.
+- Strangler facade becomes permanent, accumulating translation logic nobody owns.
+- Migration waves ordered by technical ease while the hardest, most coupled systems are left until the deadline is immovable.
+
+## Interview follow-ups
+
+**Q: Rehost versus refactor, how do you decide?** A: By change frequency, differentiation, and maths over a horizon: refactor only where velocity or unit-cost savings repay the effort; rehost stable systems to exit facilities fast.
+
+**Q: What is the strangler fig pattern?** A: A facade routes traffic; new implementations replace legacy slices capability by capability with data sync and shadow comparison until the legacy system is empty.
+
+**Q: Why do migrations cost more than expected?** A: Dual-running, licence terms, data transfer and egress, right-sizing skipped, and the landing zone and operating model arriving after the first wave.
+
+**Q: How do you sequence waves?** A: Foundations first, then low-risk applications to prove the platform, then coupled systems with their dependencies mapped; hardest last only if the deadline allows.
+
+**Q: When is retain the right answer?** A: Latency to local equipment, residency or air-gap rules, or a system near end-of-life where migration spend cannot be recovered.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- 7 Rs: retire, retain, rehost, relocate, replatform, repurchase, refactor.
+- Refactor where change velocity pays; rehost where stability is the value.
+- Strangler fig: facade + slice-by-slice replacement + CDC data sync + shadow checks.
+- Budget dual-run explicitly with an end date.
+- Right-size on the way in; check licences before the wave, not after.
 
-## Mastery check
+## Primary sources
 
-- Explain Migration patterns: rehost, replatform, refactor, retire — and strangler fig in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Well-Architected Framework pillars (six pillars): https://docs.aws.amazon.com/wellarchitected/latest/framework/workloads.html
+- AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html
+- Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones

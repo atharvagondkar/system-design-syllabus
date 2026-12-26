@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,85 @@
 </aside>
 <main><article><h1 id="non-functional-requirements-scale-latency-consistency-availability-targets">Non-functional requirements: scale, latency, consistency, availability targets</h1>
 <blockquote>1.1 Framing the problem · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Non-functional requirements: scale, latency, consistency, availability targets is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Turn vague scale into numbers: DAU, QPS, p99 latency, consistency needs per feature. These drive every later trade-off, so state them per operation, not globally.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Turn vague scale into numbers</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>DAU, QPS, p99 latency, consistency needs per feature. These drive every later trade-off</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>So state them per operation, not globally</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Non-functional requirements: scale, latency, consistency, availability targets into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A non-functional requirement is a measurable bound on a system's behaviour under a stated workload: throughput (requests/second), latency distribution (p50/p95/p99), availability (fraction of successful requests or time), consistency model per operation, durability (probability of data loss), and cost. "Scalable and fast" is an aspiration; "30,000 read QPS, p99 &lt; 200 ms, 99.95% availability, read-your-writes for the author, stale-by-60s acceptable for followers" is a specification an architecture can be checked against.</p>
+<h2 id="intuition">Intuition</h2>
+<p>NFRs are the forces that bend an architecture. The same functional spec — store and fetch posts — yields a single Postgres instance at 100 QPS, a cached read-replica fleet at 50,000 QPS, and a multi-region eventually-consistent store at 50,000 QPS with a 99.99% target and users on three continents. If your design would be unchanged when the numbers move 100x, the numbers were decoration.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>                 NFR targets (per operation)
+        +----------------+----------------+----------------+
+        v                v                v                v
+   Throughput        p99 latency     Availability     Consistency
+   (peak QPS)        (budget/hop)    (error budget)   (per entity)
+        |                |                |                |
+        v                v                v                v
+   fleet size       cache / region   replicas/failover  quorum / async
+        +----------------+----------------+----------------+
+                         |
+                         v
+              Cost ceiling checks every choice</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>State four families, each with units:</p>
+<pre><code>Scale:        DAU, avg/peak QPS (read vs write separately), data volume, growth
+Latency:      p50 and p99 per operation, measured client-side, incl. network
+Availability: target nines + error budget; what counts as "down" (5xx? slow?)
+Consistency:  strong / read-your-writes / monotonic reads / eventual, per operation
+Durability:   RPO (max data-loss window), backup/restore, replication factor</code></pre>
+<p>Availability budgets make targets concrete:</p>
+<pre><code>99.9%   -&gt; 43.2 min downtime/month     99.95% -&gt; 21.6 min/month
+99.99%  -&gt; 4.32 min/month              99.999% -&gt; 26 s/month
+error budget = (1 - target) x total requests   (request-based SLI)</code></pre>
+<p>Composite availability multiplies for serial dependencies:</p>
+<pre><code>A_total = A1 x A2 x A3     0.999^3 = 0.997  (three "three-nines" deps = 99.7%)</code></pre>
+<p>Latency budgets decompose additively across hops, which is how you catch impossible targets: a 100 ms p99 budget cannot contain two cross-region calls at 80 ms RTT each, whatever the code quality.</p>
+<pre><code>p99_total &lt;= DNS + TLS + LB + app + cache/DB + serialisation + client render</code></pre>
+<p>Throughput and latency connect through Little's Law, <code>concurrency = QPS × latency_seconds</code>: 30,000 QPS at 100 ms mean latency means ≈3,000 requests in flight, which sizes connection pools and thread counts.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Non-functional requirements: scale, latency, consistency, availability targets under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Non-functional requirements: scale, latency, consistency, availability targets is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical photo-sharing service: 50M DAU, each views 100 photos/day and uploads 0.2/day.</p>
+<pre><code>reads  = 50M x 100 / 86,400  = ~58,000 QPS avg, ~175,000 peak (3x)
+writes = 50M x 0.2 / 86,400  = ~116 uploads/s avg
+storage= 10M uploads/day x 2 MB = 20 TB/day ingress (before derivatives)</code></pre>
+<p>NFRs: feed p99 &lt; 300 ms (CDN-served thumbnails), upload accepted p99 &lt; 2 s with async processing, availability 99.95% for reads, 99.9% for uploads, follower counts eventual, own uploads read-your-writes. Consequences: reads need a CDN plus cache tier (a database cannot serve 175k image QPS); writes are small enough for one primary with replicas; async pipelines absorb processing spikes. Notice each NFR maps to a component; that mapping is the answer's spine.</p>
+<pre><code>upload -&gt; API -&gt; object storage -&gt; queue -&gt; resize workers -&gt; CDN
+view   -&gt; CDN edge cache --miss--&gt; origin (object storage) 
+feed   -&gt; API -&gt; cache -&gt; DB replicas</code></pre>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Tightening this NFR</th><th>Buys</th><th>Costs</th></tr></thead><tbody>
+<tr><td>p99 500 ms → 100 ms</td><td>User-perceived speed</td><td>Edge caching, denormalisation, less fan-out</td></tr>
+<tr><td>99.9% → 99.99%</td><td>10x less downtime</td><td>Multi-AZ/region, automated failover, on-call</td></tr>
+<tr><td>Eventual → strong consistency</td><td>Simpler client logic</td><td>Coordination latency, lower availability in partitions</td></tr>
+<tr><td>Durability RPO 1 h → 0</td><td>No acknowledged-write loss</td><td>Synchronous replication, write latency</td></tr>
+<tr><td>Cost cap halved</td><td>Margin</td><td>Colder storage tiers, smaller cache, batching</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Non-functional requirements: scale, latency, consistency, availability targets in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Averages instead of percentiles</strong>: mean latency hides the tail users actually feel; always quote p95/p99.</li>
+<li><strong>Nines without a definition</strong>: 99.99% of what — requests, minutes, which endpoints, excluding planned maintenance?</li>
+<li><strong>Impossible conjunctions</strong>: strong consistency + multi-region active-active + 20 ms writes violates round-trip physics.</li>
+<li><strong>Scale without peak factor</strong>: designing for average QPS guarantees failure at the daily peak, let alone a launch spike.</li>
+<li><strong>Ignoring growth and retention</strong>: 20 TB/day is 7.3 PB/year; retention policy is an NFR with a bill attached.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you pick a latency target if none is given?</strong></p>
+<p>A: Anchor on user perception: &lt;100 ms feels instant, ~300 ms acceptable for feeds, &gt;1 s needs progress UI. State p99, not mean.</p>
+<p><strong>Q: Is 99.99% availability always better?</strong></p>
+<p>A: No — each nine roughly multiplies engineering and operational cost. Match it to failure cost: payments justify it, internal dashboards rarely do.</p>
+<p><strong>Q: Where does consistency actually need to be strong?</strong></p>
+<p>A: Where invariant violations cost money or safety: balances, inventory, seat booking. Counts, feeds and presence tolerate staleness.</p>
+<p><strong>Q: Read QPS is 100x write QPS. What changes?</strong></p>
+<p>A: Cache aggressively, replicate reads, denormalise on write; write path can afford expensive fan-out because it is rare.</p>
+<p><strong>Q: How do NFRs interact with cost?</strong></p>
+<p>A: Express as cost per 1,000 requests or per DAU/month; a design 3x over budget is a failed design even if correct.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>NFR = number + unit + workload + measurement point, per operation.</li>
+<li>99.9/99.95/99.99% ≈ 43.2 / 21.6 / 4.3 min downtime per month.</li>
+<li>Serial dependencies multiply: 0.999³ ≈ 99.7%.</li>
+<li>Latency budget = sum of hop budgets; check against RTT physics.</li>
+<li>Concurrency = QPS × latency (Little's Law) sizes pools and threads.</li>
 </ul></article><nav class='pager'><a href='0001-clarifying-requirements-functional-vs-non-functional.html'>&larr; Clarifying requirements: functional vs non-functional</a><a class='next' href='0003-assumptions-constraints-and-out-of-scope-narration.html'>Assumptions, constraints and out-of-scope narration &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

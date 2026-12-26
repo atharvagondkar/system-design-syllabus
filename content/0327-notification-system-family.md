@@ -5,62 +5,74 @@ order: 327
 ---
 # Notification system family
 
-> 16.2 Canonical case families · Priority P1
+## Prompt, objective, constraints
+Design a notification system: product events trigger push, email, SMS, and in-app notifications to millions of users, respecting preferences, quiet hours, and provider limits. Objective: fan-out architecture, deduplication, prioritisation, deliverability, and user controls. Constraints: transactional messages (OTP, receipts) are latency-critical and must not queue behind marketing blasts; providers (APNs/FCM, email, SMS) have quotas and failure modes; duplicate or spammy notifications destroy trust and app installs.
 
-## Why this matters
+## Diagram
 
-Notification system family is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| event producers    |     | preference +       |     | APNs/FCM/email/SMS |
+|                    | --> | dedupe             | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- delivery receipts ----+
+```
 
-## Core intuition
+## Clarifying questions
+Channels and volumes per channel? Transactional vs marketing mix and latency SLOs? Preference model: per-category opt-in/out, quiet hours, frequency caps? Templates/localisation? Delivery tracking and analytics needs? Scheduled/delayed notifications? Compliance: consent records, unsubscribe, regional rules?
 
-Multi-channel fan-out, preferences, dedupe, provider rate limits, delivery tracking.
+## Structure
+Event producers → notification API/queue → preference and policy check → template rendering/localisation → per-channel dispatchers with provider adapters → delivery receipts and analytics. Supporting: device token registry, user preference store, rate limiters per provider/user, dead-letter queues, campaign scheduler, in-app inbox store.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Quantified model solution
+Hypothetical: 100M users, 1B notifications/day across channels ≈ 11,600/s average, campaign peaks 10×. Separate priority lanes: transactional queue with reserved capacity and p99 dispatch under 5 s; marketing lane throttled to provider quotas and user frequency caps. Device tokens: 150M tokens with platform, app version, last-seen; invalid-token feedback from APNs/FCM prunes registry continuously — sending to dead tokens wastes quota and hurts sender reputation.
 
-## Deep dive
+Deduplication: idempotency key per (event, user, channel) with a dedupe store TTL of hours-days, because producers retry and events duplicate. Collapse keys/coalescing: multiple likes become "Alice and 12 others liked your post" — aggregation window per category reduces volume and annoyance. Preference check order: global opt-out → category preference → quiet hours (user timezone) → frequency cap → channel fallback (push failed → in-app inbox; critical alert → SMS). Provider management: connection pooling to APNs (HTTP/2), FCM batching, email via SES/SendGrid-class providers with bounce/complaint webhooks suppressing bad addresses, SMS via aggregators with per-country routing and cost controls (SMS at ~$0.01-0.05/message makes channel choice an economic decision; OTP fallbacks priced explicitly).
 
-- **Multi-channel fan-out** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Provider rate limits, delivery tracking** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Scheduling: delayed notifications in a time-partitioned store or delay queue, re-checked against preferences at send time, not schedule time. Analytics: sent/delivered/opened events streamed to aggregation; per-campaign and per-template metrics; holdout groups to measure incremental value of marketing sends.
 
-## How to reason about it in an interview
+Template and content governance is its own subsystem: versioned templates with localisation, preview rendering, approval for marketing copy, and link tracking that respects privacy rules. Send-time optimisation and channel selection can be model-driven, but guardrails — caps, quiet hours, opt-outs — remain hard constraints the model cannot override. Deliverability operations monitor bounce/complaint rates, sender domain authentication (SPF/DKIM/DMARC), and provider reputation dashboards, because a single spammy campaign can throttle transactional email sharing the domain. Separating transactional and marketing sending domains/IP pools protects receipts and OTPs from campaign reputation damage.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Notification system family into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
+| Choice | Wins when | Loses when |
+|---|---|---|
+| Single queue all traffic | simplicity | marketing blast delays OTP |
+| Priority lanes per class | SLO isolation | capacity planning complexity |
+| Push-first with fallback | cost, immediacy | token churn, OS throttling |
+| SMS for critical only | reach, reliability | per-message cost, fraud (SMS pumping) |
+| Immediate send | freshness | notification fatigue |
+| Digest/coalescing | user experience, volume | latency for time-sensitive items |
+| In-app inbox as record | persistence, audit | storage, read-state sync |
 
-## Worked example (hypothetical)
+## Scaling and cloud mapping
+Stateless dispatchers scaled per channel; queues partitioned by priority and provider. AWS: SQS priority queues, SNS/SES/Pinpoint, DynamoDB token/preference stores, EventBridge scheduler. GCP: Pub/Sub, FCM, Cloud Tasks, Firestore/Bigtable. Azure: Service Bus, Notification Hubs, Communication Services, Cosmos DB. Multi-region: send from user-home region for latency/compliance; preference store replicated with strong reads for opt-outs — an unsubscribe must take effect everywhere promptly.
 
-Suppose a team must apply Notification system family under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+Marketing campaign starving transactional lane. Duplicate sends from producer retries without idempotency keys. Stale device tokens and email addresses degrading deliverability/reputation. Quiet-hours computed in server timezone instead of user timezone. Preference check only at enqueue, so an opt-out during queue delay is ignored. SMS pumping fraud draining budget via fake signups. No frequency cap: five teams each sending "occasionally" equals daily spam.
 
-## Follow-up questions to expect
+## Interview follow-ups
+**Q: OTP must arrive in seconds during a campaign?** A: Reserved transactional lane, provider capacity headroom, fallback channel, latency alerting per lane.
+**Q: User opted out mid-campaign?** A: Preference re-check at dispatch; suppression lists updated in near real time.
+**Q: Exactly-once notification?** A: At-least-once delivery plus dedupe keys and collapse semantics; true exactly-once across providers is not available.
+**Q: Measure notification value?** A: Holdout groups, incremental conversion/retention, opt-out and uninstall guardrails per campaign.
+**Q: Provider outage?** A: Queue with TTL (stale notifications dropped, not delivered late), secondary provider for critical channels.
 
-- How would you measure whether Notification system family is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Rubric & closing
+Strong answers isolate priority lanes, dedupe, respect preferences at dispatch, and manage provider quotas/reputation. Closing: "Events enter priority lanes — transactional isolated from marketing — pass preference, quiet-hour, and frequency-cap checks at dispatch, and fan out through per-channel adapters with provider-aware throttling. Idempotency keys and coalescing prevent duplicates and spam, token/address hygiene protects deliverability, and stale messages expire instead of arriving late. Analytics with holdouts keep volume honest against user value."
 
 ## Cheat sheet
+- Priority lanes: OTP/receipts never queue behind campaigns.
+- Idempotency key per event-user-channel; collapse/coalesce social notifications.
+- Preferences + quiet hours (user TZ) checked at dispatch time.
+- Token/bounce hygiene protects quota and sender reputation.
+- SMS priced per message: critical fallback only, guard against pumping fraud.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain Notification system family in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq

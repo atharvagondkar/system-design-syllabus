@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,56 +533,86 @@
 </aside>
 <main><article><h1 id="assumptions-constraints-and-out-of-scope-narration">Assumptions, constraints and out-of-scope narration</h1>
 <blockquote>1.1 Framing the problem · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Assumptions, constraints and out-of-scope narration is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Say assumptions out loud and check them with the interviewer. Silent assumptions are the most common way strong candidates design the wrong system.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Say assumptions out loud and check them with the interviewer. Silent assumptions are the most common way strong candidates design the wrong system</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Assumptions, constraints and out-of-scope narration into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>An <strong>assumption</strong> is a value or behaviour you adopt without confirmation so design can proceed ("peak is 3x average"). A <strong>constraint</strong> is a bound you may not violate ("data must stay in the EU", "existing Postgres, no new datastore this quarter"). <strong>Out of scope</strong> is an explicit exclusion ("no payments, no search ranking, no admin console"). Narrating all three aloud turns private guesses into shared, correctable premises.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Every design rests on premises; the only choice is whether they are visible. A silent assumption that reads dominate produces a cache-heavy design that collapses if the interviewer intended a write-heavy logging system — and the failure looks like bad engineering rather than a mismatched premise. Stated assumptions fail gracefully: the interviewer corrects one number and the rest of the reasoning survives.</p>
+<p>Think of the opening minutes as negotiating a contract for the next forty: what will be built, at what scale, under what limits, and what will deliberately not be built.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Interview prompt
+      |
+      v
++-------------------+     +--------------------+
+| Assumption ledger |----&gt;| Design decisions   |
+| DAU, peak, ratio  |     | sized from ledger  |
++-------------------+     +---------+----------+
+      |                             |
+      v                             v
+ Constraints (hard)          Breakpoints stated:
+ EU data, budget, stack      "breaks at 10x because..."
+      |
+      v
+ Out of scope: named non-goals, revisit on twist</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Keep a visible assumption ledger with four columns:</p>
+<pre><code># | assumption / constraint / exclusion | value | if wrong, what changes
+1 | DAU                                 | 20M   | QPS scales linearly; cache sizing
+2 | read:write                          | 50:1  | fan-out-on-write becomes viable
+3 | peak factor                         | 3x    | headroom, autoscaling thresholds
+4 | consistency, follower counts        | eventual, 60s | counters can be async
+5 | OUT: payments, DMs, ML ranking      | —     | separate systems, named only</code></pre>
+<p>Classify each premise by reversibility. Cheap-to-change assumptions (cache TTL, instance size) need no discussion. Expensive ones (partition key, consistency model, single vs multi-region) deserve an explicit check because reversing them later means re-architecture.</p>
+<p>Sensitivity-check the decisive numbers:</p>
+<pre><code>design_point_QPS = avg_QPS x peak_factor
+headroom         = provisioned_capacity / peak_QPS     (target 1.5-2x)
+breakpoint       = value where current design saturates (state it)</code></pre>
+<p>Saying "this holds to about 80k QPS; beyond that the primary's write throughput is the wall" converts an assumption into a scaling roadmap.</p>
+<p>Constraints deserve the same precision as requirements. "Low budget" is weak; "under roughly $0.50 per 1,000 requests at peak" can be checked against instance and egress prices. Regulatory constraints (GDPR data residency, PCI scope, retention/deletion duties) often decide region topology before any performance discussion.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Assumptions, constraints and out-of-scope narration under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Assumptions, constraints and out-of-scope narration is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Prompt: "Design a chat application." Ledger (hypothetical): 10M DAU; 1:1 and small-group chat in scope; channels/broadcast, voice/video, and end-to-end encryption out of scope; message delivery p99 &lt; 1 s when both parties online; history retained 1 year; ordering guaranteed within a conversation, not across conversations.</p>
+<p>Maths: 10M users × 40 messages/day = 400M messages/day ≈ 4,600 writes/s average, ≈14,000/s peak. At 200 bytes stored per message plus indexes, ≈80 GB/day, ≈29 TB/year before replication. Those numbers justify a partitioned log-structured store keyed by conversation ID, and they show why excluding broadcast channels matters: a 1M-subscriber channel turns one write into 1M deliveries, a different system entirely.</p>
+<pre><code>client --WebSocket--&gt; gateway --publish--&gt; per-conversation log/queue
+                                            |-&gt; online recipient gateway
+                                            |-&gt; push service (offline)
+                                            |-&gt; history store (partitioned)</code></pre>
+<p>If the interviewer then says "actually, add 100k-member channels," the ledger shows exactly which premise broke and which component must change (fan-out), instead of invalidating the whole diagram.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Practice</th><th>Benefit</th><th>Cost / risk</th></tr></thead><tbody>
+<tr><td>State assumption, proceed</td><td>Momentum, correctable</td><td>May build on a wrong premise briefly</td></tr>
+<tr><td>Ask and wait</td><td>Certainty</td><td>Slow; interviewer may have no answer</td></tr>
+<tr><td>Sensitivity range ("10–50M DAU")</td><td>Design robust across range</td><td>More complex capacity story</td></tr>
+<tr><td>Explicit non-goals</td><td>Prevents scope creep</td><td>Can look like avoiding hard parts if overused</td></tr>
+<tr><td>Constraint as budget number</td><td>Checkable trade-offs</td><td>Needs rough price knowledge</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Assumptions, constraints and out-of-scope narration in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Assumption avalanche</strong>: twenty premises before any design; nobody can track them. Cap the ledger near eight items, revisit as needed.</li>
+<li><strong>Hedging everything</strong>: "it depends" without a default reads as indecision. Commit, then note the flip condition.</li>
+<li><strong>Excluding the hard part</strong>: declaring fan-out or consistency out of scope in a feed/booking prompt removes the graded core.</li>
+<li><strong>Treating constraints as preferences</strong>: data-residency or exactly-once payment constraints are not tradeable for latency.</li>
+<li><strong>Never revisiting</strong>: when a follow-up twist changes scale, update the ledger visibly rather than silently redesigning.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Interviewer won't give numbers. Now what?</strong></p>
+<p>A: Propose a plausible tier (e.g. 10M DAU, 3x peak), design to it, and state breakpoints at 0.1x and 10x.</p>
+<p><strong>Q: Which assumptions are most dangerous?</strong></p>
+<p>A: Partition key, consistency model, read:write ratio and data-residency — all expensive to reverse after data exists.</p>
+<p><strong>Q: How do you handle a constraint you think is wrong?</strong></p>
+<p>A: Design within it, quantify its cost ("EU-only adds ~80 ms for US users"), and offer the alternative as a priced option.</p>
+<p><strong>Q: What belongs out of scope by default?</strong></p>
+<p>A: Auth internals, admin tooling, ML ranking, billing — name them, sketch the interface, spend depth on the core.</p>
+<p><strong>Q: Assumption proven wrong mid-interview?</strong></p>
+<p>A: Acknowledge, update the ledger, trace which components change and which survive; that trace is the skill being tested.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Ledger columns: premise, value, consequence if wrong.</li>
+<li>Check expensive-to-reverse premises; default the rest.</li>
+<li>State breakpoints: "holds to ~80k QPS, then X saturates."</li>
+<li>Constraints as numbers (budget/request, residency, RPO) beat adjectives.</li>
+<li>Non-goals protect depth; never exclude the prompt's crux.</li>
 </ul></article><nav class='pager'><a href='0002-non-functional-requirements-scale-latency-consistency-availability-targets.html'>&larr; Non-functional requirements: scale, latency, consistency, availability targets</a><a class='next' href='0004-read-heavy-vs-write-heavy-characterisation.html'>Read-heavy vs write-heavy characterisation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

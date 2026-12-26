@@ -7,61 +7,94 @@ order: 447
 
 > 18.4 IaC, CI/CD & release engineering · Priority P1
 
-## Why this matters
+## Definition
 
-CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+CI/CD pipelines build, test, scan, sign and deploy software: GitHub Actions as the common control plane, plus native services (CodePipeline/CodeBuild, Cloud Build, Azure Pipelines) and deploy engines (Argo CD, CodeDeploy, Cloud Deploy, Azure DevOps environments). The pipeline is where supply-chain security and release safety are enforced mechanically.
 
-## Core intuition
+## Diagram
 
-CodePipeline/CodeBuild vs Cloud Build/Cloud Deploy vs Azure Pipelines/GitHub Actions; artifact promotion and environment gates. Follow-ups: eval gates for prompt/model changes in the same pipeline as code.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |  build, scan, sign, deploy pipelines   |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+A pipeline is a factory with quality gates: every commit produces an immutable artifact with provenance; promotion moves that artifact through environments with increasing scrutiny. If a human can deploy something the pipeline did not build and sign, the gates are decoration.
 
-- **CodePipeline/CodeBuild vs Cloud Build/Cloud Deploy vs Azure Pipelines/GitHub Actions** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Artifact promotion and environment gates. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Eval gates for prompt/model changes in the same pipeline as code** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+Reference pipeline stages:
+1. **Build**: hermetic-ish builds with pinned dependencies, dependency caching, SBOM generation; produce container image or package once.
+2. **Test**: unit, integration, contract tests; coverage and flaky-test quarantine with ownership.
+3. **Scan**: SAST, dependency CVE scan, secret scanning, IaC scanning (checkov/tfsec), container image scan; policy gates with expiring waivers.
+4. **Sign/attest**: cosign keyless signing, SLSA provenance, push to registry by digest.
+5. **Deploy**: GitOps or pipeline-driven rollout to staging, smoke tests, progressive delivery to production with automated rollback on SLO burn.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Identity: CI assumes cloud roles via OIDC federation (GitHub Actions → AWS IAM role / GCP Workload Identity Federation / Azure federated credentials) — no stored cloud keys. Permissions scoped per repo/environment; production deploy roles separate from build roles; environment protection rules require approvals for prod.
 
-## Worked example (hypothetical)
+Per-cloud natives: AWS CodePipeline/CodeBuild/CodeDeploy (blue/green for ECS/EC2/Lambda traffic shifting); GCP Cloud Build + Cloud Deploy (promotion pipelines, canary strategies, Skaffold); Azure Pipelines with environments, approvals, deployment strategies (canary, blue-green) and Azure Artifacts. GitHub Actions dominates for code hosting gravity; runners self-hosted for private network/GPU builds with ephemeral isolation.
 
-Suppose a team must apply CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```
+pipeline_lead_time = queue + build + test + scan + deploy   (optimise the bottleneck stage, parallelise tests)
+change_failure_rate and deployment_frequency (DORA) measure the system, not individual heroics
+```
 
-## Follow-up questions to expect
+Caching and parallelism decide developer experience: layer caches, test sharding, affected-target selection in monorepos (Bazel/Nx/Turbo), and merge queues to keep main green without serialising the company.
 
-- How would you measure whether CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Release governance scales with risk: trunk-based development with short-lived branches for most services, release branches only where app-store or customer constraints demand them, and change records generated from pipeline metadata instead of manual tickets. Artifact retention keeps signed images and provenance for every production deployment long enough for audit and rollback windows. Pipeline performance is a product metric — queue time, feedback time and flake rate reviewed weekly — because slow pipelines quietly teach engineers to batch changes, which raises change-failure rate more than any single gate lowers it. Small, frequent, automated releases are the safety strategy.
 
-## Common traps
+## Worked example
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+Hypothetical: 300 engineers, monorepo, 80 deploys/day to Kubernetes. GitHub Actions with OIDC to AWS, ephemeral self-hosted runners in VPC, affected-service detection so a commit builds only impacted images, test sharding across 16 runners (45 min → 6 min), image scan + sign, Argo CD syncs staging automatically, production via progressive rollout (5% → 25% → 100% with error-rate gates). DORA tracking: deployment frequency, lead time, change failure rate (~8%), time to restore. Flaky tests quarantined automatically after 3 flakes with a 7-day fix SLA; a flaky suite that blocks deploys trains engineers to bypass gates.
+
+Build reproducibility strengthens every gate: pinned base images and dependency lockfiles, deterministic tool versions, and provenance tying artifact to commit and builder identity, so a scan result or signature actually describes the thing being deployed.
+
+## Comparisons & trade-offs
+
+| Dimension | GitHub Actions | AWS native | GCP native | Azure Pipelines |
+|---|---|---|---|---|
+| Build | Hosted/self-hosted runners | CodeBuild | Cloud Build | Microsoft/self-hosted agents |
+| Deploy | Via tools (Argo, kubectl) | CodeDeploy blue/green | Cloud Deploy promotion | Environments, strategies |
+| Cloud auth | OIDC federation | IAM roles | WIF | Federated credentials |
+| Strength | Ecosystem, code proximity | AWS integration | GKE/Cloud Run flow | Enterprise governance, boards |
+| Watch-out | Runner security, cost at scale | Console sprawl | Smaller action ecosystem | YAML complexity |
+
+## Failure modes & traps
+
+Long-lived cloud keys in CI secrets; pipeline scripts curling unpinned tools from the internet; scan gates waived permanently; building separate artifacts per environment; deploy credentials able to modify pipeline definitions; self-hosted runners persistent and shared across repos (cross-contamination); no rollback automation so failed deploys wait for humans.
+
+## Interview follow-ups
+
+**Q: Secure GitHub Actions to cloud?** A: OIDC federation with subject claims scoped to repo/environment, short-lived tokens, least-privilege roles, pinned action versions by SHA.
+
+**Q: Monorepo pipeline scaling?** A: Affected-target graphs, remote build cache, merge queues, test impact analysis; split pipelines per deployable unit.
+
+**Q: Where do database migrations run?** A: As a pipeline stage with expand-contract discipline, backward-compatible schema first, gated separately from app rollout.
+
+**Q: Rollback strategy?** A: Redeploy previous signed digest (fast, known), feature flags for behaviour, migrations designed reversible or forward-fixable.
+
+**Q: Pipeline as compliance evidence?** A: Signed provenance, scan reports, approval records retained and queryable per artifact digest.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Build once, sign, promote the same digest through environments.
+- OIDC federation for CI cloud access; no stored keys.
+- Gates: tests, SAST/SCA/secrets/IaC scans, policy with expiring waivers.
+- Progressive delivery with automated rollback on SLO signals.
+- DORA metrics + flaky-test discipline keep the factory honest.
 
-## Mastery check
+## Primary sources
 
-- Explain CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html
+- Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks

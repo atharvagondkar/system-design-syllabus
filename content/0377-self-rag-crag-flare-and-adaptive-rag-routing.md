@@ -7,62 +7,83 @@ order: 377
 
 > 17.4 The RAG family: types & when each wins · Priority P1
 
-## Why this matters
+## Definition
 
-Self-RAG, CRAG, FLARE and adaptive RAG routing is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Adaptive RAG variants that decide *whether and how* to retrieve based on the model's own assessment. **Self-RAG** trains the model to emit reflection tokens: whether retrieval is needed, whether retrieved passages are relevant, whether the generation is supported, and overall utility — retrieval and critique become part of generation. **CRAG** (Corrective RAG) evaluates retrieved documents with a lightweight evaluator; if confidence is low, it triggers corrective actions — web search, query refinement, knowledge refinement — before generating. **FLARE** (Forward-Looking Active Retrieval) monitors generation confidence token by token; when the model is about to produce low-probability content, it pauses, formulates a query from the upcoming sentence, retrieves, and regenerates that segment grounded. **Adaptive routing** is the umbrella: classify query complexity and route to no-retrieval, single retrieval, or iterative retrieval accordingly.
 
-## Core intuition
+## Diagram
 
-Retrieve-on-demand with reflection, corrective grading with fallback sources, forward-looking active retrieval, and routing queries to no/single/iterative retrieval by complexity. Cost angle: graders and retries multiply latency — gate them by query value and measured failure rates.
+```text
++--------------------+     +--------------------+     +--------------------+
+| query router       |     | Self-              |     | retrieve or        |
+|                    | --> | RAG/CRAG/FLARE     | --> | generate           |
+|                    |     | check              |     |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- corrective loop ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Always-retrieve wastes cost and can hurt: irrelevant chunks distract the model on questions it already knows. Never-retrieve hallucinates on questions needing facts. The adaptive insight is that retrieval need varies per question and even per sentence — a model may know the first paragraph and need sources for the third. Self-RAG bakes the judgement into the model, CRAG bolts an evaluator onto the pipeline, FLARE watches confidence during generation. All three try to spend retrieval only where uncertainty lives.
 
-- **Retrieve-on-demand with reflection** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Corrective grading with fallback sources** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Forward-looking active retrieval, and routing queries to no/single/iterative retrieval by complexity. Cost angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Graders and retries multiply latency — gate them by query value and measured failure rates** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Self-RAG:** fine-tuned model generates special tokens: `[Retrieve]` or not; per passage `[Relevant]`/`[Irrelevant]`; `[Supported]`/`[Partially supported]`/`[No support]` for its own output; `[Utility]` score. Inference can segment generation, retrieve on demand, and select among candidate continuations using reflection scores. Strength: integrated judgement. Cost: requires a specially trained model; not a prompt trick on arbitrary APIs.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Self-RAG, CRAG, FLARE and adaptive RAG routing into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**CRAG:** retrieval evaluator scores document relevance/confidence into three bands: correct (proceed, with knowledge refinement — decompose documents into strips, filter irrelevant), ambiguous (combine internal + external search), incorrect (discard, fall back to web search with rewritten query). The evaluator is a small fine-tuned model; the pipeline stays modular.
 
-## Worked example (hypothetical)
+**FLARE:** generate sentence by sentence; if token probabilities in a sentence fall below a threshold, treat the sentence as a query (or mask low-confidence tokens), retrieve, regenerate the sentence conditioned on evidence. Active retrieval during long-form generation.
 
-Suppose a team must apply Self-RAG, CRAG, FLARE and adaptive RAG routing under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```
+Self-RAG: model emits [Retrieve]/[Relevant]/[Supported] tokens; critique inside generation
+CRAG: evaluator bands retrieval confidence -> proceed+refine | ambiguous: add web | incorrect: web search
+FLARE: sentence confidence < threshold -> retrieve with sentence as query -> regenerate grounded
+Adaptive routing: complexity classifier -> no retrieval | single | iterative/agentic
+```
 
-## Follow-up questions to expect
+**Adaptive routing** in production often subsumes the others pragmatically: a classifier (or heuristics + confidence signals) routes factoid/known questions to direct answer, standard questions to single-pass RAG, complex ones to iterative/agentic retrieval — measurable per route.
 
-- How would you measure whether Self-RAG, CRAG, FLARE and adaptive RAG routing is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: a mixed-traffic assistant. 40% of questions are general knowledge the model answers reliably; 45% need internal documents; 15% are complex multi-hop. Always-retrieve pays retrieval+rerank on 100% and occasionally degrades general answers with irrelevant internal chunks. Adaptive routing: general → direct (with a faithfulness caveat), document → single-pass hybrid RAG, complex → agentic loop. Hypothetical blended latency falls ~35% and cost ~30%, while document-question accuracy holds because routing recall for that class is measured and tuned. CRAG-style correction on the document route: when the evaluator bands retrieval "incorrect" (say 8% of cases), fall back to broader search instead of generating from junk — converting silent wrong answers into slower right ones.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Approach | Decision point | Needs trained model? | Strength | Weakness |
+|---|---|---|---|---|
+| Self-RAG | Inside generation, reflection tokens | Yes — fine-tuned | Integrated retrieve/critique | Model lock-in |
+| CRAG | Post-retrieval evaluator | Small evaluator model | Corrects bad retrieval, modular | Evaluator quality bounds gains |
+| FLARE | During generation, confidence | No (logprobs needed) | Per-sentence grounding | Long-form only; logprob access |
+| Adaptive routing | Pre-retrieval classifier | Classifier or heuristics | Simple, measurable per route | Routing errors |
+| Always-retrieve | None | No | Simple, predictable | Cost, distraction on known answers |
+
+## Failure modes & traps
+
+- **Confidence miscalibration:** model certainty is a weak proxy for correctness; thresholds must be validated against labelled outcomes.
+- **Router recall failures:** document-needing questions routed to direct answer hallucinate; tune routing for recall on the retrieval class.
+- **CRAG evaluator drift:** evaluator trained on one corpus misjudges another; revalidate per domain.
+- **FLARE without logprobs:** many APIs do not expose token probabilities; check feasibility before designing around it.
+- **Self-RAG model lock-in:** reflection tokens require the trained model; swapping models loses the mechanism.
+- **Adaptive complexity without measurement:** routes must each show quality/cost wins on eval slices.
+
+## Interview follow-ups
+
+**Q: What problem do adaptive methods solve?** A: Retrieval need varies per question and sentence; always-retrieve wastes cost and distracts, never-retrieve hallucinates.
+
+**Q: Self-RAG versus CRAG?** A: Self-RAG bakes retrieve/critique judgement into a fine-tuned model via reflection tokens; CRAG adds a modular evaluator that corrects bad retrieval with fallback search.
+
+**Q: How does FLARE decide to retrieve?** A: Low token confidence in the sentence being generated triggers retrieval using that sentence as the query, then grounded regeneration.
+
+**Q: Practical production version?** A: Adaptive routing by complexity class with per-route evals, plus CRAG-style correction when retrieval confidence is low.
+
+**Q: Key risk across all of them?** A: Miscalibrated confidence/router errors sending fact-needing questions down no-retrieval paths.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Self-RAG, CRAG, FLARE and adaptive RAG routing in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Self-RAG: reflection tokens, fine-tuned model, critique inside generation.
+- CRAG: evaluator bands → refine, supplement, or replace retrieval with web search.
+- FLARE: low-confidence sentence triggers retrieval and regeneration.
+- Adaptive routing: complexity classes → direct / single / iterative retrieval.
+- Calibrate confidence and router recall on labelled data.
+- Spend retrieval where uncertainty lives, not uniformly.

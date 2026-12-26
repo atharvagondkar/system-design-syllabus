@@ -7,60 +7,72 @@ order: 273
 
 > 14.1 Pipelines & quality · Priority P1
 
-## Why this matters
+## Definition
 
-ETL vs ELT and pipeline architecture is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+ETL (Extract, Transform, Load) transforms data in a processing layer before loading it into the analytical store; ELT (Extract, Load, Transform) loads raw data first and transforms it inside the warehouse/lakehouse using its own compute. Modern practice is usually a lakehouse hybrid: land immutable raw data in object storage (bronze), clean and conform it (silver), and publish business-ready aggregates (gold) — the medallion architecture. The choice is about where transformation compute lives, how much raw history you retain, and how easily you can reprocess when logic or schemas change.
 
-## Core intuition
+## Intuition
 
-Transform placement, raw-data retention, reprocessing from bronze layers.
+ETL made sense when warehouse storage and compute were scarce and expensive: clean before you load, store only what you need. Cheap object storage and elastic warehouse compute flipped the economics — raw data is now an asset, because every future question, bug fix, and schema change is easier if you can replay from source. ELT's intuition: never throw away information you cannot recreate; transform late, transform repeatedly, keep receipts.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+ETL: [Source] --> [Transform] --> [Warehouse]
+ELT: [Source] --> [Raw lake] --> [Transform in warehouse]  (keep raw)
+```
 
-- **Transform placement** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Raw-data retention, reprocessing from bronze layers** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+A pipeline architecture has four concerns regardless of acronym. **Ingestion**: batch extracts, change-data-capture (CDC) streams, or event streaming into a landing zone with source metadata (extract time, source system, batch ID). **Storage layers**: bronze (raw, append-only, as-received), silver (deduplicated, typed, conformed entities), gold (aggregates, marts, feature tables). **Transformation**: SQL models (dbt-style, versioned, tested) or Spark/Flink jobs, scheduled by an orchestrator (Airflow/Dagster) with dependency graphs. **Serving**: BI, reverse ETL, ML features. Key design quantities:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break ETL vs ELT and pipeline architecture into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+storage cost: raw retention 1 TB/day x 365 x ~$0.023/GB-month (S3-class)
+  ~= 365 TB -> ~$8.4k/month at steady state before compression/tiering
+reprocessing cost = raw_volume / transform_throughput; bounded by partitioning
+freshness SLA: end-to-end latency = ingest lag + transform duration + publish
+```
 
-## Worked example (hypothetical)
+Open table formats (Iceberg, Delta Lake, Hudi) provide ACID transactions, schema evolution, and time travel over object storage, which is what makes ELT safe: raw tables are queryable, versioned, and rollback-able. Transformation placement then becomes per-dataset: PII tokenisation and heavy filtering may still happen pre-load (a genuine ETL step) for compliance or volume reasons, while business logic lives in warehouse SQL where analysts can iterate.
 
-Suppose a team must apply ETL vs ELT and pipeline architecture under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a retailer ingests 400 GB/day of orders, clickstream, and inventory snapshots. ETL design: Spark jobs clean and aggregate, loading 30 GB/day into the warehouse; when finance later asks for a new returns definition, historical detail was discarded — the answer is unrecoverable. ELT design: raw lands in Iceberg tables partitioned by date (~400 GB/day, compressed columnar ~120 GB), silver models conform orders, gold builds daily revenue marts. A logic bug found in March is fixed in the model and backfilled from bronze for 90 days: 90 × 120 GB ≈ 11 TB scanned, a few hours of warehouse compute, no source-system re-extract. Storage cost of a year of raw compressed data ≈ 44 TB ≈ $1k/month object storage — cheap insurance. The trade accepted: warehouse compute bills for every reprocessing run, and raw PII in bronze demands access controls and retention policy.
 
-- How would you measure whether ETL vs ELT and pipeline architecture is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Dimension | ETL | ELT | Lakehouse hybrid |
+| --- | --- | --- | --- |
+| Transform compute | External (Spark) | Warehouse | Both, per layer |
+| Raw retention | Often discarded | Full | Full (bronze) |
+| Reprocessing | Re-extract from source | Replay in place | Replay from bronze |
+| Iteration speed | Engineer-gated | Analyst SQL | SQL-first, Spark for heavy |
+| Compliance/PII | Filter before landing | Raw PII in warehouse | Tokenise at bronze boundary |
+| Cost shape | Compute + small storage | Storage + warehouse compute | Balanced |
+| Latency | Batch-friendly | Batch or micro-batch | Streaming into bronze possible |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Bronze as a swamp**: landing raw data with no cataloguing, ownership, or retention turns cheap storage into unfindable liability, including PII you must delete on request.
+- **Transform logic duplicated** across ETL jobs and BI queries, so two dashboards disagree; single versioned model layer is the fix.
+- **No idempotency**: rerunning a load duplicates rows; use merge/upsert on keys or partition overwrite so reruns are safe.
+- **Schema drift breaking loads**: source adds/renames columns; contract tests and schema-evolution handling (next topics) prevent silent corruption.
+- **Warehouse compute surprise**: ELT moves cost into per-query billing; unpartitioned full scans by every analyst model add up fast.
+- Treating ELT as "no engineering": modelling, testing, and lineage are still required, just relocated.
+
+## Interview follow-ups
+
+**Q: When is ETL still right?** A: PII must never land raw, source volume is huge but signal tiny (filter at edge), transform needs specialised compute (ML, geospatial), or warehouse is weak/expensive.
+**Q: How do you handle a transformation bug discovered after 6 months?** A: Fix model, backfill affected partitions from bronze, validate row counts and checksums against expectations, communicate restated figures. Impossible if raw was discarded.
+**Q: Batch vs streaming into this architecture?** A: Same layers; streaming lands micro-batches into bronze continuously, silver/gold refresh incrementally. Choose by freshness SLA, not fashion.
+**Q: Who owns quality?** A: Producers own contracts at ingestion, platform owns pipeline reliability, model owners own tests on silver/gold — with lineage connecting them.
+**Q: Cost control levers?** A: Partitioning and clustering to prune scans, incremental models instead of full rebuilds, storage tiering for old bronze, warehouse auto-suspend and query quotas.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain ETL vs ELT and pipeline architecture in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- ELT: land raw, transform in warehouse; ETL: transform first. Default modern: medallion bronze/silver/gold.
+- Raw retention buys reprocessing; price it — object storage is cheap, re-extraction may be impossible.
+- Iceberg/Delta give ACID, time travel, schema evolution over object storage.
+- Version transformations as tested code (dbt-style); one model layer, no dashboard SQL drift.
+- Idempotent loads (merge/partition overwrite) make reruns and backfills safe.
+- Tokenise PII at the boundary; catalogue bronze or it becomes a swamp.

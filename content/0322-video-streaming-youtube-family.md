@@ -5,62 +5,72 @@ order: 322
 ---
 # Video streaming / YouTube family
 
-> 16.2 Canonical case families · Priority P0
+## Prompt, objective, constraints
+Design a video streaming platform (YouTube family): upload, transcode, store, and stream video adaptively to global viewers, with search/recommendations adjacent. Objective: media pipeline, CDN economics, adaptive bitrate (ABR) playback, and metadata systems. Constraints: uploads are large and resumable; viewing egress dwarfs everything else; playback start latency and rebuffering define quality; popular content is extremely skewed.
 
-## Why this matters
+## Diagram
 
-Video streaming / YouTube family is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| upload + transcode |     | chunked object     |     | CDN edge cache     |
+|                    | --> | store              | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- ABR player feedback ----+
+```
 
-## Core intuition
+## Clarifying questions
+Upload volume and max size/duration? Live streaming in scope? Viewer scale, watch hours, geographic spread? Latency target (VOD vs low-latency live)? DRM/geo-restrictions? Recommendation/search depth expected? Cost sensitivity and codec support (AV1 licensing/device coverage)?
 
-Upload/transcode pipeline, CDN delivery, view counting, recommendations side-system.
+## Structure
+Upload path: resumable chunked upload to object storage → ingest queue → transcoding farm (parallel per-chunk encoding) → rendition ladder + thumbnails/sprites → metadata DB → CDN publication. Playback: manifest (HLS/DASH) → CDN edge segments → ABR player switching renditions by measured throughput. Supporting: view counting, comments, search index, recommendation candidates, copyright fingerprinting, analytics pipeline.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Quantified model solution
+Hypothetical: 500 hours uploaded/minute is the famous real-world scale; use a smaller hypothetical: 10k hours/day uploaded, average 10 min at source. Transcode ladder: 144p-2160p, say 6 renditions; total encoded size ≈ 3-5× a single 720p copy. A 10-minute video at 720p (~2.5 Mbps) ≈ 187 MB; full ladder ≈ 600 MB. Daily new storage: 60k videos × 600 MB ≈ 36 TB/day before replication — object storage with lifecycle tiering for cold renditions (delete rarely watched high renditions, re-encode on demand).
 
-## Deep dive
+Viewing: 100M views/day, average 8 min at ~2 Mbps average delivered ≈ 120 MB/view → 12 PB/day egress. At CDN $0.02/GB, ≈ $240k/day; egress is the business. Levers: cache hit ratio (popular content served from edge; long tail from origin shield), per-title/per-scene encoding ladders (save 20-40% bytes), AV1 where device support allows (~30% saving vs VP9/H.264 class), starting rendition choice to balance startup vs quality. Transcoding: chunk video into ~10 s GOP-aligned segments, encode chunks in parallel across a fleet (spot capacity), assemble manifests; a 10-min video becomes playable at low rendition within a minute, full ladder follows. View counts: async aggregation, approximate real-time, exact in batch.
 
-- **Upload/transcode pipeline, CDN delivery** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **View counting, recommendations side-system** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Creator tooling is half the platform: upload analytics, copyright claims management, monetisation eligibility, and comment moderation queues all read from the same event pipelines as viewer analytics, with stricter accuracy requirements where money is involved. Recommendation and search sit downstream of the media core, consuming watch events; the interview should keep them as adjacent systems with defined interfaces rather than designing them fully. Thumbnail/title experimentation, chapters, captions (ASR pipeline with language detection), and accessibility features are post-processing jobs in the ingest DAG. Rights management — geo-blocking, DRM for premium content, takedown with CDN purge — must be enforced at manifest and segment delivery, not merely hidden in the UI.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
+| Choice | Wins when | Loses when |
+|---|---|---|
+| HLS/DASH segmented ABR | adaptive quality, CDN-friendly | segment latency for live |
+| Progressive download | simplicity, small scale | no adaptation, wasted bytes |
+| Full ladder upfront | instant quality choice | encode/storage cost for unwatched video |
+| Lazy/on-demand renditions | long-tail economics | first-viewer latency/quality |
+| AV1/VP9 | 30%+ byte savings at scale | encode cost, device support |
+| Own CDN vs third-party | control, unit cost at huge scale | capex, operations |
+| Chunk-parallel transcode | fast time-to-playable | pipeline complexity |
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Video streaming / YouTube family into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Scaling and cloud mapping
+Origin in object storage with CDN shield; metadata sharded by video ID; upload sessions resumable via multipart APIs. AWS: S3 multipart, MediaConvert or EC2 spot fleet, CloudFront, DynamoDB metadata, Kinesis analytics. GCP: Cloud Storage, Transcoder API/GKE spot, Cloud CDN, Bigtable/Spanner metadata. Azure: Blob storage, Media Services/AKS, Front Door CDN, Cosmos DB. Multi-region: replicate popular content proactively, pull-through cache the tail; uploads land in nearest region, metadata replicated asynchronously.
 
-## Worked example (hypothetical)
+## Failure modes & traps
+Transcoding queue backlog during viral upload events delaying time-to-playable — prioritise first rendition and popular creators. Egress bill shock from a viral video with poor cacheability (unique URLs, signed-URL fragmentation). Player ABR oscillation causing quality flapping. Copyright/geo enforcement applied after CDN caching — purge and token checks at edge. Counting views synchronously on playback path. Storing every rendition forever for unwatched uploads.
 
-Suppose a team must apply Video streaming / YouTube family under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: Live streaming added?** A: Ingest RTMP/SRT, real-time transcoding, short segments or LL-HLS/WebRTC for latency, DVR window in object storage; cost model changes completely.
+**Q: Viral video, origin melting?** A: CDN request coalescing, origin shield, pre-warming edges, signed URL design that preserves cache keys.
+**Q: Reduce egress cost 30%?** A: Per-title ladders, AV1 for hot titles, better ABR startup, cache hit ratio, negotiated CDN rates — in measured order.
+**Q: Upload from poor networks?** A: Resumable chunked upload with per-chunk checksums, parallel chunks, pause/resume across sessions.
+**Q: View count accuracy vs latency?** A: Approximate streaming counters for display, exact batch reconciliation for payouts.
 
-## Follow-up questions to expect
-
-- How would you measure whether Video streaming / YouTube family is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Rubric & closing
+Strong answers quantify egress dominance, chunk-parallel transcoding, ladder economics, and CDN behaviour under skew. Closing: "Uploads land resumably in object storage and are transcoded in parallel chunks into an adaptive ladder, published behind a CDN. Playback is manifest-driven ABR from edge caches, metadata and counts are asynchronous, and cold renditions tier or regenerate on demand. The design's centre of gravity is egress cost, managed through cache hit ratio, per-title encoding, and modern codecs where devices allow."
 
 ## Cheat sheet
+- Egress dominates: views × minutes × bitrate; price it first.
+- Chunked resumable upload; chunk-parallel transcode; playable low rendition first.
+- ABR ladder 144p-2160p; per-title ladders save 20-40% bytes.
+- CDN hit ratio and cache-key hygiene protect the origin and the bill.
+- Lazy renditions + tiering for the long tail; AV1 for hot content.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain Video streaming / YouTube family in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq

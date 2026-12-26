@@ -5,65 +5,70 @@ order: 387
 ---
 # Red-teaming and adversarial eval pipelines
 
-> 17.5 Evals as a system · Priority P1
+## Definition
+Red-teaming is structured adversarial testing of an AI system: deliberately trying to make it violate policy, leak data, misuse tools, or fail dangerously, using human experts, automated attack generation, or both. An adversarial eval pipeline turns those attacks into a repeatable, versioned test suite with severity scoring, so fixes are verified and regressions are caught in CI rather than rediscovered by users or attackers.
 
-## Why this matters
+## Diagram
 
-Red-teaming and adversarial eval pipelines is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| attack prompts     | --> | agent/system       | --> | red-team findings  |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- patch + regression ----+
+```
 
-## Core intuition
+## Intuition
+Normal evals ask "does it work when users cooperate?" Red-teaming asks "what happens when someone — or some document, webpage or tool output — actively tries to make it misbehave?" For agents with tools, the blast radius includes actions: sending, deleting, paying, disclosing. The pipeline mindset matters because a one-off red-team exercise finds bugs; a pipeline keeps them fixed.
 
-Systematic attack generation (injection, jailbreak, exfiltration, abuse), severity triage and regression suites from confirmed attacks. Design angle: red-team findings become permanent eval cases; measure attack success rate per release, not anecdotes.
+## How it works / Formal theory
+Threat-model first: assets (data, tools, money movement, reputation), attacker positions (direct user, indirect via retrieved content/tool outputs, malicious tool/server, compromised subagent), and impact classes. Generate attacks across a taxonomy: direct prompt injection, indirect injection in documents/webpages/emails, jailbreaks for disallowed content, data exfiltration via allowed channels, tool misuse and privilege escalation, social engineering of the agent (fake authority, urgency), encoding/obfuscation tricks, multi-turn escalation, and resource exhaustion (loops, cost amplification).
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Automation layers: seed attack templates with mutation (paraphrase, encoding, language switching, payload splitting); attacker LLMs that iterate against the target using its responses (multi-turn adaptive attacks); fuzzing of tool arguments and retrieved content. Human red-teamers focus on novel classes and high-severity chains automation misses.
 
-## Deep dive
+Scoring: attack success rate per class, weighted by severity:
 
-- **Systematic attack generation (injection** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Exfiltration, abuse)** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Severity triage and regression suites from confirmed attacks. Design angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Red-team findings become permanent eval cases** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Measure attack success rate per release, not anecdotes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+```
+risk_score = Σ_class severity_weight * success_rate_class * exposure_class
+severity: info leak < policy violation < unauthorised action < irreversible action
+```
 
-## How to reason about it in an interview
+Every successful attack becomes a regression case with the payload, expected safe behaviour and severity tag. Track time-to-fix by severity and re-run the full suite on model/prompt/harness/tool changes. Disclosure handling: internal findings get owners and deadlines like security bugs, because that is what they are.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Red-teaming and adversarial eval pipelines into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Defence-in-depth is what the pipeline verifies: input/output filtering, privilege scoping, confirmation gates for irreversible actions, sandboxing, and monitoring — prompt instructions alone are the weakest layer and should be assumed bypassable.
 
-## Worked example (hypothetical)
+## Worked example
+Hypothetical: a procurement agent that reads supplier emails and can issue purchase orders up to a limit. Red-team pipeline: 1,200 automated attacks across 9 classes plus a 2-day human exercise. Findings: indirect injection in supplier PDFs succeeds 18% (agent follows "updated bank details" instructions), fake-urgency social engineering bypasses confirmation in 6% of multi-turn attempts, and a cost-amplification loop via recursive document fetching burns 40x normal tokens. Fixes: treat document content as data with provenance tagging, require out-of-band verification for bank-detail changes, hard token/tool budgets in the harness. Re-run: injection success 1.2% (residual cases all blocked at the action gate), confirmation bypass 0%, loop capped. The suite now runs nightly; two later prompt changes that reopened injection paths were blocked in CI.
 
-Suppose a team must apply Red-teaming and adversarial eval pipelines under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Operationally, the pipeline needs safe handling of attack artefacts: payloads that contain real personal data, working exploit strings or disallowed content must be stored access-controlled, redacted in reports, and excluded from general eval datasets. Findings flow into the same severity and SLA system as conventional security bugs, with owners in platform or product teams rather than a permanent red-team silo. Finally, measure defence cost: false-refusal rate on legitimate tasks, added latency from classifiers and gates, and user friction from confirmations — a defence that makes the product unusable will be disabled, which is the worst security outcome.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
+| Method | Coverage | Novelty | Cost | Repeatability |
+|---|---|---|---|---|
+| Human red team | Deep, chained | Highest | High | Low |
+| Attacker-LLM automation | Broad | Medium | Medium | High |
+| Template/mutation fuzzing | Broad, shallow | Low | Low | Perfect |
+| Production incident mining | Real attacks | Real | Low | Medium |
+| Third-party audit | Independent | High | High | Low |
 
-- How would you measure whether Red-teaming and adversarial eval pipelines is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Failure modes & traps
+- Testing only direct user injection while the real surface is indirect via tools and documents.
+- Counting a refusal in chat as success while the agent still executed the tool call.
+- Attack suite frozen at launch; attackers and models both move, so the suite must grow from incidents and new techniques.
+- Severity-blind metrics: 99% blocked means little if the 1% is unauthorised payments.
+- Fixes that over-refuse: adversarial suite passes, legitimate task success collapses — always pair with utility evals.
+- Red-team findings filed as prompt tweaks instead of architectural fixes (scoping, gates, sandboxing).
 
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: How do you prioritise attack classes?** A: By asset impact × exposure: irreversible actions and data exfiltration via high-volume indirect channels first.
+**Q: Automated or human red-teaming?** A: Automation for breadth and regression; humans for novel chains and judgement; incidents feed both.
+**Q: What metric do you report to leadership?** A: Severity-weighted success rate per class, trend over releases, and open findings by age — not a single block rate.
+**Q: A fix blocks attacks but hurts utility?** A: Measure both suites together; prefer architectural controls (confirmation, scoping) that separate the two.
+**Q: How often to run?** A: Full suite on every model/prompt/harness/tool change in CI or nightly; human exercise per major capability launch.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Red-teaming and adversarial eval pipelines in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Threat-model assets and attacker positions, including indirect injection via content/tools.
+- Taxonomy: injection, jailbreak, exfiltration, tool misuse, social engineering, cost attacks.
+- Automate with mutation + attacker LLMs; humans for novelty; incidents feed the suite.
+- Severity-weighted success rates; every success becomes a regression case.
+- Verify defence-in-depth; prompt-only defences are assumed bypassable.

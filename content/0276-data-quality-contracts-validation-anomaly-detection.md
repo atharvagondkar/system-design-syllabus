@@ -7,60 +7,73 @@ order: 276
 
 > 14.1 Pipelines & quality · Priority P1
 
-## Why this matters
+## Definition
 
-Data quality: contracts, validation, anomaly detection is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Data quality engineering ensures analytical data is fit for decisions: complete, fresh, valid, and consistent with expectations. Its three mechanisms are data contracts (explicit producer–consumer agreements on schema, semantics, and SLAs), validation (deterministic checks at ingestion and transformation boundaries), and anomaly detection (statistical monitoring for volume, distribution, and freshness shifts that rules did not anticipate). The goal is catching bad data before dashboards, models, or regulators do.
 
-## Core intuition
+## Intuition
 
-Schema contracts between producers/consumers, freshness/completeness checks, quarantine queues.
+Software teams would never deploy without tests and monitoring; data pipelines historically shipped on hope. The intuition: data is a product with consumers, so it needs an interface contract, automated tests, and production observability — with quarantine instead of silent corruption when checks fail. A wrong number that looks plausible is far more dangerous than a pipeline that visibly stops.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Producer] --data contract: schema, SLA, owner--> [Pipeline checks]
+        |  freshness, completeness, uniqueness, anomaly detection
+        v
+[Quarantine bad data] / [Publish good data]
+```
 
-- **Schema contracts between producers/consumers** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Freshness/completeness checks, quarantine queues** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+A **data contract** specifies schema (fields, types, nullability), semantics (what `revenue` includes, timezone of `event_date`), quality SLAs (freshness < 1 h, completeness > 99.9%, uniqueness on `order_id`), and ownership with a change process. Contracts are enforced in CI for producers (schema registry compatibility) and at runtime for consumers. **Validation** layers: structural (types, ranges, referential integrity), statistical (row counts vs expected, null rates, distinct counts), and reconciliation (sums tie to source control totals). Failures route records or partitions to quarantine with reason codes; publish is blocked or flagged depending on severity. **Anomaly detection** watches metrics over time:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Data quality: contracts, validation, anomaly detection into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+z = (x - rolling_mean) / rolling_std; alert if |z| > 3-4 sustained
+seasonality-aware baselines: compare vs same weekday/hour history
+freshness lag = now - max(event_time); alert beyond SLA x factor
+completeness = received_partitions / expected_partitions
+```
 
-## Worked example (hypothetical)
+Tools in this space include Great Expectations, Soda, dbt tests, and Monte Carlo-style observability platforms, but the concepts matter more than brands: checks as code, versioned with pipelines, results stored as time series, alerts routed to owners with runbooks. Quality tiers keep it sane: gold datasets feeding finance/ML get strict gates; exploratory bronze gets monitoring only.
 
-Suppose a team must apply Data quality: contracts, validation, anomaly detection under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: an orders pipeline feeds revenue reporting. Contract: `order_id` unique and non-null, `amount >= 0`, currency in ISO set, partition complete by 03:00, row count within ±20% of trailing 4-week same-weekday median. One morning, an upstream deploy starts emitting amounts in cents instead of dollars for one region. Structural checks pass (amounts are positive numbers), but reconciliation catches it: regional revenue sum is 100x the control total, and anomaly detection flags mean amount z-score of +18. The partition is quarantined, yesterday's gold table remains published with a freshness warning, producer is paged with sample offending rows, and the fix backfills one partition. Without the statistical layer, the company would have reported a fantasy revenue spike — the exact failure this discipline exists to prevent.
 
-- How would you measure whether Data quality: contracts, validation, anomaly detection is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Mechanism | Catches | Misses | Cost |
+| --- | --- | --- | --- |
+| Schema contracts | Breaking changes, type drift | Semantic changes (cents vs dollars) | Producer coordination |
+| Deterministic validation | Nulls, ranges, duplicates, FK breaks | Plausible-but-wrong values | Check maintenance |
+| Reconciliation | Systematic scaling/omission | Errors mirrored in control total | Source cooperation |
+| Anomaly detection | Unknown unknowns, drift | Slow gradual degradation | False positives, tuning |
+| Human review | Contextual nonsense | Scale, nights/weekends | Slow, expensive |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Alert fatigue**: hundreds of noisy checks, all ignored. Tier severity, tune thresholds seasonally, delete checks nobody acts on.
+- **Checks without owners**: a failing test with no named owner and runbook is decoration.
+- **Validating only structure**: perfectly typed garbage passes; semantic and reconciliation checks catch the expensive errors.
+- **Quarantine without replay path**: bad data parked forever and quietly forgotten; quarantine needs fix-and-reprocess workflow and ageing alerts.
+- **Blocking everything on any failure**: over-strict gates make pipelines brittle and teams bypass them; severity tiers decide block vs warn.
+- **No quality metadata for consumers**: dashboards should display freshness and last-check status, not present stale data as live.
+- Testing in the warehouse after publish instead of gating before consumers read.
+
+## Interview follow-ups
+
+**Q: Producer team keeps breaking your pipeline. Structural fix?** A: Contract with CI enforcement on their side, schema registry compatibility, shared SLA and on-call, and quarantine so their breakage stops at the boundary — plus escalation via data-product ownership.
+**Q: How do you detect silent data loss (events simply missing)?** A: Completeness checks against expected volume models, source-side counts/heartbeats, sequence-gap detection, and freshness monitors — absence needs its own detectors.
+**Q: False positives from anomaly detection?** A: Seasonal baselines, sustained-deviation requirements, severity routing, and feedback loops to tune; measure alert precision like any product metric.
+**Q: Quality gates for ML features vs BI?** A: ML needs distribution drift and training-serving consistency checks; BI needs reconciliation and freshness. Same framework, different check suites.
+**Q: Where do checks run?** A: At ingestion (contract), after each transform layer (validation), continuously on published tables (anomaly/freshness) — shift left, but monitor the served product too.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Data quality: contracts, validation, anomaly detection in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Contract = schema + semantics + SLA + owner + change process, enforced in CI and runtime.
+- Validate structure, statistics, and reconciliation; quarantine failures with reasons.
+- Anomaly detection: seasonal baselines, z-scores, freshness/completeness monitors.
+- Severity tiers: block gold publishes, warn on bronze; every alert has an owner.
+- Display freshness/quality status where consumers actually look.
+- Plausible-but-wrong is the enemy; reconciliation and distributions catch it.

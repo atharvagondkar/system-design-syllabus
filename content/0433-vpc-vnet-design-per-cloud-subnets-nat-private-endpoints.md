@@ -7,61 +7,88 @@ order: 433
 
 > 18.2 Landing zones, identity & networking · Priority P0
 
-## Why this matters
+## Definition
 
-VPC/VNet design per cloud: subnets, NAT, private endpoints is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+VPC/VNet design defines private network topology in cloud: address ranges, subnets across availability zones, routing, NAT and internet egress, and private endpoints to managed services. AWS VPC, GCP VPC and Azure VNet differ in scope — GCP VPCs are global with regional subnets; AWS VPCs and Azure VNets are regional — which reshapes multi-region and hub-and-spoke designs.
 
-## Core intuition
+## Diagram
 
-AWS VPC vs GCP VPC (global, shared VPC) vs Azure VNet; private endpoints/PrivateLink/Private Service Connect, NAT costs, IP planning. Follow-ups: private access to managed AI/data services with zero public egress, and IP exhaustion at scale.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |    subnets, NAT, private endpoints     |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+IP addressing is the one decision that is painful to reverse: overlapping CIDRs block peering, mergers and hybrid connectivity for years. Design addressing like a scarce global resource, keep workloads private by default, and treat every internet path as an explicit, inspected decision.
 
-- **AWS VPC vs GCP VPC (global, shared VPC) vs Azure VNet** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Private endpoints/PrivateLink/Private Service Connect, NAT costs, IP planning. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Private access to managed AI/data services with zero public egress, and IP exhaustion at scale** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+Baseline pattern: per environment/account, a VPC/VNet with public subnets (load balancers, NAT) and private subnets (workloads, data) across 3 AZs; route tables send internet egress via NAT gateways (AWS), Cloud NAT (GCP) or NAT Gateway/Azure Firewall (Azure); no inbound internet to workloads. IPv6 dual-stack where supported reduces NAT dependence and address pressure.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break VPC/VNet design per cloud: subnets, NAT, private endpoints into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Address planning: allocate from a central IPAM (AWS IPAM, GCP IPAM features, Azure IPAM via Virtual Network Manager) with non-overlapping blocks per account/region/environment, sized for pod-IP networking if Kubernetes uses VPC-native addressing. A /16 per VPC with /20–/24 subnets is a common starting point; container platforms can consume thousands of IPs, so size subnets for pods, not nodes.
 
-## Worked example (hypothetical)
+Private service access:
+- **AWS PrivateLink**: interface endpoints (ENIs with private IPs) for AWS services and your own services; gateway endpoints for S3/DynamoDB. Endpoint policies restrict which buckets/APIs are reachable.
+- **GCP Private Service Connect**: endpoints to Google APIs and producer services; Private Google Access for VMs without public IPs; VPC Service Controls perimeter around APIs.
+- **Azure Private Link / Private Endpoints**: private IPs for PaaS services inside the VNet; Private DNS zones resolve service FQDNs to private addresses — DNS integration is where most private-endpoint designs break.
 
-Suppose a team must apply VPC/VNet design per cloud: subnets, NAT, private endpoints under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hub-and-spoke: central hub VPC/VNet (Transit Gateway, Network Connectivity Center / VPC peering + Shared VPC, Virtual WAN / hub VNet) hosts firewalls, DNS, VPN/Direct Connect termination and shared services; spokes attach per workload. Egress inspection and centralised NAT reduce cost and give one place to enforce allowlists — at the price of hub throughput and blast radius, so design hub AZ redundancy and bandwidth headroom.
 
-## Follow-up questions to expect
+```
+usable_ips(subnet) = 2^(32−prefix) − reserved (AWS 5, Azure 5, GCP 4 per subnet)
+nat_cost ≈ hourly_per_gateway × AZs + GB_processed × per_GB_rate   (centralising NAT trades HA for cost)
+```
 
-- How would you measure whether VPC/VNet design per cloud: subnets, NAT, private endpoints is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: EKS platform, 3 AZs, up to 150 nodes × 110 pods max. Pod IPs needed ≈ 16,500 plus node/LB overhead → private subnets of /19 each (8,190 usable) per AZ from a /16 VPC, or enable prefix delegation to cut IP consumption. S3/DynamoDB via gateway endpoints (free, avoids NAT data charges); ECR, STS, Secrets Manager via interface endpoints so nodes need no internet path; egress to package registries through a central NAT + firewall allowlist in the hub. The design review catches the classic bug: endpoint private DNS enabled in the workload VPC but DNS resolution centralised in the hub without forwarding rules — services resolve to public IPs and traffic hairpins or fails.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Dimension | AWS VPC | GCP VPC | Azure VNet |
+|---|---|---|---|
+| Scope | Regional | Global, regional subnets | Regional |
+| Private service access | PrivateLink, gateway endpoints | Private Service Connect, PGA | Private Link endpoints |
+| Hub construct | Transit Gateway | NCC, Shared VPC | Virtual WAN, hub VNet |
+| NAT | NAT Gateway per AZ | Cloud NAT (regional) | NAT Gateway / Azure Firewall |
+| Firewalling | Security groups + NACLs, Network Firewall | Firewall rules, Cloud NGFW | NSGs, Azure Firewall |
+
+## Failure modes & traps
+
+Overlapping CIDRs discovered during peering or acquisition; subnets too small for Kubernetes pod IPs; single NAT gateway as AZ-failure chokepoint; private endpoints without private DNS; security groups/NSGs opened to 0.0.0.0/0 "temporarily"; egress uncontrolled so compromised workloads exfiltrate freely; IPv6 forgotten until address exhaustion; route table asymmetry breaking return traffic through firewalls.
+
+## Interview follow-ups
+
+**Q: How many subnets and what sizes?** A: Per AZ: public (LB/NAT), private-app, private-data; size from workload IP math including pods and endpoints, with headroom and IPAM governance.
+
+**Q: Private-only workload still needs patches/packages.** A: Egress via hub proxy/firewall allowlist or internal artifact mirrors; never direct internet from data subnets.
+
+**Q: Multi-region networking difference GCP vs AWS?** A: One global GCP VPC spans regions (subnets per region); AWS needs per-region VPCs joined by Transit Gateway peering / Cloud WAN — routing and CIDR planning differ accordingly.
+
+**Q: Cost traps in VPC design?** A: NAT data processing, cross-AZ traffic, interface endpoint hourly charges per AZ, data transfer out — model them in the design, not after the bill.
+
+**Q: Micro-segmentation approach?** A: Security groups/NSGs referencing groups not CIDRs, network policies in Kubernetes, identity-aware proxies for admin access; zero standing inbound rules.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- GCP VPC global; AWS/Azure regional. IPAM-governed, non-overlapping CIDRs.
+- Private subnets for workloads; NAT/firewall egress only; no inbound internet.
+- PrivateLink ≈ Private Service Connect ≈ Private Link — plus private DNS, always.
+- Size subnets for pod IPs; reserve endpoint IPs.
+- Hub-and-spoke for inspection/DNS/egress, engineered for AZ failure.
 
-## Mastery check
+## Primary sources
 
-- Explain VPC/VNet design per cloud: subnets, NAT, private endpoints in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html
+- Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks

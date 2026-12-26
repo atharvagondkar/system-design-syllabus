@@ -7,61 +7,83 @@ order: 360
 
 > 17.3 Agent harness, context & memory engineering · Priority P0
 
-## Why this matters
+## Definition
 
-Sandboxing and permissions: code execution, browser/computer use is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**Sandboxing** confines agent-executed code, browsing, and computer use to an isolated environment where mistakes or malice cannot harm production systems, other tenants, or the host: restricted filesystem, network egress controls, resource limits, and disposable state. **Permissions** are the complementary policy layer deciding what the agent may attempt at all — which tools, which data, which actions need human approval. Sandboxing assumes the agent *will* eventually run something harmful, whether through error, prompt injection, or a compromised tool, and bounds the blast radius.
 
-## Core intuition
+## Diagram
 
-Isolated execution (containers/microVMs), filesystem/network egress policy, credential brokering so secrets never enter context, and approval gates for destructive actions. Security angle: sandbox escape and data exfiltration through allowed tools.
+```text
++--------------------+     +--------------------+     +--------------------+
+| agent code/browser |     | sandbox +          |     | filesystem/network |
+|                    | --> | permissions        | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- audit + kill switch ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Giving an agent code execution without a sandbox is giving an intern root on production because they seemed trustworthy. The model is persuadable by design — it follows instructions in context, including instructions planted in web pages, documents, and tool outputs. So the security model cannot be "the model will refuse"; it must be "even if the model complies with the attacker's instruction, the environment cannot reach anything valuable". Permissions reduce what can be attempted; sandboxing bounds what an attempt can achieve. You need both.
 
-- **Isolated execution (containers/microVMs)** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Filesystem/network egress policy, credential brokering so secrets never enter context, and approval gates for destructive actions. Security angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Sandbox escape and data exfiltration through allowed tools** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Isolation levels**, weakest to strongest: process-level restrictions (same host, limited user, seccomp/AppArmor); containers (namespaces, cgroups, read-only root filesystem); microVMs (Firecracker-style, separate kernel per session); full VMs or dedicated hosts for the most sensitive work. Ephemeral per-session environments, destroyed afterwards, prevent persistence of compromise and cross-session contamination.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Sandboxing and permissions: code execution, browser/computer use into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Filesystem:** workspace-only writable area, no access to host credentials, config, or other tenants' data; secrets injected just-in-time for specific tools, never sitting in the environment. **Network:** default-deny egress with an allowlist of domains/APIs the task needs; block cloud metadata endpoints (169.254.169.254) — a classic credential-theft path; proxy and log egress. **Resources:** CPU, memory, disk, process count, and wall-clock caps; fork bombs and crypto-mining should be boring non-events. **Browser/computer use:** isolated browser profile with no logged-in personal sessions, download controls, and the same egress policy; screenshots and page content treated as untrusted input, because they are the injection vector.
 
-## Worked example (hypothetical)
+```
+defence in depth:
+  permissions (tool allowlist, approval gates)
+  -> sandbox (fs, network, resources, ephemeral)
+  -> egress proxy (allowlist, logging)
+  -> audit (every command, file change, network call recorded)
+blast radius = what sandbox can reach x what credentials it holds (keep both minimal)
+```
 
-Suppose a team must apply Sandboxing and permissions: code execution, browser/computer use under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Approval gates** sit above the sandbox for actions that are legitimate but irreversible: sending external email, payments, production deploys, deleting data. The sandbox makes exploration safe; approvals govern commitment. Audit logging of commands, diffs, and network calls makes incidents reviewable and behaviour evaluable.
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Sandboxing and permissions: code execution, browser/computer use is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a data-analysis agent executes Python over uploaded CSVs for 500 users/day. Each session gets an ephemeral microVM: 2 vCPU, 4 GB RAM, 60-second wall clock, writable workspace only, no network except a package registry mirror, no credentials in environment. A prompt-injected spreadsheet cell instructs the agent to exfiltrate data to an external URL and read cloud metadata credentials. Both fail structurally: egress to the URL is not allowlisted, the metadata endpoint is blocked, and there are no credentials to steal. The attempt is logged, the session flagged. Cost side, hypothetically: microVM startup ~200ms and per-session compute of a few cents — cheap insurance against a breach whose cost is not measured in cents.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Isolation | Startup | Strength | Typical use |
+|---|---|---|---|
+| Process restrictions | Instant | Weak; shared kernel/host | Trusted internal scripts |
+| Container | ~100ms–1s | Moderate; kernel shared | Standard code execution |
+| MicroVM (Firecracker) | ~100–300ms | Strong; separate kernel | Multi-tenant untrusted code |
+| Full VM / dedicated host | Seconds–minutes | Strongest | Regulated, high-value workloads |
+| Browser sandbox profile | Fast | Contains web actions | Computer-use agents |
+| No sandbox, permissions only | — | Relies on model compliance | Never for code execution |
+
+## Failure modes & traps
+
+- **Credentials in the sandbox environment:** API keys and cloud tokens readable by any executed code; inject narrowly scoped, short-lived tokens per tool call instead.
+- **Egress wide open:** exfiltration and metadata-endpoint theft become trivial; default-deny with allowlists.
+- **Persistent sandboxes:** compromise or planted files survive across sessions/users; ephemeral per session.
+- **Approval fatigue:** gating everything trains humans to click approve; gate irreversible/high-impact actions only, batch the rest.
+- **Sandbox escape via tool confusion:** a "safe" tool that shells out unsandboxed; every execution path needs the same confinement.
+- **No audit trail:** after an incident you cannot reconstruct what ran; log commands, diffs, egress.
+
+## Interview follow-ups
+
+**Q: Why not rely on the model refusing harmful instructions?** A: Models follow context; injection makes attacker text part of context. Sandboxing bounds consequences when — not if — the model complies.
+
+**Q: Container or microVM for multi-tenant code execution?** A: MicroVM when tenants are mutually untrusted and code is arbitrary; separate kernels remove a class of escape risk containers share.
+
+**Q: What network policy?** A: Default-deny egress, allowlist per task, block metadata endpoints, proxy and log everything.
+
+**Q: How do approvals and sandboxing interact?** A: Sandbox makes exploration safe; approvals gate irreversible commitments outside the sandbox — sends, payments, deploys, deletions.
+
+**Q: How are secrets handled?** A: Never resident in the sandbox; short-lived, narrowly scoped tokens injected per authorised tool call by the runtime.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Sandboxing and permissions: code execution, browser/computer use in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Assume compliance with injected instructions; bound blast radius structurally.
+- Ephemeral per-session isolation; microVM for untrusted multi-tenant code.
+- Workspace-only filesystem; default-deny egress; block metadata endpoints.
+- Resource caps: CPU, memory, disk, processes, wall clock.
+- No resident credentials; scoped short-lived tokens per call.
+- Approvals for irreversible actions; audit everything.

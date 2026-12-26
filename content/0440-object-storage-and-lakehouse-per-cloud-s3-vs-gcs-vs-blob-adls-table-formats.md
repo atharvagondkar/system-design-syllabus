@@ -7,61 +7,90 @@ order: 440
 
 > 18.3 Data, messaging & edge per cloud · Priority P1
 
-## Why this matters
+## Definition
 
-Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Object storage — S3, Cloud Storage (GCS), Azure Blob/ADLS Gen2 — is the durable, cheap foundation for data lakes, backups, artifacts and static content. Lakehouse table formats (Apache Iceberg, Delta Lake, Hudi) layer transactions, schema evolution and time travel over Parquet files in object storage, queried by engines like Athena, BigQuery, Spark, Trino and Fabric/Synapse.
 
-## Core intuition
+## Diagram
 
-Storage classes, lifecycle, versioning/object lock, Iceberg/Delta on each cloud, and egress/request cost traps. Follow-ups: RAG corpus storage design and deletion/GDPR propagation.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           | S3 vs GCS vs Blob/ADLS + table formats |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Object storage inverts database economics: storage is nearly free and infinitely scalable, compute is rented per query. The table format is what makes a pile of files behave like a database table — atomic commits, partition pruning and safe concurrent writers — without moving data into a proprietary warehouse.
 
-- **Storage classes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Versioning/object lock, Iceberg/Delta on each cloud, and egress/request cost traps. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **RAG corpus storage design and deletion/GDPR propagation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+Storage classes and lifecycle: hot/standard for active data, infrequent-access and archive tiers (Glacier, Archive storage, Azure Archive) at steep discounts with retrieval latency/cost; lifecycle policies transition and expire objects automatically. Durability is engineered via erasure coding/replication across AZs (11 nines design targets); availability and consistency: strong read-after-write consistency is now standard on S3/GCS/Blob. Versioning, object lock/immutability (S3 Object Lock, GCS retention policies, Azure immutable blob) protect against deletion and ransomware.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Lakehouse mechanics: data files (Parquet) plus metadata (Iceberg manifests/snapshots, Delta transaction log) define table state; writers commit atomically by swapping metadata pointers; readers see consistent snapshots; compaction merges small files; partition evolution and hidden partitioning (Iceberg) avoid directory-layout lock-in. Catalogs (AWS Glue Data Catalog, BigQuery metastore/Dataplex, Unity Catalog, Microsoft Fabric OneLake) govern discovery, access and lineage.
 
-## Worked example (hypothetical)
+Per-cloud shape:
+- **AWS**: S3 + Iceberg/Delta, Athena serverless SQL, EMR/Glue Spark, Redshift Spectrum; S3 Tables (managed Iceberg) and Table Buckets simplify maintenance.
+- **GCP**: GCS + BigQuery (external tables over Iceberg/Delta, BigLake for governance), Dataproc Spark, Dataflow; BigQuery native storage vs lakehouse openness is the recurring decision.
+- **Azure**: ADLS Gen2 (hierarchical namespace) + Delta Lake native to Fabric/Synapse/Databricks, OneLake as the unified store, PolyBase/external tables for SQL engines.
 
-Suppose a team must apply Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Governance: fine-grained access at table/row/column level (Lake Formation, BigLake/Dataplex, Purview + Fabric), encryption with CMK, and data-quality checks on ingest. Small-file problem, partition skew and un-compacted delete files are the performance killers; table maintenance (compaction, snapshot expiry, orphan cleanup) is a scheduled job, not an afterthought.
 
-## Follow-up questions to expect
+```
+scan_cost ≈ bytes_scanned × per_TB_rate   (partition pruning + column projection cut bytes_scanned 10–100×)
+storage_cost ≈ GB_months × class_rate      (archive ≈ 1/20th of standard, retrieval priced separately)
+```
 
-- How would you measure whether Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Ingestion patterns shape the lake: batch file drops with manifest checks, streaming micro-batches committing every few minutes, and CDC streams applying upserts/deletes through the table format. Each needs schema contracts — producers version their schemas, consumers tolerate additive change, breaking change ships as a new table version. Data-quality expectations (row counts, null rates, referential checks) run on every commit and quarantine failing partitions instead of poisoning downstream dashboards. Lineage from source to dashboard, captured by the catalog, turns 'why is this number wrong' from archaeology into a lookup.
 
-## Common traps
+## Worked example
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+Hypothetical clickstream lake: 2 TB/day raw JSON → Parquet/Iceberg partitioned by date/hour, ~300 GB/day compressed. Retention: hot 90 days (~27 TB), infrequent 1 year, archive beyond. Queries: Athena/BigQuery on-demand scanning pruned partitions — a daily aggregation touching 300 GB costs roughly $1.50 at $5/TB (hypothetical list) versus a provisioned warehouse cluster idling. Streaming ingest via Kinesis/Dataflow/Event Hubs into Iceberg with 5-minute commits; compaction hourly; schema evolution handled by format, with contract tests on producers. The design review focuses on partition cardinality (hourly = 8,760 partitions/year, fine; per-user partitioning would explode metadata).
+
+## Comparisons & trade-offs
+
+| Dimension | S3 | GCS | Blob / ADLS Gen2 |
+|---|---|---|---|
+| Namespace | Flat (+ S3 Express directory buckets) | Flat (+ hierarchical namespace option) | Flat Blob; hierarchical ADLS |
+| Table format gravity | Iceberg (S3 Tables), Delta | Iceberg/Delta via BigLake | Delta native (Fabric/Databricks) |
+| Serverless SQL | Athena | BigQuery | Synapse serverless / Fabric |
+| Immutability | Object Lock | Retention policies, bucket lock | Immutable blob policies |
+| Archive tier | Glacier Flexible/Deep Archive | Archive storage | Archive access tier |
+
+## Failure modes & traps
+
+Thousands of tiny files from streaming writers without compaction; partition explosion; lifecycle rules deleting data under legal hold; public bucket policies and pre-signed URL leakage; treating object storage as a filesystem for random writes; no catalog/governance so the lake becomes a swamp of unknown tables; egress costs when compute lives in another cloud/region than the data.
+
+## Interview follow-ups
+
+**Q: Iceberg vs Delta vs Hudi?** A: Iceberg for engine neutrality and partition evolution; Delta where Databricks/Fabric is the platform; Hudi for upsert-heavy CDC patterns — all provide ACID over object storage.
+
+**Q: Lakehouse vs warehouse?** A: Lakehouse for openness, mixed engines, ML access to raw data; warehouse for governed BI performance and simplicity; many estates run both with shared storage.
+
+**Q: GDPR deletion in a lake?** A: Partition/bucket by subject where feasible, delete files via format-level deletes plus compaction to physically purge, crypto-shredding for archive tiers.
+
+**Q: Consistency for concurrent writers?** A: Optimistic concurrency on metadata commits; partition writers by key range to reduce conflicts; test conflict retry behaviour.
+
+**Q: Cost control?** A: Lifecycle tiers, compaction, partition pruning, query result caching, per-team scan budgets and alerts.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- S3/GCS/Blob: 11-nines durability design, strong consistency, lifecycle tiers.
+- Iceberg/Delta/Hudi add ACID, time travel, schema evolution over Parquet.
+- Compaction and snapshot expiry are mandatory maintenance jobs.
+- Scan cost = bytes after pruning; partition design is cost design.
+- Catalog + fine-grained access prevents data swamp.
 
-## Mastery check
+## Primary sources
 
-- Explain Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq

@@ -7,61 +7,88 @@ order: 436
 
 > 18.2 Landing zones, identity & networking · Priority P1
 
-## Why this matters
+## Definition
 
-Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Cloud load balancing distributes traffic across backends with health checking, TLS termination and (at L7) content-based routing: AWS ALB/NLB/GWLB, Google Cloud Load Balancing (global and regional, external and internal), Azure Load Balancer (L4), Application Gateway (L7 regional) and Front Door (L7 global).
 
-## Core intuition
+## Diagram
 
-L4 vs L7, global anycast vs regional, WAF integration, WebSocket/SSE streaming behaviour for LLM tokens. Follow-ups: sticky sessions, connection draining during deploys, and streaming timeouts killing long generations.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |   ALB/NLB vs Cloud Load Balancing vs   |
+           |    Azure LB/App Gateway/Front Door     |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Pick the layer first: L4 for raw TCP/UDP throughput and client-IP preservation, L7 for HTTP routing, auth and WAF. Then pick scope: regional for data-residency and simplicity, global anycast for latency and fast regional failover. Most design errors are layer/scope mismatches, not product ignorance.
 
-- **Global anycast vs regional, WAF integration, WebSocket/SSE streaming behaviour for LLM tokens. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Sticky sessions** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Connection draining during deploys, and streaming timeouts killing long generations** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+- **AWS**: ALB (L7 HTTP/gRPC/WebSocket, path/host routing, Cognito/OIDC auth, WAF attachment), NLB (L4, static IPs, ultra-low latency, TLS passthrough or termination, client IP preservation), Gateway LB (appliance insertion). Cross-zone balancing, target groups by instance/IP/Lambda. ALB scales automatically but pre-warming matters for sudden spikes; NLB handles millions of flows.
+- **GCP**: one product family with global external Application LB (anycast, Cloud CDN + Cloud Armor WAF), regional external/internal ALB, internal passthrough NLB, and proxy NLBs. Global LB backends span regions with latency-based selection; URL maps route by host/path/header. Internal ALB for service-to-service L7 inside VPC.
+- **Azure**: Standard Load Balancer (L4, zonal/zone-redundant), Application Gateway v2 (L7 regional, WAF, autoscaling, private frontend options), Front Door (global L7 anycast, CDN + WAF, Private Link origins). NAT Gateway complements outbound SNAT port management.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Key mechanics: health checks (interval, thresholds, path that reflects real readiness), connection draining/deregistration delay for deploys, sticky sessions (cookie-based at L7; flow-hash at L4 — prefer stateless apps), TLS policy and certificate automation (ACM, Google-managed certs, Key Vault integration), HTTP/2 and gRPC support, WebSocket idle timeouts.
 
-## Worked example (hypothetical)
+Capacity pitfalls: SNAT port exhaustion behind L4/NAT (each flow consumes a port per destination), ALB capacity units and new-connection rate limits, backend connection reuse (keep-alive) to avoid churn, and uneven AZ distribution when cross-zone is off.
 
-Suppose a team must apply Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```
+new_connections_per_second ≈ rps / requests_per_connection (keep-alive raises the denominator)
+snat_ports_needed ≈ concurrent_flows_to_same_destination (per source IP; 64k hard ceiling)
+```
 
-## Follow-up questions to expect
+Observability per load balancer: request count, target response time, healthy host count, 4xx/5xx split between LB-generated and backend-generated errors, and TLS handshake failures. Alert on healthy-host count dropping toward the minimum needed for peak, not only on error rate — by the time errors spike, capacity is already gone. For internal service-to-service traffic, decide deliberately between internal L7 balancing, service mesh, and client-side balancing with discovery; running all three by accident multiplies failure modes and debugging time.
 
-- How would you measure whether Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: API at 30k rps peak, p99 budget 300 ms, WebSocket notifications, gRPC internal services. Design: global L7 edge (Front Door / global ALB / CloudFront+ALB) terminating TLS with WAF and rate limiting; regional ALBs routing /api vs /ws with longer idle timeouts for sockets; internal L7 or NLB for gRPC with HTTP/2 load balancing awareness (L4 balancing pins all streams of one connection to one backend — a classic gRPC scaling bug, fixed by L7 balancing or client-side LB). Health endpoint checks DB/cache reachability with a shallow/deep split so a downstream blip does not drain every backend at once. Connection draining 30 s aligns with deploy rollout and client retry behaviour.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Dimension | AWS | GCP | Azure |
+|---|---|---|---|
+| L7 regional | ALB | Regional external/internal ALB | Application Gateway |
+| L7 global | CloudFront + ALB | Global external ALB | Front Door |
+| L4 | NLB | Passthrough/proxy NLB | Standard LB |
+| WAF pairing | AWS WAF | Cloud Armor | WAF on AppGW/Front Door |
+| Static IP / private | NLB static; ALB private | Forwarding rules; internal LB | Frontend IPs; private AppGW |
+
+## Failure modes & traps
+
+Health checks too shallow (static 200) or too deep (cascading drains); gRPC over L4 pinning; SNAT exhaustion presenting as random timeouts; idle timeouts killing long-poll/WebSocket/database connections; sticky sessions hiding stateful bugs until AZ loss; TLS certificates expiring because automation was assumed; load balancer in one AZ for a multi-AZ service; client IP lost behind proxies without X-Forwarded-For handling in logs and rate limits.
+
+## Interview follow-ups
+
+**Q: ALB vs NLB for a payment API?** A: ALB for HTTP semantics, WAF and auth; NLB if static IPs, client-IP preservation or non-HTTP protocols are required — sometimes NLB in front of ALB for both.
+
+**Q: Global LB data-residency risk?** A: Anycast may route to another region; constrain backend selection by geo/policy where residency applies, or stay regional with DNS steering.
+
+**Q: Sudden 10× traffic spike?** A: LBs scale but not instantly in all cases; pre-warm/request capacity, cache at CDN, shed load with rate limits, autoscale backends on request count per target.
+
+**Q: mTLS to backends?** A: TLS re-encryption with backend cert validation (ALB/AppGW/Front Door options vary), or service mesh for east-west; document where plaintext exists.
+
+**Q: Zero-downtime deploys behind LB?** A: Blue/green target groups or weighted listener rules, draining, health-gated cutover, automated rollback on error-rate alarms.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- L7 for HTTP routing/WAF/auth; L4 for TCP/UDP, static IP, client-IP preservation.
+- Global anycast (Front Door, GCP global ALB, CloudFront/Global Accelerator) vs regional scope is the second decision.
+- gRPC needs L7 or client-side balancing; L4 pins connections.
+- Watch SNAT ports, idle timeouts, health-check depth.
+- Draining + weighted cutover = safe deploys.
 
-## Mastery check
+## Primary sources
 
-- Explain Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html
+- Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks

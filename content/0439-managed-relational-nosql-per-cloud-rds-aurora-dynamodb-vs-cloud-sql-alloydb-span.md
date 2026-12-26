@@ -7,61 +7,89 @@ order: 439
 
 > 18.3 Data, messaging & edge per cloud · Priority P0
 
-## Why this matters
+## Definition
 
-Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Managed databases per cloud span relational (RDS/Aurora, Cloud SQL/AlloyDB, Azure SQL), globally distributed SQL (Spanner, Aurora Global, Cosmos DB), and NoSQL (DynamoDB, Firestore/Bigtable, Cosmos DB). Choosing among them is choosing consistency, partitioning and operational models — the engine name matters less than the guarantees under failure and scale.
 
-## Core intuition
+## Diagram
 
-HA topology, read replicas, global distribution, backup/PITR and pricing shape per service. Follow-ups: multi-region writes, failover RPO/RTO honesty, and exit/portability cost of proprietary stores.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |      RDS/Aurora/DynamoDB vs Cloud      |
+           | SQL/AlloyDB/Spanner/Firestore/Bigtable |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Relational managed services automate patching, backups and failover for a single-writer database. Distributed databases trade SQL richness or strict consistency for horizontal scale and multi-region writes. The design skill is matching access patterns and consistency needs to the model, then pricing the operational burden you avoid.
 
-- **Read replicas** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Global distribution, backup/PITR and pricing shape per service. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Multi-region writes, failover RPO/RTO honesty, and exit/portability cost of proprietary stores** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+- **AWS**: RDS (Postgres/MySQL/etc., Multi-AZ synchronous standby), Aurora (storage-compute separation, 6-way replicated storage, fast failover, serverless v2 scaling, global database with async cross-region replicas, typically <1 s lag), DynamoDB (key-value/document, single-digit-ms, on-demand or provisioned capacity, global tables multi-region active-active with last-writer-wins, streams for CDC, TTL).
+- **GCP**: Cloud SQL (managed Postgres/MySQL/SQL Server, HA regional), AlloyDB (Postgres-compatible, disaggregated storage, columnar engine for analytics, read pools), Spanner (globally distributed, externally consistent SQL, synchronous multi-region, scales horizontally; priced for premium use), Firestore (document, real-time sync, multi-region), Bigtable (wide-column, HBase API, massive throughput, single-region clusters with replication).
+- **Azure**: Azure SQL Database (Hyperscale storage separation, geo-replication, serverless tier), Azure Database for PostgreSQL Flexible Server, Cosmos DB (multi-model APIs, five consistency levels from strong to eventual, RU/s provisioning or serverless, multi-region writes, global distribution as a setting).
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Decision axes: access pattern (joins/transactions vs key lookups), scale ceiling (single-writer vertical vs partitioned horizontal), consistency (strict serialisable vs tunable/eventual), latency geography (single region vs multi-region active), and cost shape (instance hours vs per-request/RU).
 
-## Worked example (hypothetical)
+```
+aurora_storage: 6 copies across 3 AZs, quorum writes 4/6, reads 3/6 → survives AZ loss + 1 copy
+dynamo_capacity: on-demand absorbs spikes; provisioned needs forecasting; hot partition = throttling regardless of table capacity
+cosmos_RU: 1 RU ≈ 1 KB point read; complex queries cost tens–hundreds of RU — query shape is billing shape
+```
 
-Suppose a team must apply Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Connection management is the hidden scaling limit: serverless/function fleets need proxies (RDS Proxy, AlloyDB/Cloud SQL connectors with pooling, Cosmos gateway/direct modes) or connection counts will cap you before CPU does.
 
-## Follow-up questions to expect
+Operational maturity differs more than feature lists: automated minor upgrades, performance insights (query-level wait analysis), and parameter tuning are managed to different degrees, and the escape hatches — read replicas, logical replication out, export to lake formats — decide lock-in. Backup strategy needs explicit RPO/RTO per database: continuous point-in-time recovery windows, cross-region snapshot copies for ransomware resilience, and restore drills timed end-to-end, because an untested backup is a hope. Encryption with customer-managed keys, private networking only, and audit logging to the security account are baseline settings in the landing zone, applied by policy rather than per-team memory.
 
-- How would you measure whether Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical payments ledger: strict consistency, multi-entity transactions, 8k TPS peak, EU residency, RPO 0 within region. Candidates: Aurora Postgres Multi-AZ (single writer, synchronous storage, familiar SQL), AlloyDB (similar, GCP), Azure SQL Hyperscale, Spanner if multi-region active writes become required. DynamoDB/Cosmos rejected: ledger invariants need multi-row transactions and ad-hoc audit queries. Sizing: writer instance sized for peak TPS with 40% headroom, read replicas for reporting, point-in-time recovery tested monthly, failover game-day measuring actual RTO (target <60 s). If the requirement changes to active-active across EU+US with strict consistency, Spanner is the shortlist of one — and its cost/minimum footprint enters the business case explicitly.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Dimension | AWS | GCP | Azure |
+|---|---|---|---|
+| Flagship relational | Aurora | AlloyDB / Cloud SQL | Azure SQL Hyperscale |
+| Global strict SQL | — (Aurora Global is async) | Spanner | Cosmos strong (single-region writes for strict) |
+| Key-value/document | DynamoDB | Firestore, Bigtable | Cosmos DB |
+| Capacity model | Instance / on-demand requests | Instance / nodes | DTU-vCore / RU/s |
+| CDC | DynamoDB Streams, DMS | Datastream | Change feed, Data Factory |
+
+## Failure modes & traps
+
+Hot partitions in DynamoDB/Cosmos/Bigtable from low-cardinality keys; treating async cross-region replicas as RPO-0; connection storms from serverless fleets; backups never restore-tested; RU/RCU under-provisioning causing throttling that looks like application bugs; choosing NoSQL then rebuilding joins/transactions in application code; minor-version upgrade windows ignored until forced.
+
+## Interview follow-ups
+
+**Q: Aurora vs RDS Postgres?** A: Aurora for storage scaling, fast failover, read replicas and serverless; RDS for engine choice, cost at small scale, or features Aurora lags.
+
+**Q: When Spanner despite cost?** A: Global strict consistency with horizontal scale — financial ledgers, global inventory — where async replication conflicts are unacceptable.
+
+**Q: DynamoDB single-table design?** A: Model access patterns first, overload keys/GSIs; accept denormalisation and application-side joins in exchange for predictable latency at scale.
+
+**Q: Cosmos consistency choice?** A: Session consistency default for most apps; strong only where required (latency/cost), eventual for telemetry-like data.
+
+**Q: Migration between clouds?** A: Logical replication/CDC (DMS, Datastream, Data Factory), dual-write avoidance, cutover rehearsal; proprietary features (global tables, RU semantics) are the lock-in to price.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Aurora/AlloyDB/Azure SQL: storage-compute separation, single-writer SQL.
+- Spanner: only global externally consistent SQL; premium pricing.
+- DynamoDB on-demand vs Cosmos RU/s vs Firestore/Bigtable hot-row rules.
+- Async global replicas ≠ RPO 0; state consistency per data class.
+- Proxies/pooling before serverless fleets hit connection ceilings.
 
-## Mastery check
+## Primary sources
 
-- Explain Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq

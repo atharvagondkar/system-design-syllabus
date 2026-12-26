@@ -5,62 +5,58 @@ order: 319
 ---
 # URL shortener / pastebin family
 
-> 16.2 Canonical case families · Priority P0
+## Prompt, objective, constraints
+Design a URL shortener (and its pastebin sibling): create a short code for a long URL or text paste, redirect visitors fast, support custom aliases, expiry, and click analytics. Objective: demonstrate key generation, read-heavy scaling, caching, and abuse control. Constraints to assume and state: redirects are latency-critical (p99 under 100 ms), creation is comparatively rare, codes must not collide or be guessable for private pastes, and analytics must not slow the redirect path.
 
-## Why this matters
+## Clarifying questions
+Read:write ratio and scale (links/day, redirects/day)? Custom aliases and their uniqueness rules? Expiry/retention and deletion? Analytics granularity (per-click events or aggregates, real-time or hourly)? Private/unlisted pastes needing unguessable codes? Geographic distribution and availability target for redirects? Abuse policy: spam/malware link scanning, rate limits, takedown process?
 
-URL shortener / pastebin family is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Structure
+API: POST /links {url, alias?, ttl?} → code; GET /{code} → 301/302 redirect; GET /links/{code}/stats. Components: stateless API tier, key-generation service or counter-based allocation, primary store mapping code → URL/metadata, cache for hot codes, async click pipeline (queue → stream aggregation → analytics store), CDN/edge caching for popular redirects where semantics allow.
 
-## Core intuition
+## Diagram
 
-Key generation, redirect read path, cache/CDN, analytics counting. The canonical warm-up design.
+```
+[POST /links] --> [Code generator: base62] --> [Store: code -> URL]
+[GET /{code}] --> [Cache] --> [302 redirect]   analytics async via queue
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Quantified model solution
+Hypothetical scale: 10M new links/day, 1B redirects/day. Redirects ≈ 11,600 QPS average, ~35k peak; writes ≈ 116 QPS average. Read:write ≈ 100:1 — a caching and read-replica problem, not a write problem. Storage: 10M × 500 B (code, URL, metadata, indexes) = 5 GB/day, ~1.8 TB/year before replication; trivially shardable, and even a single well-indexed store with replicas survives early scale.
 
-## Deep dive
+Code generation: base62 alphabet; 7 characters give 62^7 ≈ 3.5 trillion codes. Options: (a) distributed counter (range allocation to app servers, encode counter in base62) — no collisions, but sequential codes are enumerable; mitigate by permuting/obfuscating or using longer random codes for private items. (b) Random codes with uniqueness check — collision probability by birthday bound: at 1B codes in 3.5T space, collisions on insert are rare and retry is cheap. (c) Hash of URL truncated — dedupes identical URLs but leaks equality and complicates custom aliases/expiry. Default answer: counter ranges for public short links, random 10-12 char codes for unlisted pastes.
 
-- **Key generation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Redirect read path, cache/CDN, analytics counting. The canonical warm-up design** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Redirect path: cache-aside in Redis; with Zipf skew, top 1% of codes take most traffic, so hit ratio above 90% is realistic, dropping store reads to ~3.5k QPS peak. 302 (temporary) preserves analytics and editability; 301 caches in browsers and undercounts clicks — choose 302 unless SEO/permanence demands 301. Click events go to a queue (Kafka/Kinesis/Pub/Sub) and aggregate asynchronously; the redirect never waits on analytics. Pastebin variant: content in object storage, metadata in DB, size limits, syntax highlighting client-side, burn-after-reading via atomic delete-on-read flag.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
+| Choice | Wins when | Loses when |
+|---|---|---|
+| Counter + base62 | no collision checks, compact codes | enumeration concern, counter coordination |
+| Random codes + retry | unguessable, stateless creation | rare insert retries, longer codes |
+| Hash of URL | natural dedupe | alias/expiry semantics, privacy leak |
+| SQL primary + replicas | simplicity, constraints, moderate scale | extreme write scale (not this case) |
+| KV store (DynamoDB/Cassandra) | massive scale, multi-region | ad-hoc queries, analytics joins |
+| Edge/CDN redirects | global latency, origin offload | per-click analytics, instant takedown |
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break URL shortener / pastebin family into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Scaling and cloud mapping
+Scale reads with cache + replicas + CDN; shard by code hash only when storage or write QPS demands. Hot-code protection: replicate hot keys, local in-process cache for the top codes, request coalescing. AWS: ALB + ECS/Lambda API, DynamoDB or Aurora, ElastiCache, Kinesis, CloudFront. GCP: Cloud Run, Firestore/Cloud SQL, Memorystore, Pub/Sub, Cloud CDN. Azure: Container Apps, Cosmos DB/Azure SQL, Azure Cache for Redis, Event Hubs, Front Door. Multi-region: active-active reads with eventual replication of new links (a link created in one region may 404 briefly elsewhere — mitigate by read-through to origin region on miss).
 
-## Worked example (hypothetical)
+## Failure modes & traps
+Enumerable sequential codes exposing private pastes. Analytics write on the redirect path coupling availability. Cache stampede when a viral code expires. Open-redirect abuse and malware links without scanning/takedown. 301 caching making deleted links immortal in browsers. Counter service as single point of failure — allocate ranges in blocks so servers work through partitions. Forgetting expiry cleanup and alias squatting/abuse rules.
 
-Suppose a team must apply URL shortener / pastebin family under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: Two users pick the same custom alias?** A: Unique constraint/CAS on alias; first writer wins, loser gets a clear error and suggestions.
+**Q: Redirect latency globally?** A: CDN/edge cache for hot codes, regional read replicas, anycast; measure p99 by region.
+**Q: Exact click counts in real time?** A: Stream aggregation with approximate counters; exactness costs latency — offer near-real-time aggregates plus raw event export.
+**Q: Link must be deleted instantly everywhere?** A: Tombstone in store, cache invalidation broadcast, short CDN TTLs; accept seconds-level propagation and say so.
+**Q: 100× writes?** A: Shard by code, stateless random generation, async metadata enrichment; reads still cache-dominated.
 
-## Follow-up questions to expect
-
-- How would you measure whether URL shortener / pastebin family is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Rubric & closing
+Strong answers quantify the 100:1 read skew, justify code generation with collision maths, keep analytics off the redirect path, and handle abuse/expiry. Closing (60-90s): "Creation allocates a base62 code from pre-allocated counter ranges, stored with metadata; redirects are cache-first with 302s, falling through to sharded storage on miss; clicks stream asynchronously into aggregates. The design scales reads via cache, CDN, and replicas, and the main risks — enumeration, hot keys, abusive links — are handled with random codes for private items, hot-key replication, and scanning plus takedown."
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain URL shortener / pastebin family in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- 62^7 ≈ 3.5T codes; counter ranges avoid collisions, random codes avoid enumeration.
+- Read:write ~100:1; cache hit ratio >90% under Zipf skew.
+- 302 for analytics/editability; 301 only for permanence.
+- Analytics async via queue; never block redirects.
+- Pastebin: object storage for content, metadata DB, atomic burn-after-read.

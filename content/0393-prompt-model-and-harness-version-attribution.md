@@ -5,64 +5,77 @@ order: 393
 ---
 # Prompt, model and harness version attribution
 
-> 17.6 AI telemetry & observability · Priority P1
+## Definition
+Version attribution is stamping every AI execution — trace, eval result, cost record, user outcome — with the exact versions of all components that produced it: prompt template, model (requested and actually served), harness/agent framework code, tool definitions, retrieval index, guardrail policy, and decoding parameters. It makes behaviour changes attributable to causes, so regressions can be bisected and improvements can be credited rather than guessed at.
 
-## Why this matters
+## Diagram
 
-Prompt, model and harness version attribution is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| prompt/model/harne |     | run attribution    |     | metrics by version |
+| ss version         | --> |                    | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- rollback decision ----+
+```
 
-## Core intuition
+## Intuition
+An AI feature is a composite artefact. When quality drops on Tuesday, the cause could be a prompt edit, a silent provider model update, a tool schema change, a re-indexed corpus, or a harness bug. Without version stamps on every record, incident response is archaeology. With them, it is a group-by query.
 
-Tagging every trace with prompt template version, model/provider, tool schema version and harness release so quality changes attribute to a cause. Failure angle: silent provider model updates — record response model, not just requested model.
+## How it works / Formal theory
+Versioning discipline per component: prompts as code in version control with semantic-ish versions or content hashes; model identifiers pinned to dated snapshots where the provider offers them, recording both requested alias and served model string from the response; harness released as versioned artefacts (container digest or git SHA); tool schemas versioned, since renaming a parameter changes agent behaviour; retrieval index snapshots with build timestamps; guardrail policy versions; experiment/feature-flag assignments.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Attribution record attached to traces and eval runs:
 
-## Deep dive
+```
+run_record = {
+  prompt_version, prompt_hash, model_requested, model_served,
+  harness_version, tool_schema_version, index_snapshot,
+  guardrail_policy, temperature, seed, experiment_arms,
+  tenant_tier, feature
+}
+```
 
-- **Tagging every trace with prompt template version** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Model/provider** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Tool schema version and harness release so quality changes attribute to a cause. Failure angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Silent provider model updates — record response model, not just requested model** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Analysis patterns: metric breakdown by each version dimension to spot step changes; change-point detection aligned with deploy markers; bisection by replaying failing traces against previous component versions (possible when inputs are recorded and tools are mockable). Deployment practice: change one component at a time where feasible, canary with version-segmented dashboards, and keep rollback units aligned with version stamps (roll back prompt without touching model).
 
-## How to reason about it in an interview
+Provider reality: aliases like "latest" move; even pinned snapshots can change serving infrastructure. Recording model_served plus periodic eval probes against production detects silent drift. Self-hosted models need weight artefact hashes and serving-engine versions (quantisation, kernel changes alter outputs numerically).
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Prompt, model and harness version attribution into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Storage: version fields are low-cardinality dimensions — index them; the full prompt text belongs in the prompt registry keyed by hash, not copied into every trace.
 
-## Worked example (hypothetical)
+## Worked example
+Hypothetical: escalation rate for a support agent rises from 11% to 14% over two days. Version breakdown shows the rise is confined to prompt v58 (rolled out to 50%) and, within v58, to model_served snapshot B, which the provider began serving mid-rollout. Prompt v57 on snapshot B is fine; v58 on snapshot A was fine. The interaction: v58's shorter instruction style plus snapshot B's stronger literalism makes the agent refuse borderline cases. Fix: pin the previous snapshot for this feature, revise v58 with explicit borderline examples, re-validate on the core eval suite against both snapshots, then unpin. Total diagnosis time with attribution: under an hour. The counterfactual — no version stamps — is days of arguing whether users, traffic mix or "the model" changed.
 
-Suppose a team must apply Prompt, model and harness version attribution under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Attribution also enables controlled experimentation: canary and A/B assignments are version dimensions, so quality, latency and cost can be compared between arms with the same segmentation used for incidents. Retention matters too — version records must live at least as long as the metrics and audit trails they explain, otherwise old dashboards become uninterpretable. Where components change continuously (retrieval index), stamp snapshot ids at request time rather than assuming the current index explains a past answer; reproducibility of a single response depends on it.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
+| Component | Version source | Change frequency | Silent-change risk |
+|---|---|---|---|
+| Prompt template | Git / prompt registry hash | High | Low if disciplined |
+| Hosted model | Provider snapshot id | Medium | High with aliases |
+| Harness code | Release artefact / SHA | Medium | Low |
+| Tool schemas | Schema registry | Low–medium | Medium (server-side edits) |
+| Retrieval index | Snapshot/build id | High (continuous) | Medium |
+| Guardrail policy | Policy repo version | Low | Low |
+| Decoding params | Config version | Low | Medium (defaults change) |
 
-- How would you measure whether Prompt, model and harness version attribution is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Failure modes & traps
+- Using mutable model aliases in production and discovering upgrades via user complaints.
+- Prompt edits made in a web console with no version, review or rollback.
+- Recording requested model but not served model, missing provider-side routing changes.
+- Tool servers updating schemas/descriptions without notice, changing agent behaviour invisibly.
+- Version stamps present in traces but not in eval results or cost records, breaking correlation.
+- Changing prompt, model and index in one release, making attribution impossible even with stamps.
 
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Quality dropped overnight, nothing deployed — first checks?** A: model_served distribution, index snapshot changes, tool schema versions, traffic mix by version dimensions; then eval probes vs baseline.
+**Q: How do you version prompts?** A: In git/registry with hashes, review and CI eval gates; runtime stamps prompt_version + hash on every trace.
+**Q: Provider forces a model migration?** A: Treat as a launch: deep eval suite, shadow comparison, canary with version-segmented metrics, rollback plan if snapshots remain available.
+**Q: What belongs in the attribution record?** A: Prompt, model requested/served, harness, tool schema, index, guardrails, decoding params, experiment arms.
+**Q: Replay-based bisection limits?** A: Non-determinism and live tool state; use recorded tool responses and multiple trials, treat results statistically.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Prompt, model and harness version attribution in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Stamp every trace/eval/cost record with prompt, model (requested+served), harness, tool, index, policy versions.
+- Pin model snapshots; aliases move silently.
+- One component change at a time; canary with version-segmented dashboards.
+- Prompts as code: hash, review, gate, rollback independently.
+- Attribution turns incidents into group-by queries and enables bisection.

@@ -7,64 +7,82 @@ order: 373
 
 > 17.4 The RAG family: types & when each wins · Priority P1
 
-## Why this matters
+## Definition
 
-KAG: schema-constrained knowledge graph + logical-form reasoning is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**KAG** (Knowledge Augmented Generation, from Ant Group's OpenSPG work) integrates a **schema-constrained knowledge graph** with LLM generation: domain knowledge is modelled with explicit types, relations, and rules in a graph; questions are decomposed into **logical forms** — structured reasoning steps mixing graph queries, retrieval, and computation — which are executed against the graph and document store, with results assembled into the answer. Where GraphRAG extracts an open graph from text, KAG starts from a designed schema for a professional domain (medicine, law, finance, e-government) where correctness and auditability outweigh open-endedness.
 
-## Core intuition
+## Diagram
 
-Knowledge Augmented Generation (Ant Group/OpenSPG): expert-schema knowledge representation, mutual indexing between graph and source chunks, logical-form-guided hybrid reasoning for professional domains. Design angle: schema design and graph construction cost only repay when questions need rigorous multi-hop/numeric reasoning. Source: Liang et al., 'KAG: Boosting LLMs in Professional Domains via Knowledge Augmented Generation', arXiv:2409.13731, Sep 2024, https://arxiv.org/html/2409.13731v3
+```text
++--------------------+     +--------------------+     +--------------------+
+| question           |     | schema + logical   |     | knowledge graph    |
+|                    | --> | form               | --> | query              |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- reason + answer ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Professional domains have structure that free-text retrieval wastes: entities have types, relations have constraints, and questions decompose into verifiable steps ("find patients with condition X, filter by contraindication Y, check dosage rule Z"). A schema-constrained graph encodes that structure once, with domain experts, and logical-form reasoning makes each step inspectable — you can see which graph query returned what. The trade is upfront modelling cost: someone must design and maintain the schema and populate the graph, which only pays where the domain is stable and errors are expensive.
 
-- **Knowledge Augmented Generation (Ant Group/OpenSPG)** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Expert-schema knowledge representation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Mutual indexing between graph and source chunks, logical-form-guided hybrid reasoning for professional domains. Design angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Schema design and graph construction cost only repay when questions need rigorous multi-hop/numeric reasoning. Source** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Liang et al., 'KAG** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Boosting LLMs in Professional Domains via Knowledge Augmented Generation', arXiv:2409.13731, Sep 2024, https://arxiv.org/html/2409.13731v3** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Knowledge construction:** define schema (entity types, relation types, properties, constraints, rules) in a framework such as OpenSPG; populate from structured sources and document extraction constrained to the schema — extraction that cannot fit the schema is rejected or flagged, unlike open extraction that accepts anything. Mutual indexing links graph elements to source text chunks, so graph facts retain provenance.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break KAG: schema-constrained knowledge graph + logical-form reasoning into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Reasoning:** the question is decomposed into a logical form — a small program of operators: entity linking, graph traversal/query, text retrieval, filtering, aggregation, arithmetic. Steps execute in dependency order; intermediate results feed later steps; the LLM plans and verbalises, while the graph and retriever supply facts. This is the key division: reasoning structure is explicit and executable, not implicit in a single generation.
 
-## Worked example (hypothetical)
+```
+question -> decompose to logical form:
+  e1 = link("compound X"); p = query(e1 -targets-> Protein)
+  d = query(p <-interacts- Drug); filter(d, approved=true)
+  evidence = retrieve_chunks(d, p)   # provenance
+answer = generate(evidence + graph results, cite steps)
+schema constraint: every extracted fact must type-check against the domain schema
+```
 
-Suppose a team must apply KAG: schema-constrained knowledge graph + logical-form reasoning under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Generation:** answers assemble graph results plus retrieved text, with citations to both. Rule-based constraints (dosage limits, eligibility rules) can be enforced as graph rules rather than hoped for in generation. Evaluation targets professional QA benchmarks where KAG reported gains over naive RAG, particularly on multi-hop and reasoning-heavy questions.
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether KAG: schema-constrained knowledge graph + logical-form reasoning is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a clinical-guideline assistant. Question: "For a patient with renal impairment on drug A, what dose adjustments apply if drug B is added?" Naive RAG retrieves guideline chunks mentioning A, B, and renal dosing, and the model improvises the combination. KAG-style: schema has Drug, Condition, Interaction, DosageRule types; logical form links A and B, queries interaction edges, filters dosage rules by renal-impairment condition, retrieves the exact guideline passages indexed to those graph nodes, and generates with citations to rule and text. If no interaction edge exists, the system says so explicitly instead of hallucinating one — a property schema constraint buys. Hypothetical illustration; the auditability of steps is the selling point in regulated domains.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Approach | Knowledge structure | Reasoning | Setup cost | Auditability |
+|---|---|---|---|---|
+| Naive/hybrid RAG | Chunks + embeddings | Implicit in generation | Low | Citations only |
+| GraphRAG | Open extracted graph + communities | Local/global retrieval | High indexing | Moderate |
+| KAG | Schema-constrained KG + text index | Explicit logical forms | Highest (schema design) | High — inspectable steps |
+| Text-to-SQL over warehouse | Relational schema | Executable queries | Schema exists already | High |
+| Rule engine + LLM verbaliser | Hand-written rules | Deterministic | Rule authoring | Highest, narrow coverage |
+
+## Failure modes & traps
+
+- **Schema design bottleneck:** domain experts must model types/relations; a wrong schema encodes wrong assumptions durably.
+- **Population gaps:** graph missing facts that text contains; mutual indexing and text fallback are essential, not optional.
+- **Logical-form errors:** decomposition or entity linking mistakes execute flawlessly to a wrong answer; step-level validation and confidence checks.
+- **Maintenance drift:** guidelines change; graph, rules, and text index must update together or answers mix vintages.
+- **Overkill for open domains:** schema constraint pays in stable professional domains, not general web QA.
+- **Extraction type-checking rejected silently:** facts dropped for schema mismatch may be the important new ones; review queues for rejects.
+
+## Interview follow-ups
+
+**Q: KAG versus GraphRAG?** A: KAG is schema-first with logical-form reasoning for professional domains; GraphRAG is extraction-first with community summaries for open corpora. Auditability versus generality.
+
+**Q: What does schema constraint buy?** A: Type-checked facts, enforceable rules, explicit absence ("no interaction edge") instead of hallucinated presence.
+
+**Q: What is a logical form here?** A: A decomposed, executable plan — graph queries, retrieval, filters, computation — whose steps can be inspected and cited.
+
+**Q: When is KAG worth its setup cost?** A: Stable, high-stakes domains with structured knowledge and reasoning-heavy questions — medicine, law, finance, government services.
+
+**Q: How do graph and text stay consistent?** A: Mutual indexing between graph nodes and source chunks; updates propagate to both, with provenance preserved.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain KAG: schema-constrained knowledge graph + logical-form reasoning in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- KAG = schema-constrained KG + logical-form reasoning + text retrieval.
+- Schema first, extraction type-checked; explicit absence beats hallucination.
+- Logical form: executable steps — link, query, filter, retrieve, compute.
+- Mutual indexing graph ↔ chunks for provenance.
+- Pays in stable professional domains; overkill for open QA.
+- Maintenance: graph, rules, and text update together.

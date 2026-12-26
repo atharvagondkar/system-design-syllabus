@@ -5,61 +5,63 @@ order: 318
 ---
 # Cost pass: unit economics of your design
 
-> 16.1 Pattern recognition · Priority P1
+## Definition
+A cost pass computes unit economics for a design: cost per request, per user per month, per GB stored or delivered, and how those units scale with growth. It covers compute, storage, egress, third-party APIs, and operational overhead, then identifies the dominant cost driver and the levers that move it — caching, tiering, compression, batching, spot capacity, architecture changes. A design that is technically elegant but costs more per user than revenue per user is a failed design.
 
-## Why this matters
+## Intuition
+Cloud bills are architecture diagrams rendered in currency. Egress fees punish chatty cross-region designs; per-request pricing punishes polling; always-on fleets punish spiky workloads that serverless or autoscaling would smooth. The cost pass simply reads the diagram with prices attached and asks which box's bill grows fastest, and whether the business metric grows with it.
 
-Cost pass: unit economics of your design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Units x price: compute, storage, egress, APIs] --> [Monthly cost]
+        / MAU or per 1k requests = unit economics; cut dominant term
+```
 
-Rough monthly cost drivers and cost-per-request sanity for the proposed system.
+## How it works / Formal theory
+Build the model bottom-up from estimation quantities:
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+monthly cost = Σ (units_i × price_i)  for compute, storage, egress, requests, APIs
+unit cost = monthly cost / MAU  (or per 1k requests, per GB delivered)
+compute: instance-hours × rate; utilisation matters (50% idle = 2x unit cost)
+storage: GB-month × tier price × replication; requests and retrieval fees on cold tiers
+egress: GB out × per-GB price (often $0.05-0.09/GB list; CDN cheaper per GB)
+managed services: per-request/per-unit pricing vs self-hosted TCO incl. on-call
+```
 
-## Deep dive
+Rules of magnitude: object storage ~$0.02/GB-month standard tier, cold tiers far cheaper with retrieval fees; CDN egress often $0.02-0.05/GB at scale versus higher origin egress; a mid-size VM is tens of dollars/month, a large GPU instance dollars per hour. Levers ranked by typical impact: cache/CDN offload (avoid origin compute and egress), data tiering and retention cuts, compression and format choice (columnar, delta), right-sizing and autoscaling to demand, spot/preemptible for fault-tolerant batch, reserved/committed discounts for steady baseload (often 30-60% off on-demand), and algorithmic changes (precompute vs compute-on-read, approximate vs exact). Build-vs-buy uses total cost including engineering and on-call, not instance price alone.
 
-- **Rough monthly cost drivers and cost-per-request sanity for the proposed system** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Sensitivity: identify which input (traffic, retention, payload size, third-party price) the total is most elastic to, and design guardrails — quotas, budgets, alerts — around it. Cost anomalies (a retry storm, a scraping bot, a logging explosion) are an operational failure mode with budget alerts as detection.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical video feature: 10M views/day, average 8 minutes at 2.5 Mbps ≈ 150 MB/view → 1.5 PB/day egress. At $0.05/GB that is roughly $75k/day — the dominant cost by far. Levers: CDN with 95% hit ratio at negotiated $0.02/GB cuts delivery to about $30k/day; adaptive bitrate ladder starting lower and per-title encoding trim average bitrate 20%; AV1 for popular titles saves another ~30% bytes at higher encode cost, applied only where views justify it. Storage: 1M hours of video in three renditions ≈ 3 PB; standard object tier ≈ $60k/month, tiering cold 80% to archive cuts most of it. Unit cost lands near $0.003/view against hypothetical ad revenue $0.01/view — viable, with egress named as the metric to watch.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Cost pass: unit economics of your design into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
+| Lever | Saves | Costs/risks | Applies when |
+|---|---|---|---|
+| CDN/cache offload | egress, origin compute | staleness, invalidation | read-heavy, cacheable |
+| Storage tiering/retention | GB-month | retrieval latency/fees | cold data dominates |
+| Compression/codec upgrade | bytes everywhere | CPU, encode time | media, logs, backups |
+| Autoscaling/serverless | idle capacity | cold starts, per-request price | spiky/low utilisation |
+| Spot capacity | 60-90% compute | preemption handling | batch, fault-tolerant |
+| Reserved/commit discounts | 30-60% baseload | commitment risk | steady predictable load |
+| Precompute vs on-read | repeated compute | storage, staleness | read:write ratio high |
+| Self-host vs managed | unit price at scale | on-call, upgrades | large steady workloads |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+Estimating compute and forgetting egress, requests, and third-party per-call pricing — often the real bill. Sizing for peak with always-on fleet at 20% average utilisation. Retention "forever" by default on logs and backups. Cross-region replication and chatty service calls multiplying transfer fees. No per-tenant cost attribution, so one abusive or heavy tenant is subsidised invisibly. Optimising pennies (instance family) while the architecture sends 10× necessary bytes. Finally, cost work done once at design time with no budget alerts, so regressions arrive as invoice surprises.
 
-Suppose a team must apply Cost pass: unit economics of your design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
-
-## Follow-up questions to expect
-
-- How would you measure whether Cost pass: unit economics of your design is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: What dominates cost in your design?** A: Name the driver with arithmetic (egress, GPU hours, storage), its share of total, and the lever that moves it.
+**Q: Serverless or containers?** A: Compare utilisation profile: spiky/low volume favours per-request pricing; steady high throughput favours provisioned capacity.
+**Q: Cut the bill 30% without hurting SLOs?** A: Cache offload, tiering/retention, right-sizing, spot for batch, committed discounts — ordered by measured share.
+**Q: Multi-region cost impact?** A: Replication transfer, duplicated fleets, egress; justify with latency/availability requirements per tier.
+**Q: How do you prevent cost incidents?** A: Budgets and anomaly alerts, quotas per tenant/endpoint, rate limits on expensive paths, load shedding.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Cost pass: unit economics of your design in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Unit cost = monthly total / MAU or per 1k requests; compare with revenue per unit.
+- Egress and third-party per-call fees are the usual hidden dominators.
+- Object ~$0.02/GB-month; CDN egress cheaper than origin; idle capacity doubles unit cost.
+- Levers: cache, tier, compress, autoscale, spot, commitments — by measured share.
+- Budget alerts and quotas are part of the design, not finance afterthoughts.

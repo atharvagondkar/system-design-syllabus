@@ -7,60 +7,70 @@ order: 272
 
 > 13.2 Tenancy, regions & platforms · Priority P2
 
-## Why this matters
+## Definition
 
-Plugin/extension architectures and sandboxing is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+A plugin architecture lets third-party or separately-deployed code extend a host product through a defined API surface — hooks, extension points, and capability grants — without modifying the host. Sandboxing is the isolation layer that makes this safe: restricting what plugin code can access (filesystem, network, memory, CPU, host internals) so a buggy or malicious plugin cannot compromise the host or other tenants. Examples range from browser extensions and VS Code extensions to Shopify Functions, Slack apps, database user-defined functions, and WASM-based plugin systems (Envoy filters, Extism).
 
-## Core intuition
+## Intuition
 
-Third-party code isolation, resource quotas, API surface design.
+Plugins convert a product into a platform: value grows with other people's code. But every plugin is untrusted code running near your data. The design tension is power versus blast radius — a rich API makes plugins useful and dangerous in equal measure. The mature answer is capability-based design: plugins receive narrow, explicit permissions (read orders, write a metafield, call these two endpoints) rather than ambient authority over the whole system.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Host app] --> [Plugin sandbox: quotas, no ambient creds] --> [Result]
+   isolation: process/microVM/WASM; egress allowlist, CPU/time caps
+```
 
-- **Third-party code isolation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Resource quotas, API surface design** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Isolation mechanisms form a spectrum. **In-process** plugins (shared library, same runtime) are fastest and least safe — a crash or memory bug kills the host. **Separate processes** with IPC add crash isolation and OS-level resource limits (cgroups, seccomp). **MicroVMs** (Firecracker) give hardware-virtualised isolation with ~100 ms boot, used for multi-tenant code execution. **WebAssembly** sandboxes run near-native speed with a capability model: the module can only call host functions explicitly imported, memory is linear and bounds-checked, and fuel/epoch metering caps CPU. Deterministic resource accounting is the formal core:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Plugin/extension architectures and sandboxing into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+quota enforcement: CPU_ms <= budget, memory <= cap, wall_time <= deadline
+capability check: every host call verified against plugin's granted scopes
+egress: allowlisted hosts only; no ambient network, DNS, or metadata endpoint
+```
 
-## Worked example (hypothetical)
+The API surface design matters as much as isolation: versioned extension points, declarative manifests declaring requested permissions (reviewed at install), data passed as scoped DTOs rather than live object graphs, and event hooks with timeouts so a slow plugin cannot stall the host request path — or explicit decisions about which hooks are synchronous (checkout validation) versus asynchronous (post-order sync). Multi-tenancy multiplies everything: per-tenant plugin quotas, noisy-neighbour limits, and per-plugin observability so you can attribute latency and errors to the extension, not the platform.
 
-Suppose a team must apply Plugin/extension architectures and sandboxing under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: an e-commerce platform lets merchants install discount-logic plugins executed during checkout, budget 50 ms added latency at p99, 2,000 checkouts/s peak. Design: plugins compile to WASM, run in a pooled sandbox runtime co-located with checkout service, receive a cart DTO (items, totals, customer segment — no PII beyond need), return a discount decision. Fuel metering caps each execution at, say, 10M instructions; memory capped at 64 MB; no network access — external data must be pre-synced into a plugin-readable key-value store. Hypothetical load maths: 2,000/s × 8 ms mean CPU = 16 CPU-seconds/s ≈ 16 cores dedicated to plugins, so pool sizing and per-merchant rate limits (a single merchant's plugin cannot consume the fleet) become capacity line items. A plugin exceeding budget is killed, checkout proceeds without the discount, and the merchant sees an error dashboard — fail-open for revenue path, with the failure visible.
 
-- How would you measure whether Plugin/extension architectures and sandboxing is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Isolation | Startup | Overhead | Safety | Examples |
+| --- | --- | --- | --- | --- |
+| In-process | None | Minimal | Poor | WordPress plugins, DB UDFs |
+| Separate process | 10s of ms | IPC per call | Good with seccomp/cgroups | VS Code extension host |
+| WASM sandbox | ~ms (pooled) | Low | Strong capability model | Shopify Functions, Envoy |
+| MicroVM | ~100 ms | Medium | Strongest | Lambda, Fly Machines |
+| Remote webhook/API | Network RTT | High latency | Host untouched | Slack apps, Zapier |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Ambient authority**: plugin inherits host credentials or DB access; one compromised plugin exfiltrates everything. Scope tokens per plugin, per tenant, short-lived.
+- **SSRF through plugins**: unrestricted egress reaches cloud metadata endpoints (169.254.169.254) and internal services; allowlist egress and block private ranges.
+- **Resource exhaustion**: infinite loops, memory bombs, fork bombs — quotas must cover CPU, memory, wall time, output size, and call rate, enforced outside plugin control.
+- **Synchronous hook coupling**: a slow plugin in the checkout path becomes your p99; timeouts, circuit breakers, and fail-open/closed policy per hook are required.
+- **API versioning debt**: extension points are public contracts; breaking them breaks the ecosystem. Version, deprecate slowly, run compatibility tests against top plugins.
+- **Supply-chain risk**: typosquatted or hijacked plugin packages; signing, review, and permission-diff alerts on updates.
+- Leaking cross-tenant data through shared caches, logs, or error messages that echo other merchants' payloads.
+
+## Interview follow-ups
+
+**Q: WASM vs containers for untrusted code?** A: WASM starts faster, denser, capability-based by default, but language/tooling limits and no syscalls; containers/microVMs run anything with stronger OS isolation at higher overhead. Latency-critical hooks favour WASM.
+**Q: Plugin needs external API data at checkout. How?** A: No live egress in the hot path; sync data ahead into scoped storage, or allow allowlisted egress with tight timeouts and caching — and price the latency honestly.
+**Q: How do you review permissions?** A: Manifest declares scopes; install UI shows them; sensitive scopes need platform review; runtime enforces regardless of review quality.
+**Q: A popular plugin starts timing out. Response?** A: Per-plugin metrics identify it, circuit-breaker sheds its executions, merchant notified, platform unaffected — attribution is designed in from day one.
+**Q: Multi-tenant fairness?** A: Per-tenant concurrency and CPU quotas, queueing per tenant, and bulkheads so one merchant's sale event cannot starve others.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Plugin/extension architectures and sandboxing in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Capability-based permissions: narrow scopes, no ambient authority, short-lived tokens.
+- Isolation ladder: in-process < process < WASM < microVM; pick by trust and latency budget.
+- Enforce CPU/memory/time/egress quotas outside the plugin; meter fuel for WASM.
+- Sync hooks need timeouts + fail-open/closed policy; prefer async where possible.
+- Version extension APIs like public contracts; sign and review plugins.
+- Per-plugin observability and per-tenant quotas contain noisy neighbours.

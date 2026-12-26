@@ -5,65 +5,71 @@ order: 414
 ---
 # Data exfiltration paths through allowed tools and outputs
 
-> 17.8 AI security at system level · Priority P1
+## Definition
+Data exfiltration through allowed tools is leakage of sensitive information via channels the agent legitimately uses: tool arguments (search queries, URLs fetched, emails sent, code executed, API calls), model outputs to users, and side channels (timing, error messages, citation selection). The attacker — often via prompt injection — does not break the perimeter; they persuade the agent to carry data out through the front door, one permitted call at a time.
 
-## Why this matters
+## Diagram
 
-Data exfiltration paths through allowed tools and outputs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| private data       |     | allowed            |     | exfiltration path  |
+|                    | --> | tool/output        | --> |                    |
+|                    |     | channel            |     |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- DLP / allowlist ----+
+```
 
-## Core intuition
+## Intuition
+Every tool that sends data anywhere is an egress channel, and the agent decides what goes into it based on context that may include attacker instructions. Defence therefore focuses on data-flow control: what sensitive data enters context, what destinations tools can reach, what content is allowed in outbound arguments, and monitoring for anomalous flows — not only on blocking "bad prompts".
 
-Encoding secrets into URLs, tool arguments, artifacts and rendered markdown/images; egress allowlists and output inspection. Design angle: exfiltration controls must sit outside the model, at gateway/tool boundaries.
+## How it works / Formal theory
+Channel inventory: web search/fetch (data encoded in queries/URLs — including markdown image URLs that auto-fetch, a classic exfiltration vector in chat UIs), email/messaging tools, code execution with network access, file uploads, API calls to attacker-influenced endpoints, calendar invites, issue/PR creation, and the final answer itself to a user who should not see the data. Encoding tricks: base64, splitting across many calls, steganography in word choice, DNS-style subdomain encoding where fetch tools resolve attacker domains.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Data-flow defence design: (1) minimisation — sensitive data enters context only when needed, redacted/tokenised where possible; (2) destination allowlists per tool (search providers, internal APIs), blocking arbitrary URL fetch or constraining domains; (3) outbound content inspection — DLP-style scanning of tool arguments and outputs for secrets, PII patterns, canary tokens planted in sensitive documents; (4) egress through a gateway that enforces policy, logs payloads and rate-limits volume; (5) rendering safety — disable auto-loading external images/links in agent output; (6) confirmation gates showing destination and payload summary for external sends; (7) anomaly detection on outbound volume, destination novelty, encoding-like payloads.
 
-## Deep dive
+Taint-tracking aspiration: label data by sensitivity at retrieval, propagate labels through context, and block labelled data reaching lower-trust destinations. LLMs make true taint tracking hard (data is paraphrased, summarised, transformed), so combine labels with content inspection and destination control rather than relying on any single layer.
 
-- **Encoding secrets into URLs** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Tool arguments** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Artifacts and rendered markdown/images** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Egress allowlists and output inspection. Design angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Exfiltration controls must sit outside the model, at gateway/tool boundaries** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+```
+exfil_risk = sensitive_data_in_context * outbound_channels * destination_freedom
+reduce each factor: minimise context, allowlist destinations, inspect payloads
+```
 
-## How to reason about it in an interview
+Canary tokens deserve emphasis: unique fake secrets planted in documents/datasets; if a canary appears in outbound traffic or external logs, exfiltration is proven and attributable.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Data exfiltration paths through allowed tools and outputs into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: a research agent with web search, URL fetch and internal doc access. Red team demonstrates exfiltration: injected instructions in a fetched webpage cause the agent to encode an internal document summary into subsequent search queries and into a markdown image URL in its answer, which the chat client auto-loads. Fixes: search/fetch egress through a gateway with domain allowlist and query DLP scanning; arbitrary URL fetch restricted to allowlisted domains with content-type checks; markdown external images disabled in rendering; internal docs carry canary strings and sensitivity labels, and outbound payloads are scanned for canaries and PII patterns; external-send tools require confirmation. Re-test: the same attacks are blocked at the gateway or rendered inert; legitimate research tasks pass with a 0.4% false-block rate, tuned by allowlisting two additional research domains.
 
-## Worked example (hypothetical)
+Insider and accidental leakage belong in scope alongside attacker-driven exfiltration: an agent summarising across tenants, or a user pasting sensitive data into a tool with broad logging, leaks without malice. Tenant isolation in retrieval and memory, plus warnings when sensitive patterns enter outbound payloads, address the accidental path. Incident response should assume egress logs are the primary evidence and protect them accordingly.
 
-Suppose a team must apply Data exfiltration paths through allowed tools and outputs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Control | Blocks | Cost | Bypass |
+|---|---|---|---|
+| Destination allowlists | Arbitrary egress | Flexibility loss | Allowed destination abuse |
+| Outbound DLP scanning | Known secrets/PII | False positives | Encoding/paraphrase |
+| Context minimisation | Data availability | Task capability | Needed data still exposed |
+| Confirmation gates | External sends | User friction | Rubber-stamping |
+| Rendering safety | Auto-fetch channels | Rich output limits | User clicking links |
+| Canary tokens | Detection/attribution | Planting effort | Attacker avoids canaries |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- URL fetch/search tools treated as read-only and therefore safe; queries are writes to the outside.
+- Markdown/HTML rendering auto-loading attacker URLs with encoded data.
+- DLP only on final answers, not on tool arguments where exfiltration actually happens.
+- Code-execution tools with unrestricted network egress.
+- Sensitive data loaded into context "just in case" for every task.
+- No egress logging, so exfiltration is undetectable after the fact.
 
-- How would you measure whether Data exfiltration paths through allowed tools and outputs is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Enumerate exfiltration channels for a browsing agent?** A: Search queries, fetched URLs, markdown image/link rendering, email/API tools, code execution egress, final answer, timing/error side channels.
+**Q: Strongest controls?** A: Destination allowlists + egress gateway with DLP, context minimisation, rendering safety, confirmation for external sends.
+**Q: Encoding bypasses DLP — then what?** A: Destination control and volume/anomaly monitoring still bind; canaries detect; minimise sensitive context.
+**Q: Taint tracking feasibility?** A: Labels help policy decisions but LLM paraphrase breaks exact tracking; layer with inspection and allowlists.
+**Q: Detection after the fact?** A: Egress logs with payloads, canary alerts, anomaly detection on destinations/volume.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Data exfiltration paths through allowed tools and outputs in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Allowed tools are egress channels; queries and URLs carry data out.
+- Minimise sensitive context; allowlist destinations; gateway egress with DLP + logging.
+- Disable auto-loading external content in rendered output.
+- Canary tokens for detection; confirmation for external sends.
+- Inspect tool arguments, not just final answers.

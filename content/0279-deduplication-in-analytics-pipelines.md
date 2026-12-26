@@ -7,59 +7,74 @@ order: 279
 
 > 14.1 Pipelines & quality · Priority P1
 
-## Why this matters
+## Definition
 
-Deduplication in analytics pipelines is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Deduplication removes repeated copies of the same logical event or record so counts, sums, and joins reflect reality once. Duplicates arise from client retries, at-least-once delivery, replayed batches, and dual-publish migrations. Exact dedupe keys on a stable unique ID within a retention window; approximate dedupe uses probabilistic structures (Bloom filters, HyperLogLog for distinct counting) when exact state is too large. Dedupe is where at-least-once systems buy back exactly-once *results*.
 
-## Core intuition
+## Intuition
 
-Event IDs, dedupe windows, approximate vs exact dedupe cost.
+Networks and retries guarantee duplicates; the only question is whether you remove them deliberately or let them inflate metrics. The intuition is accounting: every event needs an identity, and counting must be idempotent — seeing the same identity twice changes nothing. Where identity is missing, you are guessing, and guesses need error budgets.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[At-least-once events] --> [Dedupe: exact set / Bloom / warehouse merge]
+                                  |
+                                  v
+                        [Exactly-once results]
+```
 
-- **Dedupe windows, approximate vs exact dedupe cost** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+The foundation is a **client-generated event ID** (UUID) assigned at creation, preserved across retries. Dedupe then becomes set membership: keep IDs seen within a window W; drop repeats. State size drives design:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Deduplication in analytics pipelines into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+state_bytes ~= events_per_sec x window_seconds x bytes_per_id (16B UUID + overhead)
+1M EPS x 24h window x ~32B ~= 2.8 TB  -> too much for memory; tier it
+Bloom filter: m bits, k hashes, n items -> false positive p ~= (1-e^(-kn/m))^k
+  ~10 bits/item gives p ~= 0.8%; false positives drop real events
+```
 
-## Worked example (hypothetical)
+Tiered design: in-memory/streaming dedupe for recent minutes-hours (Flink keyed state, Redis), warehouse merge for the long tail (partition-level `QUALIFY ROW_NUMBER() OVER (PARTITION BY event_id ORDER BY ingest_time)=1`), and raw bronze retention so dedupe logic itself can be rerun. Window choice follows retry behaviour: SDKs retry for minutes, offline clients for days — dedupe window must cover the realistic duplicate-arrival lag, measured, not guessed. When no ID exists, composite keys (user, timestamp, type, payload hash) approximate identity, with collision risk for genuinely repeated actions (two identical purchases in the same second). For distinct-count metrics, HyperLogLog estimates cardinality in ~12 KB per sketch with ~0.8% error at standard precision (16,384 registers), mergeable across partitions — often preferable to exact dedupe for dashboards.
 
-Suppose a team must apply Deduplication in analytics pipelines under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: clickstream at 70,000 EPS peak, 1.2B events/day, duplicate rate measured at 1.8% (SDK retries on flaky networks). Without dedupe, page-view metrics inflate ~1.8% — enough to fake a growth experiment win. Design: streaming dedupe with 6-hour keyed state catches retries within the session window: state ≈ 70,000 × 21,600 s × ~40 B ≈ 60 GB across the Flink cluster — feasible with RocksDB state backend. Warehouse silver layer applies exact dedupe over trailing 3-day partitions as the authoritative pass, catching offline-client duplicates arriving days later. Gold metrics read only silver. Cost accepted: silver recompute scans 3 partitions daily. Validation: duplicate-rate metric alerted if it moves outside 1–3% band, since a jump signals client or collector bugs, not user behaviour.
 
-- How would you measure whether Deduplication in analytics pipelines is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Method | Accuracy | State/cost | Latency | Fits |
+| --- | --- | --- | --- | --- |
+| Exact ID set (streaming) | Perfect in window | Large state | Real-time | Session-window retries |
+| Warehouse merge dedupe | Perfect in partitions | Scan cost | Batch | Authoritative analytics |
+| Bloom filter | Drops ~1% real (tunable) | Tiny | Real-time | Pre-filter, huge volume |
+| Composite-key dedupe | Collision-prone | Medium | Either | No-ID legacy sources |
+| HyperLogLog distinct | ~1% count error | ~KB per sketch | Real-time | Unique-user dashboards |
+| Idempotent producer (Kafka) | Per-producer session only | Built-in | Real-time | Producer retry duplicates |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Window too short**: duplicates arriving after state expiry sail through; size from measured duplicate-lag distribution.
+- **ID regeneration on retry**: client mints a new UUID per attempt, defeating dedupe entirely — ID must be assigned at event creation and persisted in the SDK queue.
+- **Dedupe key too coarse**: (user, day) collapses legitimate repeated actions; too fine (including ingest timestamp) matches nothing.
+- **Bloom false positives silently deleting revenue events**; acceptable for telemetry sampling, not for billing — know which class you are in.
+- **Dedupe after aggregation**: sums already inflated; dedupe must precede aggregation or aggregates must be recomputable from deduped raw.
+- **State loss on restart** without checkpointing re-admits a duplicate wave.
+- Forgetting dedupe in backfills/replays, double-counting history during recovery.
+
+## Interview follow-ups
+
+**Q: Exactly-once end to end — achievable?** A: Exactly-once delivery is not; exactly-once processing effect is, via at-least-once + idempotent dedupe/upserts + transactional commits. Name where each guarantee lives.
+**Q: No event IDs in a legacy source. Options?** A: Composite hash keys with measured collision rate, source sequence numbers if any, or accept and quantify inflation; push ID adoption in new SDK versions.
+**Q: Dedupe window vs state cost at 1M EPS?** A: Tier it — short exact window in stream, long exact window in warehouse partitions, Bloom pre-filter if memory-bound; show the state maths.
+**Q: Duplicates vs legitimate repeats (double-click)?** A: Product semantics decide: same ID = duplicate; distinct IDs = two actions, possibly debounced by UX logic, not pipeline dedupe.
+**Q: How do you monitor dedupe health?** A: Duplicate rate by source/version, dedupe state size, late-duplicate rate beyond window; alert on shifts.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Deduplication in analytics pipelines in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Stable client event ID, preserved across retries — the whole game.
+- State = EPS × window × bytes/ID; tier stream (hours) + warehouse (days).
+- Bloom ~10 bits/item ≈ 0.8% false positives; HyperLogLog for distinct counts.
+- Dedupe before aggregation; raw retention lets you redo it.
+- Size window from measured duplicate lag; monitor duplicate rate as a health metric.
+- Exactly-once results = at-least-once delivery + idempotent processing.

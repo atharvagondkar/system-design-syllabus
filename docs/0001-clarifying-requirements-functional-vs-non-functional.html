@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,85 @@
 </aside>
 <main><article><h1 id="clarifying-requirements-functional-vs-non-functional">Clarifying requirements: functional vs non-functional</h1>
 <blockquote>1.1 Framing the problem · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Clarifying requirements: functional vs non-functional is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Scope the product surface, core user journeys and explicit non-goals before drawing anything. Interviewers grade whether you design the asked system, not a bigger one.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Scope the product surface</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Core user journeys and explicit non-goals before drawing anything. Interviewers grade whether you design the asked system, not a bigger one</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Clarifying requirements: functional vs non-functional into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p><strong>Functional requirements</strong> state what the system does for a named actor: create a short URL, follow a user, reserve a seat, search by keyword. Each is testable as an input-output behaviour. <strong>Non-functional requirements (NFRs)</strong> state how well it does it under stated conditions: throughput, p99 latency, availability, consistency, durability, security, cost ceiling, retention. A requirement such as "fast search" is neither; "keyword search over 500M documents returns the top 20 in p99 &lt; 300 ms at 20,000 QPS" is an NFR attached to a functional requirement.</p>
+<h2 id="intuition">Intuition</h2>
+<p>The prompt is a product name, not a specification. "Design Twitter" could mean a timeline for 1,000 employees or a global feed for 300M daily users; the architectures share almost nothing beyond boxes labelled service and database. Clarification converts an ambiguous noun into a bounded engineering problem. Interviewers reward this because real design failures usually begin as scope failures: building realtime delivery nobody asked for, or omitting payments correctness that was the entire point.</p>
+<p>Spend roughly the first 3–5 minutes of a 45-minute interview here. Ask few, high-leverage questions, propose defaults when the interviewer is indifferent, and write the agreed scope where it stays visible.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Prompt: "design X"
+        |
+        v
++-------------+   +--------------+   +---------------+
+| Actors +    |--&gt;| Functional   |--&gt;| NFR per op:   |
+| journeys    |   | scope/non-   |   | QPS, p99,     |
++-------------+   | goals        |   | consistency   |
+                  +--------------+   +-------+-------+
+                                             |
+                                             v
+                              Architecture sized to agreed scope</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Work through five buckets, in order:</p>
+<pre><code>1. Actors &amp; journeys   who does what, in what sequence?
+2. Functional scope    core operations; explicit non-goals
+3. Scale               DAU/MAU, reads:writes, peak factor, geography
+4. Quality targets     p50/p99 latency, availability, consistency per operation
+5. Constraints         data retention, compliance, budget, existing systems</code></pre>
+<p>For each core operation capture a row:</p>
+<pre><code>operation | actor | input/output | volume | latency | consistency | failure cost
+post_tweet| user  | 280 chars    | 5k/s   | p99 500ms| own-reads   | retryable
+timeline  | user  | 20 posts     | 300k/s | p99 200ms| stale ok    | empty ok</code></pre>
+<p>Consistency and latency belong <strong>per operation</strong>, not to the system as a whole. A social app can tolerate a follower count that is minutes stale while requiring that a user sees their own post immediately (read-your-writes) and that a deleted post eventually disappears everywhere. Collapsing these into "eventually consistent" loses the design signal.</p>
+<p>Useful quantifying relations once scale is named:</p>
+<pre><code>avg QPS   = DAU x actions_per_user_per_day / 86,400
+peak QPS  = avg QPS x peak_factor        (typically 2-5x; events 10x+)
+storage/yr = writes/day x bytes/write x 365 x replication_factor</code></pre>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Clarifying requirements: functional vs non-functional under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Clarifying requirements: functional vs non-functional is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Prompt: "Design a URL shortener." Clarifying questions: create and redirect only, or analytics, custom aliases, expiry, accounts? Hypothetical agreed scope: anonymous creation, custom aliases allowed, redirects dominate, links never expire, click counts approximate and delayed.</p>
+<p>Numbers (hypothetical): 100M new URLs/month ≈ 39 writes/s average, say 200/s peak. Reads at 100:1 give ≈ 3,900/s average, 20,000/s peak. At 500 bytes per mapping, five years is 100M × 60 × 500 B = 3 TB before replication — trivially one well-indexed database with replicas, plus a cache for hot links. The clarification, not cleverness, revealed that this is a caching and key-generation exercise, not a sharding exercise. Had analytics required exact per-click, per-country, per-second counts, the design would instead centre on an event pipeline and columnar store.</p>
+<p>Architecture implied by that scope:</p>
+<pre><code>client -&gt; CDN/LB -&gt; API (stateless) -&gt; cache (hot code -&gt; URL)
+                              | miss
+                              v
+                        primary DB (code PK, long_url, created_at)
+click events -&gt; queue -&gt; aggregator -&gt; approximate counters</code></pre>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Question style</th><th>Example</th><th>Value</th><th>Risk</th></tr></thead><tbody>
+<tr><td>Open product</td><td>"Who is this for?"</td><td>Surfaces hidden actors</td><td>Burns time, vague answers</td></tr>
+<tr><td>Binary fork</td><td>"Exact counts or approximate?"</td><td>Forces an architecture decision</td><td>Misses a third option</td></tr>
+<tr><td>Proposed default</td><td>"I'll assume reads:writes = 100:1 unless you object"</td><td>Fast, shows judgement</td><td>Wrong default if unchallenged</td></tr>
+<tr><td>Scale probe</td><td>"DAU and peak multiplier?"</td><td>Sizes every component</td><td>False precision if over-detailed</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<p>Proposed defaults are usually best: they demonstrate a prior while giving the interviewer a cheap correction point.</p>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Clarifying requirements: functional vs non-functional in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Designing the bigger system</strong>: adding chat, search, recommendations and ads to a feed prompt. Each addition dilutes depth on the graded core.</li>
+<li><strong>No non-goals</strong>: without "no editing, no DMs, no ranking ML" the scope creeps back mid-answer.</li>
+<li><strong>Global NFRs</strong>: "99.99% available, strongly consistent" for every path, including analytics, forces expensive machinery where staleness was free.</li>
+<li><strong>Interrogation mode</strong>: fifteen questions with no proposals reads as stalling. Ask, propose, record, move on.</li>
+<li><strong>Forgetting abuse and admin actors</strong>: rate limiting, spam, takedown and support tooling are functional requirements in real systems; at least name them.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: The interviewer says "assume scale is huge." What do you do?</strong></p>
+<p>A: Pin a number anyway: "I'll design for 100M DAU and 50k peak read QPS, and note where it breaks at 10x." A stated assumption is designable; "huge" is not.</p>
+<p><strong>Q: How do you decide which features are core?</strong></p>
+<p>A: The minimum journey that delivers the product's value end to end — for a ride-hailing app: request, match, trip, pay. Everything else is a named extension.</p>
+<p><strong>Q: Functional or non-functional: "users must not see a seat sold twice"?</strong></p>
+<p>A: It is a correctness invariant, best treated as an NFR (consistency) on the booking operation, driving locking or serialisable transactions.</p>
+<p><strong>Q: What if requirements conflict, e.g. global strong consistency and 50 ms writes?</strong></p>
+<p>A: Surface the physics: cross-region round trips are 70–150 ms, so both cannot hold. Ask which yields, per operation.</p>
+<p><strong>Q: How much clarification is too much?</strong></p>
+<p>A: Past about five minutes, or once answers stop changing the architecture, switch to stated assumptions.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Functional = behaviour per actor; NFR = measurable quality per operation.</li>
+<li>Five buckets: actors, scope/non-goals, scale, quality targets, constraints.</li>
+<li>avg QPS = DAU × actions/day ÷ 86,400; peak = avg × 2–5 (events 10+).</li>
+<li>Consistency, latency, availability are per-operation, never global slogans.</li>
+<li>Propose defaults; record agreed scope visibly; revisit when a twist arrives.</li>
 </ul></article><nav class='pager'><a class='next' href='0002-non-functional-requirements-scale-latency-consistency-availability-targets.html'>Non-functional requirements: scale, latency, consistency, availability targets &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

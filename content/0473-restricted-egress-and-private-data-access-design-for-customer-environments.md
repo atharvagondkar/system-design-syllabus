@@ -3,66 +3,102 @@ title: Restricted-egress and private-data-access design for customer environment
 group: 18 · Cloud deployment architecture: AWS · GCP · Azure
 order: 473
 ---
-# Restricted-egress and private-data-access design for customer environments
 
-> 18.8 Forward-deployed & customer-environment architecture · Priority P0
+## Definition
 
-## Why this matters
+Restricted-egress design assumes a deployment may not call the public internet, or may call only an allow-listed set of endpoints, while private-data-access design ensures the product reaches customer data through private networking with customer-controlled identity and keys. Together they define how software operates inside a customer environment without exfiltrating data or depending on external services: private endpoints for cloud services, VPC/VNet peering or PrivateLink-style connections, egress proxies with domain allow-lists, and data access via scoped roles rather than copied datasets.
 
-Restricted-egress and private-data-access design for customer environments is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |  Restricted-egress and private-data-   |
+           |       access design for customer       |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-No-internet-egress operation, private endpoints to customer data, allowlisted model endpoints, and data that never leaves the boundary. Follow-ups: using managed model APIs under egress bans, and telemetry with redaction/aggregation only.
+## Intuition
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Security teams think in terms of paths: if the software can reach the internet, a bug or compromise can send data there; if it cannot, whole classes of exfiltration and command-and-control die by construction. Designing for restricted egress forces every external dependency to justify itself. Model APIs, package registries, licence servers, telemetry endpoints, and even DNS resolution become explicit decisions with named endpoints, rather than ambient assumptions inherited from SaaS development.
 
-## Deep dive
+## How it works / Formal theory
 
-- **No-internet-egress operation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Private endpoints to customer data** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Allowlisted model endpoints, and data that never leaves the boundary. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Using managed model APIs under egress bans, and telemetry with redaction/aggregation only** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Inventory every outbound dependency and classify it: eliminate, mirror inside, allow-list, or make optional. Container images and packages come from a customer-side registry mirror populated through a controlled sync. Model access uses private endpoints to the cloud's model service inside the customer boundary, or self-hosted models where even that is too much. Telemetry becomes store-and-forward with customer review, or is disabled. DNS is private, with split-horizon zones so internal names never leak to public resolvers.
 
-## How to reason about it in an interview
+Enforcement layers:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Restricted-egress and private-data-access design for customer environments into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```text
+network:  private subnets, no internet gateway route, egress firewall/proxy allow-list
+identity: scoped workload roles, short-lived credentials, customer-managed keys
+data:     private endpoints, row/column-level authorisation, query audit logging
+verify:   egress logs reviewed, canary destinations alert if ever contacted
+```
 
-## Worked example (hypothetical)
+Private data access patterns: read through customer-owned views or APIs that enforce row-level security, rather than bulk-copying tables into the product's store; where copies are necessary, encrypt with customer keys, set retention, and prove deletion. For AI workloads, retrieval indexes and prompt logs are data copies and must be treated as such, with the same residency and retention rules as source documents. Break-glass support access is separate from product egress and separately audited.
 
-Suppose a team must apply Restricted-egress and private-data-access design for customer environments under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: an analytics agent deploys in a retailer's AWS account with no internet egress. Images sync nightly from the vendor registry into the retailer's ECR through a one-way replication job the retailer controls. The model is reached via a Bedrock VPC endpoint; the agent queries the warehouse through a private endpoint using a read-only role scoped to approved schemas, with query logging to the retailer's SIEM. Licence validation uses a signed file renewed monthly. Telemetry is a weekly aggregate report the retailer reviews before sending. An egress firewall denies everything else, and an alert fires if any workload attempts a non-allow-listed destination, turning policy into a monitored signal.
 
-- How would you measure whether Restricted-egress and private-data-access design for customer environments is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Egress posture | Dependencies allowed | Operational cost | Assurance |
+|---|---|---|---|
+| Open internet | Any SaaS/API | Lowest | Lowest; exfiltration path exists |
+| Allow-listed egress proxy | Named vendor endpoints | Medium; list maintenance | High if enforced at network layer |
+| Private endpoints only | Cloud services inside boundary | Medium-high; mirroring needed | Very high |
+| Fully air-gapped | None; manual bundles | Highest; update lag | Highest |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+The right posture is the strictest one the product can operate under without breaking its update and support story; promising air-gap and then needing weekly cloud calls is worse than an honest allow-list.
+
+## Failure modes & traps
+
+- Hidden dependencies: package installs at runtime, public DNS, NTP, certificate revocation checks, or a library phoning home for updates.
+- Allow-list enforced in application config rather than network policy, so a compromise bypasses it.
+- Data copies forgotten: vector indexes, caches, prompt logs, and backups outside the retention and deletion design.
+- Over-scoped data roles granting the product every schema when it needs three views.
+- Egress logs unmonitored, so denied-connection attempts, the earliest compromise signal, are invisible.
+- Update path so manual that security patches lag months behind.
+
+## Interview follow-ups
+
+**Q: How do you design for no internet egress?** A: Inventory dependencies; mirror artifacts inside, use private endpoints for cloud services, signed licence files, store-and-forward telemetry, and enforce with network policy, not app config.
+
+**Q: What counts as a data copy in an AI product?** A: Vector indexes, embedding stores, prompt and trace logs, caches, and backups; all inherit residency, retention, and deletion rules.
+
+**Q: How should the product access customer data?** A: Through scoped, read-only roles and customer-owned views or APIs with row-level security and query audit, minimising bulk copies.
+
+**Q: Allow-list versus air-gap?** A: Allow-list named endpoints through an egress proxy when updates and licensing need a path; air-gap only when the product truly operates offline and patch lag is acceptable.
+
+**Q: How do you verify egress policy works?** A: Deny-by-default firewall, logged denials with alerting, and periodic tests attempting non-allow-listed destinations from workloads.
+
+Time and name services are easy to forget: workloads still need trustworthy NTP, private DNS resolution, and certificate renewal inside the boundary, so the design includes internal time sources, split-horizon DNS zones, and a private certificate authority or pre-provisioned certificates with monitored expiry. A restricted-egress deployment that fails because certificates expired and renewal required the internet has confused strictness with fragility.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Classify every outbound dependency: eliminate, mirror, allow-list, optional.
+- Enforce egress at the network layer; monitor denied attempts.
+- Private endpoints + scoped roles + customer keys for data access.
+- Indexes, logs, and caches are data copies with retention duties.
+- Strictest operable posture beats promised air-gap with hidden calls.
 
-## Mastery check
+## Primary sources
 
-- Explain Restricted-egress and private-data-access design for customer environments in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html
+- AWS Documentation, Agentic AI Lens guardrails/evaluations (Bedrock Guardrails, AgentCore Evaluations/Observability): https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/agentsec04-bp01.html
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Google Cloud Documentation, Configure Model Armor on a gateway (Agent Gateway guardrails): https://cloud.google.com/gemini-enterprise-agent-platform/govern/configure-model-armor
+- Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/

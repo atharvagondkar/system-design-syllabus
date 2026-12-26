@@ -7,61 +7,78 @@ order: 354
 
 > 17.2 Multi-agent systems design · Priority P2
 
-## Why this matters
+## Definition
 
-Coordination and consensus between agents (awareness level) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**Coordination and consensus between agents** covers how multiple agents agree on shared facts or decisions when no single agent is in charge: who leads, what the current state is, whether a proposal is accepted. Classical distributed consensus (Paxos, Raft) lets machines agree on a value despite crashes; agent systems occasionally need analogous guarantees — one agent must own a task, a group must commit to one plan, a claim must be accepted or rejected once. This is an awareness-level topic: the skill is recognising when you need agreement machinery, and usually concluding that a coordinator, a database transaction, or a voting heuristic is the right-sized answer.
 
-## Core intuition
+## Diagram
 
-Voting, quorum-style agreement, leader election analogies and where classical distributed consensus does/doesn't map to LLM agents. Trap: agents agreeing is not correctness — correlated models share blind spots.
+```text
++--------------------+     +--------------------+     +--------------------+
+| agents propose     |     | coordination /     |     | agreed action      |
+|                    | --> | vote               | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- timeout / fallback ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Agents feel like they should "discuss and agree", but LLM discussion is not consensus: it has no termination guarantee, no fault model, and participants can be persuaded by fluent nonsense. Real consensus protocols exist because agreement under failure is genuinely hard — the FLP result says deterministic consensus is impossible in a fully asynchronous system with even one crash fault, which is why Raft/Paxos rely on timeouts and leader election. The practical insight: borrow consensus from infrastructure (a database, etcd, a queue) for the few facts that must be agreed exactly, and use lightweight voting or a designated decider for judgement calls.
 
-- **Quorum-style agreement** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Leader election analogies and where classical distributed consensus does/doesn't map to LLM agents. Trap** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Agents agreeing is not correctness — correlated models share blind spots** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+Classify the agreement needed. **(1) Exclusive ownership** — exactly one agent works on a task, sends an email, or edits a file. Solution: atomic claim via database compare-and-swap or a lease with expiry (lock with TTL, renewed by heartbeat); fencing tokens prevent a zombie owner from acting after losing the lease. **(2) Single committed decision** — the group must pick one plan and all proceed on it. Solution: a coordinator decides, or agents vote and the result is written once to shared state with a version; others read the committed version, not each other's opinions. **(3) Judgement aggregation** — which answer is best. Solution: independent proposals, then majority vote, ranked choice, or a judge model; this is statistics, not consensus, and needs no fault tolerance. **(4) Shared evolving state** — a plan or document many agents edit. Solution: versioned state with optimistic concurrency, or CRDTs if edits must merge without coordination.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Coordination and consensus between agents (awareness level) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+claim task: UPDATE tasks SET owner=?, lease_until=now+60s WHERE id=? AND (owner IS NULL OR lease_until<now)
+fencing: every write carries lease epoch; store rejects writes with stale epoch
+quorum intuition: majority of 2f+1 nodes tolerates f failures (Raft/Paxos)
+```
 
-## Worked example (hypothetical)
+Where genuine consensus infrastructure appears: leader election for a coordinator (etcd/ZooKeeper leases), exactly-once task claiming (database), ordered event logs (Kafka partitions), and configuration/state stores (Raft-backed). Note the pattern — consensus is delegated to systems built for it, with agents as clients. Byzantine fault tolerance (agents actively lying) is almost never the right frame inside one organisation; prompt injection can make an agent behave adversarially, but the defence is permissions and verification, not BFT protocols with their 3f+1 overhead.
 
-Suppose a team must apply Coordination and consensus between agents (awareness level) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a fleet of 20 support agents pulls tickets from a shared queue; two agents answering the same customer is a visible failure. No agent-to-agent protocol is needed: claiming a ticket is one atomic update with a 5-minute lease; the agent heartbeats to extend while working; if it crashes, the lease expires and another agent claims the ticket. A fencing epoch increments per claim, and the send-reply operation checks the epoch, so a crashed-then-recovered agent cannot send a duplicate reply after losing ownership. Contrast a design-review panel of 5 agents voting on an architecture: majority vote with a judge tiebreak is fine, because a wrong-but-agreed answer is a quality issue, not a consistency violation. Same word "agreement", completely different machinery — that distinction is the interview answer.
 
-- How would you measure whether Coordination and consensus between agents (awareness level) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Need | Mechanism | Guarantee | Cost/complexity |
+|---|---|---|---|
+| Exclusive ownership | DB claim + lease + fencing | At most one owner | Low; needs careful expiry |
+| Committed decision | Coordinator or single versioned write | One value, all readers see it | Coordinator availability |
+| Judgement aggregation | Vote / judge model | Statistical, no fault tolerance | Extra model calls |
+| Mergeable shared state | CRDTs, optimistic versioning | Convergence without coordination | Schema constraints |
+| True consensus | Raft/Paxos via etcd etc. | Agreement despite crashes | Operational weight; delegate, don't build |
+| LLM discussion to agreement | Debate rounds | None formal | Persuasion, non-termination |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Discussion mistaken for consensus:** agents "agreeing" in chat gives no guarantee all will act on the same value, or that discussion terminates.
+- **Lease without fencing:** an expired owner wakes up and writes anyway; epochs must be checked on every write.
+- **Consensus overkill:** running Raft among agents when a database row would do; agreement machinery is operational debt.
+- **Vote among correlated agents:** same model, same prompt, same error — majority amplifies shared bias; diversify inputs or models.
+- **Coordinator as unexamined single point of failure:** if the decider dies, who decides? Lease-based leader election for the coordinator itself.
+- **Clock-based reasoning:** lease expiry across machines suffers clock skew; use the store's clock, generous TTLs, and fencing.
+
+## Interview follow-ups
+
+**Q: Do agents need Paxos/Raft between themselves?** A: Almost never directly. Delegate agreement to infrastructure — database claims, etcd leases, ordered logs — and keep agents as clients of those guarantees.
+
+**Q: How do you ensure exactly one agent handles a task?** A: Atomic claim with lease and heartbeat, fencing epoch checked on writes, expiry-based recovery after crashes.
+
+**Q: Voting versus consensus?** A: Voting aggregates judgement with no fault model; consensus guarantees one committed value despite failures. Different problems, different tools.
+
+**Q: What if the coordinator dies?** A: Leader election via lease in a consensus-backed store; the new coordinator reads committed state and continues.
+
+**Q: When are CRDTs the answer?** A: Shared state edited concurrently by agents that must merge without coordination — collaborative documents, annotations — accepting eventual consistency.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Coordination and consensus between agents (awareness level) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Classify agreement: ownership, committed decision, judgement, mergeable state.
+- Ownership = atomic claim + lease + fencing epoch.
+- Judgement = vote/judge; consensus = infrastructure (DB, etcd, log), not LLM chat.
+- Quorum: 2f+1 nodes tolerate f crash failures.
+- FLP: no deterministic async consensus with faults — timeouts and leaders exist for a reason.
+- BFT is rarely the frame internally; permissions and verification are.

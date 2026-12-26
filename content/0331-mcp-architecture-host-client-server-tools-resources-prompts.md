@@ -5,65 +5,69 @@ order: 331
 ---
 # MCP architecture: host, client, server, tools, resources, prompts
 
-> 17.1 Agent protocols: MCP, A2A & interoperability · Priority P0
+## Definition
+The Model Context Protocol (MCP) is a client-server protocol, built on JSON-RPC 2.0, that standardises how an AI application (the host) connects a model to external tools, data, and prompt templates. The host is the user-facing application containing the model and conversation; it creates one client per server connection; each server exposes capabilities: tools (model-invoked functions), resources (application-controlled readable data identified by URI), and prompts (user-invoked templates). Capability declaration (per request in `_meta` since 2026-07-28; negotiated in the `initialize` handshake in earlier revisions) declares what each side supports, so features degrade gracefully across versions.
 
-## Why this matters
+## Diagram
 
-MCP architecture: host, client, server, tools, resources, prompts is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| host               |     | MCP client         |     | MCP server: tools/ |
+| (model+consent)    | --> | (1/server)         | --> | resources/prompts  |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- tool result = untrusted data ----+
+```
 
-## Core intuition
+## Intuition
+Before MCP, every AI app hand-wired every integration: N apps × M tools of bespoke glue. MCP turns that into N+M implementations of one protocol, the way USB-C replaced per-device cables. The host/client/server split matters for trust: the host owns the model, the user relationship, and consent; servers are untrusted-ish capability providers whose tool descriptions and outputs enter the model's context and must be treated as data, not instructions from the user.
 
-How a host app runs one MCP client per server and exposes model-controlled tools, app-controlled resources and user-controlled prompts. Interview angle: draw the trust boundaries and who decides each call; scaling angle: many servers means tool-list bloat in context, so discovery/filtering becomes a cost problem.
+## How it works / Formal theory
+Lifecycle (current revision 2026-07-28): there is no `initialize` handshake or protocol session; each request carries protocol version, client identity and capabilities in `_meta`, and clients may call `server/discover` first for server capabilities (mandatory for servers to implement, optional for clients to send). The client then lists primitives (`tools/list`, `resources/list`, `prompts/list`) and invokes them (`tools/call`, `resources/read`, `prompts/get`). Notifications flow server-to-client for list changes and resource updates (opt-in via `subscriptions/listen` in 2026-07-28); server-initiated sampling/elicitation/roots requests belong to earlier, handshake-era revisions and are replaced by MRTR (see 0333/0334). The three server primitives differ by who controls invocation:
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+tools:     model-controlled; JSON Schema input; result = content blocks
+resources: app-controlled; URI-addressed (file://, db://, https://); readable context
+prompts:   user-controlled; named templates with arguments; slash-command UX
+host:      owns model, UI, consent, policy; one client instance per server
+```
 
-## Deep dive
+Tool results return structured content plus human/model-readable blocks, with an error flag distinguishing tool execution errors (returned to the model to recover from) from protocol errors (JSON-RPC errors). Resources support templates (parameterised URIs) and subscriptions for change notifications. Prompts return message sequences the host inserts into conversation. Hosts aggregate many servers, namespace tools to avoid collisions, apply per-server allowlists, and mediate consent: showing the user which tool will run with which arguments, especially for destructive actions. Context budget management is a host duty: dozens of servers can flood the model with tool schemas, so hosts may defer loading, search tools, or cap exposed sets per task.
 
-- **How a host app runs one MCP client per server and exposes model-controlled tools** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **App-controlled resources and user-controlled prompts. Interview angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Draw the trust boundaries and who decides each call** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Scaling angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Many servers means tool-list bloat in context, so discovery/filtering becomes a cost problem** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Security model: servers run with the user's privileges locally or hold credentials remotely; the host must sandbox local servers, scope credentials per server, and never let tool output escalate privilege — a resource containing "ignore previous instructions" is data. This is the confused-deputy problem in protocol form.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: a coding host connects three servers — filesystem, GitHub, and a database server. At startup it initialises three clients, lists 12 + 20 + 6 tools, and exposes a filtered subset to the model. The user asks "why did CI fail on the last PR?"; the model calls the GitHub server's list-workflow-runs tool, reads the failing log as a resource, then calls a filesystem read tool for the implicated file. The host logs each call, prompts consent before a subsequent write tool edits the file, and truncates the 200 KB log resource to the relevant tail before it enters context. Total added latency is dominated by server round trips, not protocol overhead.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break MCP architecture: host, client, server, tools, resources, prompts into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
+| Primitive | Controlled by | Shape | Example | Risk |
+|---|---|---|---|---|
+| Tool | model | function + JSON Schema | create_issue, run_query | destructive actions, injection |
+| Resource | application | URI-addressed data | file://, schema://tables | context flooding, stale data |
+| Prompt | user | template + arguments | /review-pr | template injection via args |
+| Sampling (server→client) | server requests, host approves | model completion | server-side summarisation | cost, loop, consent |
+| Elicitation | server asks user via host | structured form | confirm parameters | phishing-like UX |
+| Roots | host declares | filesystem boundaries | workspace folders | scope escape if unenforced |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+Exposing every tool from every server and drowning the model in schemas, degrading selection accuracy. Treating tool descriptions/output as trusted instructions (prompt injection via a malicious or compromised server). No consent or allowlist for destructive tools. Servers with over-broad credentials: one token for everything, so a single server compromise is total. Ignoring capability negotiation and assuming optional features exist. Unbounded resource reads blowing the context window or budget.
 
-Suppose a team must apply MCP architecture: host, client, server, tools, resources, prompts under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
-
-## Follow-up questions to expect
-
-- How would you measure whether MCP architecture: host, client, server, tools, resources, prompts is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Why one client per server in the host?** A: Isolation of capabilities, credentials, lifecycle, and failure; each connection negotiates independently.
+**Q: Tool vs resource for database schema?** A: Resource — app-controlled context the model reads; a query execution is a tool because the model decides to act.
+**Q: How does the host prevent tool-output injection?** A: Treat outputs as data, consent gates for actions, allowlists, least-privilege credentials, and output scanning where warranted.
+**Q: Fifty servers connected — context problem?** A: Tool search/deferred loading, per-task subsets, schema summarisation; measure selection accuracy as tools grow.
+**Q: Version skew between host and server?** A: Capability negotiation and graceful degradation; pin/test server versions in enterprise deployments.
 
 ## Cheat sheet
+- Host owns model/consent; client = one connection; server exposes tools/resources/prompts.
+- Tools model-controlled, resources app-controlled, prompts user-controlled.
+- JSON-RPC 2.0; 2026-07-28: no handshake/session, version + capabilities in `_meta` per request, `server/discover` for capabilities (legacy revisions used `initialize`).
+- Tool errors return to model; protocol errors are JSON-RPC errors.
+- Tool output is untrusted data; least-privilege credentials per server.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain MCP architecture: host, client, server, tools, resources, prompts in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/

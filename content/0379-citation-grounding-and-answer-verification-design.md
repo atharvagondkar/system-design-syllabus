@@ -7,62 +7,83 @@ order: 379
 
 > 17.4 The RAG family: types & when each wins · Priority P0
 
-## Why this matters
+## Definition
 
-Citation, grounding and answer-verification design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**Citation and grounding design** ensures generated answers are traceable to retrieved evidence: every factual claim maps to a source chunk the user (or auditor) can inspect. **Answer verification** is the checking layer — automated or model-based — that tests whether claims are actually supported by their cited evidence, whether citations exist and resolve, and whether the answer exceeds what sources say. Grounding is a property of the whole pipeline: retrieval supplies evidence with stable IDs, generation cites those IDs per claim, verification enforces the contract, and the UI renders citations as inspectable references.
 
-## Core intuition
+## Diagram
 
-Span-level citations, claim-to-evidence mapping, abstention when evidence is insufficient, and post-generation verification passes. Failure angle: fabricated citations and citation theatre — verify the cited span actually supports the claim.
+```text
++--------------------+     +--------------------+     +--------------------+
+| retrieved evidence |     | answer + citations |     | verifier           |
+|                    | --> |                    | --> | (grounding)        |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- reject unsupported ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+An answer with citations *looks* trustworthy; the design question is whether the citations actually support the claims. Models attach plausible-looking references to statements the source never made, cite the right document for the wrong claim, or blend three sources into a claim none of them supports. Verification exists because citation formatting is easy to fake and support is what matters. The standard to aim for: a sceptical reader clicking any citation finds the exact passage that justifies the sentence.
 
-- **Span-level citations** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Claim-to-evidence mapping** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Abstention when evidence is insufficient, and post-generation verification passes. Failure angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Fabricated citations and citation theatre — verify the cited span actually supports the claim** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Evidence identity:** retrieved chunks carry stable IDs, document title, section/page, date, and URL or internal reference. IDs survive reranking, compression, and context assembly unchanged — if compression extracts sentences, each extract keeps its source ID.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Citation, grounding and answer-verification design into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Generation contract:** the model is instructed and formatted to cite per claim (sentence-level), using only provided IDs, and to say "sources do not cover this" rather than answer uncited. Structured output (claim + citation IDs) is easier to verify than free text with bracketed numbers.
 
-## Worked example (hypothetical)
+**Verification layers:** (1) Mechanical — cited IDs exist, belong to the retrieved set, resolve to real passages. (2) Support checking — an entailment model or LLM judge tests whether the cited passage supports the claim (supported / partially / unsupported), ideally with the passage text, not the whole document. (3) Coverage — factual claims without citations are flagged. (4) Consistency — numbers, dates, and entities in the answer match the evidence exactly (string/numeric checks catch transpositions judges miss).
 
-Suppose a team must apply Citation, grounding and answer-verification design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```
+evidence: [{id, doc, section, page, text}] -> generate claims with citation IDs
+verify: IDs resolve? claim entailed by cited text? uncited factual claims? numbers match?
+policy on failure: regenerate with feedback | drop unsupported claims | answer with caveat | abstain
+metrics: citation precision (supported/total), claim coverage, abstention rate
+```
 
-## Follow-up questions to expect
+**Failure policy** is a product decision: in high-stakes domains, unsupported claims are removed or the answer abstains; in low-stakes, caveats suffice. **UI:** citations render as links/highlights to the exact passage, with document context — a citation the user cannot inspect is decoration. **Eval:** labelled sets measuring citation precision/recall and faithfulness, run on every pipeline change; frameworks such as RAGAS formalise faithfulness and answer-relevance scoring.
 
-- How would you measure whether Citation, grounding and answer-verification design is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: a policy assistant answers 1,000 questions/day. Mechanical checks pass 100% (IDs always resolve — the model only cites provided IDs). Support verification with an entailment judge finds 11% of claims partially supported and 4% unsupported, concentrated in synthesis sentences blending two policies. Policy: unsupported claims trigger one regeneration with verifier feedback; persistent failures drop the claim and add "sources do not fully cover this". Post-policy citation precision rises from 85% to 97% in this illustration, abstention/caveat rate 6%, added latency ~400ms for verification on the answer path. The product trade is explicit: slightly slower, occasionally more hedged answers that auditors can trust — versus fluent answers whose citations are theatre.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Layer | Catches | Cost | Limit |
+|---|---|---|---|
+| Citation formatting only | Missing references | Zero | Support unverified — theatre |
+| Mechanical ID checks | Fabricated/unresolvable citations | Milliseconds | Says nothing about support |
+| Entailment/judge verification | Unsupported or overstated claims | Model call, latency | Judge errors, calibration |
+| Numeric/entity exact checks | Transposed figures, wrong dates | Cheap rules | Only structured facts |
+| Human audit sampling | Systematic grounding failures | Reviewer time | Sampling, not per-answer |
+| Abstention policy | Unanswerable-from-sources cases | Coverage loss | Threshold tuning |
+
+## Failure modes & traps
+
+- **Citation theatre:** well-formatted references that do not support claims; only support verification distinguishes.
+- **Whole-document citations:** citing a 200-page PDF for a sentence; cite chunk/section/page with highlightable passage.
+- **Blended-claim citations:** synthesis sentences citing sources that each support only part; verify per claim, split claims.
+- **Compression breaking provenance:** extracts losing source IDs during context compression.
+- **Judge sycophancy:** verifier approving fluent unsupported claims; calibrate against human-labelled support judgements.
+- **No abstention path:** forcing an answer when sources lack coverage manufactures hallucination with citations attached.
+
+## Interview follow-ups
+
+**Q: What makes a citation trustworthy?** A: It resolves to a specific passage that actually supports the claim, verified mechanically and by entailment checking — not merely formatted correctly.
+
+**Q: How do you verify support at scale?** A: Entailment model or calibrated LLM judge per claim against cited text, plus exact checks for numbers/entities, with human audit sampling.
+
+**Q: What happens when verification fails?** A: Regenerate with feedback, drop unsupported claims, caveat, or abstain — policy set by domain stakes.
+
+**Q: Sentence-level or paragraph-level citations?** A: Claim/sentence level; paragraph citations hide which source supports which assertion.
+
+**Q: Key grounding metrics?** A: Citation precision (supported share), claim coverage (cited share), faithfulness, abstention rate — tracked per pipeline version.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Citation, grounding and answer-verification design in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Stable evidence IDs through rerank/compression; cite per claim.
+- Verify: IDs resolve, passage entails claim, coverage complete, numbers exact.
+- Failure policy: regenerate, drop, caveat, or abstain by stakes.
+- UI must let users inspect the exact cited passage.
+- Citation precision and coverage are the headline metrics.
+- Abstention beats cited hallucination.

@@ -7,61 +7,78 @@ order: 368
 
 > 17.4 The RAG family: types & when each wins · Priority P0
 
-## Why this matters
+## Definition
 
-Chunking strategies: semantic, parent–child, contextual retrieval is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**Chunking** splits documents into retrievable units; its strategy caps retrieval quality before any model runs. **Fixed-size chunking** cuts by tokens/characters with overlap. **Semantic chunking** splits at meaning boundaries, detected by embedding similarity drops between adjacent sentences. **Parent–child (small-to-big) chunking** indexes small child chunks for precise matching but returns the larger parent passage for context. **Contextual retrieval** (Anthropic's technique) prepends a model-generated context blurb to each chunk before embedding and BM25 indexing, situating the chunk within its document. Structure-aware chunking respects headings, tables, and code blocks instead of cutting through them.
 
-## Core intuition
+## Diagram
 
-Fixed vs semantic vs structure-aware chunking, small-to-big parent–child retrieval, and prepending document context to chunks before embedding. Failure angle: chunks that lose their subject retrieve confidently and answer wrongly; chunk size vs recall/precision trade-off.
+```text
++--------------------+     +--------------------+     +--------------------+
+| documents          |     | chunk              |     | embed + index      |
+|                    | --> | (semantic/parent-  | --> |                    |
+|                    |     | child)             |     |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- contextual retrieval ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+A chunk is a bet on the unit of relevance. Too large: embeddings average over multiple topics, matching blurs, and prompt space is wasted on irrelevant text. Too small: fragments lack the context to be understood or matched — "the limit is 30 days" without saying limit of what. The art is matching chunk granularity to how questions map to documents, and repairing the context that cutting destroys — parent expansion restores surrounding text at answer time, contextual prefixes restore it at index time.
 
-- **Fixed vs semantic vs structure-aware chunking, small-to-big parent–child retrieval, and prepending document context to chunks before embedding. Failure angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Chunks that lose their subject retrieve confidently and answer wrongly** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Chunk size vs recall/precision trade-off** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Fixed-size with overlap:** e.g. 512-token chunks, 50–100 token overlap so facts spanning boundaries survive in at least one chunk. Simple, predictable; cuts mid-table and mid-argument. **Recursive/structure-aware:** split by headings, then paragraphs, then sentences, respecting document structure; keep tables and code intact as units where possible. **Semantic:** embed sentences, split where adjacent similarity drops below a threshold; produces coherent chunks of variable size, at embedding cost during ingestion and with threshold sensitivity. **Parent–child:** children of ~128–256 tokens indexed for search; on match, return the ~1,000-token parent (or the full section) to the model. Precision of small, context of large. **Contextual retrieval:** for each chunk, an LLM writes 50–100 tokens situating it ("This chunk is from the 2024 benefits guide, section on parental leave, describing eligibility…"); the blurb is prepended before embedding and lexical indexing. Anthropic reported substantial retrieval-failure reductions combining contextual embeddings with contextual BM25, further improved by reranking — at ingestion cost of one model call per chunk, mitigated by prompt caching of the document.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Chunking strategies: semantic, parent–child, contextual retrieval into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+child 200 tokens -> match precision; parent 1000 tokens -> answer context
+contextual chunk = [generated situating blurb] + [original chunk] -> embed + BM25
+index size scales with chunk count: halving chunk size doubles vectors and ingestion cost
+```
 
-## Worked example (hypothetical)
+Metadata travels with chunks: document ID, section path, page, date, ACL labels — enabling filters and citations. Chunking interacts with everything downstream: embedding model context limits, reranker input size, prompt budget (5 parents × 1,000 tokens = 5k of context), and update cost when documents change.
 
-Suppose a team must apply Chunking strategies: semantic, parent–child, contextual retrieval under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a 10,000-document policy corpus, average 4,000 tokens each. Fixed 512-token chunks with overlap → roughly 90,000 chunks. Eval shows recall@5 of 76%; failures cluster on chunks like "employees in this category receive 20 days" — unmatchable without knowing the category. Parent–child (200-token children, section parents) lifts recall@5 to 83% in this illustration, because matching sharpens and returned parents carry the category heading. Contextual prefixes on the children lift it further to 88%, at ingestion cost of 90,000 small model calls — with document-level prompt caching, hypothetically a few hundred dollars once, versus per-query costs forever. The decision: pay at ingestion for permanent retrieval quality, since the corpus changes slowly. For a corpus updated hourly, the calculus flips toward cheaper chunking.
 
-- How would you measure whether Chunking strategies: semantic, parent–child, contextual retrieval is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Strategy | Match precision | Answer context | Ingestion cost | Best for |
+|---|---|---|---|---|
+| Fixed-size + overlap | Moderate | Chunk only | Minimal | Baseline, uniform text |
+| Structure-aware | Moderate–high | Section-coherent | Low | Headed docs, manuals, code |
+| Semantic | High coherence | Variable size | Embedding pass | Narrative text without structure |
+| Parent–child | High (small child) | High (large parent) | Moderate | Precise questions, rich docs |
+| Contextual retrieval | High | Blurb + chunk | LLM call per chunk | Stable corpora, high value per query |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Cutting through tables/code:** rows separated from headers become nonsense; keep structured units intact with headers repeated.
+- **Overlap as cure-all:** large overlap bloats the index with near-duplicates that flood top-k; dedupe at retrieval.
+- **Chunks without metadata:** no section path, date, or ACL means no filtering and weak citations.
+- **Semantic threshold fragility:** similarity cutoffs tuned on one corpus misbehave on another; validate on samples.
+- **Contextual blurbs on volatile corpora:** re-generating blurbs on every update is expensive; match technique to churn.
+- **Chunk size copied from a tutorial:** optimal size depends on document structure and question type; eval 2–3 sizes.
+
+## Interview follow-ups
+
+**Q: How do you choose chunk size?** A: By document structure and question granularity, validated by recall@k evals at a few sizes — smaller for precise factoid matching, larger or parent-expanded for context.
+
+**Q: Parent–child versus contextual retrieval?** A: Parent–child restores context at answer time; contextual prefixes restore it at index time, improving both dense and BM25 matching. They compose.
+
+**Q: What breaks with fixed-size chunking?** A: Tables, code, and arguments cut mid-unit; orphan fragments that cannot be matched or understood.
+
+**Q: Ingestion cost concern with contextual retrieval?** A: One small-model call per chunk, reduced by prompt caching; justified for stable, high-value corpora, questionable for high-churn ones.
+
+**Q: How does chunking affect prompt budget?** A: Returned unit size × k is context spend; parent expansion must be budgeted like any other section.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Chunking strategies: semantic, parent–child, contextual retrieval in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Chunk = unit of relevance; too big blurs, too small orphans.
+- Structure-aware first: headings, tables, code kept intact.
+- Parent–child: match small, return large.
+- Contextual retrieval: generated situating blurb prepended pre-embedding/BM25.
+- Metadata (section, date, ACL) on every chunk.
+- Tune size by recall eval, not tutorial defaults.

@@ -7,62 +7,84 @@ order: 376
 
 > 17.4 The RAG family: types & when each wins · Priority P0
 
-## Why this matters
+## Definition
 
-Agentic RAG: plan–search–observe loops with tools and sources is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**Agentic RAG** puts retrieval inside an agent loop: the model plans what to search, issues searches (and other tools — SQL, APIs, calculators, web), observes results, decides whether evidence suffices, reformulates, and repeats until it can answer with citations or must declare insufficiency. Unlike fixed-pipeline RAG, the retrieval strategy itself is decided at runtime, per question, by the model — including which sources to consult, in what order, and when to stop.
 
-## Core intuition
+## Diagram
 
-An agent decides what to retrieve, from which source (vector, SQL, web, files, APIs), whether to search again, and when to stop — under step/cost budgets. Failure angle: retrieval loops and confident synthesis over weak evidence; termination and evidence-sufficiency criteria.
+```text
++--------------------+     +--------------------+     +--------------------+
+| agent plan         |     | search + observe   |     | tools + sources    |
+|                    | --> | loop               | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- stop when grounded ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Fixed RAG assumes one retrieval suffices. Real research questions do not work that way: you search, learn the vocabulary of the domain, discover the key entity, search again with better terms, follow a citation, check a number in a database. Agentic RAG models that loop. The gain is adaptivity on complex questions; the costs are latency, token spend, unpredictability, and new failure modes — loops, source fixation, and confident synthesis over insufficient evidence. It is a routing decision: simple questions deserve fixed pipelines; complex ones earn the loop.
 
-- **An agent decides what to retrieve, from which source (vector, SQL, web** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Whether to search again, and when to stop — under step/cost budgets. Failure angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Retrieval loops and confident synthesis over weak evidence** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Termination and evidence-sufficiency criteria** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Loop structure:** plan (decompose question, choose sources) → act (search/tool calls, parallel where independent) → observe (results shaped, labelled by source) → assess (evidence sufficient? contradictions? gaps?) → repeat or answer. State carried across iterations: sub-questions with status, evidence collected with citations, searches already tried (to avoid repeats), budget spent.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Agentic RAG: plan–search–observe loops with tools and sources into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Source/tool design:** each source is a tool with a clear description — document search, web search, SQL, ticket system, calculator — with argument schemas and result shaping. Source quality signals (date, authority, tenant ACL) travel with results so the model can weigh evidence.
 
-## Worked example (hypothetical)
+**Stopping rules:** evidence sufficiency criteria, maximum iterations/searches, token/dollar budget, deadline, and diminishing-returns detection (new searches returning already-seen sources). "Insufficient evidence" is a valid terminal answer with what was searched stated.
 
-Suppose a team must apply Agentic RAG: plan–search–observe loops with tools and sources under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Citation discipline:** evidence items carry stable IDs; the final answer cites IDs per claim; a verification pass can check claims against cited evidence before delivery.
 
-## Follow-up questions to expect
+```
+state: subquestions[], evidence[{id, source, text}], tried_queries[], budget
+loop: plan next search -> execute -> add evidence -> assess gaps
+stop: sufficient evidence | budget/iterations exhausted | no new sources
+answer: synthesise with per-claim citations to evidence IDs
+```
 
-- How would you measure whether Agentic RAG: plan–search–observe loops with tools and sources is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Routing:** classify question complexity upfront — factoid → fixed RAG; multi-hop/comparison/research → agentic loop with budget scaled to difficulty. Hybrid systems also escalate: fixed RAG first, agentic loop only if retrieval confidence is low.
 
-## Common traps
+## Worked example
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+Hypothetical: "Why did churn spike in March, and is it related to the pricing change?" Fixed RAG retrieves chunks mentioning churn and pricing and speculates. Agentic loop: searches churn reports (finds spike concentrated in one segment), queries the warehouse for churn by segment/week (exact numbers), searches pricing-change announcements and support tickets for that segment, finds a billing-error incident overlapping the spike, verifies dates align, then answers with citations distinguishing correlation evidence from the pricing hypothesis. Hypothetical cost: 7 searches + 2 SQL queries + synthesis ≈ 6× a fixed-RAG query in tokens and ~20 seconds latency. Routed only to complex analytical questions (say 15% of traffic), blended cost rises modestly while that slice's answer quality transforms.
+
+## Comparisons & trade-offs
+
+| Approach | Adaptivity | Latency/cost | Predictability | Best for |
+|---|---|---|---|---|
+| Fixed RAG pipeline | None | Low, stable | High | Factoid QA at volume |
+| Advanced RAG (rewrite/rerank) | Predefined stages | Moderate | High | Production QA |
+| Agentic RAG loop | Runtime planning | High, variable | Lower; needs budgets | Research, multi-hop, analysis |
+| Deep-research agent | Extensive loop + report | Highest | Lowest | Open-ended investigations |
+| Escalation hybrid | Fixed first, loop on low confidence | Blended | Moderate | Mixed traffic |
+
+## Failure modes & traps
+
+- **Loop without budget:** searches repeat, costs spiral; iteration/token/deadline caps enforced by harness.
+- **Source fixation:** early results anchor later searches; require diverse sources and contradiction checks.
+- **Evidence stuffing:** context fills with marginal chunks; shape and dedupe evidence, cap per sub-question.
+- **Citation theatre:** citations attached to claims they do not support; per-claim verification pass.
+- **Agentic everything:** routing factoids through a research loop destroys latency/cost; complexity routing is mandatory.
+- **No insufficiency exit:** the loop must be allowed to conclude evidence does not exist.
+
+## Interview follow-ups
+
+**Q: Agentic versus advanced RAG?** A: Advanced adds fixed stages; agentic lets the model plan retrieval at runtime — adaptivity for complex questions, at variable cost and predictability.
+
+**Q: How do you stop the loop?** A: Sufficiency criteria plus hard caps on iterations, tokens, and deadline; diminishing-returns detection; insufficiency as valid exit.
+
+**Q: How are citations kept honest?** A: Evidence IDs from collection through synthesis, per-claim citation, verification pass before delivery.
+
+**Q: Which questions get the loop?** A: Multi-hop, comparative, analytical — routed by complexity classification or escalated on low fixed-RAG confidence.
+
+**Q: What state does the loop carry?** A: Sub-questions and status, labelled evidence, tried queries, budget spent — checkpointed for resume.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Agentic RAG: plan–search–observe loops with tools and sources in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Plan → search → observe → assess → repeat or answer with citations.
+- Sources as tools with quality/ACL metadata; evidence IDs end-to-end.
+- Hard caps: iterations, tokens, deadline; insufficiency is a valid answer.
+- Route by complexity; factoids stay on fixed pipelines.
+- Dedupe evidence; check contradictions; verify claims against citations.
+- Expect multiples of fixed-RAG cost on the agentic slice; blend by routing.

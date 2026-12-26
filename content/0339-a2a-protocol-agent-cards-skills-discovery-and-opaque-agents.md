@@ -5,66 +5,73 @@ order: 339
 ---
 # A2A protocol: Agent Cards, skills, discovery and opaque agents
 
-> 17.1 Agent protocols: MCP, A2A & interoperability · Priority P0
+## Definition
+The Agent2Agent (A2A) protocol standardises communication between independent AI agents: a client agent discovers a remote agent via its Agent Card (a JSON document describing identity, endpoint, capabilities, skills, input/output modes, and auth requirements), then sends messages that create tasks the remote agent works on, returning messages and artefacts. Agents are opaque: clients interact through declared skills and task outcomes, not by inspecting the remote agent's internal tools, prompts, or state.
 
-## Why this matters
+## Diagram
 
-A2A protocol: Agent Cards, skills, discovery and opaque agents is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| client agent       |     | Agent Card         |     | remote opaque      |
+|                    | --> | discovery          | --> | agent              |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- task + artifacts ----+
+```
 
-## Core intuition
+## Intuition
+MCP connects a model to tools; A2A connects an agent to another agent — a colleague, not a calculator. You do not reach inside a colleague's process; you brief them, they work (possibly for a long time, possibly asking clarifying questions), and they deliver a result. The Agent Card is their professional profile: what they do, how to reach them, what credentials they require, and what formats they accept.
 
-Agent2Agent lets one agent delegate to another it cannot see inside: Agent Cards advertise identity, skills, interfaces and auth for discovery. Interview angle: opacity is the point — no shared prompts, memory or tools across org boundaries; trust comes from signed cards and auth, not inspection. Source: A2A Protocol docs (v1.0.0 reference), checked 2026-12-26, https://a2a-protocol.org/llms-reference.txt
+## How it works / Formal theory
+Discovery: Agent Card served at `/.well-known/agent-card.json` on the agent's domain (or via a registry), containing name, description, version, supported interfaces/endpoint URLs, capabilities (streaming, push notifications, extended Agent Card), skills (id, name, description, tags, examples, input/output modes), security schemes, and provider info. A2A's latest released specification is 1.0.0 (previous: 0.3.0, 0.2.6, 0.1.0); clients send `A2A-Version: 1.0` (Major.Minor only) and an empty version is interpreted as 0.3 for compatibility. Clients select agents by matching task needs to declared skills; cards may be signed for authenticity in enterprise settings.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Interaction: client sends a message (parts: text, files, structured data) optionally referencing a context; server creates or continues a task, returning task state and eventually artefacts (the deliverables: documents, data, files) distinct from conversational messages. A2A 1.0 is layered: a canonical data model (normatively `spec/a2a.proto`), abstract operations (Send Message, Send Streaming Message, Get/List/Cancel Task, Get Agent Card), and JSON-RPC, gRPC and HTTP/JSON bindings; SSE carries streaming updates and webhooks carry push notifications on long tasks. Authentication is standard web auth (OAuth, API keys, mTLS) declared in the card; authorisation per skill is server-enforced.
 
-## Deep dive
+```
+Agent Card: { name, url, version, capabilities: {streaming, pushNotifications},
+              skills: [{id, name, description, tags, examples, modes}],
+              securitySchemes, defaultInputModes, defaultOutputModes }
+client -> SendMessage { message: {parts}, contextId? } -> Task {id, status, artifacts} or Message  (A2A 1.0 operation; 0.x JSON-RPC name was message/send)
+opacity: internal tools/prompts/state never exposed; contract = skills + tasks
+```
 
-- **Agent2Agent lets one agent delegate to another it cannot see inside** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Agent Cards advertise identity** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Interfaces and auth for discovery. Interview angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Opacity is the point — no shared prompts, memory or tools across org boundaries** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Trust comes from signed cards and auth, not inspection. Source** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **A2A Protocol docs (v1.0.0 reference), checked 2026-12-26, https://a2a-protocol.org/llms-reference.txt** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Opacity is a design principle with consequences: clients cannot assume how work is done, must handle input-required states (clarifying questions), and evaluate agents by outcomes and declared skills. Skill descriptions therefore carry the same burden as tool descriptions — precise scope, examples, limitations — because selection errors waste whole tasks, not single calls.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: a procurement assistant agent needs a market-research report. It discovers three research agents via registry cards, compares skills (industry analysis, pricing benchmarks), input modes, and auth, then delegates to one with a message containing requirements and a data file. The remote agent creates a task, asks a clarifying question (input-required: which regions?), receives the answer in the same context, works for 20 minutes with streamed status updates, and delivers an artefact: a PDF report plus structured JSON findings. The client never sees the research agent's internal search tools or prompts; it validates the artefact against its schema and cites it in its own output. Cost/usage metadata in task completion feeds budgeting.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break A2A protocol: Agent Cards, skills, discovery and opaque agents into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Registries and marketplaces add governance on top of cards: verified publishers, skill evaluations with published scores, usage-based reputation, and policy filters for data handling and regions. Enterprise deployments often run private registries where only vetted agents are discoverable, mirroring internal API catalogues. Card versioning and change notification matter because clients pin expectations to skills; a silently changed skill description or auth scheme breaks delegations in production. Pricing and quota metadata, where present, let client agents make economic choices among equivalent skills instead of discovering cost from an invoice.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Aspect | MCP | A2A |
+|---|---|---|
+| Connects | model/host to tools & data | agent to agent |
+| Counterparty | server exposing functions | opaque agent with skills |
+| Interaction | tool calls, resources, prompts | messages, tasks, artefacts |
+| Duration | typically seconds (tasks for longer) | minutes-hours native |
+| Discovery | server config/registry, tool lists | Agent Card, skill matching |
+| State | host owns conversation | task + context on remote agent |
+| Trust | tool output is data | deliverable validated as data |
 
-Suppose a team must apply A2A protocol: Agent Cards, skills, discovery and opaque agents under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+Agent Cards overselling skills, causing mis-delegation; mitigate with examples, evals, and reputation/registry vetting. Treating remote agent output as trusted instructions rather than data to validate. No auth on task endpoints, leaking other clients' tasks/artefacts. Skill selection by keyword without considering input modes, cost, or latency. Assuming synchronous completion for long tasks without streaming/push/polling design. Leaking sensitive context to a remote agent beyond what the task needs — data minimisation applies across agent boundaries.
 
-## Follow-up questions to expect
-
-- How would you measure whether A2A protocol: Agent Cards, skills, discovery and opaque agents is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: MCP or A2A for a database query capability?** A: MCP tool — a function, not an autonomous colleague; A2A when the counterparty plans and works opaquely over time.
+**Q: How are agents discovered and trusted?** A: Agent Cards at well-known URLs or registries, signed where needed, vetted skills, standard web auth.
+**Q: Remote agent needs clarification?** A: Task enters input-required; client answers within the same context/task.
+**Q: Validate deliverables?** A: Schema checks, artefact inspection, outcome evals; opacity means verify outputs, not process.
+**Q: Cost control across delegation?** A: Budgets per task, usage metadata, quotas, timeouts, cancellation.
 
 ## Cheat sheet
+- Agent Card: identity, endpoint, capabilities, skills, modes, auth — discovery contract.
+- Messages create tasks; artefacts are deliverables, messages are conversation.
+- Agents opaque: contract is skills + outcomes, internals never exposed.
+- Streaming/push/polling for long tasks; input-required for clarification.
+- Remote output is untrusted data; minimise context shared.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain A2A protocol: Agent Cards, skills, discovery and opaque agents in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/

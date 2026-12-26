@@ -5,64 +5,70 @@ order: 401
 ---
 # KV-cache tiering and offloading: GPU → CPU → disk → remote
 
-> 17.7 LLM serving latest: vLLM & beyond · Priority P1
+## Definition
+KV-cache tiering stores attention key/value tensors across a memory hierarchy — GPU HBM, host CPU RAM, local NVMe, and remote/distributed stores — moving blocks between tiers based on reuse likelihood, instead of discarding them when GPU memory fills. Offloading is the movement mechanism; tiering is the policy. The goal is to preserve expensive prefill computation for prefixes, long contexts and multi-turn conversations that will be reused, at far lower cost per gigabyte than HBM.
 
-## Why this matters
+## Diagram
 
-KV-cache tiering and offloading: GPU → CPU → disk → remote is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| GPU KV cache       | --> | CPU / disk tier    | --> | remote KV store    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- evict / reload ----+
+```
 
-## Core intuition
+## Intuition
+GPU memory is the scarcest, most expensive tier, yet most cached KV is idle most of the time: a conversation paused while the user reads, a shared system prompt between bursts, a document queried intermittently. Tiering treats HBM as a cache of a cache — hot blocks on GPU, warm blocks in CPU RAM (tens of GB, PCIe/NVLink bandwidth), cold blocks on disk or remote storage (cheap, slower). Reuse then costs a transfer instead of a full re-prefill.
 
-Offloading KV beyond HBM (LMCache-style tiers), reuse across replicas, and transfer bandwidth maths. Failure angle: offload thrash when working set exceeds tiers; correctness across model/LoRA versions sharing cached blocks.
+## How it works / Formal theory
+Block management extends prefix caching: blocks have identity (chained hashes), location metadata, reference counts and eviction priority. When GPU blocks are needed, instead of dropping unreferenced blocks, the engine demotes them to CPU memory asynchronously; CPU tier evicts to disk/remote under its own policy. On a prefix match, blocks are promoted back — ideally overlapped with prefill of the unmatched suffix so transfer latency hides behind compute.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Transfer economics decide viability:
 
-## Deep dive
+```
+KV bytes per token = 2 (K and V) * layers * kv_heads * head_dim * bytes_per_elem
+example: 80 layers, 8 KV heads, 128 dim, FP16 -> ~327KB/token
+10k-token prefix ≈ 3.3GB; at 25GB/s effective PCIe ≈ 130ms to reload
+re-prefill of 10k tokens on a large model: often 0.5-2s of GPU time
+```
 
-- **Offloading KV beyond HBM (LMCache-style tiers)** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Reuse across replicas, and transfer bandwidth maths. Failure angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Offload thrash when working set exceeds tiers** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Correctness across model/LoRA versions sharing cached blocks** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+So CPU-tier reload can beat recompute by several times for long prefixes, while disk (a few GB/s) and remote (network-bound, plus serialisation) suit only very long or very expensive contexts, or cross-replica sharing where recompute is the alternative. GQA/MQA shrink KV per token (fewer KV heads), KV quantisation shrinks bytes further, both shifting the break-even toward recompute for short prefixes and toward tiering for capacity.
 
-## How to reason about it in an interview
+Policy design: admission (which blocks deserve demotion vs drop — shared prefixes and long contexts first), eviction (LRU with size/cost awareness; a block's value is recompute cost saved × reuse probability), promotion (fetch on match, prefetch predicted continuations), and coherence (model/adapter identity in keys; invalidation on version change). Systems in this space include vLLM's KV offloading connectors, LMCache-style layered caches, and Mooncake-style disaggregated KV stores; the architecture pattern matters more than the brand.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break KV-cache tiering and offloading: GPU → CPU → disk → remote into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Operational concerns: host memory pinning and NUMA placement, transfer contention with model loading and tensor-parallel traffic, backpressure so demotion never stalls decode, and metrics per tier — hit rate, promotion latency, bytes moved, evictions by tier.
 
-## Worked example (hypothetical)
+## Worked example
+Hypothetical: a legal-document QA service has 40k-token shared matter files queried in bursts by different associates. GPU-only prefix cache holds ~30 matters; hit-token fraction 35%. Adding a CPU tier (512GB host RAM per node) holds ~150 matters; hit fraction rises to 71%, TTFT p95 for repeat matters falls from 6.5s to 1.4s (promotion overlapped with suffix prefill), and prefill GPU load drops enough to remove 3 of 12 GPUs. A disk tier was evaluated and rejected: reload of a 40k context (~13GB at FP16 KV for their model) from NVMe took ~2.5s, still better than 6.5s recompute, but burst patterns meant CPU tier already captured most reuse; disk added operational complexity for ~4 points of hit rate. KV quantisation to FP8 later halved transfer sizes and made the CPU tier effectively twice as large.
 
-Suppose a team must apply KV-cache tiering and offloading: GPU → CPU → disk → remote under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Tier | Capacity | Bandwidth | Reload vs recompute | Best for |
+|---|---|---|---|---|
+| GPU HBM | 10s of GB | TB/s | Instant | Hot prefixes, active requests |
+| CPU RAM | 100s of GB | 10s of GB/s | Usually wins for long prefixes | Warm conversations, shared docs |
+| Local NVMe | TBs | GB/s | Wins for very long contexts | Cold but valuable prefixes |
+| Remote/distributed | Elastic | Network-bound | Wins vs recompute at scale | Cross-replica sharing, fleet cache |
+| Recompute | Infinite | GPU compute | Baseline | Short prefixes, low reuse |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Tiering short prefixes where transfer and bookkeeping cost more than recompute.
+- Synchronous promotion stalling decode; transfers must overlap compute and respect priorities.
+- Eviction policy blind to recompute cost, keeping cheap blocks and dropping expensive long-context blocks.
+- Host memory pressure destabilising the node (OOM, swapping) because KV tier competes with everything else.
+- Cross-tenant blocks in shared tiers without salt/isolation, widening the leak surface.
+- Metrics only on GPU hit rate, hiding that CPU-tier hits are doing the work — or not.
 
-- How would you measure whether KV-cache tiering and offloading: GPU → CPU → disk → remote is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: When does offloading beat recompute?** A: When transfer time for the KV bytes is below prefill time saved — typically long prefixes, large models, fast interconnect; compute both sides with your KV bytes/token.
+**Q: What gets demoted vs dropped?** A: Blocks with high recompute cost and reuse probability: shared prefixes, long contexts, active conversations; short unique suffixes are dropped.
+**Q: How do GQA and KV quantisation change the design?** A: They shrink bytes/token, making tiers hold more and transfers faster, but also make recompute relatively cheaper for short prefixes.
+**Q: Remote KV store risks?** A: Network contention, serialisation overhead, consistency/versioning, tenant isolation, and tail latency on promotion.
+**Q: Metrics per tier?** A: Hit-token fraction, promotion latency, bytes moved, eviction counts, and TTFT split by hit tier.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain KV-cache tiering and offloading: GPU → CPU → disk → remote in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Tier KV across HBM → CPU → disk → remote; demote instead of drop, promote on match.
+- Break-even: transfer time vs prefill time saved; long prefixes favour tiering.
+- KV bytes/token = 2 × layers × KV heads × head dim × element bytes.
+- Policy: admission/eviction by recompute cost × reuse probability; overlap transfers with compute.
+- Isolate tenants per tier; key by model identity; measure hits per tier.

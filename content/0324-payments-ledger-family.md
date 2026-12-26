@@ -5,62 +5,80 @@ order: 324
 ---
 # Payments / ledger family
 
-> 16.2 Canonical case families · Priority P0
+## Prompt, objective, constraints
+Design a payments/ledger system: accept payments, move money between accounts, guarantee no double-spend, no lost or duplicated transactions, and full auditability. Objective: double-entry accounting, idempotency, consistency under failure, and reconciliation with external providers. Constraints: correctness dominates availability for money movement; every state change must be explainable months later; external rails (cards, bank transfers) are asynchronous and unreliable.
 
-## Why this matters
+## Diagram
 
-Payments / ledger family is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| payment API +      |     | double-entry       |     | settlement /       |
+| idempotency        | --> | ledger             | --> | payout             |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- reconciliation breaks ----+
+```
 
-## Core intuition
+## Clarifying questions
+Payment types (card, bank transfer, wallet, internal transfers)? Currencies and FX? Scale (TPS, accounts)? Settlement timing and holds/authorisations? Refunds, chargebacks, disputes? Regulatory scope (PCI, KYC/AML, ledger retention)? Availability target during provider outage?
 
-Double-entry ledger, idempotency, exactly-once money movement, reconciliation. Fintech-critical.
+## Structure
+API tier with idempotency keys → payment service (state machine: initiated → authorised → captured → settled / failed / refunded) → ledger service (append-only double-entry journal) → provider adapters (card networks, banks) → reconciliation and reporting. Supporting: fraud/risk scoring in path, webhook ingestion with signature verification, outbox pattern for reliable event publication, audit log.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Quantified model solution
+Hypothetical: 5,000 TPS peak payments, 50M accounts. Volume is modest for modern databases; correctness is the hard part. Ledger model: every movement is a journal entry with balanced debit/credit lines summing to zero per currency:
 
-## Deep dive
+```
+transfer $100 A->B:  debit A 100, credit B 100   (Σ lines = 0)
+balance(account) = Σ credits - Σ debits   (derived, cached with version)
+invariant: no account overdrawn unless explicitly allowed (credit line)
+```
 
-- **Double-entry ledger** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Exactly-once money movement, reconciliation. Fintech-critical** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Append-only entries, never updates or deletes; corrections are reversing entries. Balances are materialised views updated in the same transaction as the journal insert, with the journal as source of truth for rebuilds. Concurrency: serialise per account (row lock / single-writer partition by account ID) to prevent double-spend; cross-account transfers lock in deterministic order to avoid deadlock, or use a two-phase hold/capture model. Idempotency: client-supplied key stored with request hash and response; retries return the original result — essential because timeouts are ambiguous. Provider interaction: authorise/capture state machine persisted before calling out; webhooks verified, deduplicated by event ID, applied idempotently; nightly reconciliation compares ledger vs provider settlement files and queues breaks for investigation. Money representation: integer minor units, explicit currency, no floats.
 
-## How to reason about it in an interview
+Throughput check: 5k TPS × ~4 ledger lines = 20k inserts/s — one strong relational primary with partitioning by account hash for growth; sharding complicates cross-shard transfers, so shard late and by account locality.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Payments / ledger family into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Risk and compliance run inside the payment path: fraud scoring before authorisation, sanctions/AML screening on parties, velocity limits per account and instrument, and step-up authentication for anomalous transactions. Holds and authorisations model money that is reserved but not settled — card auths, marketplace escrow, hotel deposits — as explicit ledger states with expiry, not as balance hacks. Fees, taxes, and FX conversions are their own journal lines so revenue reporting reconciles to the same source of truth. Operationally, the ledger demands change control, dual approval for manual adjustments, and immutable audit of who touched what; finance sign-off on reconciliation breaks is a designed workflow, not an email thread.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Choice | Wins when | Loses when |
+|---|---|---|
+| Double-entry ledger | auditability, invariants | implementation discipline |
+| Mutable balance column only | simplicity | no audit, race-prone, unrecoverable errors |
+| Synchronous provider call | immediate answer | coupling to provider latency/outage |
+| Async state machine + webhooks | resilience, rails reality | complexity, eventual UX states |
+| Single relational primary | atomicity, simplicity | write ceiling, regional latency |
+| Sharded by account | scale-out | cross-shard transfer coordination |
+| Event-sourced ledger | replay, derived views | operational maturity required |
 
-Suppose a team must apply Payments / ledger family under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Scaling and cloud mapping
+Partition by account when needed; keep journal in append-optimised storage with PITR backups; read replicas for statements/reporting. AWS: Aurora PostgreSQL, SQS/EventBridge outbox, KMS for keys, S3 for settlement files. GCP: Cloud SQL/Spanner (strong consistency, multi-region), Pub/Sub, Cloud KMS. Azure: Azure SQL/Cosmos DB with strong consistency, Service Bus, Key Vault. PCI scope minimised by provider-hosted card fields/tokenisation so card numbers never touch your servers. Multi-region: active-passive for ledger writes per account home region; active-active money movement demands consensus and is rarely worth it.
 
-## Follow-up questions to expect
+## Failure modes & traps
+Double-charge on client retry without idempotency keys. Float arithmetic rounding money. Updating balances without journal entries, destroying audit. Webhook applied twice or out of order corrupting state. Assuming provider success/failure from a timeout instead of querying status. Reconciliation skipped until finance finds breaks months later. Negative-balance race from concurrent debits checking balance outside the lock/transaction.
 
-- How would you measure whether Payments / ledger family is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Interview follow-ups
+**Q: Payment timed out — charged or not?** A: Idempotency key + status query to provider; state machine reconciles to a terminal state, client sees pending meanwhile.
+**Q: Refund after settlement?** A: New reversing journal entry linked to original; provider refund API; balance effects follow entry rules.
+**Q: Hot account (marketplace escrow)?** A: Sub-accounts/sharded counters with periodic netting; serialisation point designed explicitly.
+**Q: Exactly-once across services?** A: Outbox + idempotent consumers; atomicity inside the ledger DB, at-least-once outside.
+**Q: Audit a balance from last year?** A: Replay journal entries to that timestamp; materialised balance is a cache, journal is truth.
 
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Rubric & closing
+Strong answers lead with double-entry invariants, idempotency, integer money, state machines, and reconciliation — not scale theatre. Closing: "Every movement is a balanced, append-only journal entry; balances are derived and cached under per-account serialisation. Idempotency keys make retries safe, provider interactions run as persisted state machines reconciled nightly, and corrections are reversing entries, never edits. The system scales by account partitioning when volume demands, but correctness — no double-spend, full audit — is the design's centre."
 
 ## Cheat sheet
+- Double-entry: Σ lines = 0 per entry; append-only; corrections reverse, never edit.
+- Integer minor units + currency; no floats for money.
+- Idempotency keys on every mutating API; dedupe webhooks by event ID.
+- Serialise per account; deterministic lock ordering for transfers.
+- Reconcile against provider settlement daily; breaks are a queue, not a surprise.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain Payments / ledger family in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq

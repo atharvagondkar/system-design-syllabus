@@ -7,63 +7,90 @@ order: 446
 
 > 18.4 IaC, CI/CD & release engineering · Priority P0
 
-## Why this matters
+## Definition
 
-IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Infrastructure as Code declares cloud resources in versioned files applied by an engine that diffs desired vs actual state: Terraform/OpenTofu and Pulumi (multi-cloud), AWS CDK (generates CloudFormation), CDKTF (deprecated and archived 2025-12-10; do not adopt for new work), and Azure Bicep/ARM, plus GCP's Terraform provider and Config Connector. State management — where the record of what exists lives, who can lock it, how drift is detected — is the operational core.
 
-## Core intuition
+## Diagram
 
-State backends and locking, module design, drift detection, policy-as-code (OPA/Sentinel/Config rules) and multi-account/project targeting. Follow-ups: importing existing resources, state corruption recovery, and IaC for GPU/AI stacks.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |    Terraform/Pulumi vs CDK/CDKTF vs    |
+           |      Bicep/ARM, state management       |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+IaC turns infrastructure into software: reviewed, tested, repeatable across environments. The engine choice matters less than module design, state hygiene and policy guardrails. Most IaC pain is state pain: corrupted, locked, drifted or shared state files.
 
-- **State backends and locking** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Module design** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Drift detection, policy-as-code (OPA/Sentinel/Config rules) and multi-account/project targeting. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Importing existing resources** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **State corruption recovery, and IaC for GPU/AI stacks** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+- **Terraform/OpenTofu**: HCL, provider ecosystem for every cloud, plan/apply workflow, state backends (S3+DynamoDB lock, GCS, Azure Blob) with locking and versioning. Modules encapsulate patterns; workspaces or separate state per environment (separate state preferred for blast radius). Drift detection via scheduled plan; import blocks for adopting existing resources.
+- **Pulumi**: general-purpose languages (TypeScript, Python, Go), same provider model, state in Pulumi Cloud or self-managed backends; appeals to developers, risks overly clever code where declarative HCL would be clearer.
+- **CDK / CDKTF**: CDK synthesises CloudFormation — AWS-native, constructs library (L2/L3 patterns), stack/StackSets deployment; CDKTF generated Terraform config from code but was deprecated/archived on 2025-12-10 with no further fixes; treat existing CDKTF as legacy to migrate to Terraform/HCL or Pulumi. CloudFormation itself: change sets, drift detection, StackSets for multi-account rollout.
+- **Bicep/ARM**: Bicep compiles to ARM templates, Azure-native, what-if deployments, deployment stacks for lifecycle management; no state file — Azure Resource Manager is the state, which removes state-locking problems and adds template-scope quirks.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+State discipline: remote state with locking, encryption and versioning; one state per environment/component (network, data, app tiers split so a bad apply cannot take everything); never hand-edit state except via `state mv/rm` with review; secrets in state are plaintext-equivalent — encrypt backend, restrict access, mark sensitive outputs.
 
-## Worked example (hypothetical)
+```
+blast_radius(apply) ∝ resources_in_state × privilege_of_apply_role
+pipeline: fmt/lint → validate → policy check (OPA/Sentinel/checkov) → plan artifact → approval → apply with saved plan
+```
 
-Suppose a team must apply IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Policy as code gates plans: no public buckets, encryption required, allowed regions/instance types, tagging mandatory. Testing: unit tests for modules (terraform test, Terratest), plan assertions in CI, ephemeral environments for module changes.
 
-## Follow-up questions to expect
+Module design is API design: inputs with validation, outputs consumers actually need, sensible defaults encoding organisational policy (encryption, logging, tags), and examples that run in CI. Golden modules for VPC, cluster, database and service patterns let application teams self-serve without re-litigating security settings, while escape hatches are explicit variables rather than forks. Versioning follows semantic rules — breaking changes bump major versions with migration notes — and consumers pin versions, upgrading deliberately instead of absorbing surprise changes on every plan. The platform team's product is these modules plus the pipeline around them; measure adoption and time-to-first-deploy, not lines of HCL.
 
-- How would you measure whether IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical platform: landing zone + 40 services across dev/stage/prod on AWS with some GCP analytics. Structure: modules repo (vpc, eks, rds, service) versioned semantically; live repo with per-environment directories and separate state per component; Atlantis/GitHub Actions runs plan on PR, apply on merge with saved plan artifact and environment protection rules. Policy checks block public S3, unencrypted volumes, missing tags. Drift job nightly: plan with `-detailed-exitcode`, alert on unexpected diffs, auto-remediate only tagged-safe resources. Incident lesson encoded: a shared single state for all prod once locked during an apply and blocked an emergency change — hence state splitting by component.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Dimension | Terraform/OpenTofu | Pulumi | CDK/CloudFormation | Bicep/ARM |
+|---|---|---|---|---|
+| Language | HCL | TS/Python/Go/etc. | TS/Python/etc. → CFN | Bicep DSL → ARM |
+| Clouds | All | All | AWS | Azure |
+| State | File you manage (remote backend) | Backend (cloud/self) | Service-managed stacks | Service-managed (ARM) |
+| Ecosystem | Largest provider/module registry | Growing, code reuse | AWS constructs | Azure modules (AVM) |
+| Risk | State management burden | Over-abstraction | AWS lock-in, CFN limits | Azure lock-in |
+
+## Failure modes & traps
+
+Local state files committed to git; one mega-state for the whole estate; apply from laptops with admin credentials; modules without version pinning so every plan changes everything; secrets readable in state by broad audiences; manual console changes creating drift nobody reconciles; `count`-based resources renumbering and destroying on list changes (use `for_each` with stable keys).
+
+## Interview follow-ups
+
+**Q: Terraform vs native (CDK/Bicep)?** A: Multi-cloud or existing skills favour Terraform; single-cloud teams may prefer native constructs and service-managed state — decide per estate, standardise, avoid both for the same resources.
+
+**Q: State locking contention?** A: Split state by component/environment, short applies, queue applies in CI, break-glass unlock procedure with audit.
+
+**Q: Importing existing infrastructure?** A: Inventory, import blocks/resources incrementally, plan until clean, then enforce policy; never big-bang rewrite of production state.
+
+**Q: Secrets in IaC?** A: Reference secret managers, never plaintext variables in git; state backend encrypted and access-logged; rotate anything that touched state broadly.
+
+**Q: Drift response?** A: Detect nightly, classify (emergency fix vs unauthorised), codify or revert within SLA, alert on security-relevant drift immediately.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Terraform/OpenTofu multi-cloud; Pulumi code-first; CDK→CloudFormation; Bicep→ARM.
+- Remote locked encrypted state, split by environment/component.
+- Plan artifacts + policy checks + approval before apply; no laptop applies.
+- Modules versioned and pinned; `for_each` stable keys over `count`.
+- Drift detection scheduled; state contains secrets — guard it accordingly.
 
-## Mastery check
+## Primary sources
 
-- Explain IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html
+- Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks
+- HashiCorp Developer, CDK for Terraform (deprecated 2025-12-10): https://developer.hashicorp.com/terraform/cdktf

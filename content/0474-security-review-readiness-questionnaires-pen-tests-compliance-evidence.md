@@ -3,68 +3,100 @@ title: Security review readiness: questionnaires, pen tests, compliance evidence
 group: 18 · Cloud deployment architecture: AWS · GCP · Azure
 order: 474
 ---
-# Security review readiness: questionnaires, pen tests, compliance evidence
 
-> 18.8 Forward-deployed & customer-environment architecture · Priority P1
+## Definition
 
-## Why this matters
+Security review readiness is the prepared state in which a vendor can answer enterprise security questionnaires, provide compliance evidence, and withstand penetration testing without improvising. The evidence set typically includes SOC 2 Type II or ISO 27001 reports, penetration test summaries, architecture and data-flow diagrams, subprocessor lists, encryption and key-management details, access-control and SDLC policies, incident-response plans, and data retention/deletion procedures. Readiness is an engineering property: controls that exist, are monitored, and produce evidence as a by-product.
 
-Security review readiness: questionnaires, pen tests, compliance evidence is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           | questionnaires, pen tests, compliance  |
+           |                evidence                |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Designing for enterprise security review: architecture diagrams, data-flow inventory, subprocessors, encryption, audit logs, vulnerability management. Follow-ups: the questions banks/fintech reviewers actually ask about agents and MCP tools.
+## Intuition
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Enterprise security review is a trust shortcut: the customer cannot audit your code, so they audit your evidence. Deals stall not because controls are absent but because answers are inconsistent, evidence is stale, or nobody owns the questionnaire. A team that treats readiness as a maintained system, one source of truth for answers, evidence collected continuously, findings tracked to closure, passes reviews in days. A team that treats each questionnaire as a writing exercise passes in quarters, if at all.
 
-## Deep dive
+## How it works / Formal theory
 
-- **Designing for enterprise security review** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Architecture diagrams** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Data-flow inventory** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Subprocessors** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Audit logs, vulnerability management. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **The questions banks/fintech reviewers actually ask about agents and MCP tools** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Build an evidence library mapped to common frameworks: SOC 2 trust services criteria, ISO 27001 Annex A controls, and questionnaire standards such as SIG and CAIQ. Each control has an owner, an implementation description, and fresh evidence, access reviews, vulnerability scan results, backup restore tests, change logs. Automate collection where possible with compliance platforms or cloud policy tooling, and review quarterly.
 
-## How to reason about it in an interview
+Penetration testing cadence: at least annual third-party testing of production and the product surface, plus targeted testing after major architecture changes; findings are triaged by severity with remediation SLAs, for example critical within days, high within weeks, and retest evidence for closure. Responsible disclosure and a security contact complete the picture.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Security review readiness: questionnaires, pen tests, compliance evidence into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```text
+review_cycle_time = evidence_freshness + answer_consistency + owner_availability
+finding_risk      = severity x exposure x age_open
+readiness_rule    = no answer without evidence; no evidence older than its review period
+```
 
-## Worked example (hypothetical)
+Questionnaire operations: a maintained answer bank with approved wording, legal review for contractual commitments, and escalation paths for questions that would commit the company to controls it does not have. Customer-specific architecture reviews add data-flow walkthroughs for their deployment model, especially forward-deployed or regulated contexts where the customer's own controls form part of the answer.
 
-Suppose a team must apply Security review readiness: questionnaires, pen tests, compliance evidence under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a vendor enters a bank's review with SOC 2 Type II current, pen test from four months ago with all critical and high findings closed and retested, data-flow diagrams for both SaaS and customer-VPC deployment, and an answer bank covering 80% of the 300-question SIG questionnaire verbatim. Remaining questions route to named owners within 48 hours. The review completes in three weeks. Contrast a competitor with stronger engineering but a pen test from two years ago, inconsistent answers about data retention between questionnaire and contract, and no owner for follow-ups; their review is still open after a quarter. Evidence discipline, not control count, set the pace.
 
-- How would you measure whether Security review readiness: questionnaires, pen tests, compliance evidence is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Evidence | Proves | Cadence | Watch out |
+|---|---|---|---|
+| SOC 2 Type II | Controls operated over a period | Annual observation window | Scope must cover the product sold |
+| ISO 27001 | ISMS maturity and control set | Annual surveillance | Certificate scope versus product scope |
+| Pen test report | Resistance to realistic attack | Annual + major changes | Summary sharing under NDA; retest closure |
+| Cloud posture scans | Configuration hygiene | Continuous | Findings backlog without owners |
+| Policies | Intent and accountability | Annual review | Policy without operating evidence |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+Frameworks overlap; map controls once and reuse evidence across questionnaires instead of rebuilding per customer.
+
+## Failure modes & traps
+
+- Answering aspirationally: claiming controls that are planned, which becomes a contractual and legal exposure when discovered.
+- Stale evidence: last year's pen test or an expired report presented as current.
+- Scope mismatch: certification covers the corporate IT estate but not the product being bought.
+- Inconsistent answers across questionnaire, contract, and sales calls, which reviewers read as untrustworthiness.
+- Pen test findings accepted without remediation plan or compensating controls.
+- Subprocessor list incomplete, especially AI model providers and data processors added by engineering without review.
+
+## Interview follow-ups
+
+**Q: What makes a vendor pass security review quickly?** A: Current certifications in scope, fresh pen test with closed findings, consistent evidence-backed answers, and named owners for follow-ups.
+
+**Q: SOC 2 Type I versus Type II?** A: Type I attests control design at a point in time; Type II attests operating effectiveness over a period, which enterprise reviewers weight far more.
+
+**Q: How do you handle a questionnaire item you cannot meet?** A: Answer honestly with compensating controls and a dated roadmap; never claim a control that does not exist.
+
+**Q: Pen test cadence and closure?** A: At least annual third-party, plus after major changes; severity-based remediation SLAs and retest evidence.
+
+**Q: Why do AI vendors get extra scrutiny?** A: Prompt/data retention, model subprocessors, training-use terms, and output risks; evidence must cover the model supply chain explicitly.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Readiness = controls + fresh evidence + consistent answers + owners.
+- SOC 2 Type II and ISO 27001 in product scope; pen test annual with retest.
+- Answer bank mapped to SIG/CAIQ; no answer without evidence.
+- Honest gaps with compensating controls beat aspirational claims.
+- Keep subprocessor list current, including model providers.
 
-## Mastery check
+## Primary sources
 
-- Explain Security review readiness: questionnaires, pen tests, compliance evidence in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html
+- AWS Documentation, Agentic AI Lens guardrails/evaluations (Bedrock Guardrails, AgentCore Evaluations/Observability): https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/agentsec04-bp01.html
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Google Cloud Documentation, Configure Model Armor on a gateway (Agent Gateway guardrails): https://cloud.google.com/gemini-enterprise-agent-platform/govern/configure-model-armor
+- Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/

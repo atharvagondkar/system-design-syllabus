@@ -5,62 +5,61 @@ order: 310
 ---
 # Data flywheel and feedback-loop design
 
-> 15.2 RAG, agents & ML platforms · Priority P2
+## Definition
+A data flywheel is a designed feedback loop in which product usage generates data that improves the model, whose improvement attracts more usage. Feedback-loop design is the engineering of that cycle: what events to log, how labels are derived, how quickly data reaches training, and how bias from the model's own decisions is corrected. A flywheel is not automatic; most products collect data that is unlabelled, biased, or too slow to compound, and some loops run in reverse, degrading quality as they spin.
 
-## Why this matters
+## Intuition
+Each revolution should make the next easier: better recommendations → more listening → richer taste profiles → better recommendations. But a loop that only learns from what it already shows is a hamster wheel: it spins faster while going nowhere, narrowing catalogue exposure and mistaking its own choices for user preference. The design work is keeping the loop honest — exploration, unbiased logging, and labels reflecting outcomes, not just clicks.
 
-Data flywheel and feedback-loop design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Model decisions] --> [User feedback/labels] --> [Training data]
+        ^  exploration + propensity logging              |
+        +---------------- retrain <---------------------+
+```
 
-Capturing user signals for training without poisoning; label delay handling.
+## How it works / Formal theory
+Four stations. (1) Instrumentation: log impressions with full context — candidates considered, scores, positions, model version, and the propensity (probability) of the action taken. Without propensities, offline correction is impossible. (2) Label construction: join impressions to outcomes (click, purchase, retention, dispute) over a defined window; delayed and censored outcomes need maturity rules. (3) Training cadence: batch daily/weekly for stability, streaming updates for fast signals, validation gates before promotion. (4) Serving: the improved model changes what users see, closing the loop — and changing the data distribution, which is why step 1 logs everything.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Bias correction uses inverse propensity scoring:
 
-## Deep dive
+```
+IPS estimate = (1/N) Σ reward_i / propensity_i   for logged actions
+clipped IPS caps 1/propensity to control variance
+exploration: ε-greedy or Thompson sampling guarantees propensities > 0
+```
 
-- **Capturing user signals for training without poisoning** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Label delay handling** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Loop health metrics: label volume and freshness, coverage (fraction of catalogue/users with recent data), exploration share, and the gap between offline-estimated and online-measured gains. Cold start is where flywheels fail new entrants: an item with no data gets no impressions and hence no data; exploration slots and content-based priors break the deadlock. Privacy bounds the loop: minimisation, retention limits, and per-user deletion must propagate into training sets and, where required, models. Network-effect flywheels add a second loop: more users improve the product for other users, so data design and marketplace design merge.
 
-## How to reason about it in an interview
+Label quality is the flywheel's lubricant: implicit signals are abundant but noisy (a click can mean curiosity or misclick), explicit signals are clean but sparse and self-selected. Combining them with careful weighting, and periodically auditing labels against human judgment, keeps the loop pointed at real value. Data contracts between product and ML teams — event schemas, versioning, completeness SLAs — prevent a silent instrumentation change from poisoning training for weeks before anyone notices. The loop also needs a kill switch and a frozen fallback model: when a bad deploy starts generating corrupt feedback, stopping ingestion quickly matters more than diagnosing root cause first. Mature teams budget exploration and labelling as recurring operating costs, like infrastructure, rather than one-off project spend.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Data flywheel and feedback-loop design into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: a music app logs 500M impressions/day with position and propensity. A 2% exploration slice randomises slots among plausible tracks, yielding unbiased labels for IPS evaluation. Daily training ingests outcomes matured over 7 days for retention labels and 1 hour for skip labels — two label speeds, two models. Coverage shows 30% of new tracks receive zero impressions in week one; guaranteed exploration for new releases lifts coverage to 85% and, hypothetically, new-track save rate rises 12% because the model learns which audiences fit. Compounding is measured quarterly: model quality per unit of training data should improve, not merely data volume.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Loop design | Speed | Bias risk | Fits |
+|---|---|---|---|
+| Batch retrain, click labels | days | high (position/feedback) | stable catalogues |
+| IPS logging + exploration | days | controlled | ranking/recommendation |
+| Online/streaming updates | minutes | drift, instability | fraud, trending, ads |
+| Human labelling loop | weeks | labeler bias, cost | safety, gold sets |
+| Implicit + explicit signals | mixed | sparse explicit data | mature products |
+| No loop (static model) | none | staleness | regulated/fixed tasks |
 
-Suppose a team must apply Data flywheel and feedback-loop design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+Training only on clicked items (survivorship) teaches the model its own taste. Propensities not logged make bias uncorrectable after the fact. Optimising the fastest label (clicks) while the business cares about retention spins the loop toward clickbait. Exploration without caps burns trust; exploration at zero fossilises the catalogue. Deletion requests that never reach training data create compliance debt. Attributing all growth to the flywheel while ignoring marketing or seasonality leads to over-investment in plumbing and under-investment in product.
 
-## Follow-up questions to expect
-
-- How would you measure whether Data flywheel and feedback-loop design is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Why log propensities if you retrain on clicks anyway?** A: To correct selection bias offline and evaluate new policies without live experiments; logged data otherwise only describes the old policy.
+**Q: How much exploration?** A: Enough for statistical power on decisions you will make — often 1-5% of slots — targeted at uncertainty, with guardrails.
+**Q: Loop degrading quality — diagnose.** A: Label definition, feedback narrowing (coverage/diversity), drift, proxy diverging from retention or revenue.
+**Q: New users get poor recommendations?** A: Content/context priors, onboarding signals, popularity with diversity, fast session adaptation.
+**Q: Streaming vs daily batch?** A: Streaming for signals decaying in minutes; batch for stable validated gains. Many systems run both.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Data flywheel and feedback-loop design in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Log impressions with candidates, scores, position, model version, propensity.
+- IPS: reward/propensity, clipped; exploration guarantees propensity > 0.
+- Two label speeds: fast proxies for responsiveness, matured outcomes for truth.
+- Track coverage/diversity, not just volume; new items need guaranteed exposure.
+- Deletion/consent propagates to training data; audit the loop quarterly.

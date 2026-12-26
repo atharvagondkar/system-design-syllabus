@@ -7,61 +7,90 @@ order: 425
 
 > 18.1 Service mapping & compute across clouds · Priority P0
 
-## Why this matters
+## Definition
 
-Serverless containers compared: ECS/Fargate vs Cloud Run vs Container Apps is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Serverless containers run container images without managing nodes: ECS on Fargate (AWS), Cloud Run (GCP) and Azure Container Apps scale instances per request or load, bill for allocated CPU/memory while running, and can scale to zero. You keep the container packaging model; the platform owns placement, patching and scaling.
 
-## Core intuition
+## Diagram
 
-Scale-to-zero, request vs event scaling (KEDA), GPU support, VPC integration, cold starts and billing units. Follow-ups: long-running agent workloads vs HTTP services, and when serverless containers lose to Kubernetes on cost/control.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           | ECS/Fargate vs Cloud Run vs Container  |
+           |                  Apps                  |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+It is the middle rung between functions and Kubernetes: arbitrary binaries, long requests and background workers, without node pools or cluster upgrades. The trade is a narrower feature surface — no DaemonSets, limited networking control, platform-specific scaling semantics.
 
-- **Scale-to-zero, request vs event scaling (KEDA), GPU support, VPC integration** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Cold starts and billing units. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Long-running agent workloads vs HTTP services, and when serverless containers lose to Kubernetes on cost/control** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+You supply an image, CPU/memory size, concurrency per instance, min/max instances and environment. The platform starts instances behind a load balancer, routes requests, and scales on concurrency, CPU or queue depth.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Serverless containers compared: ECS/Fargate vs Cloud Run vs Container Apps into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+- **Cloud Run**: request-driven, up to ~80+ concurrent requests per instance (configurable), scale to zero, revisions with traffic splitting, CPU allocated only during requests by default (or always-on for background work). Jobs variant for batch. Second-generation execution environment gives fuller Linux compatibility.
+- **ECS/Fargate**: task-based; a service keeps N tasks behind an ALB, scaling via Application Auto Scaling on CPU/memory/ALB request count. No native scale-to-zero for services (min tasks usually ≥1 per AZ for HA), no per-request billing — you pay per task-second allocated. More control: task networking (awsvpc), EFS mounts, sidecars, Service Connect.
+- **Container Apps**: KEDA-based scaling (HTTP, queue, custom scalers), scale to zero, revisions, Dapr integration optional, jobs for event-driven batch. Environment-level VNet integration.
 
-## Worked example (hypothetical)
+Cold starts: image pull + runtime start; large images and slow app boot dominate (seconds, not the sub-second of small functions). Mitigations: min instances ≥1, smaller images, lazy initialisation, CPU boost at startup (Cloud Run offers startup CPU boost).
 
-Suppose a team must apply Serverless containers compared: ECS/Fargate vs Cloud Run vs Container Apps under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Concurrency is the key economic knob. One instance handling 40 concurrent 200 ms requests needs far fewer instances than concurrency=1, but a single slow request then shares CPU with 39 others — set concurrency from measured CPU per request, not defaults.
 
-## Follow-up questions to expect
+```
+instances_needed ≈ peak_rps × p50_latency_s / target_concurrency_per_instance
+cost ≈ instances × (vCPU × rate_cpu + GB × rate_mem) × seconds_running
+```
 
-- How would you measure whether Serverless containers compared: ECS/Fargate vs Cloud Run vs Container Apps is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical API: peak 2,000 rps, p50 latency 150 ms, 40 ms CPU per request. In-flight requests = 2,000 × 0.15 = 300. At concurrency 25/instance → 12 instances of 2 vCPU (CPU check: 2,000 × 0.04 = 80 vCPU-seconds/s → 40 instances at 2 vCPU if CPU-bound; so CPU, not concurrency, sizes the fleet — a common surprise). Off-peak 100 rps → Cloud Run/Container Apps scale toward 2–3 instances or zero; Fargate service floor of, say, 6 tasks across AZs keeps paying. If traffic is steady 24×7 at high utilisation, compare against Kubernetes/EC2 where reserved capacity beats per-second serverless rates.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+Identity and secrets follow the platform pattern: IAM task roles (Fargate), service accounts (Cloud Run), managed identity (Container Apps) — never baked-in keys. Observability is similarly native: CloudWatch Logs/Container Insights, Cloud Logging with request logs joined to revisions, Azure Monitor/Log Analytics. For private dependencies, all three can egress into a VPC/VNet, but inbound private-only ingress differs: internal ALB for Fargate, internal ingress setting plus VPC-SC considerations for Cloud Run, internal environment for Container Apps. Check these seams before committing, because they decide whether the service can sit behind your existing network controls.
+
+## Comparisons & trade-offs
+
+| Dimension | Fargate (ECS) | Cloud Run | Container Apps |
+|---|---|---|---|
+| Scaling signal | CPU/mem/ALB metrics | Request concurrency | KEDA scalers (HTTP/queue) |
+| Scale to zero | No (services) | Yes | Yes |
+| Max request duration | ALB-bound, long-lived OK | Up to 60 min | Ingress-bound, jobs for long |
+| Background work | Sidecars, any process | Always-on CPU option, Jobs | Jobs, Dapr actors |
+| Networking | Full VPC task ENIs | VPC egress connector/Direct VPC | VNet-integrated environment |
+
+## Failure modes & traps
+
+Setting concurrency=1 by habit and paying 10×; CPU throttling between requests breaking background threads (Cloud Run default); image size inflating cold starts; Fargate task placement failures from subnet IP exhaustion; assuming scale-to-zero is free when p99 latency SLO forbids cold starts; WebSocket/long-poll workloads hitting request timeouts; per-instance connection pools multiplying into database connection storms as instances scale.
+
+## Interview follow-ups
+
+**Q: Serverless containers vs Kubernetes?** A: Choose serverless until you need custom networking, DaemonSets, GPU topology control or steady-state cost optimisation; Kubernetes wins on control, loses on ops surface.
+
+**Q: How do you handle a 10-minute job?** A: Jobs variants (Cloud Run Jobs, Container Apps Jobs, ECS RunTask) triggered by queue/scheduler, not HTTP requests.
+
+**Q: Database connections at scale?** A: Cap pool per instance (e.g. 5), compute max instances × pool vs DB limit, add a proxy (RDS Proxy, Cloud SQL connector, PgBouncer) when the product exceeds it.
+
+**Q: Blue/green deploys?** A: Revisions with traffic weights (Cloud Run, Container Apps); ECS via CodeDeploy blue/green with ALB target groups.
+
+**Q: When is Fargate the wrong pick despite AWS?** A: Spiky low-volume HTTP APIs wanting scale-to-zero and per-request billing — App Runner or Lambda fits better; Fargate suits steady services.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Cloud Run: concurrency-driven, scale-to-zero, revisions. Fargate: task-second billing, no zero. Container Apps: KEDA scalers, scale-to-zero.
+- Size by CPU-seconds first: `rps × cpu_per_request`; concurrency second.
+- Cold start = image pull + boot; min-instances trades money for p99.
+- Watch DB connections: max_instances × pool_size.
 
-## Mastery check
+## Primary sources
 
-- Explain Serverless containers compared: ECS/Fargate vs Cloud Run vs Container Apps in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- AWS Documentation, Create an Amazon EKS Auto Mode cluster: https://docs.aws.amazon.com/eks/latest/userguide/create-cluster-auto.html
+- Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks

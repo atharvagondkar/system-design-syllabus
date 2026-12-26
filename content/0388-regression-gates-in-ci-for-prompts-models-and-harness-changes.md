@@ -5,64 +5,71 @@ order: 388
 ---
 # Regression gates in CI for prompts, models and harness changes
 
-> 17.5 Evals as a system · Priority P1
+## Definition
+A regression gate is an automated check in the delivery pipeline that blocks promotion of a change — prompt edit, model swap, harness/tool change, retrieval update — when evaluation results degrade beyond defined thresholds. It applies software CI discipline to AI components whose behaviour is stochastic and whose "tests" are statistical: suites of cases, graders, and pass criteria expressed as effect sizes with uncertainty, not exact assertions.
 
-## Why this matters
+## Diagram
 
-Regression gates in CI for prompts, models and harness changes is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| prompt/model       |     | CI eval gate       |     | ship or block      |
+| change             | --> |                    | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- prod monitoring ----+
+```
 
-## Core intuition
+## Intuition
+Prompts and models change behaviour everywhere at once, including places nobody thought to look. Without gates, every improvement is a gamble and every incident is a surprise. With gates, the question "is this change safe to ship?" has a pre-agreed, evidence-based answer that does not depend on who is on call or how convincing the demo looked.
 
-Eval gates on every prompt/model/tool change: thresholds, flakiness handling, statistical significance over small sets, and rollback triggers. Cost angle: full suites per PR are unaffordable — tier smoke/core/full by blast radius.
+## How it works / Formal theory
+Pipeline tiers by speed and cost: (1) smoke suite — 50–200 deterministic/fast cases, minutes, runs on every commit; (2) core suite — 500–2,000 cases with judge grading, tens of minutes, runs on merge candidates; (3) deep suite — full golden set, adversarial suite, simulation episodes, nightly or pre-release. Changes declare their type, and the required tier scales with blast radius: a typo fix in a help string is not a model migration.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Gate criteria should be statistical and slice-aware:
 
-## Deep dive
+```
+block if: overall_pass_delta < -1.0pt with 95% CI excluding 0
+       or any critical slice delta < -3pts (n_slice >= 50)
+       or safety invariant failures > 0
+       or cost_per_task_delta > +15% or p95_latency_delta > +20%
+warn if: delta negative but CI includes 0  -> require human review / larger run
+```
 
-- **Eval gates on every prompt/model/tool change** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Flakiness handling** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Statistical significance over small sets, and rollback triggers. Cost angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Full suites per PR are unaffordable — tier smoke/core/full by blast radius** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Paired evaluation (same cases, candidate vs incumbent) is essential for sensitivity. Non-determinism: fix seeds/temperature where possible, run k trials for agent suites, and treat flaky cases (pass rate near 50% across reruns) as suite bugs to fix or quarantine with an owner and expiry.
 
-## How to reason about it in an interview
+Model upgrades deserve special handling: provider models change under the same name, so pin versions where offered, run the deep suite on a schedule against the pinned production version to detect silent drift, and treat a forced migration as a full re-validation.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Regression gates in CI for prompts, models and harness changes into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Gate outputs must be actionable: failing cases grouped by slice and failure class, diffs vs incumbent outputs, links to traces. A red gate with no diagnosis trains teams to override gates.
 
-## Worked example (hypothetical)
+## Worked example
+Hypothetical: a team ships prompt changes several times a week. Smoke suite (120 cases, deterministic + small judge) runs in 4 minutes per commit at $0.60/run. Core suite (900 cases, large judge, paired vs production prompt) runs pre-merge in 25 minutes at ~$14. One change improves overall pass by +1.8 points but drops the refunds slice by 6 points (n=140, CI excludes zero) — gate blocks; inspection shows the new prompt discourages escalation language that refund policy requires. The prompt is revised, refunds recover to -0.4, overall +1.5, gate passes. Quarterly, the deep suite (golden + adversarial + simulation, ~$220/run) runs before model version bumps. Override rate is tracked: 3 overrides in a quarter, each requiring a named approver and a follow-up ticket.
 
-Suppose a team must apply Regression gates in CI for prompts, models and harness changes under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Gate tier | Cases | Runtime | Cost/run | Catches |
+|---|---|---|---|---|
+| Smoke (per commit) | 50–200 | Minutes | <$1 | Gross breakage, format |
+| Core (pre-merge) | 500–2,000 | 15–45 min | $5–50 | Slice regressions, cost/latency |
+| Deep (nightly/release) | Full + adversarial + sim | Hours | $100s | Safety, reliability, drift |
+| Shadow/canary | Live traffic | Hours–days | Judge sampling | Distribution reality |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Thresholds set tighter than suite noise, so gates flap and get ignored or overridden by default.
+- Aggregate-only gates hiding critical-slice collapse.
+- Judge or dataset changes landing in the same PR as the prompt change, moving the ruler and the measurement together.
+- Quarantining flaky cases forever instead of fixing rubrics or harness nondeterminism.
+- Gating quality but not cost/latency, shipping a "better" prompt that doubles tokens per task.
+- No drift detection on pinned production models; the first signal is user complaints.
 
-- How would you measure whether Regression gates in CI for prompts, models and harness changes is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: How do you set gate thresholds?** A: From suite noise (paired CI width) and business cost of regression per slice; critical slices get hard floors, overall gets effect-size + CI rules.
+**Q: Evals are flaky — now what?** A: Measure per-case flip rate, fix ambiguous rubrics, increase trials for stochastic paths, quarantine with owner/expiry as a last resort.
+**Q: Prompt change vs model change gating?** A: Model change is higher blast radius: deep suite + shadow + canary. Prompt changes get core suite, escalating if they touch policy/safety text.
+**Q: Gate blocks a launch deadline?** A: Pre-agreed override path with named approver, documented risk and follow-up; track override rate as a health metric.
+**Q: How do you keep CI eval cost sane?** A: Tiering, judge cascades, caching graded outputs, running deep suites nightly rather than per commit.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Regression gates in CI for prompts, models and harness changes in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Tier gates: smoke per commit, core pre-merge, deep nightly/release, shadow/canary for reality.
+- Paired comparisons; block on effect size + CI, critical-slice floors, safety invariants, cost/latency deltas.
+- Never change ruler (judge/dataset) and candidate in the same change.
+- Actionable failure reports: slices, classes, output diffs, trace links.
+- Track overrides and flaky cases; both are gate-health metrics.

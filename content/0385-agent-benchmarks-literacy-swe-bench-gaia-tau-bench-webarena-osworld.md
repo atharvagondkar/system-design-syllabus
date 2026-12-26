@@ -5,65 +5,69 @@ order: 385
 ---
 # Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld
 
-> 17.5 Evals as a system · Priority P1
+## Definition
+Agent benchmarks are standardised task suites with fixed environments and scoring, used to compare agents across models and harnesses. SWE-bench tests resolving real GitHub issues in code repositories, scored by unit tests. GAIA tests general assistant tasks requiring browsing, files and multi-step reasoning, scored by exact answers. tau-bench (τ-bench) tests tool-using agents in simulated retail/airline domains against policy rules and database state. WebArena and OSWorld test agents operating real websites and desktop operating systems respectively, scored by programmatic state checks.
 
-## Why this matters
+## Diagram
 
-Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| benchmark tasks    |     | agent under test   |     | SWE/GAIA/tau/WebAr |
+|                    | --> |                    | --> | ena score          |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- contamination check ----+
+```
 
-## Core intuition
+## Intuition
+A benchmark score is a claim about a task distribution, an environment, a harness and a scoring rule — change any one and the number moves. Literacy means asking, for every headline score: which subset, which harness, how many trials, what tools and time budget, and how contaminated or saturated is the suite? The same model can differ by double digits across scaffolds.
 
-What each benchmark actually measures (patch tests, assistant tasks, policy-following service dialogues, browser/desktop agency) and how harness/effort choices move scores. Trap: benchmark gaming, contamination and reward hacking — private, refreshed evals beat public leaderboards for decisions.
+## How it works / Formal theory
+SWE-bench: tasks drawn from real pull requests; the agent edits a repo, evaluation applies the golden test patch and runs FAIL_TO_PASS tests (must now pass) and PASS_TO_PASS tests (must not regress). SWE-bench Verified is a human-screened subset (500 tasks) removing broken/underspecified instances; full and Lite variants differ in size and difficulty. Scores are sensitive to the agent scaffold (search tools, test execution, retry policy) as much as the model.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+GAIA: 466 questions across three difficulty levels, requiring web browsing, document/spreadsheet handling and reasoning; exact-match answers make scoring cheap but brittle to formatting. Validation vs test split: test answers are held out.
 
-## Deep dive
+tau-bench: simulated user (an LLM) converses with the agent, which calls domain APIs; success requires final database state to match the goal and policy constraints to hold. Its pass^k metric — success on all k independent trials — exposes reliability: agents with decent pass@1 often collapse on pass^8. Domain rules (e.g. refund eligibility) make it a policy-following test, not just tool use.
 
-- **What each benchmark actually measures (patch tests** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Assistant tasks** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Policy-following service dialogues, browser/desktop agency) and how harness/effort choices move scores. Trap** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Benchmark gaming** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Contamination and reward hacking — private, refreshed evals beat public leaderboards for decisions** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+WebArena: self-hosted clones of shopping, forum, CMS and GitLab-like sites; tasks scored by state checks. OSWorld: real Ubuntu VMs with desktop apps; tasks verified by scripts inspecting files/app state. Both measure grounding and long-horizon control; both are slow and flaky to run, and environment version drift changes difficulty.
 
-## How to reason about it in an interview
+Cross-cutting reading skills: check subset (Verified vs full), trials and pass^k vs pass@1, tool/time/token budgets, whether the harness is open, contamination (public tasks leak into training), and saturation (top scores approaching ceiling compress differences). Cost per task and wall-clock per task are part of the result.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+reported_score = f(model, harness, tools, budget, subset, trials, env_version)
+comparing scores with different f is meaningless
+```
 
-## Worked example (hypothetical)
+## Worked example
+Hypothetical: a vendor claims "62% on SWE-bench" and "90% on tau-bench". Diligence finds the first is Verified with a strong proprietary scaffold, 1 trial, generous retries; the second is pass@1 on the retail domain only. Your internal reproduction with a simpler harness gets 48% Verified and pass^4 of 55% on tau-bench retail. Neither vendor number was false; both were incomparable to your deployment conditions. Decision: adopt the benchmarks as directional signals, but gate your own release on an internal suite modelled on tau-bench (state checks + policy) with pass^3 reporting, because reliability under policy is your actual product requirement.
 
-Suppose a team must apply Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Benchmark | Environment | Scoring | Strength | Weakness |
+|---|---|---|---|---|
+| SWE-bench | Real repos | Unit tests | Objective, realistic coding | Scaffold-sensitive, contamination |
+| GAIA | Web + files | Exact answer | Broad assistant skills | Formatting brittleness, small n |
+| tau-bench | Simulated APIs + user | DB state + policy | Reliability via pass^k | Simulated users differ from real |
+| WebArena | Cloned websites | State checks | Realistic web tasks | Slow, env maintenance |
+| OSWorld | Desktop VMs | State scripts | True computer use | Flaky, expensive to run |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Quoting Verified scores as if they were full-set scores, or vice versa.
+- Comparing pass@1 from one system with pass^k from another.
+- Ignoring harness: retrieval, test-running and retry scaffolds can be worth more than a model upgrade.
+- Contamination: public tasks and solutions in training data inflate scores, especially GAIA-style QA.
+- Benchmark-driven product decisions: optimising for cloned-website tasks while your users need policy-bound API work.
+- Small-n overinterpretation: on 500 tasks, ±2 points is within noise for unpaired comparisons.
 
-- How would you measure whether Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Which benchmark best predicts a customer-support agent?** A: tau-bench-style evaluation — simulated users, API tools, policy rules, state checks, pass^k — ideally rebuilt on your own domains and policies.
+**Q: Why do SWE-bench scores jump between reports for one model?** A: Scaffold, subset, trial count, tool access and test-time compute differ; the model is only one factor.
+**Q: How do you use public benchmarks without being misled?** A: Directional model selection, then internal suites for release decisions; track contamination and saturation.
+**Q: What does pass^k tell you that pass@1 hides?** A: Consistency. A 70% pass@1 agent can be ~10–30% pass^8 if failures are independent-ish — unusable for unattended automation.
+**Q: Exact-match scoring problems?** A: Correct answers marked wrong for format; mitigate with normalisation or judge verification, accepting judge error in exchange.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- SWE-bench = repo issue fixing, test-scored; Verified = cleaned 500-task subset.
+- GAIA = browsing/file QA, exact match, 3 difficulty levels.
+- tau-bench = simulated user + APIs + policy + DB state; pass^k exposes reliability.
+- WebArena/OSWorld = web/desktop state-checked tasks; realistic, slow, flaky.
+- Always ask: subset, harness, trials, budget, contamination, cost/task.

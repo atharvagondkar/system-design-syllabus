@@ -7,59 +7,77 @@ order: 298
 
 > 15.1 LLM inference serving · Priority P1
 
-## Why this matters
+## Definition
 
-Multi-model and multi-provider gateway design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+An LLM gateway is the control plane between applications and models: one unified API fronting multiple models and providers (OpenAI, Anthropic, Google, self-hosted), handling routing, failover, rate limiting, cost accounting, caching, guardrails, and observability. It exists because model choice changes faster than application code should, providers fail and rate-limit independently, and every team reimplementing retries, metering, and fallback logic is waste and risk.
 
-## Core intuition
+## Intuition
 
-Provider failover, unified API, eval-gated routing changes.
+Treat models as interchangeable-ish backends behind a stable internal contract, the way load balancers treat servers — with the twist that backends differ in quality, price, latency, and behaviour, not just capacity. The gateway makes those differences explicit, measurable, and switchable by configuration, so a provider outage or price change is a config event, not an incident plus a rewrite.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Apps] --> [LLM gateway: auth, quotas, logging] --> [Provider A]
+                                                --> [Provider B]
+                                                --> [Self-hosted models]
+```
 
-- **Provider failover, unified API, eval-gated routing changes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Gateway responsibilities in request path order: authentication and tenant resolution; request normalisation to internal schema; policy checks (allowed models, data-residency constraints, PII rules); routing decision (task, cost, latency, quality tier, provider health); provider adapter translating to native API (message formats, tool-calling dialects, streaming event shapes); response normalisation; metering (tokens by model/tenant for chargeback); logging/tracing with prompt-redaction policy. Reliability mechanics: health-aware routing, circuit breakers per provider/model, retries only where safe (idempotent, pre-first-token), failover chains with quality-delta awareness, timeouts budgeted across attempts.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Multi-model and multi-provider gateway design into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+routing score = w_q x quality(task,model) - w_c x cost - w_l x latency_p95
+  subject to: residency, context length, tool support, tenant policy
+failover: primary error/timeout before first token -> secondary; mid-stream
+  failure -> partial + error (cannot transparently restart generation)
+eval gate: routing config change -> offline eval suite -> shadow -> canary %
+```
 
-## Worked example (hypothetical)
+Configuration is versioned and deployed like code; every response records model, provider, route reason, and config version for reproducibility. Cost accounting reconciles gateway metering against provider invoices. Data governance: prompts routed only to providers meeting residency/retention terms per tenant; zero-retention endpoints where required; regional pinning.
 
-Suppose a team must apply Multi-model and multi-provider gateway design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: company with 40 product teams calling models directly, three provider contracts, no visibility into spend. Gateway rollout: unified OpenAI-compatible internal API, adapters for three providers plus self-hosted vLLM fleet. Routing policy: extraction/classification to small self-hosted model, general chat to mid provider model, hard reasoning to frontier model A with frontier model B as failover. Incident drill: provider A returns 5xx for 20 minutes; circuit breaker opens after error threshold, traffic shifts to B within seconds, quality delta pre-measured by eval suite (acceptable for chat tier), cost delta logged. Hypothetical outcomes after a quarter: spend visibility per team, 35% cost reduction from routing and caching, zero application changes during two model migrations. Failure mode rehearsed: gateway itself must not become SPOF — stateless replicas across zones, config cached locally, bypass mode documented.
 
-- How would you measure whether Multi-model and multi-provider gateway design is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Approach | Flexibility | Ops burden | Risk | Fits |
+| --- | --- | --- | --- | --- |
+| Direct provider SDKs | Low | Low initially | Lock-in, duplicated logic | Prototype |
+| Open-source gateway (LiteLLM etc.) | High | Medium | Feature gaps, scaling | Most teams |
+| Commercial gateway | High | Low | Cost, data path trust | Regulated, fast start |
+| Build custom gateway | Total | High | Reinvention | Scale, special policy |
+| Provider-native router only | Medium | Low | Single-provider lock-in | Committed single provider |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Gateway as SPOF/bottleneck**: every token flows through it; stateless horizontal scaling, connection pooling, streaming pass-through without buffering.
+- **Silent quality change on failover**: backup model behaves differently (format, refusals, tool syntax); eval-gated fallback pairs and response validation.
+- **Retry storms** multiplying provider load during outages; bounded retries with jitter, only pre-first-token.
+- **Adapter drift**: provider API changes break translation layers; contract tests per adapter, versioned pins.
+- **Metering gaps**: streamed/cancelled requests miscounted, chargeback disputes; reconcile with provider usage APIs.
+- **Policy bypass**: teams calling providers directly around the gateway; network egress controls and key custody enforce the path.
+- Logging full prompts by default creating a PII honeypot; redaction and retention policy from day one.
+
+## Interview follow-ups
+
+**Q: Failover mid-stream — possible?** A: Not transparently; options are error with partial, or restart generation on secondary discarding partial (cost/latency, possible inconsistency). Prefer pre-first-token failover, fast TTFT health signals.
+**Q: How do routing changes ship safely?** A: Offline evals per task, shadow traffic comparison, canary percentage with quality/cost/latency dashboards, instant config rollback.
+**Q: Unified API vs provider-native features?** A: Common denominator for portability, explicit escape hatches for provider-specific features flagged as lock-in in code review.
+**Q: Cost attribution design?** A: Tenant/team tags on every request, token metering by model, daily reconciliation vs invoices, budgets with alerts and hard caps.
+**Q: Data residency enforcement?** A: Tenant policy filters eligible providers/regions before routing scoring; audit log proves where each request went.
+
+## Operational notes
+
+Gateway analytics close the loop: per-team spend, model mix, failover frequency, latency and error rates by provider, and cache hit rates should be visible to both platform and product teams. That visibility is often the gateway's fastest payback, surfacing duplicated workloads, runaway jobs, and models that can be downgraded. Review provider concentration quarterly; a gateway that technically supports failover but routes ninety-nine percent to one provider has concentration risk that only drills can retire.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Multi-model and multi-provider gateway design in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- One internal API, adapters per provider, routing by quality/cost/latency/policy.
+- Circuit breakers, pre-first-token failover, bounded retries; mid-stream failure is explicit.
+- Eval-gated routing changes: offline suite → shadow → canary → full.
+- Meter tokens per tenant/model; reconcile with provider invoices.
+- Gateway stateless and multi-zone; prompt logging redacted by policy.
+- Record model/provider/route/config version on every response.

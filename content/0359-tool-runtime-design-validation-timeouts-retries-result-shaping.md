@@ -7,62 +7,86 @@ order: 359
 
 > 17.3 Agent harness, context & memory engineering · Priority P0
 
-## Why this matters
+## Definition
 
-Tool runtime design: validation, timeouts, retries, result shaping is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+The **tool runtime** is the harness component that executes model-requested tool calls safely and usefully: validating arguments against schemas, enforcing permissions, applying timeouts and retries, running calls in parallel where independent, and **shaping results** — truncating, filtering, and formatting outputs — before they enter the context. It is the boundary between the model's intentions and real systems, and therefore where reliability, security, and cost are actually controlled.
 
-## Core intuition
+## Diagram
 
-Schema validation of arguments, per-tool timeouts, retry with backoff only for idempotent calls, truncating/shaping huge tool results before they flood context. Scaling angle: tool latency dominates agent latency; parallel tool calls and their ordering hazards.
+```text
++--------------------+     +--------------------+     +--------------------+
+| model tool call    |     | validate/timeout/r |     | tool execution     |
+|                    | --> | etry               | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- shape result for model ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+The model emits a JSON blob saying "call `search` with these arguments". Everything after that is engineering: Are the arguments valid? Is this agent allowed to call this tool with these values? How long may it take? If it fails, retry or report? The result is 80,000 tokens of logs — what slice does the model actually need? A weak runtime passes raw reality into the context and raw model output into production systems; a strong runtime mediates both directions.
 
-- **Schema validation of arguments** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Per-tool timeouts, retry with backoff only for idempotent calls, truncating/shaping huge tool results before they flood context. Scaling angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Tool latency dominates agent latency** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Parallel tool calls and their ordering hazards** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Validation.** Arguments checked against the tool's JSON Schema before execution: types, required fields, ranges, enums, string patterns. Invalid calls return a structured error observation the model can correct — validation failures are feedback, not crashes. Beyond schema, semantic validation: does this customer ID belong to the caller's tenant? Is this file path inside the workspace? Schema-valid but unauthorised is the dangerous category.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Tool runtime design: validation, timeouts, retries, result shaping into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Permissions.** Per-agent, per-tool allowlists; argument-level policy (read-only queries only, no external email domains); approval gates for irreversible actions. Enforced in the runtime, invisible to model persuasion.
 
-## Worked example (hypothetical)
+**Timeouts and retries.** Every tool gets a deadline; the run gets an overall deadline, and tool timeouts nest inside it. Retries only for idempotent operations, with exponential backoff and jitter, bounded attempts, and circuit breakers for failing dependencies. Non-idempotent tools get idempotency keys or no retries.
 
-Suppose a team must apply Tool runtime design: validation, timeouts, retries, result shaping under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Parallelism.** Independent calls in one model turn execute concurrently; the runtime must detect dependencies (a call needing another's output waits) and cap concurrency per tool and per tenant.
 
-## Follow-up questions to expect
+**Result shaping.** The highest-leverage, most neglected piece: truncate long outputs head+tail with an explicit truncation marker, extract relevant fields from JSON, summarise logs to error lines, paginate lists, and include pointers ("full output stored at ref X, request slices if needed"). Errors are shaped too: a concise, actionable error message beats a stack trace dump.
 
-- How would you measure whether Tool runtime design: validation, timeouts, retries, result shaping is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+```
+validate(args, schema) -> authorise(agent, tool, args) -> execute(timeout, idempotency_key)
+  -> shape(result, token_budget) -> observation for model (+ archive raw result)
+retry only if idempotent; backoff = base * 2^attempt + jitter; circuit-break on repeated failure
+```
 
-## Common traps
+**Observability:** log every call — tool, arguments (redacted), latency, result size, success — for tracing, cost accounting, and eval.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Worked example
+
+Hypothetical: an operations agent queries logs. Raw tool result: 60,000 tokens. Shaped: first 20 lines, last 20 lines, all 14 error lines with timestamps, and a count summary — about 900 tokens, with the full log archived under a reference the agent can slice further. Across a 25-step run with 10 such calls, shaping saves roughly 590k tokens of context re-reading and keeps the window usable. Retry policy example: the metrics API times out; it is a read, so retry twice with 1s/2s backoff plus jitter. The "restart service" tool is not idempotent in effect, so no automatic retry — on timeout, the runtime reports ambiguity and the agent must check service state before deciding. Hypothetical, but representative of production runtime rules.
+
+## Comparisons & trade-offs
+
+| Runtime choice | Benefit | Cost/risk |
+|---|---|---|
+| Strict schema + semantic validation | Catches malformed and unauthorised calls early | Schema maintenance; false rejections |
+| Return errors as observations | Model self-corrects | Extra turns; loops if error unclear |
+| Aggressive result shaping | Context and cost savings | Shaping may drop the needed detail |
+| Raw results to model | Nothing hidden | Window eviction, distraction, cost |
+| Automatic retries (idempotent only) | Transient fault tolerance | Retry storms without backoff/breakers |
+| Parallel tool execution | Latency reduction | Dependency and ordering bugs |
+
+## Failure modes & traps
+
+- **Schema-valid, semantically wrong:** valid JSON naming another tenant's resource; authorisation must check argument values, not just shapes.
+- **Retrying side effects:** a timed-out "send payment" retried blindly double-pays; idempotency keys or state checks first.
+- **Result flooding:** one verbose tool evicts the task from context; per-tool result token budgets.
+- **Opaque errors:** "tool failed" gives the model nothing to correct; structured, actionable error observations.
+- **No timeouts:** a hung tool hangs the run and holds budget; deadlines at tool and run level.
+- **Unbounded parallelism:** 50 concurrent calls hammer a dependency; concurrency caps and rate limits per tool.
+
+## Interview follow-ups
+
+**Q: What does result shaping buy you?** A: Context longevity and cost: shaped results keep runs inside the window and focused, with raw output archived behind references for drill-down.
+
+**Q: Which tools get retries?** A: Idempotent reads and key-protected writes, with backoff, jitter, attempt caps, and circuit breakers; ambiguous side effects get state checks, not retries.
+
+**Q: Validation beyond JSON Schema?** A: Semantic authorisation — tenant ownership, path containment, value ranges, policy on argument content — enforced in the runtime.
+
+**Q: How do you parallelise tool calls safely?** A: Execute independent calls from one turn concurrently with caps; sequence calls with data dependencies; preserve result-to-call correlation.
+
+**Q: How are tool errors surfaced to the model?** A: As structured observations with error class and corrective hint, so the model can fix arguments or choose another path.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Tool runtime design: validation, timeouts, retries, result shaping in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Runtime mediates both directions: validate/authorise requests, shape results.
+- Schema + semantic validation; permissions in code, not prompt.
+- Timeouts nested: tool deadline inside run deadline.
+- Retries: idempotent only, backoff + jitter, circuit breakers.
+- Shape results to a token budget; archive raw behind references.
+- Log every call for tracing, cost, and eval.

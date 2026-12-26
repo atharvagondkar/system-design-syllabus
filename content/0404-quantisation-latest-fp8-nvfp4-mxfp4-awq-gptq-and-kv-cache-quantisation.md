@@ -5,64 +5,69 @@ order: 404
 ---
 # Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation
 
-> 17.7 LLM serving latest: vLLM & beyond · Priority P1
+## Definition
+Quantisation reduces the numeric precision of model weights, activations and/or KV cache — from BF16/FP16 down to FP8, INT8, INT4 or 4-bit floating-point formats such as NVFP4 and MXFP4 — to cut memory footprint, increase throughput and fit larger models or batches on given GPUs. Weight-only methods (AWQ, GPTQ) quantise weights to 4 bits while activations stay higher precision; FP8 quantises weights and activations for tensor-core acceleration; KV-cache quantisation stores attention state in FP8/INT8 to expand context capacity.
 
-## Why this matters
+## Diagram
 
-Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| weights/KV         |     | quantised kernels  |     | inference          |
+| (FP8/NVFP4)        | --> |                    | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- quality regression check ----+
+```
 
-## Core intuition
+## Intuition
+Weights dominate memory and decode bandwidth: halving bytes per weight roughly doubles decode speed headroom and halves the GPUs needed to hold the model — if quality survives. The art is in where precision matters: a few outlier channels/activations carry disproportionate importance, and naive rounding destroys them. Modern methods are mostly about protecting the sensitive parts while crushing the rest.
 
-Weight/activation/KV precision by GPU generation, quality evaluation per format, and memory/throughput gains. Trap: quantised quality regressions hide in evals you didn't rerun; calibrate on your traffic, not benchmarks.
+## How it works / Formal theory
+Formats: FP8 (E4M3 for weights/activations, E5M2 wider range) has hardware tensor-core support on recent GPUs and needs scaling factors per tensor/block to map ranges. MXFP4/NVFP4 are microscaling 4-bit float formats with small block-shared scales (e.g. 16/32-element blocks), designed for Blackwell-class hardware, giving 4-bit storage with float-like dynamic range. INT8/INT4 are integer formats needing scales/zero-points.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Methods: GPTQ quantises weights layer-by-layer using Hessian information from calibration data to compensate rounding errors. AWQ protects salient weight channels identified by activation magnitudes, scaling them up before quantisation. SmoothQuant migrates activation outliers into weights to enable INT8/FP8 activation quantisation. Calibration data representativeness matters: quantising with English chat calibration then serving code or another language can degrade unevenly.
 
-## Deep dive
+KV-cache quantisation (FP8/INT8 per-token or per-channel scales) halves/quarters KV memory, enabling longer contexts, larger batches and bigger prefix caches; quality impact is usually small but grows with context length and reasoning sensitivity. Combined stacks (FP8 weights+activations+KV) compound errors — validate the combination, not each piece alone.
 
-- **Weight/activation/KV precision by GPU generation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Quality evaluation per format, and memory/throughput gains. Trap** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Quantised quality regressions hide in evals you didn't rerun** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Calibrate on your traffic, not benchmarks** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+```
+memory_weights = params * bytes_per_param
+70B model: BF16 140GB -> FP8 70GB -> INT4 ~35GB (+ scales overhead)
+decode is bandwidth-bound: fewer bytes/weight -> faster TPOT, larger batches
+quality validation: perplexity is necessary, task evals are decisive
+```
 
-## How to reason about it in an interview
+Quality assessment: benchmark deltas on your eval suite (not just perplexity), slice checks (code, maths, multilingual, long-context retrieval), and generation sanity at temperature. Some capabilities degrade first: precise arithmetic, rare-token handling, long-context recall. Serving support matters as much as format: kernel maturity (Marlin for INT4, native FP8 paths) determines realised speedup; a format without fast kernels is a storage saving only.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: a 70B model served BF16 across 2x80GB GPUs per replica, TPOT 38ms. FP8 weight+activation quantisation with per-block scales: fits one GPU with room for KV, TPOT 21ms, eval suite delta -0.3 points (within noise), fleet cost per token down ~45%. INT4 AWQ: TPOT 15ms and smaller footprint, but maths slice drops 2.1 points and code completion acceptance falls; rejected for the main route, adopted for a high-volume classification route where evals are flat. FP8 KV cache enabled on top of FP8 weights: max context/batch capacity up ~70%, long-context retrieval eval -0.4 points at 100k, accepted with monitoring. NVFP4 evaluated on newer hardware in staging: promising throughput, but kernel/serving maturity and eval deltas keep it out of production until the next hardware refresh.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Scheme | Bytes/param | Speedup source | Quality risk | Hardware/kernel need |
+|---|---|---|---|---|
+| FP8 W+A | 1 | Tensor cores + bandwidth | Low–medium | FP8-capable GPU |
+| INT8 (SmoothQuant) | 1 | Tensor cores | Low–medium | Broad support |
+| AWQ/GPTQ INT4 weight-only | ~0.5 | Bandwidth, footprint | Medium, slice-dependent | Marlin-class kernels |
+| NVFP4/MXFP4 | ~0.5 | 4-bit tensor cores | Medium, maturing | Blackwell-class |
+| KV FP8/INT8 | KV only | Capacity, batch, context | Low, grows with context | Engine support |
 
-Suppose a team must apply Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+- Validating with perplexity only; task slices (maths/code/long-context) degrade first.
+- Calibration data unrepresentative of production distribution.
+- Stacking quantisations (weights+activations+KV) without combined validation.
+- Assuming theoretical bytes saved equals speedup; kernel maturity decides.
+- Quantising small models aggressively where capacity was never the constraint.
+- Forgetting scales/zero-point overhead and dequantisation cost in memory maths.
 
-## Follow-up questions to expect
-
-- How would you measure whether Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: FP8 vs INT4 weight-only?** A: FP8 accelerates compute and bandwidth with lower quality risk on supporting hardware; INT4 minimises footprint/bandwidth but risks slice degradation and needs good kernels.
+**Q: AWQ vs GPTQ idea?** A: AWQ protects salient channels via activation-aware scaling; GPTQ compensates rounding using Hessian-based error feedback. Both need calibration data.
+**Q: KV-cache quantisation trade-off?** A: More context/batch/cache capacity for small quality risk that grows with context length; validate long-context evals.
+**Q: How do you validate a quantised deployment?** A: Full eval suite with slice breakdowns vs BF16 baseline, long-context and reasoning checks, canary with quality monitoring.
+**Q: NVFP4/MXFP4 significance?** A: Microscaling 4-bit floats with block scales aim for INT4 footprint with float range and native tensor-core speed on new hardware; maturity is the gating factor.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Quantisation trades precision for memory, bandwidth and tensor-core speed.
+- FP8: balanced default on modern GPUs. INT4 AWQ/GPTQ: max compression, slice risk.
+- NVFP4/MXFP4: 4-bit microscaling floats, new hardware, maturing kernels.
+- KV quantisation buys context/batch capacity; validate at long context.
+- Validate combined stack on task evals by slice, never perplexity alone.

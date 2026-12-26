@@ -7,65 +7,78 @@ order: 346
 
 > 17.2 Multi-agent systems design · Priority P0
 
-## Why this matters
+## Definition
 
-Orchestrator–worker / supervisor pattern design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+The **orchestrator–worker** (supervisor) pattern has one lead agent that decomposes a task, delegates subtasks to worker agents — often specialised by prompt, tools, or model — collects their results, and synthesises the final output. Workers do not talk to each other; all coordination flows through the orchestrator, which owns the plan, the budget, and accountability for the answer. It is the hub-and-spoke topology, as opposed to peer-to-peer swarms or a fixed pipeline.
 
-## Core intuition
+## Diagram
 
-Central planner decomposes, delegates to scoped specialists, synthesises; subagents get isolated context, restricted tools and structured return formats. Scaling angle: fan-out width vs synthesis bottleneck, stragglers, and partial-failure policy (retry, substitute, degrade).
+```text
++--------------------+     +--------------------+     +--------------------+
+| orchestrator       |     | worker agents      |     | shared result      |
+|                    | --> | (scoped)           | --> | store              |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- supervisor checks ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Think of a tech lead with a team of contractors: the lead writes briefs, checks deliverables, and integrates. The pattern works because decomposition and synthesis are themselves the hard reasoning, and they stay in one context that sees the whole problem, while execution — searching, coding a module, analysing a dataset — is parallelised into fresh contexts that cannot pollute each other. Anthropic's multi-agent research system is the canonical public example: a lead agent plans, spawns search subagents in parallel, then synthesises, with a separate citation pass.
 
-- **Central planner decomposes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Delegates to scoped specialists, synthesises** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Subagents get isolated context** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Restricted tools and structured return formats. Scaling angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Fan-out width vs synthesis bottleneck** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Stragglers, and partial-failure policy (retry** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Substitute, degrade)** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+A robust implementation has five moving parts. **(1) Decomposition:** the orchestrator turns the request into subtasks with explicit briefs — objective, output format, sources/tools to use, boundaries ("do not investigate X, another worker owns it"), and effort budget. Vague briefs are the top cause of duplicated or missing work. **(2) Worker contracts:** each worker returns a structured result (findings, evidence links, confidence, open questions), not free-form prose the orchestrator must re-parse. **(3) Scheduling:** independent subtasks run in parallel with a concurrency cap; dependent ones wait. **(4) Synthesis and gap-checking:** the orchestrator merges results, detects contradictions and uncovered areas, and may spawn a second round targeted at gaps. **(5) Budget enforcement:** global token, step, and time caps, subdivided per worker.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Orchestrator–worker / supervisor pattern design into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+orchestrator: plan -> briefs[] (objective, format, tools, budget)
+workers (parallel, capped): execute -> structured results
+orchestrator: synthesise -> gap? spawn round 2 : final answer
+total_cost = orchestrator_tokens + sum(worker_tokens)   # enforce <= run_budget
+```
 
-## Worked example (hypothetical)
+Model tiering is a major lever: a frontier model orchestrates (planning and synthesis are judgement-heavy), cheaper/faster models execute well-specified worker tasks. Workers should also have least-privilege tools — search workers read-only, only a designated worker writes. State lives with the orchestrator (or a shared store it controls); workers are stateless and disposable, which makes retries safe: re-run a failed worker with the same brief rather than resuming a corrupted session.
 
-Suppose a team must apply Orchestrator–worker / supervisor pattern design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: "Compare five vendors for our data platform" — the orchestrator creates five vendor briefs plus one pricing brief, runs them six-wide in parallel. Each worker spends a hypothetical 25k tokens searching and reading; the orchestrator spends 30k planning and synthesising. Total ≈ 180k tokens. Sequential single-agent execution would spend fewer tokens (say 90k, no repeated instructions) but take roughly the sum of six research passes; at a hypothetical 40 seconds each, that is 4 minutes versus about 55 seconds wall-clock for the parallel version plus synthesis. If one worker returns thin evidence, the orchestrator's gap check spawns one follow-up brief (another 25k tokens) rather than redoing everything. The design decision to defend: paying 2× tokens for 4× latency improvement and per-vendor depth, because the product is an interactive report.
 
-- How would you measure whether Orchestrator–worker / supervisor pattern design is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Pattern | Coordination | Strength | Weakness |
+|---|---|---|---|
+| Orchestrator–worker | Hub-and-spoke, lead owns plan | Parallelism + one accountable synthesis | Orchestrator bottleneck; brief quality critical |
+| Swarm / handoffs | Peer routing, control passes | Flexible, conversational routing | No global plan; loops possible |
+| Fixed pipeline | Predefined stages | Predictable, testable | Cannot adapt decomposition to task |
+| Single agent + parallel tool calls | One loop | Simplest, coherent | Context fills; limited specialisation |
+| Hierarchical supervisors | Tree of orchestrators | Scales to very large tasks | Budget/accountability diffuse |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Under-specified briefs:** workers duplicate each other or miss the actual question; include objective, format, boundaries, and effort in every brief.
+- **Orchestrator context drowning:** if workers return raw dumps instead of distilled, structured results, synthesis quality collapses — cap result size.
+- **Silent worker failure:** a timed-out worker treated as "no findings" biases the synthesis; surface failures explicitly and decide retry vs proceed.
+- **Over-decomposition:** spawning workers for subtasks smaller than the brief overhead; set a minimum subtask size.
+- **Unbounded rounds:** gap-checking loops forever; cap rounds and require each round to target named gaps.
+- **Workers with write access by default:** parallel writers conflict; default read-only, single-writer for mutations.
+
+## Interview follow-ups
+
+**Q: How do you write a good worker brief?** A: Objective in one sentence, exact output schema, tools/sources allowed, explicit non-goals to prevent overlap, effort/token budget, and what "done" looks like.
+
+**Q: What if two workers contradict each other?** A: The orchestrator compares evidence quality and recency, may spawn a targeted verification brief, and reports residual uncertainty rather than averaging claims.
+
+**Q: How do you choose worker count?** A: By independence and budget: one worker per genuinely independent slice, concurrency capped by provider limits and cost; more workers than slices buys duplication.
+
+**Q: Which model where?** A: Strongest model for orchestration/synthesis; cheaper models for well-specified execution; escalate a worker only when its brief proves hard.
+
+**Q: How is this different from a swarm?** A: Control never leaves the orchestrator; workers cannot route to each other. That gives a global plan and budget at the price of a central bottleneck.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Orchestrator–worker / supervisor pattern design in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Hub-and-spoke: orchestrator plans, briefs, budgets, synthesises; workers execute statelessly.
+- Brief = objective + output format + tools + boundaries + budget.
+- Structured, size-capped worker results; never raw dumps.
+- Frontier model orchestrates, cheaper models execute; read-only workers by default.
+- Gap-check round, capped; retry failed workers from the same brief.
+- Cost = orchestrator + Σ workers; enforce a run-level ceiling.

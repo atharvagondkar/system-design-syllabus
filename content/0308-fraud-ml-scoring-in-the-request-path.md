@@ -5,62 +5,61 @@ order: 308
 ---
 # Fraud/ML scoring in the request path
 
-> 15.2 RAG, agents & ML platforms · Priority P1
+## Definition
+Fraud ML scoring evaluates a transaction, login, or account action in the request path and returns a risk score plus a decision — allow, challenge, review, or block — within tens of milliseconds. Features come from the request, device signals, account history, and velocity aggregates; labels arrive late and selectively, because only some fraud is ever confirmed and blocked transactions produce no outcome. The system is adversarial: attackers probe thresholds and adapt, so model quality, feature freshness, and decision policy must evolve together.
 
-## Why this matters
+## Intuition
+A fraud model is a bouncer who must decide in a blink, knowing that turning away a good customer costs money and admitting a thief costs more. The score is a probability; the decision is economics. Because attackers learn, yesterday's pattern is a depreciating asset, and features describing behaviour over windows (velocity, novelty, mismatch) usually outlast static attributes.
 
-Fraud/ML scoring in the request path is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Transaction] --> [Feature fetch <10ms] --> [Model score] --> [Rules]
+                                                              |
+                                          allow / challenge / block
+```
 
-Feature freshness, model latency budgets, fallback rules when the model is down.
+## How it works / Formal theory
+The request path: API gateway → feature fetch (online store such as Redis/DynamoDB, p99 under 10 ms) → model inference (GBDT is common for tabular data; graph and sequence models add network signals) → rules/policy layer → decision with reason codes. Streaming pipelines (Kafka + Flink-style) maintain velocity counters: transactions per card/device/IP in 1m/1h/24h windows, distinct payees, amount z-scores versus account history.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Decision thresholds come from expected value, not from 0.5:
 
-## Deep dive
+```
+allow if P(fraud) × loss_if_fraud < margin_if_legit + friction_cost
+loss $400, margin $6 -> challenge/block above P ≈ 6/406 ≈ 1.5%
+report precision, recall, and approval rate together at the threshold
+```
 
-- **Feature freshness** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Model latency budgets, fallback rules when the model is down** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Class imbalance is extreme — fraud often 0.05-0.5% of transactions — so training uses class weighting or focal loss, and evaluation uses precision-recall AUC and recall at fixed false-positive rate, never accuracy. Labels are delayed (chargebacks 30-90 days) and censored (declined transactions never reveal truth); teams train on matured windows, treat reject inference cautiously, and add signals from disputes and account takeovers. Champion-challenger deployment with shadow scoring precedes any threshold change. Feature freshness matters: a velocity counter updated hourly misses a card-testing burst finished in minutes. Rules still matter: hard blocks for sanctioned entities, velocity caps, and step-up authentication (3-D Secure, OTP) for the grey zone convert a binary decision into priced friction.
 
-## How to reason about it in an interview
+Feature design deserves as much attention as the model: ratios and deltas (amount versus 30-day median, time since last transaction, distance from last location divided by elapsed time — impossible-travel speed) generalise better than raw values. Device fingerprinting, behavioural biometrics, and network signals (ASN reputation, proxy/VPN detection) feed the same scorer but decay at different rates, so each feature carries a freshness timestamp and the model learns to distrust stale inputs. Case management closes the operational loop: analyst dispositions on reviewed transactions become high-quality labels, and their queue is prioritised by expected loss, not arrival order. Regulatory duties — adverse-action reasons, data retention, model documentation — are design inputs from day one, not paperwork afterwards.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Fraud/ML scoring in the request path into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: a payments platform at 2,000 TPS peak, scoring budget 80 ms p99. Feature fetch 8 ms, GBDT inference 5 ms, policy 2 ms, leaving headroom for a graph lookup on high-value transactions only. Fraud rate 0.2%; recall 85% at 0.5% false-positive rate. On 10M transactions/day, 17,000 of 20,000 frauds are caught and 50,000 legitimate transactions challenged — which is why the grey zone routes to step-up auth rather than decline: if 90% of challenged good users pass, only 5,000 sales are lost while most fraud, lacking the second factor, fails. Thresholds are per segment because a $5 coffee and a $5,000 wire have different loss/margin ratios.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Approach | Strength | Weakness | Role |
+|---|---|---|---|
+| Rules only | explainable, instant changes | brittle, attacker-probed | hard blocks, compliance |
+| GBDT tabular | fast, strong on aggregates | misses network structure | core scorer |
+| Graph features/model | rings, mule networks | infra cost, latency | account/transfer fraud |
+| Sequence model | behaviour-order patterns | data hungry | account takeover |
+| Anomaly detection | catches novel attacks | noisy, low precision | alerting, feature input |
+| Step-up auth | converts risk to friction | user drop-off | grey-zone decisions |
 
-Suppose a team must apply Fraud/ML scoring in the request path under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+Label leakage: features computed after the outcome inflate offline scores. Training on last month's fraud while attackers shifted tactics produces confident blindness; monitor score distribution and feature drift daily. Feedback censoring: blocking everything suspicious makes precision look perfect and recall unknowable. Latency timeouts that fail open invite attack during incidents; fail to step-up or review for high-value actions. A single global threshold ignores segment economics. Reason codes are a product requirement — support and regulators need to know why a customer was declined.
 
-## Follow-up questions to expect
-
-- How would you measure whether Fraud/ML scoring in the request path is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Accuracy 99.8% — good model?** A: Meaningless at 0.2% fraud; ask recall at fixed FPR and precision at the operating threshold.
+**Q: Labels take 60 days — train and monitor how?** A: Matured training windows, leading indicators (disputes, step-up failure, score drift), early-label proxies used carefully.
+**Q: Attackers probe your threshold?** A: Velocity/device features, randomised step-up in a band, honeypot signals, rapid updates; never expose scores to clients.
+**Q: Model service down mid-peak?** A: Cached rules, step-up for high value, allow low value with post-hoc review — segment economics decided in advance.
+**Q: Why keep rules if ML is better?** A: Compliance hard blocks, instant response to a live attack, guardrails when the model drifts.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Fraud/ML scoring in the request path in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Score = probability; decision = expected value: block when P(fraud)·loss > margin + friction.
+- Velocity windows 1m/1h/24h, device, novelty, mismatch features; streaming updates in seconds.
+- PR-AUC and recall@fixed-FPR; accuracy useless under 0.1-0.5% positives.
+- Delayed, censored labels: matured windows, shadow challengers.
+- Grey zone → step-up auth, not decline; reason codes on every decision.

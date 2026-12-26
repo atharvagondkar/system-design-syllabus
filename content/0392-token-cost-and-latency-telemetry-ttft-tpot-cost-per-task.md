@@ -5,66 +5,79 @@ order: 392
 ---
 # Token, cost and latency telemetry: TTFT, TPOT, cost per task
 
-> 17.6 AI telemetry & observability · Priority P0
+## Definition
+Token, cost and latency telemetry is the measurement layer for AI serving economics and responsiveness. TTFT (time to first token) is latency from request arrival to first generated token, dominated by queueing and prefill. TPOT (time per output token, also inter-token latency) is decode speed once generation starts. Cost per task is total spend — model tokens, tools, retrieval, retries, judge grading — divided by completed tasks, the unit that connects engineering to unit economics.
 
-## Why this matters
+## Diagram
 
-Token, cost and latency telemetry: TTFT, TPOT, cost per task is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| model calls        |     | TTFT/TPOT/token    |     | cost per task      |
+|                    | --> | telemetry          | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- alerts ----+
+```
 
-## Core intuition
+## Intuition
+Users feel TTFT (is it alive?) and TPOT (is it flowing?); finance feels cost per task; capacity planning feels tokens per second per GPU. Averages lie for all three: distributions, percentiles and segmentation by model, feature, tenant and context length are where the truth lives. A cheap model that retries three times is not cheap.
 
-Time-to-first-token, time-per-output-token, tokens in/out per step, cache-hit ratio and cost per completed task (not per token). Interview angle: cost per successful task is the unit-economics metric that connects serving, harness and product decisions.
+## How it works / Formal theory
+Latency decomposition for a streaming request:
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+TTFT = queue_wait + prefill_time(input_tokens, cache_hit) + network
+total_latency ≈ TTFT + TPOT * output_tokens
+goodput = requests meeting latency SLO / total requests
+```
 
-## Deep dive
+Prefill is compute-bound and grows with input length; decode is memory-bandwidth-bound and roughly constant per token at fixed batch size, rising as batch grows. Report p50/p95/p99 for TTFT and TPOT separately, segmented by input-length bucket — a single p95 mixes 200-token and 100k-token requests into nonsense.
 
-- **Time-to-first-token** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Time-per-output-token** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Tokens in/out per step** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Cache-hit ratio and cost per completed task (not per token). Interview angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Cost per successful task is the unit-economics metric that connects serving** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Harness and product decisions** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Token accounting must distinguish input, output, cached-input (often discounted), reasoning tokens (billed as output on many providers), and tokens spent on failed/retried attempts. Cost per task:
 
-## How to reason about it in an interview
+```
+cost_per_task = Σ_attempts (tok_in*p_in + tok_cached*p_cached + tok_out*p_out)
+              + tool/retrieval/judge costs
+              all divided by successful tasks (and also report per attempted task)
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Token, cost and latency telemetry: TTFT, TPOT, cost per task into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Cost per successful task is the honest denominator: it penalises unreliability. Track cost per task by feature/model/prompt version to catch regressions from prompt bloat (input tokens creeping up release over release) and retry storms. Alerting: burn-rate alerts on cost per task and TTFT p95 by segment, not raw spend, which legitimately grows with traffic.
 
-## Worked example (hypothetical)
+Capacity link: required decode throughput = peak concurrent streams × target TPOT rate; prefill throughput from input token rate. These convert telemetry into GPU fleet sizing.
 
-Suppose a team must apply Token, cost and latency telemetry: TTFT, TPOT, cost per task under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
+Hypothetical: a summarisation feature shows p95 total latency 11s, but decomposition does not reconcile: TTFT p95 is 4.2s (queue wait 2.8s at peak, prefill 1.4s for median 9k input tokens) and TPOT is 38ms with median output 420 tokens, implying decode alone of roughly 16s for a median request. Segmentation resolves the contradiction — two populations are blended: short docs (2k in, 150 out, total ~3s) and long docs (30k in, 900 out, total ~28s). The blended percentiles hid both. Fixes: route long docs to a model/pool with chunked prefill and higher concurrency, cap output length by doc class, and set separate SLOs per class. Cost analysis: cost per successful summary $0.041, of which retries after timeouts add 18%; raising the client timeout for the long-doc class cuts retry cost and improves success rate simultaneously.
 
-## Follow-up questions to expect
+Instrumentation points must be defined precisely or numbers cannot be compared across providers and engines: TTFT measured from request acceptance at the gateway or from engine admission differ by queueing treatment, and TPOT should exclude the first token and any tool-call pauses in agentic flows. Token counts should come from engine/provider usage fields, not client-side estimation, and cost tables must be versioned so historical cost-per-task can be recomputed when prices change. Publish these definitions alongside dashboards; most telemetry arguments are definition mismatches, not data errors.
 
-- How would you measure whether Token, cost and latency telemetry: TTFT, TPOT, cost per task is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
+| Metric | User meaning | Main driver | Watch out |
+|---|---|---|---|
+| TTFT | Responsiveness | Queueing + prefill | Input-length mix |
+| TPOT | Streaming fluency | Batch size, decode speed | Batching trades TPOT for throughput |
+| Total latency | Task completion time | TTFT + TPOT×output | Output-length variance |
+| Cost/request | API spend | Tokens × price | Ignores retries/failures |
+| Cost/successful task | Unit economics | All spend ÷ successes | Needs outcome labelling |
+| Tokens/task | Efficiency | Prompt + reasoning + retries | Prompt bloat creep |
 
-## Common traps
+## Failure modes & traps
+- Reporting mean latency; tail behaviour is what users complain about.
+- Blending segments with 10x different input lengths into one percentile.
+- Counting only successful-request tokens, hiding retry and failure spend.
+- Ignoring cached-token and reasoning-token billing rules when forecasting cost.
+- Optimising TPOT with tiny batches and destroying throughput/cost, or the reverse.
+- Cost dashboards without prompt/model version attribution, so regressions cannot be assigned to a change.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: TTFT p95 spiked, TPOT flat — diagnosis?** A: Queueing or prefill: check concurrency vs capacity, input-length shift, prefix-cache hit rate, and admission control.
+**Q: How do you define cost per task for an agent?** A: All model/tool/retrieval/judge spend across attempts and subagents, divided by successful tasks; also report per attempt and by version.
+**Q: Latency SLO design?** A: Per segment (feature × length class), TTFT and total separately, percentile-based with goodput reporting.
+**Q: Batching trade-off?** A: Larger batches raise throughput and lower cost/token but worsen TPOT and TTFT; tune to SLO, consider chunked prefill and priority queues.
+**Q: Prompt got longer, quality up slightly, cost up 30%?** A: Cost-per-successful-task by prompt version decides; try caching, trimming, or routing easy cases to a smaller model.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Token, cost and latency telemetry: TTFT, TPOT, cost per task in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- TTFT = queue + prefill; total ≈ TTFT + TPOT × output tokens.
+- Percentiles by segment (feature, length class, model); means mislead.
+- Cost per successful task includes retries, tools, judges, cached/reasoning token rules.
+- Attribute tokens/cost to prompt/model/harness versions to catch creep.
+- Telemetry feeds capacity: prefill token rate + concurrent decode streams.

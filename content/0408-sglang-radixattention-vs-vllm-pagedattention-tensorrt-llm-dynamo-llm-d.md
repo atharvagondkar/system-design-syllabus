@@ -5,64 +5,71 @@ order: 408
 ---
 # SGLang RadixAttention vs vLLM PagedAttention; TensorRT-LLM, Dynamo, llm-d
 
-> 17.7 LLM serving latest: vLLM & beyond · Priority P1
+## Definition
+This topic compares major LLM serving stacks. vLLM centres on PagedAttention: KV cache in paged blocks with hash-based prefix sharing. SGLang centres on RadixAttention: a radix tree (trie) over token sequences indexing cached KV, with reference counting and LRU eviction, plus a frontend language for structured generation programs. TensorRT-LLM is NVIDIA's optimised inference library with compiled engines and in-flight batching. NVIDIA Dynamo is a distributed serving framework layer (routing, disaggregation, KV-aware scheduling) above engines. llm-d is a Kubernetes-native distributed inference stack building on vLLM with gateway/scheduler components for disaggregated, KV-cache-aware serving.
 
-## Why this matters
+## Diagram
 
-SGLang RadixAttention vs vLLM PagedAttention; TensorRT-LLM, Dynamo, llm-d is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| requests           |     | SGLang/vLLM/Tensor |     | GPU kernels        |
+|                    | --> | RT-LLM             | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- Dynamo/llm-d routing ----+
+```
 
-## Core intuition
+## Intuition
+All these systems solve the same physics — KV memory, batching, prefix reuse, scheduling — with different emphases: vLLM on general-purpose engine breadth, SGLang on prefix reuse and programmable generation, TensorRT-LLM on peak NVIDIA performance, Dynamo/llm-d on fleet-level orchestration above single-engine replicas. Choosing is workload- and operations-driven, not a benchmark beauty contest.
 
-Radix-tree prefix reuse vs block paging; engine vs orchestration layers (Dynamo/llm-d KV-aware routing, SLO planners) and NVIDIA-only TensorRT-LLM trade-offs. Interview angle: place each tool in the stack before comparing features; KV-aware routing often beats fancier disaggregation first.
+## How it works / Formal theory
+PagedAttention (vLLM): fixed-size KV blocks, block tables per request, hash-chained block identity for prefix sharing, copy-on-write for forked sequences. Strengths: broad model/hardware support, mature OpenAI-compatible serving, large community, features from speculative decoding to disaggregation connectors.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+RadixAttention (SGLang): cached prefixes form a radix tree keyed by token sequences; matching walks the tree to the longest cached prefix, nodes reference-counted, eviction LRU over leaves. This naturally handles branching reuse — many continuations of one prefix, few-shot variants, tree-of-thought, multi-turn branching — and SGLang's scheduler is cache-aware, ordering requests to maximise hits. Its frontend (fork/join, constrained generation) suits agentic/structured programs.
 
-## Deep dive
+TensorRT-LLM: ahead-of-time compiled engines per model/GPU/parallelism configuration, highly optimised kernels, in-flight (continuous) batching, FP8/INT4 paths, disaggregated serving support. Trade-off: compilation step and NVIDIA-only, less flexible for rapid model churn.
 
-- **Radix-tree prefix reuse vs block paging** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Engine vs orchestration layers (Dynamo/llm-d KV-aware routing, SLO planners) and NVIDIA-only TensorRT-LLM trade-offs. Interview angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Place each tool in the stack before comparing features** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **KV-aware routing often beats fancier disaggregation first** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Dynamo: datacenter-scale layer — KV-aware routing (send requests where prefix KV lives), disaggregated prefill/decode orchestration, autoscaling, KV cache management across tiers/nodes, engine-agnostic (vLLM, SGLang, TensorRT-LLM backends).
 
-## How to reason about it in an interview
+llm-d: Kubernetes-native approach — inference gateway with KV-cache-aware scheduling, disaggregated serving patterns, autoscaling on serving metrics, built around vLLM. Suits teams standardising on Kubernetes who need fleet-level intelligence beyond per-replica load balancing.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break SGLang RadixAttention vs vLLM PagedAttention; TensorRT-LLM, Dynamo, llm-d into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+decision axes: prefix-reuse pattern | model churn | hardware | fleet orchestration | ops model
+single replica engine choice != fleet architecture choice (Dynamo/llm-d sit above engines)
+```
 
-## Worked example (hypothetical)
+Evaluation method: benchmark on your workload shapes (prefix sharing pattern, length mix, concurrency, structured-output needs), measure TTFT/TPOT/tokens-per-GPU at SLO plus operational factors (upgrade cadence, model support lag, observability, failure behaviour).
 
-Suppose a team must apply SGLang RadixAttention vs vLLM PagedAttention; TensorRT-LLM, Dynamo, llm-d under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
+Hypothetical: an agent platform with heavy shared prefixes (system+tools 3k tokens), branching subagent calls and structured outputs. Candidates benchmarked on replayed shapes: vLLM and SGLang within 5% on raw throughput; SGLang ahead on cache-hit-token fraction for branching workloads and structured-generation latency; vLLM ahead on model-support breadth for a planned model switch. Decision: SGLang for the agent tier, vLLM retained for general chat, both behind a KV-aware routing layer modelled on Dynamo/llm-d patterns (prefix-aware routing, per-pool autoscaling) rather than adopting a full framework immediately. TensorRT-LLM is reserved for a fixed-model, high-volume classification route where compilation cost amortises and peak efficiency matters most.
 
-## Follow-up questions to expect
+Migration between engines is eased by standardising the surrounding platform first: OpenAI-compatible API surface, OTel telemetry with common attributes, and workload benchmarks that any engine must pass. With those in place, engine choice becomes a per-tier optimisation rather than an architectural commitment, and teams can run bake-offs per release cycle. Without them, every engine switch is a rewrite of clients, dashboards and alerts, and the incumbent wins by inertia regardless of merit.
 
-- How would you measure whether SGLang RadixAttention vs vLLM PagedAttention; TensorRT-LLM, Dynamo, llm-d is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
+| Stack | Centre of gravity | Prefix reuse | Ops profile |
+|---|---|---|---|
+| vLLM | General engine, breadth | Paged blocks, hash sharing | Easy start, fast model support |
+| SGLang | Radix tree + program frontend | Tree matching, cache-aware scheduling | Strong for branching/structured |
+| TensorRT-LLM | NVIDIA peak performance | Paged KV, compiled engines | Compile step, NVIDIA-only |
+| Dynamo | Fleet orchestration | KV-aware routing, tiering | Datacenter-scale complexity |
+| llm-d | Kubernetes-native fleet | KV-aware gateway scheduling | K8s-standardised teams |
 
-## Common traps
+## Failure modes & traps
+- Choosing by headline benchmark on unlike workloads (no prefix sharing, uniform lengths).
+- Confusing engine choice with fleet architecture; routing/autoscaling/disaggregation are separate layers.
+- Underestimating model-support lag and upgrade cadence costs for compiled stacks.
+- Radix/paged cache benefits assumed without prompt-structure and routing discipline.
+- Adopting fleet frameworks before replica-level serving is measured and stable.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: PagedAttention vs RadixAttention essence?** A: Paged blocks with hash-chained identity vs radix tree over token sequences; tree excels at branching prefix reuse with cache-aware scheduling.
+**Q: When TensorRT-LLM?** A: Fixed model/hardware, high volume, peak efficiency worth compilation and NVIDIA lock-in.
+**Q: What do Dynamo/llm-d add above engines?** A: KV-aware routing, disaggregation orchestration, autoscaling, fleet KV management.
+**Q: How do you choose?** A: Benchmark production shapes at SLO, weigh model churn, hardware, ops model and ecosystem maturity.
+**Q: Can you mix engines?** A: Yes — per-route tiers behind a common API/routing layer is common; standardise telemetry to compare.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain SGLang RadixAttention vs vLLM PagedAttention; TensorRT-LLM, Dynamo, llm-d in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- vLLM: paged KV blocks, breadth. SGLang: radix-tree prefix cache, branching/structured strength.
+- TensorRT-LLM: compiled NVIDIA peak performance, less flexibility.
+- Dynamo/llm-d: fleet layer — KV-aware routing, disaggregation, autoscaling.
+- Benchmark your prefix/length/concurrency shapes at SLO; ops factors decide ties.

@@ -7,60 +7,72 @@ order: 280
 
 > 14.2 Serving data & ML features · Priority P1
 
-## Why this matters
+## Definition
 
-Feature stores: online/offline consistency is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+A feature store is infrastructure for defining, computing, storing, and serving ML features consistently for both training (offline, bulk, historical) and inference (online, low-latency, current). Its central guarantee is point-in-time correctness: training examples use feature values as they were known at prediction time, and the same transformation logic produces values in both paths — eliminating training-serving skew, the silent killer of model quality. Examples include Feast, Tecton, Vertex AI Feature Store, and SageMaker Feature Store.
 
-## Core intuition
+## Intuition
 
-Point-in-time correctness, training-serving skew, low-latency feature serving.
+Models fail in production not only from bad algorithms but from features that differ between training and serving: a slightly different aggregation window, a value that leaked from the future, a stale cache. The feature store intuition is "define once, compute everywhere, join as-of": one feature definition, materialised to an offline store (warehouse/lake) for training and an online store (Redis/DynamoDB) for serving, with timestamps governing every join.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Raw data] --> [Offline store: point-in-time joins] --> [Training]
+     \------> [Online store: low-latency features] ---> [Serving]
+              same transform logic both paths (no skew)
+```
 
-- **Point-in-time correctness** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Training-serving skew, low-latency feature serving** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Features are defined with entity keys (user_id, merchant_id), transformation logic, and TTL/freshness. Batch pipelines compute historical values into the offline store; streaming jobs or materialisation processes push latest values to the online store. Training set generation performs a **point-in-time join**: for each labelled event at time t, fetch the latest feature value with timestamp ≤ t (and within TTL):
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Feature stores: online/offline consistency into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+training_row(event at t) = features where feature_ts <= t
+                           and t - feature_ts <= ttl, latest such value
+leakage: any feature_ts > t, or features derived from the label itself
+online read: get(entity_key) -> latest materialised value, p99 < 10-20 ms
+```
 
-## Worked example (hypothetical)
+Skew sources are catalogued and engineered against: logic skew (different code paths — solved by shared definitions), data skew (online source fresher/older than offline), and schema skew. Streaming features (counts over last hour) need stream processors maintaining windowed aggregates and writing both stores. Feature registries version definitions; models pin feature versions so retraining reproduces inputs. Monitoring tracks feature freshness, null rates, and distribution drift (PSI/KL divergence) between training and serving populations.
 
-Suppose a team must apply Feature stores: online/offline consistency under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: fraud model scores card transactions; features include `user_txn_count_1h`, `merchant_chargeback_rate_30d`, `amount_zscore_vs_user_history`. Training data: 50M labelled transactions over 6 months. Point-in-time join must fetch each feature as of transaction time — using today's chargeback rate would leak future fraud outcomes into training and inflate offline AUC. Online path: streaming job maintains per-user counters in Redis; scoring reads 40 features in one pipelined fetch, budget 15 ms of a 100 ms authorisation window. Hypothetical sizing: 80M active users × 40 features × ~16 B ≈ 51 GB online store before replication — a modest Redis cluster. Skew check: daily job compares online-served values logged at scoring time against offline-recomputed values for the same events; mismatch rate above 0.1% pages the platform team.
 
-- How would you measure whether Feature stores: online/offline consistency is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Approach | Consistency | Latency | Effort | Risk |
+| --- | --- | --- | --- | --- |
+| Feature store platform | High, PIT joins built in | Low online reads | Platform investment | Overkill for one model |
+| Shared library, dual pipelines | Medium | Low | Medium | Logic drift over time |
+| Warehouse-only, batch scoring | High | Hours | Low | No real-time use cases |
+| Ad-hoc per-model pipelines | Low | Varies | Low initially | Skew, duplicated work |
+| Streaming-only features | Medium | Lowest | High | Hard historical backfill |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Label leakage** via features computed after the event or derived from the outcome — spectacular offline metrics, useless model.
+- **Training-serving skew** from reimplemented logic in the serving path; the model sees a different distribution live.
+- **Stale online features**: materialisation job dies silently; model scores on week-old values. Freshness monitoring with TTL-based fallback values is essential.
+- **Null handling mismatch**: offline fills 0, online returns missing; model behaviour diverges on exactly the sparse entities.
+- **Entity key confusion**: features joined on account_id in training, user_id online — subtle, catastrophic.
+- **Backfill inconsistency**: recomputed historical features use corrected logic while online values were produced by old logic; version and document.
+- Building a feature store before having multiple models/teams that share features — platform premature optimisation.
+
+## Interview follow-ups
+
+**Q: Explain point-in-time correctness with an example.** A: Predicting churn on March 1 must use support-ticket counts known by March 1, not the full month; PIT join enforces feature_ts ≤ event_ts with TTL.
+**Q: How do you detect training-serving skew?** A: Log served feature values with predictions, recompute offline for same events, compare distributions and exact-match rates; alert on drift.
+**Q: Real-time feature (last-5-minutes velocity) design?** A: Stream processor with keyed windowed state, writes to online store and appends to offline log for PIT reconstruction; define late-data policy.
+**Q: Feature freshness SLA missed — model behaviour?** A: Serve stale within TTL, else default/imputed value plus a missingness indicator the model was trained with; never block scoring on feature infra.
+**Q: When skip the feature store?** A: Single batch model, features internal to one pipeline; adopt when sharing, real-time serving, or skew incidents justify it.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Feature stores: online/offline consistency in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Define once; materialise offline (training) and online (serving) from shared logic.
+- Point-in-time join: latest feature_ts ≤ event_ts within TTL; leakage is the enemy.
+- Online store = low-latency KV (Redis/DynamoDB), p99 ~10–20 ms reads.
+- Log served features; compare vs offline recompute to catch skew.
+- Monitor freshness, nulls, drift (PSI); TTL + trained fallback for staleness.
+- Version feature definitions; models pin versions for reproducibility.

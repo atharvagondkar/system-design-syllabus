@@ -33,11 +33,11 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 ## How to use this
 
 1. Read in sidebar order for a structured pass, or search for a topic before an interview.
-2. For each page: intuition first, then deep dive, then say the mastery check out loud.
-3. Cases and questions: attempt before reading the solution sections.
+2. For each page: definition and intuition first, then theory/equations, worked example, diagram, failure modes and follow-ups.
+3. Cases and questions: attempt before reading the worked solution sections.
 
 ## Sourcing and honesty
 
 - Hypothetical numbers are labelled as teaching data.
 - Interview questions are tagged reported vs practice-style; practice items carry no company attribution and nothing here is leaked.
-- Syllabus lesson pages are structured study lessons built from the syllabus topic detail; depth varies by topic and pages are expanded over time.
+- Lesson and case pages are topic-specific study material with definitions, worked examples/calculations, diagrams, comparisons, traps and follow-up answers. Current vendor/protocol claims cite primary sources where included; re-verify fast-changing names, limits and pricing before relying on them.

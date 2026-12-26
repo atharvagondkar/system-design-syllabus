@@ -5,63 +5,69 @@ order: 406
 ---
 # Structured outputs, tool calling and reasoning parsers in serving
 
-> 17.7 LLM serving latest: vLLM & beyond · Priority P1
+## Definition
+Structured-output serving constrains model generation to a formal schema — JSON Schema, regex, or grammar — so outputs parse reliably into typed data. Tool calling is the structured-output special case where the model emits function names and arguments for the harness to execute. Reasoning parsers separate a model's thinking content from its final answer in the serving layer, exposing each through the API appropriately. All three are correctness-critical seams between probabilistic generation and deterministic software.
 
-## Why this matters
+## Diagram
 
-Structured outputs, tool calling and reasoning parsers in serving is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| model output       |     | structured/tool    |     | validated          |
+|                    | --> | parser             | --> | JSON/tool call     |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- repair or reject ----+
+```
 
-## Core intuition
+## Intuition
+Downstream code cannot consume "probably JSON". Constrained decoding moves format compliance from hope (prompting) to guarantee (masking invalid tokens during sampling), at some cost in flexibility and occasionally quality. Tool calling adds semantics: the right function, valid arguments, and a harness that validates before executing. Reasoning parsers decide what users and logs see of the model's internal process.
 
-Grammar/JSON-schema-constrained decoding (xgrammar/guidance-style), tool-call parsing per model family, and reasoning-trace separation. Failure angle: constraint overhead per token and schemas that fight the model's natural distribution.
+## How it works / Formal theory
+Constrained decoding mechanics: a grammar/schema compiles to a finite-state machine or pushdown structure; at each step, tokens that cannot lead to a valid completion are masked (logit bias to -inf) before sampling. Engines integrate libraries such as XGrammar, Outlines or llguidance; vLLM/SGLang expose guided JSON/regex/choice. Costs: grammar compilation per schema (cache it), per-step mask computation (must overlap GPU work to avoid TPOT inflation), and interaction with speculative decoding and batching (different requests, different grammars).
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Design choices: strict schema vs loose (required fields only, additionalProperties), enum constraints for classification, string pattern constraints, numeric ranges. Over-constraining harms quality: forcing early commitment to a field order or format can degrade reasoning; letting the model reason first, then emit structured output, usually beats schema-first. Also plan for semantic validity beyond syntax: schema-valid arguments can still be wrong (valid date, wrong date) — harness validation and confirmation gates remain necessary.
 
-## Deep dive
+Tool calling serving: model emits tool name + JSON arguments (native function-calling format or parsed from text); server validates against tool schemas, returns tool_calls to client or executes via harness; tool results return as messages; parallel tool calls and tool-choice controls (auto/none/required/specific) shape behaviour. Streaming partial tool arguments requires incremental JSON parsing on the client.
 
-- **Grammar/JSON-schema-constrained decoding (xgrammar/guidance-style)** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Tool-call parsing per model family, and reasoning-trace separation. Failure angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Constraint overhead per token and schemas that fight the model's natural distribution** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Reasoning parsers: models emit think blocks or channel markers; the server splits reasoning_content from content, optionally stripping reasoning from history to save context, and ensuring reasoning tokens are billed/accounted correctly. Parser bugs leak chain-of-thought to users or swallow final answers — test with truncated generations (max_tokens hit mid-think) and malformed markers.
 
-## How to reason about it in an interview
+```
+constrained step: logits -> mask invalid tokens (grammar state) -> sample -> advance state
+guarantee: syntactic validity; NOT semantic correctness
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Structured outputs, tool calling and reasoning parsers in serving into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: an invoice-extraction API moves from prompt-only JSON (94% parse rate, retry loop for failures) to grammar-constrained decoding with a cached compiled schema. Parse rate becomes 100%, retries vanish, p95 latency falls 18% despite mask overhead, and cost per document drops 22%. Two quality guards: field-order in the schema is arranged so identifying fields precede totals (letting the model ground before computing), and a semantic validator checks line items sum to total, routing mismatches to a review queue (1.8% of documents) instead of trusting schema validity. Tool-calling variant for the same platform validates arguments against per-tool schemas and rejects unknown fields, catching a class of hallucinated parameters before execution.
 
-## Worked example (hypothetical)
+Operationally, schema and tool-definition changes are API changes: version them, test old clients against new schemas, and monitor structured-output failure classes (truncation at max tokens is the most common silent breaker — a schema-valid prefix that never completes). Set max-token budgets with schema size in mind, and design consumers to handle partial/streamed structures explicitly. Metrics per schema — completion rate, validator rejection rate, repair frequency — reveal where schemas fight the model.
 
-Suppose a team must apply Structured outputs, tool calling and reasoning parsers in serving under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Approach | Format guarantee | Quality impact | Overhead | Use when |
+|---|---|---|---|---|
+| Prompt-only | None | None | Retries on failure | Human-read output |
+| JSON mode | Valid JSON, not schema | Minimal | Low | Loose structure |
+| Grammar-constrained | Schema-valid | Possible if over-constrained | Mask computation | Machine-consumed output |
+| Post-hoc repair | Best effort | None | Parser complexity | Legacy, tolerant consumers |
+| Native tool calling | Schema-checked calls | Trained behaviour | Harness validation | Agent actions |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Schema-valid but semantically wrong output trusted without validation.
+- Over-constrained schemas forcing premature commitment, degrading reasoning quality.
+- Grammar compilation per request destroying TTFT; cache compiled schemas.
+- Mask computation on CPU serialising decode steps, inflating TPOT.
+- Reasoning parser leaking think content to end users or into stored history.
+- Tool arguments streamed and executed before complete JSON validation.
 
-- How would you measure whether Structured outputs, tool calling and reasoning parsers in serving is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: How does constrained decoding work?** A: Grammar state machine masks tokens that cannot lead to valid output at each sampling step; guarantees syntax, not semantics.
+**Q: Quality risks of strict schemas?** A: Field-order commitment and format pressure can hurt reasoning; reason first, structure after; keep schemas as loose as consumers allow.
+**Q: Tool-call safety in serving?** A: Schema validation, unknown-field rejection, argument bounds, harness confirmation for irreversible actions.
+**Q: Reasoning parser edge cases?** A: Truncation mid-think, missing markers, reasoning in history/billing, leakage to users.
+**Q: Performance overhead sources?** A: Grammar compile (cache), per-step mask computation (overlap with GPU), interaction with speculation/batching.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Structured outputs, tool calling and reasoning parsers in serving in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Constrained decoding masks invalid tokens per grammar state: syntax guaranteed, semantics not.
+- Cache compiled grammars; overlap mask computation; watch TPOT.
+- Reason first, structure after; loosen schemas to consumer needs.
+- Validate tool arguments in harness; schema-valid ≠ safe to execute.
+- Reasoning parsers: split think/answer, handle truncation, prevent leakage.

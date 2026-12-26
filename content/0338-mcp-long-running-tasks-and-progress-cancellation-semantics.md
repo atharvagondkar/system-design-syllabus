@@ -5,64 +5,72 @@ order: 338
 ---
 # MCP long-running tasks and progress/cancellation semantics
 
-> 17.1 Agent protocols: MCP, A2A & interoperability · Priority P1
+## Definition
+MCP long-running tasks (in 2026-07-28 an extension, `io.modelcontextprotocol/tasks`, SEP-2663, with poll-based `tasks/get` and `tasks/update`; change notifications move to `subscriptions/listen`) extend tool calls beyond request-response: a call returns a task handle, the work proceeds asynchronously, and the client polls or receives progress notifications, fetches the result when complete, or cancels. Progress reporting (fraction complete, status message), cancellation semantics (cooperative, best-effort, with defined states), and result retention/expiry are the design surface. This pattern serves operations lasting seconds to hours — builds, data jobs, research, media generation — that cannot hold an HTTP request or model turn open.
 
-## Why this matters
+## Diagram
 
-MCP long-running tasks and progress/cancellation semantics is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| tools/call submit  |     | task handle +      |     | progress / result  |
+|                    | --> | worker             | --> | (TTL)              |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- cancel cooperatively ----+
+```
 
-## Core intuition
+## Intuition
+Synchronous tool calls force a bad choice for slow work: block the conversation, time out and lose the result, or lie about completion. Tasks turn a tool call into a job ticket: submit, get a handle, check back, cancel if needed. The hard parts are the same as any job system — state machine, idempotent submission, cancellation honesty, and not leaking resources when clients disappear.
 
-Task handles for minutes-to-hours tool work: polling vs notifications, progress, cancellation, TTL and result retrieval. Design angle: idempotency keys and exactly-once side effects when a client disconnects mid-task and retries.
+## How it works / Formal theory
+Lifecycle states: submitted/working → input_required (needs user/model input, MRTR-style) → completed | failed | cancelled, with timestamps and status messages. Submission returns task ID immediately; client polls with backoff or subscribes to notifications/streaming updates where transport allows. Progress: monotonic fraction or step counts plus human-readable message; progress is advisory — clients must handle stalls and missing updates.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+tools/call (long) -> { task_id, status: working }
+poll task_id      -> { status: working, progress: 0.4, message: "encoding" }
+                  -> { status: completed, result: {...} }  (retained TTL)
+cancel task_id    -> cooperative stop; status: cancelled (or completed if raced)
+idempotency: client key on submission; duplicate submit returns same task
+```
 
-## Deep dive
+Cancellation is cooperative: server signals workers, checks at safe points, releases resources, and reports cancelled only when actually stopped; a task may complete despite a cancel request if it passed the point of no return — semantics must say so. Timeouts: per-task deadlines, client disconnect does not implicitly cancel (explicit policy choice), orphan reaping for abandoned tasks. Result storage: results retained for a stated TTL, large artefacts by reference (URI) not inline. Authorisation: task IDs are unguessable and bound to the submitting identity; polling/cancelling another user's task is denied. Resource governance: per-user concurrency quotas, queue priorities, cost budgets, and backpressure (reject submission with retry guidance when saturated rather than accepting unbounded work).
 
-- **Task handles for minutes-to-hours tool work** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Polling vs notifications** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Cancellation, TTL and result retrieval. Design angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Idempotency keys and exactly-once side effects when a client disconnects mid-task and retries** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Interaction with the model: hosts decide whether to wait, continue conversation and notify on completion, or spawn follow-up turns; task completion events must not inject untrusted instructions — results are data.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: a video-generation MCP tool takes 3-8 minutes. Submission with idempotency key returns a task ID in 200 ms; the host shows progress from notifications (queued → rendering 40% → encoding) and lets the user keep chatting. The user cancels one generation; the server stops the render worker within seconds, releases the GPU slot, and marks cancelled; no charge beyond elapsed compute per policy. A duplicate submission from a retried host request returns the original task instead of rendering twice. Completed result is a signed URL retained 7 days, with metadata inline. Quotas: 3 concurrent tasks per user, queue position exposed when saturated.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break MCP long-running tasks and progress/cancellation semantics into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Scheduling fairness matters when tasks compete for scarce resources such as GPUs or paid API quotas: priority classes, per-tenant fair queuing, and preemption policy for low-priority work keep one user's batch from starving interactive tasks. Observability per task — queue wait versus execution time, progress history, cost consumed — lets operators distinguish slow work from stuck work and price the service honestly. Result delivery should support partial artefacts for streaming-style outputs, with clear marking of incomplete results if the task later fails. Retention and privacy rules apply to task inputs and results alike, including deletion on user request and redaction in logs.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Pattern | Wins when | Loses when |
+|---|---|---|
+| Synchronous call | sub-second tools | timeouts, blocked conversation |
+| Task + polling | simple clients, stateless servers | polling load, latency to notice |
+| Task + notifications/SSE | timely progress | connection management |
+| Webhook callback | server-to-server | host reachability, auth |
+| Fire-and-forget | no result needed | no accountability |
+| Cooperative cancellation | clean resource release | stop latency, partial work |
 
-Suppose a team must apply MCP long-running tasks and progress/cancellation semantics under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+Task IDs guessable or unbound to identity, leaking others' results. Cancellation reported but work (and billing) continues. No idempotency on submission, so retries duplicate expensive jobs. Results retained forever or deleted before clients fetch. Progress that goes backwards or stalls silently with no heartbeat/ETA honesty. Unbounded queues accepting work that will time out before starting. Completion notifications treated as trusted instructions by the host.
 
-## Follow-up questions to expect
-
-- How would you measure whether MCP long-running tasks and progress/cancellation semantics is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Client disconnects mid-task?** A: Policy choice stated upfront: task continues to completion with retained result, or cancels after grace period; never ambiguous.
+**Q: Cancel races completion?** A: Atomic state transition decides; report the true terminal state, charge per stated policy.
+**Q: Polling load at scale?** A: Backoff with jitter, notifications where possible, cheap status endpoint separate from result fetch.
+**Q: Task needs user input midway?** A: input_required state with schema (MRTR); resume on response, timeout if abandoned.
+**Q: Prevent queue flooding?** A: Per-identity concurrency/rate quotas, admission control with retry guidance, priority lanes.
 
 ## Cheat sheet
+- Submit → task handle → progress → terminal state; results retained with TTL.
+- Cancellation cooperative and honest; races resolve to true terminal state.
+- Idempotent submission; task IDs unguessable and identity-bound.
+- Quotas and admission control; reject early rather than queue forever.
+- Large results by reference; completion events are data, not instructions.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain MCP long-running tasks and progress/cancellation semantics in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/

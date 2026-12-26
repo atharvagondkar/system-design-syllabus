@@ -7,62 +7,79 @@ order: 350
 
 > 17.2 Multi-agent systems design · Priority P1
 
-## Why this matters
+## Definition
 
-Hierarchical agents and recursive delegation budgets is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**Hierarchical agents** organise delegation as a tree: a top-level agent delegates to mid-level supervisors, which delegate to leaf workers, and results flow back up. **Recursive delegation** is the mechanism — an agent that receives a task may itself spawn subagents for parts of it — and **delegation budgets** are the limits that keep recursion finite and affordable: maximum depth, maximum total agents, token/dollar ceilings per subtree, wall-clock deadlines, and step limits, all inherited and subdivided as work descends the tree.
 
-## Core intuition
+## Diagram
 
-Managers of managers with depth/width caps, per-subtree token, time and tool budgets, and escalation paths. Cost angle: recursive fan-out is an exponential cost blow-up waiting to happen without hard budget enforcement in the harness, not the prompt.
+```text
++--------------------+     +--------------------+     +--------------------+
+| root agent +       |     | sub-orchestrators  |     | leaf workers       |
+| budget             | --> |                    | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- budget roll-up ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Organisations discovered hierarchy because one manager cannot supervise fifty people; span of control saturates around five to ten reports. The same holds for an orchestrator whose context must hold every worker's brief and result. Hierarchy buys scale — each supervisor summarises its subtree, so the root sees digests, not raw output — at the price of telephone-game distortion: every summarisation layer can drop the detail that mattered, and accountability diffuses across layers. The engineering core is budget arithmetic: without hard, inherited limits, recursion is a fork bomb with an invoice.
 
-- **Managers of managers with depth/width caps** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Per-subtree token** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Time and tool budgets, and escalation paths. Cost angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Recursive fan-out is an exponential cost blow-up waiting to happen without hard budget enforcement in the harness, not the prompt** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+Each node receives a task plus a budget envelope. It may solve directly, or split the task and allocate sub-budgets to children whose sum, plus its own synthesis reserve, does not exceed its envelope. Budgets are enforced by the runtime, not by asking models nicely: the harness counts tokens, steps, and elapsed time per subtree and cuts off or escalates when a limit trips.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Hierarchical agents and recursive delegation budgets into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+node_budget = own_reserve + sum(child_budgets) <= parent_allocation
+depth <= D_max (commonly 2-3); total_agents <= N_max; deadline inherited, never extended
+branching b, depth d  ->  worst-case agents = (b^(d+1) - 1)/(b - 1)
+   b=4, d=3 -> 85 agents;  b=4, d=2 -> 21 agents
+```
 
-## Worked example (hypothetical)
+That exponential is the whole argument for caps: one extra depth level quadruples worst-case cost. Practical rules: depth 2 (root → supervisors → workers) covers most real systems; depth 3 needs explicit justification. Each level should add a distinct function — root decides strategy, supervisors own domains, workers execute — otherwise the layer is pure overhead and distortion. Results contracts matter more with depth: children return structured digests with evidence pointers, so a supervisor can spot-check rather than trust. Failure handling: a child that exhausts budget returns partial results plus a failure flag; the parent decides retry with more budget, reassign, or proceed degraded — but cannot exceed its own envelope without escalating to *its* parent.
 
-Suppose a team must apply Hierarchical agents and recursive delegation budgets under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Context design per node: the child gets a brief and relevant excerpts, not the parent's whole history. This context firewall is a benefit (focus, cost) and the main risk (the child cannot see the constraint that would change its approach), so briefs must carry global constraints explicitly: deadline, quality bar, forbidden actions, output format.
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Hierarchical agents and recursive delegation budgets is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a market-entry research task. Root agent (budget 400k tokens) splits into 4 regional supervisors, each allocated 85k tokens with 60k reserved at root for synthesis (4×85k + 60k = 400k). Each supervisor spawns up to 5 workers (competitors, pricing, regulation, channels, risks) at ~14k tokens each plus its own synthesis. Worst case agents: 1 + 4 + 20 = 25. If instead depth were uncapped and workers could spawn 5 each, worst case jumps to 125 agents and token spend could exceed 1.5M before anyone notices. With envelopes enforced by the runtime, the run *cannot* exceed 400k tokens; a supervisor that burns its allocation early returns partial coverage flagged as such, and the root's synthesis states which region is thin rather than hallucinating completeness.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Topology | Scales to | Synthesis quality | Cost control | Main risk |
+|---|---|---|---|---|
+| Flat orchestrator–worker | ~5–10 workers | Root sees all results directly | Simple, one budget | Root context saturation |
+| Two-level hierarchy | Dozens of workers | One summarisation layer | Subtree envelopes | Digest distortion |
+| Deep recursion (3+ levels) | Hundreds of agents | Multiple lossy layers | Needs strict runtime enforcement | Fork-bomb cost, diffuse accountability |
+| Pipeline of specialists | Fixed stages | No synthesis, sequential refinement | Predictable | No adaptive decomposition |
+
+## Failure modes & traps
+
+- **Budget as prompt text:** telling a model "use at most 50k tokens" is a wish; enforcement belongs in the harness counting actual usage.
+- **Depth without function:** a middle layer that merely forwards briefs and results adds latency, cost, and distortion for nothing.
+- **Summarisation loss:** critical caveats die at each layer; require evidence links and confidence flags in digests, spot-check leaves.
+- **Budget starvation asymmetry:** first child consumes the envelope, siblings get crumbs; allocate upfront, allow reallocation only from unspent reserves.
+- **Deadline inversion:** children given deadlines after the parent's; inherit and subdivide time like tokens.
+- **Invisible partial failure:** a subtree returns thin results presented as complete; partial-coverage flags must propagate to the root.
+
+## Interview follow-ups
+
+**Q: Why cap depth at 2–3?** A: Worst-case agent count grows as b^d; each layer also adds summarisation loss. Beyond 3 levels, cost and distortion outrun coordination benefit for nearly all tasks.
+
+**Q: How are budgets enforced?** A: Runtime accounting per subtree — tokens, steps, time, agent count — with hard cutoffs and partial-result returns, not prompt instructions.
+
+**Q: What does a supervisor add over flat orchestration?** A: Span-of-control relief: it holds domain context, briefs its workers, and returns a digest, so the root's context scales sublinearly with workers.
+
+**Q: A child needs more budget mid-task — what happens?** A: It requests from its parent, which reallocates from reserve or siblings' unspent budget, or escalates upward; the root envelope is never silently exceeded.
+
+**Q: How do you debug a bad root answer?** A: Trace tree: every node's brief, budget, digest, and evidence pointers, so you can find which layer distorted or dropped the key fact.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Hierarchical agents and recursive delegation budgets in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Hierarchy = span-of-control relief; price = summarisation distortion per layer.
+- Worst-case agents ≈ (b^(d+1) − 1)/(b − 1); b=4, d=3 → 85.
+- Budgets subdivided: own reserve + Σ children ≤ parent envelope; runtime-enforced.
+- Depth 2 default, 3 with justification; each layer must add a function.
+- Children get briefs + global constraints, not full parent history.
+- Partial results flagged and propagated; never silently complete.

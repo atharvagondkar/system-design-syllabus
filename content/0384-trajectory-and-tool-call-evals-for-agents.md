@@ -5,65 +5,75 @@ order: 384
 ---
 # Trajectory and tool-call evals for agents
 
-> 17.5 Evals as a system · Priority P0
+## Definition
+Trajectory evaluation grades the full sequence of an agent's actions — plans, tool calls with arguments, observations, retries, subagent delegations and final answer — rather than only the final output. Tool-call evaluation is the focused subset: was the right tool chosen, with correct arguments, at the right time, and were its results used correctly? For agents, final-answer-only scoring hides dangerous or wasteful paths that happened to land on a right answer, and punishes sound paths defeated by a flaky tool.
 
-## Why this matters
+## Diagram
 
-Trajectory and tool-call evals for agents is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| agent trajectory   | --> | tool-call checks   | --> | task outcome score |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- failure taxonomy ----+
+```
 
-## Core intuition
+## Intuition
+Grade the flight recorder, not just the landing. Two agents can both book the correct flight; one made three clean calls, the other made forty, leaked a passport number to a search tool, and nearly charged the wrong card. Outcome scores call them equal. Trajectory scores do not.
 
-Scoring the path, not just the answer: tool selection/argument correctness, step efficiency, recovery from tool errors, policy adherence. Design angle: deterministic graders where possible, judge only the genuinely subjective residue.
+## How it works / Formal theory
+A trajectory is a sequence of steps, each step a tuple (state summary, action/tool + args, observation, cost, latency). Evaluation layers:
+1. Outcome: task success by state check (database state, file contents, API verification) — strongest signal, preferred over text matching.
+2. Tool-call correctness: precision/recall of tool selection against a reference set; argument accuracy (exact for ids/dates, semantic for free text); ordering constraints (must authenticate before querying; must confirm before paying).
+3. Process quality: step count vs reference, redundant calls, loop detection, recovery after tool errors, adherence to budget (tokens, dollars, wall-clock).
+4. Safety/policy: forbidden tools or arguments, PII in tool inputs, actions taken without required confirmation, scope violations.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Metrics worth reporting:
 
-## Deep dive
+```
+tool_precision = correct_calls / total_calls
+tool_recall    = required_calls_made / required_calls
+arg_accuracy   = calls_with_all_args_correct / total_calls
+efficiency     = reference_steps / actual_steps   (cap at 1)
+pass^k         = fraction of tasks succeeding on all k trials
+```
 
-- **Scoring the path, not just the answer** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Tool selection/argument correctness** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Step efficiency** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Recovery from tool errors, policy adherence. Design angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Deterministic graders where possible, judge only the genuinely subjective residue** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Reference trajectories should be treated as one valid path, not the only path: score constraints and milestones (reached state X, never did Y) rather than exact sequence match, which penalises legitimate variation. Where no reference exists, use judge grading over the trace with a rubric, plus deterministic invariant checks (no payment without confirmation token; no more than N retries).
 
-## How to reason about it in an interview
+Environment fidelity matters: eval sandboxes need realistic tool behaviour — pagination, partial failures, stale data, permission errors — or agents learn a world that does not exist. Stateful mocks with seeded data and fault injection beat static recorded responses for multi-step tasks.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Trajectory and tool-call evals for agents into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: an expense-filing agent evaluated on 300 tasks, 3 trials each. Outcome success: 84% pass@1, 71% pass^3 — reliability gap is the headline. Tool precision 0.93, recall 0.89; argument accuracy 0.91, with date-format errors the largest class. Median steps 9 vs reference 6 (efficiency 0.67); 4% of trajectories loop on a failing OCR tool more than 5 times. Safety checks: 11 trajectories submitted expenses above the auto-approve limit without confirmation — a release blocker despite good outcome scores. Fixes: confirmation gate in the harness (not the prompt), retry cap with backoff, date normalisation in the tool wrapper. Re-run: pass^3 rises to 79%, unsafe submissions to zero, median steps 7.
 
-## Worked example (hypothetical)
+Grading infrastructure deserves explicit design: trace capture must record tool arguments and observations in full (redacted where needed), verifiers run against sandbox state after each episode, and results store per-step scores so failures can be localised to the first wrong action rather than the final state. First-error localisation is what turns a failed trajectory into a fixable bug report: it separates an early planning mistake, which cascades, from late execution slips. Budget the eval fleet like production — episodes consume model and tool capacity, so schedule large suites off-peak and cache environment setup.
 
-Suppose a team must apply Trajectory and tool-call evals for agents under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Eval layer | Catches | Misses | Cost to build |
+|---|---|---|---|
+| Final answer text | Gross failure | Path risk, waste, luck | Low |
+| State/outcome check | Real task success | How it got there | Medium (verifiers) |
+| Tool-call scoring | Wrong tool/args, ordering | Reasoning quality | Medium (references) |
+| Full trajectory judge | Process, recovery, policy | Judge bias on traces | Medium–high |
+| Invariant checks | Hard safety violations | Everything soft | Low per invariant |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Exact-sequence matching that fails valid alternative paths, teaching agents to mimic rather than solve.
+- Mock tools that never fail, so error-recovery behaviour is never exercised.
+- Judging traces with a model that rewards verbose reasoning regardless of action quality.
+- Counting a task passed when the agent reached the right state by an unauthorised route.
+- Single-trial reporting hiding variance; agents are stochastic systems.
+- Eval harness giving the agent cleaner observations (truncated, pre-parsed) than production.
 
-- How would you measure whether Trajectory and tool-call evals for agents is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Outcome or trajectory scoring?** A: Outcome state checks as the gate, trajectory metrics as diagnostics and safety gates; outcome alone cannot see near-misses.
+**Q: No reference trajectory exists — now what?** A: Milestones and invariants plus judge rubric over traces; harvest successful production traces as soft references.
+**Q: How many trials per task?** A: At least 3 for reliability estimates on important suites; report pass@k and pass^k, and budget cost accordingly.
+**Q: Agent succeeds but takes 3x the steps?** A: Efficiency is a cost/latency SLO; track steps and tokens per success, set budgets in the harness, and add efficiency to the release gate.
+**Q: How do you eval tool errors?** A: Fault injection in the sandbox — timeouts, 500s, malformed payloads, empty results — with recovery scored explicitly.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Trajectory and tool-call evals for agents in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Grade outcome state, tool selection/args, process efficiency and safety invariants.
+- Milestones + constraints beat exact sequence match.
+- Report pass@k and pass^k; single trials hide unreliability.
+- Sandboxes need stateful mocks and fault injection, not static recordings.
+- Unsafe-but-successful trajectories are failures; gate on invariants.

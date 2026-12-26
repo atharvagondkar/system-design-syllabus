@@ -7,61 +7,92 @@ order: 431
 
 > 18.2 Landing zones, identity & networking · Priority P0
 
-## Why this matters
+## Definition
 
-Landing zones and account/project/subscription hierarchy design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+A landing zone is the pre-built foundation of accounts/projects/subscriptions, identity, networking, policy and logging into which workloads are deployed safely by default. Hierarchy design decides blast radius, billing, policy inheritance and quota boundaries before the first workload arrives.
 
-## Core intuition
+## Diagram
 
-AWS Organizations/OUs/accounts (Control Tower, SCPs) vs GCP org/folders/projects (org policies) vs Azure management groups/subscriptions/resource groups (Azure Policy). Follow-ups: blast-radius isolation per team/env, guardrails vs freedom, and vending new accounts/projects safely.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |           Landing zones and            |
+           | account/project/subscription hierarchy |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Think of it as city planning: zones for production, non-production, shared services, security tooling and sandbox experimentation, each with its own walls. Retrofitting hierarchy after hundreds of workloads exist is the most expensive migration nobody budgets for.
 
-- **AWS Organizations/OUs/accounts (Control Tower, SCPs) vs GCP org/folders/projects (org policies) vs Azure management groups/subscriptions/resource groups (Azure Policy). Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Blast-radius isolation per team/env** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Guardrails vs freedom, and vending new accounts/projects safely** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+The hierarchy per cloud:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Landing zones and account/project/subscription hierarchy design into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+- **AWS**: Organizations with Organizational Units (OUs) — typically Security, Infrastructure, Workloads (Prod/Non-Prod), Sandbox, Suspended. Accounts are the isolation unit: one account per workload/environment is the norm. Service Control Policies (SCPs) cap permissions per OU/account; Control Tower automates account vending with guardrails; IAM Identity Center for human access; centralised CloudTrail/Config aggregation into a log-archive account.
+- **GCP**: Organization → Folders (by environment/business unit) → Projects. Projects are the billing/quota/IAM boundary; Organization Policies constrain services, regions and sharing; Shared VPC lets a host project own networking while service projects run workloads. VPC Service Controls add data-exfiltration perimeters around sensitive projects.
+- **Azure**: Management Groups → Subscriptions → Resource Groups. Azure Policy and RBAC inherit down management groups; subscriptions are billing/quota boundaries; resource groups are lifecycle containers. Landing-zone accelerators (CAF/ALZ) deploy hub networking, policy and logging as code. Policy initiatives enforce diagnostics, allowed regions, and deny public exposure.
 
-## Worked example (hypothetical)
+Cross-cutting design decisions:
+- **Account vending**: self-service request → automated provisioning with baseline (logging, backup, policy, network attachment, tags) in minutes; manual tickets create shadow estates.
+- **Network hub**: central transit (Transit Gateway / Network Connectivity Center / Virtual WAN) with inspection, DNS and egress control; spokes per workload account.
+- **Policy as code**: guardrails in version control, tested in a sandbox OU/folder/management group, rolled out with exemptions that expire.
+- **Tagging/labels**: cost centre, owner, environment, data classification — enforced at creation, reported weekly; untagged spend is unowned spend.
 
-Suppose a team must apply Landing zones and account/project/subscription hierarchy design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```
+blast_radius(account) = workloads_in_account × shared_credentials × shared_network_paths
+design goal: one workload compromise or quota exhaustion cannot cascade
+```
 
-## Follow-up questions to expect
+Identity sits above the hierarchy: one workforce identity provider federated into all clouds, permission sets/roles defined centrally, break-glass accounts with hardware MFA and alerting on every use. Human access is short-lived and just-in-time for production, with approvals recorded; long-lived access keys for people are denied by policy. Workload identity is separate and scoped per service. The landing zone also owns the boring defaults that decide audit outcomes: encryption with managed keys, backup policies, diagnostic settings shipped to the log account, and public-access blocks applied at the highest level the cloud allows, so a new account is compliant before its first workload deploys.
 
-- How would you measure whether Landing zones and account/project/subscription hierarchy design is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical scale-up: 60 engineers, 25 services, PCI scope for payments. Design: AWS Organizations with Security OU (log archive, audit), Infrastructure OU (network hub, shared CI), Workloads-Prod OU with one account per service tier (payments isolated for PCI), Workloads-NonProd, Sandbox with budget caps and auto-nuke after 30 days. SCPs deny leaving the org, disabling CloudTrail, and using unapproved regions. New service = vended account in 15 minutes with VPC spoke, logging and backup baseline. The payments account's isolation shrinks PCI audit scope to one account instead of the estate — the hierarchy pays for itself at audit time.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Dimension | AWS | GCP | Azure |
+|---|---|---|---|
+| Hierarchy | Org → OU → Account | Org → Folder → Project | MG → Subscription → RG |
+| Guardrail mechanism | SCPs + Control Tower | Org Policies + VPC-SC | Azure Policy + RBAC inheritance |
+| Network sharing | Transit Gateway, RAM sharing | Shared VPC | Hub VNet / Virtual WAN |
+| Vending automation | Control Tower / AFT | Project factory (Terraform) | ALZ + subscription vending |
+| Identity centre | IAM Identity Center | Cloud Identity / Workspace | Entra ID |
+
+## Failure modes & traps
+
+One giant production account (quota, blast radius, audit scope all maximal); sandbox accounts with production data or no expiry; policy exemptions without owners or end dates; hub network as single point of failure or throughput bottleneck; hierarchy mirroring the org chart so re-orgs force migrations; logging that workloads can disable; vending so slow that teams route around it.
+
+## Interview follow-ups
+
+**Q: Account per service or per team?** A: Per workload/environment where isolation, quota or compliance demands; per team for small related services — balance vending overhead against blast radius.
+
+**Q: How do guardrails avoid blocking delivery?** A: Preventive policies only for irreversible/security-critical actions; detective rules with SLAs for the rest; exemptions with expiry and owner.
+
+**Q: Multi-cloud landing zones?** A: Same zone concepts, native mechanisms per cloud, common policy intent expressed per cloud; do not force one cloud's hierarchy onto another.
+
+**Q: M&A estate integration?** A: Separate OU/folder/MG with restricted trust, inventory first, migrate into standard vending over time.
+
+**Q: Measure landing-zone health?** A: Vending lead time, % workloads on baseline, policy exemption count/age, untagged spend, audit findings per account.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Accounts/projects/subscriptions are the blast-radius and billing unit — one per workload/environment.
+- OUs/folders/management groups carry inherited guardrails (SCP / Org Policy / Azure Policy).
+- Vending automation + hub networking + central logging = landing zone minimum.
+- Sandbox with budgets and expiry; security/log accounts isolated and immutable.
+- Hierarchy by environment and risk, not by org chart.
 
-## Mastery check
+## Primary sources
 
-- Explain Landing zones and account/project/subscription hierarchy design in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html
+- Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks

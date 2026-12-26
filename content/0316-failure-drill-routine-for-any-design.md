@@ -5,61 +5,65 @@ order: 316
 ---
 # Failure-drill routine for any design
 
-> 16.1 Pattern recognition · Priority P0
+## Definition
+The failure drill is a routine applied to any design: enumerate components, kill each one on paper, and state blast radius, user-visible effect, detection signal, and recovery path. It covers node loss, zone/region loss, dependency outage, bad deploy, data corruption, and overload — because production failures are usually partial and correlated, not clean total outages. The output is a table of failure → impact → mitigation, plus the handful of mitigations worth building before launch.
 
-## Why this matters
+## Intuition
+Systems do not fail like light switches; they fail like weather — degraded, regional, and at peak traffic. A dependency that times out slowly is worse than one that refuses connections, because threads pile up waiting. The drill's value is discovering, while it is still cheap, which single component's death takes everything with it, and which "redundant" pair shares a hidden common cause.
 
-Failure-drill routine for any design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Each component] --kill on paper--> [Blast radius + user effect]
+                                          |
+                                          v
+                              [Detection + recovery path]
+```
 
-Node/AZ/region/dependency failure walkthrough template applied to your own diagram.
+## How it works / Formal theory
+For each component ask five questions: What if it dies? What if it is slow? What if it returns wrong data? What if it is overloaded? What if its replacement is also broken (bad deploy, corrupted backup)? Then map mitigations from a standard kit: redundancy across failure domains (AZs, regions), health checks with draining, timeouts with deadlines propagated end-to-end, retries with exponential backoff and jitter (bounded, idempotent operations only), circuit breakers, bulkheads (isolated thread/connection pools), load shedding and admission control, queues to absorb bursts, graceful degradation (serve stale cache, disable non-core features), and tested backups with point-in-time recovery.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Quantify with availability arithmetic:
 
-## Deep dive
+```
+serial dependencies: A = A1 × A2 × ... (five 99.9% deps ≈ 99.5%)
+parallel redundancy: A = 1 - (1-A1)(1-A2)
+error budget: 99.9% SLO = ~43 min/month downtime allowed
+retry amplification: 3 retries at 3 layers = (1+3)^3 = up to 64x load on a struggling dependency
+```
 
-- **Node/AZ/region/dependency failure walkthrough template applied to your own diagram** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Recovery objectives complete the picture: RTO (time to restore service) and RPO (data loss window), per failure class. A region loss with 15-minute RPO and 1-hour RTO is a different architecture — and bill — from active-active with near-zero both. Drills also cover human failure: bad config push, expired certificate, quota exhaustion, and the runbook/rollback path for each. Game days and chaos experiments validate the paper drill, starting in staging and low-traffic windows.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical checkout service drill: payment provider outage → circuit breaker opens, checkout queues orders as "payment pending" with idempotent retry, banner shown; no duplicate charges because idempotency keys deduplicate replays. Primary database AZ loss → automatic failover to synchronous standby, 30-60 s write unavailability, reads continue from replicas; RPO ≈ 0 for committed transactions. Cache cluster loss → traffic falls through to database at 20× normal read load; mitigation is request coalescing, stale-while-revalidate, and load shedding of non-core reads, rehearsed because cache loss is a self-inflicted DDoS. Bad deploy → canary metrics halt rollout at 5%, rollback is one config flip. Each row has detection (alert), impact, and owner.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Failure-drill routine for any design into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Dependency mapping deserves the same rigour as component listing: transitive dependencies, shared identity and config services, and third-party quotas frequently hide the true blast radius, so the drill traces call graphs and shared infrastructure rather than trusting architecture diagrams alone.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Failure | Blast radius control | User experience | Key mechanism |
+|---|---|---|---|
+| Single node | LB health check, drain | invisible | redundancy, statelessness |
+| AZ loss | multi-AZ placement | brief blip | synchronous standby, quorum |
+| Region loss | multi-region, DNS failover | minutes, possible data lag | async replication, RTO/RPO choice |
+| Slow dependency | timeouts, bulkheads | degraded feature | deadlines, circuit breaker |
+| Overload/spike | admission control | shed low-priority work | queues, rate limits, autoscale |
+| Bad deploy/config | canary, feature flags | subset affected briefly | automated rollback |
+| Data corruption | backups, PITR, audit log | restore to point in time | immutable backups, tested restores |
+| Third-party outage | fallback provider, queue | queued/degraded mode | idempotent retry, contracts |
 
-Suppose a team must apply Failure-drill routine for any design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+Retries without backoff/jitter or at multiple layers amplifying load onto a dying dependency. Timeouts longer than the caller's deadline, so work continues for nobody. Failover that has never been tested — the standby is misconfigured, the DNS TTL is an hour, the backup does not restore. Correlated redundancy: replicas in one AZ, "independent" services sharing one database or one config push. Degradation modes that silently corrupt data instead of refusing work. Alerting on causes nobody can act on while user-visible SLO burn goes unpaged.
 
-## Follow-up questions to expect
-
-- How would you measure whether Failure-drill routine for any design is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Database primary dies at peak — walk me through it.** A: Detection, failover mechanics, write unavailability window, in-flight transaction handling, replication lag on promotion, client retry behaviour.
+**Q: Dependency latency triples but never errors?** A: Deadlines, bulkheads, circuit breaker on latency, shed optional calls, serve cached/stale where acceptable.
+**Q: How do you choose RTO/RPO?** A: From business cost of downtime and data loss per failure class; price active-active against pilot-light honestly.
+**Q: Retry policy?** A: Idempotent only, exponential backoff with jitter, bounded attempts, retry budget, one layer owns retries.
+**Q: Prove backups work?** A: Scheduled restore drills into isolated environments with integrity checks; an untested backup is a hope.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Failure-drill routine for any design in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Kill each component on paper: dies / slow / wrong / overloaded / bad replacement.
+- Serial availability multiplies; five 99.9% deps ≈ 99.5% system.
+- Timeouts + deadlines, jittered bounded retries, breakers, bulkheads, shedding.
+- RTO/RPO per failure class drive multi-region cost.
+- Test failover and restores; untested redundancy is decoration.

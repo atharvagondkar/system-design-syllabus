@@ -5,65 +5,72 @@ order: 413
 ---
 # Agent identity and delegated authority: whose permissions, how scoped
 
-> 17.8 AI security at system level · Priority P0
+## Definition
+Agent identity is the distinct, verifiable identity an agent acts under — its own credentials, not a shared API key or the developer's account. Delegated authority is the mechanism by which a user or system grants that agent bounded permission to act on their behalf: scoped, time-limited, revocable, and attenuated as it passes through subagents and tools. The design questions are whose permissions apply to each action, how narrow they are, and how accountability traces back.
 
-## Why this matters
+## Diagram
 
-Agent identity and delegated authority: whose permissions, how scoped is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| human identity     |     | delegated agent    |     | scoped tool access |
+|                    | --> | authority          | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- audit who authorised ----+
+```
 
-## Core intuition
+## Intuition
+An agent with the user's full credentials is a confused deputy waiting for an injection; an agent with no identity cannot be audited, rate-limited or revoked. The mature pattern mirrors human delegation: the agent has its own identity, receives a scoped grant for a task ("read these folders, draft but do not send, expires in 1 hour"), and every action is attributable to agent + grant + delegating user.
 
-User-delegated vs service identity, short-lived audience-bound tokens, per-tool scopes, step-up approval for sensitive actions, and audit trails tying actions to a human principal. Failure angle: over-broad standing credentials turning one injection into full account compromise.
+## How it works / Formal theory
+Identity layer: workload identity for the agent service (mTLS/SPIFFE-style, cloud IAM roles), per-agent-instance identity for multi-agent systems, and user identity from the session. Authorisation combines them: action allowed only if agent policy AND user grant AND resource policy permit — intersection, not union.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Delegation mechanics: OAuth-style token exchange / on-behalf-of flows where the agent exchanges user consent for a downscoped access token (audience-bound to the tool/API, scopes limited to task needs, short expiry). Capability-style tokens (macaroon/Biscuit-like) support attenuation: a subagent receives a strictly narrower grant than its parent, never broader. Standing grants for recurring tasks need explicit user approval, visible scope, and easy revocation.
 
-## Deep dive
+Scoping dimensions: resources (which repos/folders/accounts), actions (read/draft/send/delete), limits (spend caps, rate, recipient allowlists), time window, and context (only within this task/session). Confirmation gates complement scoping for irreversible actions within scope.
 
-- **User-delegated vs service identity** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Short-lived audience-bound tokens** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Per-tool scopes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Step-up approval for sensitive actions, and audit trails tying actions to a human principal. Failure angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Over-broad standing credentials turning one injection into full account compromise** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Multi-agent and cross-org (A2A): delegation chains must be verifiable — each hop attenuates, identity of each agent is authenticated (signed agent cards, mTLS), and the final tool server can evaluate the full chain: original user, delegating agents, scopes at each hop. Confused-deputy defence: tool servers authorise based on the grant presented, not on the agent's ambient authority.
 
-## How to reason about it in an interview
+Lifecycle: provisioning, rotation, revocation (immediate effect on tool gateways), break-glass, and audit joining agent identity + grant id + user id on every action.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Agent identity and delegated authority: whose permissions, how scoped into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+effective_permission = agent_policy ∩ user_grant ∩ resource_policy
+subagent_grant ⊆ parent_grant        # attenuation only, never amplification
+token = audience-bound + scope-limited + short-lived + revocable
+```
 
-## Worked example (hypothetical)
+## Worked example
+Hypothetical: a finance-ops agent prepares payment runs. Identity: the agent service has its own workload identity; each run gets a task grant from the requesting manager via token exchange — scope: read invoices in one entity, create draft payment batch up to a value cap, no release permission, 2-hour expiry. A subagent verifying bank details receives an attenuated grant: read-only on vendor master for named vendors. The payment API checks grant scope and cap deterministically; releasing the batch requires a human approver with separate authority. When an injection attempt in an invoice PDF tries to add a new payee, the tool call fails authorisation — the grant has no vendor-create scope — regardless of model compliance. Audit shows user, agent, grant and subagent chain for every call; revoking the grant mid-run stops further actions within seconds at the gateway.
 
-Suppose a team must apply Agent identity and delegated authority: whose permissions, how scoped under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Consent UX is part of the security design: grant requests must state scope, duration and data access in plain language, with defaults at the narrowest useful scope and one-tap revocation in a visible grants dashboard. Dark patterns here — pre-ticked broad scopes, buried revocation — recreate the over-privilege problem with user signature attached. Measure grant scope distribution; if most grants are maximal, the UX or the scoping options are failing.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
+| Model | Accountability | Blast radius | Friction | Verdict |
+|---|---|---|---|---|
+| Shared API key | None | Whole system | None | Unacceptable beyond prototypes |
+| Agent uses user's full token | User only | User's full access | Low | Confused deputy risk |
+| Agent identity + scoped grant | Agent + user + grant | Task-bounded | Consent UX | Target design |
+| Standing broad grant | Agent + user | Broad, persistent | Low | Only with strong monitoring |
+| Per-action approval | Highest | Minimal | High | Irreversible actions |
 
-- How would you measure whether Agent identity and delegated authority: whose permissions, how scoped is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Failure modes & traps
+- Agents running under developer/service accounts with production-wide permissions.
+- Grants that never expire and cannot be revoked quickly.
+- Subagents inheriting parent's full authority instead of attenuated scopes.
+- Tool servers trusting agent identity alone, ignoring the user grant (confused deputy).
+- Scope defined by tool name only, not resources/limits ("can use email" vs "can draft to team").
+- Audit logs missing grant id, making accountability reconstruction impossible.
 
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Whose permissions should an agent use?** A: Intersection of agent policy, user's scoped grant and resource policy — never the user's full credentials, never ambient service authority.
+**Q: Subagent delegation rules?** A: Attenuation only; each hop narrows scope/time/limits; chain is verifiable by tool servers.
+**Q: Token design?** A: Audience-bound, scope-limited, short-lived, revocable; token-exchange/on-behalf-of flows from user consent.
+**Q: Standing vs per-task grants?** A: Per-task by default; standing grants explicit, visible, revocable, monitored.
+**Q: Revocation speed?** A: Gateway-enforced checks so revocation takes effect immediately, not at token expiry.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Agent identity and delegated authority: whose permissions, how scoped in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Agent has own identity; acts under scoped, expiring, revocable user grants.
+- Effective permission = agent ∩ grant ∩ resource policy.
+- Attenuation through subagents/A2A hops; verifiable delegation chains.
+- Scope by resource, action, limits, time — not just tool name.
+- Audit joins user + agent + grant on every action.

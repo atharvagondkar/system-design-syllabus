@@ -7,62 +7,92 @@ order: 429
 
 > 18.1 Service mapping & compute across clouds · Priority P1
 
-## Why this matters
+## Definition
 
-Container registries, image supply chain and signing per cloud is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Container registries — Amazon ECR, Google Artifact Registry, Azure Container Registry (ACR) — store, scan, sign and distribute container images (and increasingly Helm charts, language packages, ML models as OCI artifacts). The supply-chain layer around them proves an image was built by your pipeline from known source and is safe to run.
 
-## Core intuition
+## Diagram
 
-ECR vs Artifact Registry vs ACR, vulnerability scanning, image signing/attestation and promotion across environments. Follow-ups: poisoned base image response and air-gapped registry mirroring.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |   Container registries, image supply   |
+           |      chain and signing per cloud       |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+The registry is the border crossing between build and run. Everything deployed should pass through it with identity papers: a digest (immutable content hash), a signature, an SBOM and a vulnerability scan. Tags are nicknames; digests are identities.
 
-- **ECR vs Artifact Registry vs ACR** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Vulnerability scanning** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Image signing/attestation and promotion across environments. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Poisoned base image response and air-gapped registry mirroring** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+Core mechanics: images are content-addressed layers referenced by manifest digest (`sha256:...`). Promotion moves the same digest between repositories/environments — never rebuild per environment. Replication (ECR cross-region, Artifact Registry multi-region, ACR geo-replication) keeps pulls local and survives regional loss; pull-through caches mirror public registries to avoid Docker Hub rate limits and to pin upstream content.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Container registries, image supply chain and signing per cloud into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Supply-chain controls, in pipeline order:
+1. **Build** in an isolated builder with pinned base images by digest; generate an SBOM (SPDX/CycloneDX) listing packages.
+2. **Scan** for CVEs and secrets (ECR Inspector scanning, Artifact Registry vulnerability scanning, Defender for Containers on ACR) with policy gates: no critical fixable CVEs, or an expiring exception.
+3. **Sign** the image digest and attest provenance (Sigstore/cosign keyless signing with OIDC identity from CI; SLSA provenance attestations stating builder, source commit, materials).
+4. **Verify at admission**: Kubernetes admission controllers (Kyverno, Sigstore policy-controller, Azure Policy) or ECS/Cloud Run deployment policies reject unsigned or unscanned digests.
+5. **Lifecycle**: expire untagged and stale images, retain digests referenced by production and rollback windows; immutable tags (ECR tag immutability, ACR lock) prevent silent overwrite.
 
-## Worked example (hypothetical)
+Registry-specific notes: ECR integrates IAM resource policies and pull-through cache rules; Artifact Registry unifies Docker, Maven, npm, Python in one IAM-governed store with cleanup policies; ACR tiers gate geo-replication and private endpoints (Premium), and Tasks can build/patch images server-side.
 
-Suppose a team must apply Container registries, image supply chain and signing per cloud under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```
+deploy_reference = registry/repo@sha256:<digest>   # never :latest in production
+gate = signature_valid AND provenance_matches_repo AND scan_age < 24h AND no_unwaived_criticals
+```
 
-## Follow-up questions to expect
+Runtime policy completes the chain: registries should also enforce pull policies — only production identities pull production repositories, break-glass access is logged, and anonymous/public pulls are disabled unless the image is genuinely public. Image freshness policies in admission (deny images older than N days or built from bases with known criticals) force rebuild cadence instead of letting forgotten services run year-old layers. For air-gapped or regulated estates, the same flow runs against a private registry with mirrored, scanned upstream content; the controls do not change, only the network path does. Treat registry availability as tier-1: if nodes cannot pull, autoscaling and recovery stop.
 
-- How would you measure whether Container registries, image supply chain and signing per cloud is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: 300 services, 40 deploys/day, average image 600 MB with shared base layers. Storage is dominated by unique layers; lifecycle rules keeping last 20 digests per service plus anything deployed in 90 days bounds the registry to a few TB. A base-image CVE (e.g. OpenSSL) triggers: rebuild base, rebuild children via dependency graph from SBOMs, scan, sign, promote — the SBOM inventory answers "which running images contain package X?" in minutes instead of a fleet-wide grep. Admission verification means even a compromised developer credential cannot deploy an unsigned image to production.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Dimension | ECR | Artifact Registry | ACR |
+|---|---|---|---|
+| Artifact types | OCI images/charts | OCI + language packages | OCI images/charts |
+| Scanning | Inspector (enhanced) | Built-in vuln scanning | Defender for Containers |
+| Replication | Cross-region/account | Multi-region repos | Geo-replication (Premium) |
+| Signing path | cosign / Notation + IAM | cosign / Binary Authorization | cosign / Notation, content trust legacy |
+| Admission pairing | Kyverno/policy-controller | Binary Authorization (GKE/Cloud Run) | Azure Policy for AKS |
+
+## Failure modes & traps
+
+Deploying mutable tags (`:latest`, `:prod`) so rollback and audit are fiction; scanning only at build time while new CVEs publish daily — rescan stored images continuously; signing in the same job that can be modified by the code being signed; base images pulled from public registries at deploy time; lifecycle policies deleting the digest production still runs; exceptions without expiry becoming permanent holes.
+
+## Interview follow-ups
+
+**Q: Tag vs digest in manifests?** A: Digest always for production; tags for human navigation in lower environments, resolved to digests at promotion.
+
+**Q: How do you respond to a critical CVE in production images?** A: Query SBOM inventory, rebuild affected, expedite promotion, verify admission blocks old digest after cutover, report exposure window.
+
+**Q: Keyless signing — why trust it?** A: Short-lived certificates bound to CI OIDC identity, transparency log (Rekor) records signatures; policy checks identity claims, not long-lived keys.
+
+**Q: Registry region outage?** A: Geo-replication plus node image caches; deploys pause, running workloads unaffected; multi-region pull endpoints in manifests.
+
+**Q: SLSA levels in practice?** A: Aim for provenance generated by the build platform (L2/L3-style) with verified source and isolated builders; the attestation is only useful if admission checks it.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Digests are identity; tags are labels. Promote digests, never rebuild per environment.
+- Pipeline: pin bases → SBOM → scan → sign + provenance → admission verification.
+- Rescan stored images; CVEs arrive after build.
+- Pull-through cache for public images; lifecycle rules with production-digest retention.
+- ECR / Artifact Registry / ACR; cosign + SLSA provenance as the portable layer.
 
-## Mastery check
+## Primary sources
 
-- Explain Container registries, image supply chain and signing per cloud in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- AWS Documentation, Create an Amazon EKS Auto Mode cluster: https://docs.aws.amazon.com/eks/latest/userguide/create-cluster-auto.html
+- Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks

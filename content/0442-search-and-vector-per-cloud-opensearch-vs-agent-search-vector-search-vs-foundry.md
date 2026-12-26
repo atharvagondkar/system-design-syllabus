@@ -7,64 +7,88 @@ order: 442
 
 > 18.3 Data, messaging & edge per cloud · Priority P1
 
-## Why this matters
+## Definition
 
-Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Search and vector platforms per cloud — Amazon OpenSearch Service, GCP Agent Search / Vector Search and Agent Retrieval, Foundry IQ (Azure AI Search) — provide keyword (BM25), vector (ANN) and hybrid retrieval with filtering, ranking and, increasingly, agentic retrieval features. They are the retrieval layer for enterprise search and RAG, where relevance, ACL filtering and freshness matter as much as raw recall.
 
-## Core intuition
+## Diagram
 
-Managed hybrid search, vector indexes, ACL-aware retrieval and grounding integrations per cloud; note renames (Vertex AI Search → Agent Search; Azure AI Search → Foundry IQ). Follow-ups: build-vs-buy retrieval and index freshness SLAs. Source: Google Cloud, 'Gemini Enterprise Agent Platform name changes', checked 2026-12-26, https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |   OpenSearch vs Agent Search/Vector    |
+           | Search vs Foundry IQ (Azure AI Search) |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Modern retrieval is hybrid by default: lexical search nails exact terms, codes and names; dense vectors capture paraphrase and semantics; a reranker arbitrates. The platform choice decides how much of that pipeline — chunking, embedding, hybrid fusion, semantic ranking, ACL trimming — is managed versus assembled by you.
 
-- **Managed hybrid search** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Vector indexes, ACL-aware retrieval and grounding integrations per cloud** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Note renames (Vertex AI Search → Agent Search** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Azure AI Search → Foundry IQ). Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Build-vs-buy retrieval and index freshness SLAs. Source** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Google Cloud, 'Gemini Enterprise Agent Platform name changes', checked 2026-12-26, https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+- **OpenSearch Service**: managed OpenSearch clusters/serverless collections; BM25, k-NN vector search (HNSW/IVF, Lucene/FAISS engines), hybrid query with score normalisation, neural sparse search, ML commons for embedding/rerank models, fine-grained access control, cross-cluster replication. You own index design, shard sizing and relevance tuning; serverless reduces cluster ops.
+- **GCP**: Vector Search (formerly Vertex AI Vector Search) is a dedicated ANN service (ScaNN-based, billion-scale, streaming updates, hybrid sparse+dense endpoints), and Agent Retrieval (formerly Vertex AI Vector Search 2.0) is its collections-based successor; Agent Search (formerly Vertex AI Search) is the managed enterprise-search/RAG layer with connectors, chunking, grounding and citations; AlloyDB/pgvector and BigQuery vector search cover in-database needs.
+- **Foundry IQ (Azure AI Search)**: integrated vectorisation (chunking + embedding skills in indexers), hybrid search with Reciprocal Rank Fusion, semantic ranker (L2 reranking with captions/answers), agentic retrieval (query planning across sources), skillsets for enrichment; Foundry IQ positions it as the knowledge layer for agents. Security trimming via ACL fields and Entra ID integration patterns.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Index design fundamentals: chunk size/overlap, embedding dimension vs recall/cost, metadata fields for filtering (tenant, ACL groups, date, source), analyser choice for lexical fields (language, synonyms, stemming), and refresh/freshness pipeline. Vector memory maths drives node sizing:
 
-## Worked example (hypothetical)
+```
+vector_memory ≈ vectors × dimensions × bytes_per_dim × graph_overhead(1.2–1.5×)
+example: 50M × 1024 × 2 bytes (fp16) ≈ 102 GB → shard/replicate accordingly; quantisation (int8/binary) cuts 2–16× at recall cost
+```
 
-Suppose a team must apply Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Relevance engineering: golden query sets with judged results, NDCG/recall@k per slice, A/B or interleaving tests for ranking changes, click/feedback logging with position-bias awareness. ACL filtering inside the query (pre-filter) is mandatory for enterprise corpora; post-filtering leaks and starves results.
 
-## Follow-up questions to expect
+Operational concerns mirror databases: index backups/snapshots, blue-green reindexing via aliases, capacity planning for merge/compaction load, and query timeouts/circuit breakers so one expensive query cannot degrade the cluster. Hybrid search tuning is empirical: fusion weights, reranker depth and chunking strategy are tuned against judged sets per corpus, and changes roll out with interleaving or A/B measurement. Logging queries, results shown and clicks (with privacy review) creates the training data for learning-to-rank and the evidence base for relevance regressions.
 
-- How would you measure whether Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical support-knowledge RAG: 8M articles/tickets → 40M chunks, 1024-dim embeddings, hybrid retrieval, ACL by product entitlement. OpenSearch sizing: vectors 40M × 1024 × 2 B ≈ 82 GB, plus BM25 index and doc store — plan ~250 GB across data nodes with replicas, or serverless collection with OCU scaling. Query path: BM25 + k-NN pre-filtered by entitlement bitmap, RRF fusion top 50, cross-encoder/semantic rerank top 8, citations from stored spans. Freshness: ticket updates stream in under 5 minutes; deletions tombstoned immediately. Evaluation: 500 judged queries, recall@50 and NDCG@10 tracked per product line; embedding model change requires reindex plan and dual-index cutover.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Dimension | OpenSearch | Vector Search / Agent Retrieval / Agent Search | Foundry IQ (Azure AI Search) |
+|---|---|---|---|
+| Model | Cluster/serverless search engine | ANN service + managed RAG search | Managed search + semantic ranker |
+| Hybrid | BM25 + k-NN, score fusion | Sparse+dense endpoints; managed grounding | RRF hybrid + L2 semantic ranking |
+| Ingestion help | Ingestion pipelines, ML commons | Connectors, auto chunk/embed | Indexers, skillsets, integrated vectorisation |
+| ACL trimming | FGAC, filter queries | Data store ACLs | Security filters, Entra patterns |
+| Ops burden | Highest (tuning) | Lowest for managed search | Low–medium |
+
+## Failure modes & traps
+
+Vector-only retrieval missing exact SKUs/error codes; chunking destroying table/code structure; ACL post-filtering; embedding model drift without reindex plan; shard sizing by document count instead of vector memory; relevance changes shipped without judged evaluation; synonyms/analysers ignored for domain jargon; index freshness SLAs undefined so stale answers erode trust.
+
+## Interview follow-ups
+
+**Q: Dedicated vector DB vs search platform vs pgvector?** A: pgvector for moderate scale beside transactional data; search platforms when hybrid/ACL/facets matter; dedicated ANN for billion-scale pure vector workloads.
+
+**Q: Quantisation trade-offs?** A: int8/binary scalar quantisation shrinks memory and speeds search; validate recall@k on golden sets, rescore top candidates with full vectors.
+
+**Q: Multi-tenant isolation?** A: Filter-enforced tenancy for most, index-per-tenant for strict isolation; test cross-tenant leakage explicitly in CI.
+
+**Q: Reranker placement?** A: After fusion on top 30–100 candidates; latency budget decides model size; cache rerank results for repeated queries.
+
+**Q: Freshness vs cost?** A: Streaming updates for hot sources, micro-batch for the rest; measure ingest lag as an SLO with alerts.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Hybrid BM25 + vector + rerank is the default; ACL pre-filter always.
+- Size by vector memory: vectors × dims × bytes × overhead.
+- OpenSearch = control; Agent Search/Foundry IQ = managed RAG plumbing.
+- Judged query sets and NDCG/recall gates for every ranking change.
+- Embedding upgrades mean reindex + dual-index cutover.
 
-## Mastery check
+## Primary sources
 
-- Explain Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq

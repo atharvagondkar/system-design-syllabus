@@ -3,65 +3,102 @@ title: Multi-tenancy models compared: SaaS multi-tenant vs single-tenant vs cust
 group: 18 · Cloud deployment architecture: AWS · GCP · Azure
 order: 476
 ---
-# Multi-tenancy models compared: SaaS multi-tenant vs single-tenant vs customer-cloud
 
-> 18.8 Forward-deployed & customer-environment architecture · Priority P0
+## Definition
 
-## Why this matters
+Multi-tenancy models describe how customers share a system. SaaS multi-tenant: all customers run on shared application and often shared database infrastructure, isolated logically by tenant identifiers and authorisation. Single-tenant: each customer gets a dedicated application instance and data store, operated by the vendor in the vendor's cloud. Customer-cloud (forward-deployed): the software runs in the customer's own account or premises. The models trade unit cost and operational simplicity against isolation, customisation, data control, and blast radius.
 
-Multi-tenancy models compared: SaaS multi-tenant vs single-tenant vs customer-cloud is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           | SaaS multi-tenant vs single-tenant vs  |
+           |             customer-cloud             |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Isolation, cost, customisation and compliance trade-offs across deployment models, with migration paths between them. Follow-ups: noisy neighbours, per-tenant model/prompt config, and tenant-level deletion proof.
+## Intuition
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Tenancy is a decision about what customers share: compute, data, failure, and fate. Sharing everything makes marginal customers nearly free and upgrades instant, but one tenant's traffic spike or one isolation bug affects everyone. Dedicating everything makes each customer a snowflake fleet to patch and pay for. Most mature products run a spectrum: shared control plane, pooled data plane for standard customers, dedicated cells for large or regulated ones, and customer-cloud deployment where the deal requires it.
 
-## Deep dive
+## How it works / Formal theory
 
-- **Customisation and compliance trade-offs across deployment models, with migration paths between them. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Noisy neighbours** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Per-tenant model/prompt config, and tenant-level deletion proof** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Isolation must be enforced at every layer: authentication resolves tenant identity, every query carries tenant scope, caches and queues partition by tenant, rate limits and quotas are per tenant, and background jobs cannot cross tenant boundaries. Database patterns range from shared schema with tenant_id columns and row-level security, through schema-per-tenant, to database-per-tenant, trading operational simplicity for isolation and per-tenant restore.
 
-## How to reason about it in an interview
+Unit economics and risk maths:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Multi-tenancy models compared: SaaS multi-tenant vs single-tenant vs customer-cloud into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```text
+shared_cost_per_tenant   = platform_cost / tenant_count + marginal_usage
+dedicated_cost_per_tenant = instance + storage + ops_time_per_install
+blast_radius              = tenants affected by one failure or isolation bug
+noisy_neighbour_risk      = P(one tenant saturates shared resource) x impact
+```
 
-## Worked example (hypothetical)
+Cell-based architecture bounds blast radius in shared models: tenants are partitioned into cells, each a full stack slice serving a subset, so a cell failure or bad deploy affects only its tenants and upgrades roll cell by cell. Shuffle sharding assigns each tenant a random subset of shared workers so two tenants rarely share all resources. Customisation pressure is the other force: per-tenant configuration is cheap, per-tenant code branches destroy the shared model's economics and must be refused or priced as single-tenant.
 
-Suppose a team must apply Multi-tenancy models compared: SaaS multi-tenant vs single-tenant vs customer-cloud under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a B2B AI assistant serves 2,000 small customers on shared multi-tenant infrastructure at a platform cost of $60k monthly, about $30 per tenant before usage. Twenty enterprise customers require data isolation and custom retention; they move to dedicated cells at roughly $2,500 monthly each, priced into enterprise contracts. Three regulated customers require deployment in their own cloud; those installs cost the most to operate and are priced accordingly with annual upgrade windows. One codebase, three tenancy tiers, with tenant context enforced identically in all of them. The tiering is a pricing and risk decision made explicit, not an accident of sales promises.
 
-- How would you measure whether Multi-tenancy models compared: SaaS multi-tenant vs single-tenant vs customer-cloud is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Model | Unit cost | Isolation | Upgrade speed | Customisation | Fits |
+|---|---|---|---|---|---|
+| Shared multi-tenant | Lowest | Logical, must be proven | Instant, all at once | Configuration only | SMB, standard product |
+| Cell-based pooled | Low-medium | Bounded blast radius | Rolling per cell | Configuration only | Scale SaaS with reliability needs |
+| Single-tenant vendor cloud | High per customer | Physical per customer | Fleet rollout | Moderate | Enterprise isolation demands |
+| Customer-cloud | Highest ops cost | Customer boundary | Customer schedule | Highest | Regulated, data-sovereign deals |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+Moving right buys isolation and control with operational cost; the product must price each tier to match.
+
+## Failure modes & traps
+
+- Tenant isolation enforced in the application but bypassed by caches, search indexes, analytics exports, or background jobs missing tenant scope.
+- Noisy neighbour: one tenant's batch job saturates shared database or model quota for everyone.
+- Per-tenant code branches quietly converting a shared product into hundreds of forks.
+- Single-tenant fleet with no automation, so patching 200 installs takes a quarter.
+- Cross-tenant data in logs, traces, and eval datasets, leaking through the observability layer.
+- Pricing single-tenant or customer-cloud deals at SaaS margins.
+
+## Interview follow-ups
+
+**Q: How do you enforce tenant isolation?** A: Tenant identity from auth, tenant scope on every query, cache, queue, and job, row-level security as defence in depth, and isolation tests in CI.
+
+**Q: Shared schema versus database per tenant?** A: Shared schema is cheapest and simplest with row-level security; database-per-tenant buys isolation and per-tenant restore at fleet operations cost; schema-per-tenant sits between.
+
+**Q: How do cells help multi-tenancy?** A: Partition tenants across independent stack slices to bound blast radius and roll upgrades gradually while keeping shared economics.
+
+**Q: When is customer-cloud worth it?** A: When regulation or data control requires it and pricing covers fleet operations; it is a tier, not the default.
+
+**Q: How do you stop noisy neighbours?** A: Per-tenant quotas and rate limits, resource partitioning or shuffle sharding, and admission control that sheds batch before interactive traffic.
+
+Data residency and deletion cut across every model: shared tenants need provable per-tenant export and erasure from shared tables, indexes, and backups, while dedicated and customer-cloud tiers need the same proof within their boundary. Designing tenant-scoped deletion from the first schema decision is far cheaper than retrofitting it when the first enterprise customer or regulator asks for evidence.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Tenancy = what customers share: compute, data, failure, fate.
+- Enforce tenant scope at every layer, including caches, jobs, logs.
+- Cells bound blast radius; shuffle sharding dilutes noisy neighbours.
+- Price isolation tiers to their real operating cost.
+- Configuration per tenant yes; code branches per tenant no.
 
-## Mastery check
+## Primary sources
 
-- Explain Multi-tenancy models compared: SaaS multi-tenant vs single-tenant vs customer-cloud in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html
+- AWS Documentation, Agentic AI Lens guardrails/evaluations (Bedrock Guardrails, AgentCore Evaluations/Observability): https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/agentsec04-bp01.html
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Google Cloud Documentation, Configure Model Armor on a gateway (Agent Gateway guardrails): https://cloud.google.com/gemini-enterprise-agent-platform/govern/configure-model-armor
+- Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/

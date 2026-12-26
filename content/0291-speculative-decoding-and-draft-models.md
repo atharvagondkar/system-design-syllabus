@@ -7,60 +7,74 @@ order: 291
 
 > 15.1 LLM inference serving · Priority P2
 
-## Why this matters
+## Definition
 
-Speculative decoding and draft models is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Speculative decoding accelerates LLM generation by using a small, fast draft model to propose several tokens, then verifying them in one parallel forward pass of the large target model. Accepted tokens are kept; the first rejected position is resampled from the target distribution, guaranteeing output distribution identical to target-only decoding (with correct rejection sampling). Variants include Medusa (extra prediction heads), EAGLE (feature-level drafting), and self-speculative schemes using early layers or n-gram caches.
 
-## Core intuition
+## Intuition
 
-Latency reduction via draft-verify, acceptance rates, when it stops helping.
+Decode wastes the GPU: one token per weight-read. Verification of k drafted tokens costs barely more than one decode step because the target processes k positions in parallel, prefill-style. If the draft is usually right, you get several tokens per expensive step. The intuition is branch prediction for language: guess ahead cheaply, verify in bulk, never change the semantics.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Draft model: guess gamma tokens] --> [Target model: verify in parallel]
+        accept prefix, resample at first rejection (lossless)
+```
 
-- **Latency reduction via draft-verify** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Acceptance rates, when it stops helping** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Each round: draft model autoregressively proposes γ tokens (γ typically 3–8); target scores all γ positions in one pass; tokens accepted while draft and target agree under rejection sampling: accept token x with probability min(1, p_target(x)/p_draft(x)); on rejection, sample from the normalised residual distribution. Expected tokens per round depends on per-token acceptance rate α:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Speculative decoding and draft models into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+E[tokens/round] = (1 - alpha^(gamma+1)) / (1 - alpha)
+alpha=0.8, gamma=5 -> (1-0.8^6)/0.2 ~= 3.7 tokens per target pass
+speedup ~= E[tokens] / (1 + gamma x draft_cost/target_cost)
+draft cost ratio 0.05, gamma=5 -> denom 1.25 -> ~3x ideal, 1.5-2.5x real
+```
 
-## Worked example (hypothetical)
+Acceptance is workload-dependent: code, structured text, and predictable prose accept well; open-ended creative text and high-temperature sampling accept poorly. Batch size interacts negatively: at large batch, target decode is already compute-saturating, so verification's extra positions cost real time and speculation gains shrink or reverse — speculative decoding is primarily a latency technique for low-to-moderate batch, not a throughput technique at saturation. Draft model must share the target's tokenizer/vocabulary (or use head-based variants); training/aligning a good draft (distillation on target outputs) is part of the system cost. Tree speculation proposes branching candidates verified with tree attention, trading compute for higher acceptance.
 
-Suppose a team must apply Speculative decoding and draft models under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: coding assistant, 70B target, TPOT 40 ms at batch 8, draft 1B model at 4 ms/token, γ=5, measured α=0.85 on code completions. E[tokens/round] = (1−0.85^6)/0.15 ≈ 4.15. Round time ≈ draft 5×4 ms + verify ~45 ms (slightly above single step) = 65 ms for 4.15 tokens → effective TPOT ≈ 15.7 ms, a 2.5x latency improvement. Same setup on brainstorming chat at temperature 1.0, α=0.55: E[tokens] = (1−0.55^6)/0.45 ≈ 2.16; round 65 ms → TPOT 30 ms, only 1.3x — maybe not worth complexity. At batch 128 throughput mode, verify cost grows with γ×batch positions and gains vanish; scheduler disables speculation when batch exceeds a threshold. Numbers are illustrative; the method — measure α per workload, compute expected tokens, compare round cost — is the deliverable.
 
-- How would you measure whether Speculative decoding and draft models is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Variant | Draft source | Acceptance | Overhead | Notes |
+| --- | --- | --- | --- | --- |
+| Draft model | Small separate model | High if aligned | Draft GPU/memory | Classic, flexible |
+| Medusa heads | Extra heads on target | Medium | Minimal memory | Retraining heads |
+| EAGLE | Feature-level autoregression | High | Small module | Strong current results |
+| N-gram / prompt lookup | Context matching | Workload-dependent | Near zero | Great for RAG/editing |
+| Self-speculative | Early exit layers | Medium | Scheduling complexity | No second model |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Distribution drift from sloppy acceptance**: greedy-match shortcuts change output distribution vs target; correct rejection sampling preserves it — know which your implementation does.
+- **Acceptance collapse** on domain shift (new language, format); monitor α per route and fall back gracefully.
+- **Throughput regression at large batch**: speculation tuned for latency quietly taxes saturated fleets; gate by batch size.
+- **Draft/target tokenizer mismatch** making verification ill-defined.
+- **KV cache management** for rejected tokens: rollback of cache state must be exact, a rich source of subtle bugs.
+- Memory cost of draft model plus its KV shrinking target batch capacity.
+
+## Interview follow-ups
+
+**Q: Does speculative decoding change output quality?** A: With rejection sampling, no — distribution is provably the target's. Greedy variants preserve greedy output. Quality changes only from implementation shortcuts.
+**Q: Choose γ how?** A: Optimise expected tokens per round cost given measured α and draft/target cost ratio; adaptive γ based on recent acceptance.
+**Q: When does it stop helping?** A: Low α (creative/high-temp), large batch saturation, draft too slow relative to target, short outputs where TTFT dominates.
+**Q: Speculation vs quantisation for latency?** A: Quantisation speeds every step and helps throughput too; speculation multiplies tokens per step for latency. They compose.
+**Q: RAG workload special case?** A: Prompt-lookup/n-gram drafting excels because answers copy context spans; near-zero draft cost, high acceptance on copied text.
+
+## Operational notes
+
+Operationally, acceptance rate should be logged per route, model pair, and temperature band, with automatic disablement when it falls below the break-even implied by draft cost. Draft models also need lifecycle management: when the target model updates, the draft must be re-aligned or re-distilled, and acceptance re-measured before speculation is re-enabled. Treating the draft as a versioned dependency of the target, rather than an accessory, prevents silent latency regressions after model upgrades.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Speculative decoding and draft models in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Draft proposes γ, target verifies in parallel; rejection sampling keeps distribution exact.
+- E[tokens/round] = (1−α^(γ+1))/(1−α); measure α per workload.
+- Latency technique: gains fade at large batch/throughput saturation.
+- Draft must share tokenizer; aligned/distilled drafts raise α.
+- Variants: Medusa, EAGLE, n-gram lookup, tree speculation.
+- Gate speculation by batch size and acceptance monitoring.

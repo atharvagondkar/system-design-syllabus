@@ -7,59 +7,74 @@ order: 284
 
 > 14.2 Serving data & ML features · Priority P2
 
-## Why this matters
+## Definition
 
-Data lineage and cataloguing is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+A data catalogue is the searchable inventory of datasets — what exists, who owns it, what it means, how fresh and trustworthy it is. Data lineage is the graph of dependencies between datasets, pipelines, dashboards, and models: which inputs produced this table, and what breaks downstream if it changes. Together they answer the two questions that dominate data-team life: "can I trust and use this data?" and "what will this change break?"
 
-## Core intuition
+## Intuition
 
-Impact analysis before schema changes, ownership metadata.
+As datasets multiply into thousands, tribal knowledge collapses: nobody knows which of five `revenue` tables is canonical, or whether dropping a column breaks a board dashboard. Catalogue plus lineage is the map and the wiring diagram. The intuition is the same as code search and dependency graphs for software — applied to data assets whose consumers are often invisible.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Tables/pipelines] --> [Lineage graph: upstream -> downstream]
+                              |
+                              v
+                    [Catalog: owner, schema, freshness, PII tags]
+```
 
-- **Impact analysis before schema changes, ownership metadata** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Lineage is captured at three granularities: **table-level** (job A reads X, writes Y), **column-level** (Y.revenue derives from X.amount × X.fx_rate), and **record/run-level** (this partition came from that source snapshot). Capture mechanisms: SQL parsing of transformation code, orchestrator metadata (Airflow/Dagster asset graphs), warehouse query logs, and open standards (OpenLineage events emitted by jobs, Marquez/DataHub/Atlan as backends). Catalogue metadata combines technical facts (schema, partitions, freshness, quality scores) with human context (owner, description, glossary terms, sensitivity classification, SLA).
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Data lineage and cataloguing into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+impact analysis = downstream transitive closure of changed node
+blast radius ~= count of downstream dashboards/models/exports weighted by criticality
+freshness SLA breach propagation: upstream delay -> downstream staleness forecast
+trust score inputs: owner present, tests passing, freshness, usage, documentation
+```
 
-## Worked example (hypothetical)
+The operational payoffs: pre-change impact analysis in CI (schema change PR lists affected downstream assets), root-cause tracing during incidents (walk upstream from broken dashboard to failed job), compliance evidence (where does PII flow, which exports contain it), and discovery (search by business term, filter by certified datasets). Column-level lineage is what makes PII flow analysis and precise impact possible; table-level alone over-alerts and gets ignored.
 
-Suppose a team must apply Data lineage and cataloguing under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: an engineer proposes renaming `orders.total` to `orders.total_usd` and dropping legacy `orders.total_eur`. Lineage query returns downstream: 14 dbt models, 3 executive dashboards, 1 ML feature table, 2 reverse-ETL syncs to the CRM. Column-level detail shows only 4 models actually read `total_eur`; the rest read `total`. Migration plan is scoped accordingly: dual-publish both names for two weeks, update the 4 models and dashboards, verify via query logs that reads of the old column reach zero, then drop. Without lineage, the team either freezes the schema forever out of fear or breaks the board dashboard on Monday morning. Catalogue side: the orders table is marked certified, owner named, freshness SLA 1 h, quality checks passing — analysts find and trust it instead of building a sixth revenue table.
 
-- How would you measure whether Data lineage and cataloguing is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Capture method | Accuracy | Coverage | Effort |
+| --- | --- | --- | --- |
+| SQL parsing | High for SQL estates | Misses code-based transforms | Low, automated |
+| Orchestrator metadata | High at table level | Only orchestrated jobs | Low if adopted |
+| Query-log mining | Reflects real usage | Noisy, includes ad-hoc | Medium |
+| Manual documentation | Rich context | Rots immediately | High, unscalable |
+| OpenLineage instrumentation | High, standard | Needs job integration | Medium |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+Catalogue platforms (DataHub, Atlan, Alation, Unity Catalog, Data Catalog) differ mainly in automation depth and governance workflow, not in the underlying graph model.
+
+## Failure modes & traps
+
+- **Stale lineage** from un-instrumented jobs (a notebook writing a production table) creating false confidence; coverage metrics and write-access governance matter.
+- **Table-level-only impact analysis** alerting 200 owners for every change until everyone ignores it; column-level precision keeps signal usable.
+- **Catalogue as documentation graveyard**: descriptions written once, never updated; automate technical metadata, keep human fields minimal and owned.
+- **No ownership enforcement**: unowned datasets cannot be trusted or fixed; require owner + SLA for certified tier.
+- **Lineage without action**: graph exists but schema changes still ship without impact checks in CI; wire it into the workflow.
+- Sensitivity tags not propagated downstream, so PII copies lose their classification — lineage should inherit tags automatically.
+
+## Interview follow-ups
+
+**Q: How do you capture lineage for Spark/Python jobs, not just SQL?** A: OpenLineage emitters in job frameworks, orchestrator asset metadata, and storage-level audit logs as backstop; accept table-level where column-level is impractical.
+**Q: Impact analysis in CI — how?** A: Schema/model change triggers downstream closure query; affected owners notified, breaking changes blocked until migration plan or dual-publish exists.
+**Q: Catalogue adoption problem — why would analysts use it?** A: Make it the fastest path to trusted data: search quality, certified badges, freshness/quality visible, query snippets; mandate only for certification, not discovery.
+**Q: PII compliance use case?** A: Column lineage from source PII fields through transforms to exports; erasure and access-review workflows traverse the graph.
+**Q: Build vs buy?** A: Open-source DataHub/Marquez plus OpenLineage covers most; buy when governance workflow and support outweigh licence cost.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Data lineage and cataloguing in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Catalogue = inventory + ownership + trust signals; lineage = dependency graph.
+- Column-level lineage enables precise impact analysis and PII flow tracing.
+- Capture automatically: SQL parsing, orchestrator metadata, OpenLineage events.
+- Wire impact analysis into CI; notify downstream owners before breaking changes.
+- Propagate sensitivity tags and freshness expectations along the graph.
+- Certified tier: owner, SLA, tests, documentation — everything else is exploratory.

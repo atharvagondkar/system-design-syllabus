@@ -7,61 +7,75 @@ order: 267
 
 > 13.2 Tenancy, regions & platforms · Priority P1
 
-## Why this matters
+## Definition
 
-Serverless architecture trade-offs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Serverless, in the Function-as-a-Service (FaaS) sense, means the provider runs short-lived, event-triggered functions on infrastructure it provisions, scales, and bills per invocation and per unit of allocated memory-time. AWS Lambda, Google Cloud Functions / Cloud Run functions, and Azure Functions are the canonical examples; container-based scale-to-zero platforms such as Cloud Run and AWS App Runner sit on the same spectrum with longer runtimes and fewer packaging constraints. The defining properties are: no server management, automatic scaling from zero to a concurrency ceiling, stateless execution environments that may be reused or discarded, and a hard maximum duration (15 minutes on Lambda).
 
-## Core intuition
+## Intuition
 
-Cold starts, concurrency limits, cost shape, vendor lock-in; where FaaS fits in HLD.
+FaaS trades control for elasticity. You stop paying for idle capacity and stop operating patching, placement, and autoscaling — but you accept cold starts, per-request overhead, constrained local resources, and pricing that punishes steady high utilisation. The right mental model is a taxi meter versus owning a car: perfect for spiky, infrequent, or unpredictable trips; expensive and restrictive for a commute you make all day at full load.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Event/request] --> [FaaS: scale to zero, per-invocation] --> [Managed svc]
+   cost = requests + GB-seconds; wins at low duty cycle, cold starts apply
+```
 
-- **Concurrency limits** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Cost shape, vendor lock-in** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Where FaaS fits in HLD** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+An invocation arrives via a trigger (HTTP gateway, queue, object-store event, schedule). If a warm execution environment exists it is reused — global variables and `/tmp` survive, which is both an optimisation and a correctness hazard. Otherwise the provider provisions a microVM/container, loads the runtime and code, runs initialisation, then the handler: that extra latency is the cold start, typically tens of milliseconds for small interpreted functions and seconds for large JVM or ML packages. Concurrency is the scaling unit: each environment handles one request at a time (Lambda model), so required concurrency follows Little's law:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Serverless architecture trade-offs into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+concurrency = arrival_rate (req/s) x mean_duration (s)
+monthly_cost ~= invocations x price_per_request
+              + invocations x duration_s x memory_GB x price_per_GB_second
+break-even duty cycle: FaaS wins while utilisation < roughly 20-35%
+  of an always-on instance of equivalent capacity (price-dependent)
+```
 
-## Worked example (hypothetical)
+Account/region concurrency quotas cap total parallelism; exceeding them yields throttles (HTTP 429 / `TooManyRequestsException`), and one runaway function can starve siblings unless reserved concurrency partitions the pool. Provisioned concurrency and SnapStart-style snapshotting buy back cold-start latency at the price of paying for idle warmth. Downstream, FaaS fan-out is a classic connection-storm source: 1,000 concurrent functions each opening a database connection will exhaust a relational database, which is why RDS Proxy / connection pooling tiers exist.
 
-Suppose a team must apply Serverless architecture trade-offs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: an image-thumbnail pipeline processes uploads. Average load is 20 images/s, peaks hit 800/s for ten minutes after marketing pushes, each job runs 0.8 s at 1 GB. Peak concurrency = 800 × 0.8 = 640 environments; average concurrency is only 16. Daily invocations ≈ 20 × 86,400 ≈ 1.73M; GB-seconds ≈ 1.73M × 0.8 × 1 ≈ 1.38M GB-s/day. At illustrative Lambda-like prices (~$0.20 per million requests, ~$0.0000167 per GB-s) that is roughly $0.35 + $23 ≈ $23/day, with zero idle cost overnight. An always-on fleet sized for the 640-concurrency peak would idle at ~2.5% utilisation — clearly worse. Flip the profile to a steady 600/s all day and the same maths gives ~$700/day in GB-seconds alone, where reserved containers or VMs win comfortably. The interview move is to compute duty cycle before naming a platform.
 
-- How would you measure whether Serverless architecture trade-offs is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Dimension | FaaS | Containers (K8s/Cloud Run) | VMs |
+| --- | --- | --- | --- |
+| Scaling unit | Invocation/concurrency | Replica/pod | Instance |
+| Idle cost | Zero (scale to zero) | Low–medium | Full |
+| Cold start | 10ms–seconds | Seconds (image pull) | Minutes |
+| Max duration | ~15 min | Hours/days | Unbounded |
+| Cost at steady load | Highest per unit | Medium | Lowest (reserved) |
+| Ops burden | Minimal | Moderate | Highest |
+| Lock-in | Highest (triggers, IAM, limits) | Portable images | Most portable |
+| Local state/GPU | Tiny `/tmp`, rare GPU | Volumes, GPU nodes | Full control |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Cold-start tail latency**: p99, not p50, is where new environments appear — exactly during traffic spikes when you can least afford it.
+- **Concurrency exhaustion**: a retry storm or a slow downstream inflates duration, which inflates concurrency (Little's law), which hits the quota and throttles unrelated functions.
+- **Connection storms** into databases and third-party APIs with their own rate limits.
+- **Retry semantics differ by trigger**: async invocations retry automatically (risking duplicates), synchronous ones do not; handlers must be idempotent either way.
+- **Timeout and payload ceilings**: 15-minute cap, ~6 MB sync payload on Lambda; large payloads belong in object storage with a pointer passed instead.
+- **Cost surprise**: a recursive trigger loop (function writes to the bucket that triggers it) bills per invocation until someone notices; set billing alarms and concurrency caps.
+- Assuming warm-environment state is reliable storage, or conversely leaking tenant data through reused globals.
+
+## Interview follow-ups
+
+**Q: When would you refuse serverless for an API?** A: Steady high QPS with tight p99 (cold starts), long-running or streaming connections, heavy local compute/GPU, or when per-request cost at measured duty cycle exceeds a container fleet — show the break-even arithmetic.
+**Q: How do you protect a database from Lambda fan-out?** A: Connection proxy/pooler, cap reserved concurrency to what the DB can absorb, queue-based smoothing (SQS) to convert bursts into drain rate, and idempotent writes.
+**Q: How do you cut cold starts?** A: Smaller packages, lighter runtimes, provisioned concurrency for the hot path, snapshotting, keeping init code lazy, and measuring init duration separately from handler duration.
+**Q: Vendor lock-in — real or overstated?** A: Code ports easily; triggers, IAM policies, event schemas, and operational tooling do not. Isolate provider SDK calls behind adapters if exit cost matters.
+**Q: A function is throttled at peak. Diagnosis order?** A: Check account concurrency quota vs reserved allocations, duration inflation from downstream latency, retry amplification, then raise quota or shed load with a queue.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Serverless architecture trade-offs in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Concurrency = λ × duration; quotas cap it; throttles are 429s.
+- Cost = requests + GB-seconds; FaaS wins at low duty cycle (~<25%), loses at steady load.
+- Cold start = provision + runtime + init; fix with provisioned concurrency/snapshots/small packages.
+- Stateless, max ~15 min, small payloads — pass pointers, not blobs.
+- Guardrails: reserved concurrency, billing alarms, idempotent handlers, DB connection proxy.
+- Best fits: event glue, spiky APIs, scheduled jobs, per-file processing. Worst: steady compute, long streams, GPU inference.

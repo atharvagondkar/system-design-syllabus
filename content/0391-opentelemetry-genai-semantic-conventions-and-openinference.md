@@ -5,66 +5,75 @@ order: 391
 ---
 # OpenTelemetry GenAI semantic conventions and OpenInference
 
-> 17.6 AI telemetry & observability · Priority P1
+## Definition
+OpenTelemetry (OTel) GenAI semantic conventions are the standardised attribute and span naming scheme, maintained within the OpenTelemetry project, for instrumenting generative-AI operations: model calls, embeddings, agent invocations, tool executions and related events. OpenInference is an open specification (from Arize) defining span kinds and attributes for LLM applications — LLM, CHAIN, RETRIEVER, TOOL, AGENT, EMBEDDING, RERANKER — with instrumentations for common frameworks. Both aim at vendor-neutral AI observability: emit once, analyse in any compliant backend.
 
-## Why this matters
+## Diagram
 
-OpenTelemetry GenAI semantic conventions and OpenInference is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| instrumented app   |     | OTel GenAI         |     | collector/backend  |
+|                    | --> | conventions        | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- OpenInference views ----+
+```
 
-## Core intuition
+## Intuition
+Without conventions, every framework invents attribute names — tokens here, usage there, model_name vs llm.model — and every dashboard, alert and cost report breaks when you switch libraries or vendors. Semantic conventions are the contract that makes traces portable and comparable, the same role HTTP semantic conventions play for web services.
 
-Vendor-neutral span/attribute vocabulary (gen_ai.* operations, token usage, agent/tool names; mcp.*/a2a.* namespaces) vs OpenInference conventions. Design angle: conventions are still evolving — pin versions, dual-emit during migrations, and never let dashboards silently break on attribute renames. Source: OpenTelemetry semantic conventions docs, checked 2026-12-26, https://opentelemetry.io/docs/specs/semconv/
+## How it works / Formal theory
+OTel GenAI conventions (evolving; historically under gen_ai.*) define spans such as chat/completion operations with attributes like gen_ai.system (provider), gen_ai.request.model, gen_ai.response.model, gen_ai.usage.input_tokens, gen_ai.usage.output_tokens, gen_ai.request.temperature, plus events for prompt/completion content where recording is enabled, and newer conventions for agent and tool spans (gen_ai.agent.*, gen_ai.tool.*). The conventions have been under active revision, including metric instruments for token usage and operation duration; pinning the convention version your instrumentation emits, and mapping at ingestion, protects dashboards from churn.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+OpenInference defines span kinds via openinference.span.kind and attributes such as llm.model_name, llm.token_count.prompt/completion/total, input.value/output.value, retrieval.documents, tool.name and embedding vectors metadata. Its instrumentors wrap frameworks (LangChain, LlamaIndex, OpenAI client, etc.) and export OTLP to any backend.
 
-## Deep dive
+Practical architecture: instrument with one convention set (or dual-emit during migration), export via OTLP to a collector that redacts, samples and routes, then store in a trace backend. Content capture (prompts/completions) is opt-in and separately controlled because of privacy; metadata-only mode still gives cost/latency/error observability. Map custom business attributes (tenant, feature, prompt version, experiment arm) in your own namespace to avoid colliding with standard keys.
 
-- **Vendor-neutral span/attribute vocabulary (gen_ai.* operations** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Token usage, agent/tool names** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Mcp.*/a2a.* namespaces) vs OpenInference conventions. Design angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Conventions are still evolving — pin versions** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Dual-emit during migrations, and never let dashboards silently break on attribute renames. Source** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **OpenTelemetry semantic conventions docs, checked 2026-12-26, https://opentelemetry.io/docs/specs/semconv/** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Key design decisions: which convention (ecosystem support vs stability), content capture policy, sampling at collector vs SDK, cardinality discipline (never put user ids or free text in metric labels; keep them as span attributes), and schema versioning with ingestion-time translation so historical queries keep working.
 
-## How to reason about it in an interview
+```
+span: chat gpt-x
+  gen_ai.system = openai
+  gen_ai.request.model = <requested>
+  gen_ai.response.model = <served>
+  gen_ai.usage.input_tokens = 8214
+  gen_ai.usage.output_tokens = 410
+  app.prompt_version = support_v37      # custom namespace
+  app.tenant_tier = enterprise
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break OpenTelemetry GenAI semantic conventions and OpenInference into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: a platform team supports six product teams using three agent frameworks. Each emits different attribute names; the central cost dashboard undercounts two teams by 40%. Standardisation project: all services emit OTel GenAI conventions via shared SDK wrappers, collector translates legacy attributes during a 6-week migration, content capture disabled by default with per-team opt-in and redaction. Result: one cost/latency/error dashboard across providers, model-migration comparisons become trivial (same attributes, different gen_ai.response.model), and switching trace backends is a collector config change rather than a re-instrumentation project. The team pins convention version in the wrapper and adds contract tests that fail CI if required attributes disappear.
 
-## Worked example (hypothetical)
+Migration strategy matters in practice: dual-emit old and new attribute names during transition, translate at the collector so backends see one schema, and set a removal date for legacy keys. Dashboards and alerts should reference the standard names only, with contract tests in CI asserting required attributes (model, token counts, operation name, error status) on synthetic requests for each framework in use. When a framework instrumentor lags the convention, a thin wrapper in shared platform code is preferable to every team patching spans differently.
 
-Suppose a team must apply OpenTelemetry GenAI semantic conventions and OpenInference under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Aspect | OTel GenAI conventions | OpenInference | Vendor-proprietary SDK |
+|---|---|---|---|
+| Governance | CNCF/OpenTelemetry | Open spec, Arize-led | Single vendor |
+| Span kinds | Operation-based, evolving | Explicit LLM/TOOL/AGENT kinds | Vendor-defined |
+| Portability | Any OTLP backend | Any OTLP backend | Lock-in risk |
+| Maturity | Stabilising, churn possible | Widely instrumented | Polished UX, closed schema |
+| Content capture | Event-based, opt-in | input/output.value attributes | Built-in, check privacy |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Assuming conventions are frozen: attribute renames during stabilisation break dashboards unless version-pinned and translated at ingestion.
+- Emitting prompts/completions by default into a shared backend without redaction or access control.
+- High-cardinality metric labels (user id, session id) exploding metrics storage.
+- Dual-emitting two schemas indefinitely, doubling cost and confusing queries.
+- Instrumenting only model calls and missing tool/retriever/agent spans, losing the causal tree.
+- No contract tests, so a framework upgrade silently drops token attributes and cost reporting flatlines.
 
-- How would you measure whether OpenTelemetry GenAI semantic conventions and OpenInference is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Why not just use a vendor SDK?** A: Portability and comparability; OTLP + conventions let you change backends and compare providers without re-instrumenting. Vendor UX can still sit on top.
+**Q: OTel GenAI or OpenInference?** A: Follow your framework/backend support; OTel is the long-term standard, OpenInference has mature instrumentors and explicit span kinds today. Collector translation bridges them.
+**Q: What do you record by default?** A: Metadata — model, tokens, latency, status, versions, tenant tier. Content only with opt-in, redaction and retention limits.
+**Q: How do you survive convention churn?** A: Pin versions in shared wrappers, translate at the collector, contract-test required attributes in CI.
+**Q: Metrics vs spans for tokens?** A: Both: metrics for aggregate cost/alerting with low-cardinality labels, spans for per-task attribution and forensics.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain OpenTelemetry GenAI semantic conventions and OpenInference in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Conventions standardise span/attribute names so traces are portable across frameworks/vendors.
+- OTel GenAI: gen_ai.* attributes, OTLP export, still stabilising — pin and translate.
+- OpenInference: explicit span kinds (LLM/TOOL/AGENT/RETRIEVER), broad instrumentors.
+- Content capture opt-in + redaction; custom attributes in your own namespace.
+- Contract-test instrumentation; cardinality discipline on metric labels.

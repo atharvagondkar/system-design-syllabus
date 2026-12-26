@@ -7,61 +7,91 @@ order: 454
 
 > 18.5 Reliability, DR, compliance & FinOps · Priority P0
 
-## Why this matters
+## Definition
 
-Data residency, sovereignty and compliance architecture is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Data residency and sovereignty architecture ensures data is stored, processed and accessed only in approved jurisdictions, under the right legal control: region pinning, encryption with customer-held keys, access restrictions by geography/personnel, and evidence for regulators (GDPR, India DPDP, sector rules for finance/health, government sovereignty frameworks).
 
-## Core intuition
+## Diagram
 
-Region pinning, sovereign/GovCloud-style offerings, customer-managed keys, data-boundary controls for AI services. Follow-ups: Indian fintech data-localisation design and cross-border support access.
+```text
++------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |    Data residency, sovereignty and     |
+           |        compliance architecture         |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Residency is where data sits; sovereignty is who can compel access to it. A design can satisfy one and fail the other — data in an EU region operated by a provider subject to foreign lawful-access laws raises sovereignty questions that encryption and key custody are meant to answer.
 
-- **Region pinning, sovereign/GovCloud-style offerings** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Customer-managed keys, data-boundary controls for AI services. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Indian fintech data-localisation design and cross-border support access** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+Control layers:
+- **Region and service pinning**: deploy only in approved regions, enforced by policy (SCPs, org policies, Azure Policy allowed locations); verify each service's data-residency commitments — some control planes, support tooling, telemetry or AI services process data globally even when storage is regional. Data-residency matrices per service are a procurement artefact, reviewed at adoption.
+- **Data classification and flow mapping**: inventory what personal/regulated data exists, where it flows (including logs, traces, backups, analytics, support exports, model training), and which transfers need legal mechanisms (SCCs, adequacy, consent, derogations).
+- **Encryption and key custody**: CMK in-region, external key stores (AWS XKS, GCP EKM, Azure Managed HSM / Dedicated HSM), confidential computing for data-in-use; customer-held keys mean provider access to ciphertext only — with availability trade-offs if the key service is unreachable.
+- **Access sovereignty**: restrict operator/support access by geography and citizenship where required (provider sovereign cloud offerings: AWS European Sovereign Cloud, GCP sovereign controls / EU Data Boundary, Azure EU Data Boundary and sovereign clouds), customer lockbox approvals for support access, audit logs of provider access.
+- **Partitioning by jurisdiction**: cell-based deployments per country/region with local data stores, global control plane minimised, cross-border replication only for permitted data classes; deletion and subject-rights workflows per jurisdiction.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Data residency, sovereignty and compliance architecture into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+AI-specific residency: model inference region pinning, prompt/log retention locations, training-data exclusion commitments, and vector-store residency — an LLM API call is a data transfer and must be mapped as one.
 
-## Worked example (hypothetical)
+```
+residency_check(service) = storage_region ∧ processing_region ∧ backup_region ∧ telemetry_region ∧ support_access
+any global element = transfer to assess legally and technically
+```
 
-Suppose a team must apply Data residency, sovereignty and compliance architecture under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Evidence: data-flow diagrams, sub-processor lists, DPIAs, audit logs proving region pinning, and contractual commitments (DPA, residency addenda) aligned with technical controls — regulators test the alignment, not the marketing.
 
-## Follow-up questions to expect
+Procurement and architecture must move together: residency requirements written into RFPs and contracts before selection, sub-processor change notifications monitored, and exit plans that include data return/deletion certification. Engineering patterns that reduce residency risk by design — tokenisation of identifiers, de-identification pipelines for analytics, regional processing with only aggregates crossing borders — often cost less than sovereign infrastructure for every workload. Classify first, then spend sovereignty budget where the data and regulation actually demand it, and document the reasoning so future expansions inherit decisions instead of relitigating them.
 
-- How would you measure whether Data residency, sovereignty and compliance architecture is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: health platform expanding EU → India. EU data stays in EU regions with CMK, support access via lockbox, analytics on de-identified extracts only. India deployment: separate cell in India regions per DPDP and sector expectations, local backups, no cross-border replication of personal data, global control plane carries only aggregate operational metrics. AI features: inference pinned to in-jurisdiction model endpoints, prompts not retained for training, vector indexes resident with source data. Policy automation denies deployments outside approved regions per cell; quarterly residency audit scans resource inventory and data-flow logs for drift — including the classic leak: logs and traces shipped to a global observability account.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Dimension | AWS | GCP | Azure |
+|---|---|---|---|
+| Sovereign offerings | European Sovereign Cloud, GovCloud | Sovereign controls, EU Data Boundary | EU Data Boundary, sovereign clouds |
+| External keys | XKS, CloudHSM | EKM, HSM | Managed/Dedicated HSM |
+| Region enforcement | SCPs, Config | Org policies | Azure Policy locations |
+| Support access control | Customer-controlled access patterns | Access transparency/approval | Customer Lockbox |
+| Confidential compute | Nitro Enclaves | Confidential VMs/GKE | Confidential VMs/containers |
+
+## Failure modes & traps
+
+Logs/traces/backups quietly leaving the jurisdiction; AI API calls as unmapped transfers; support access bypassing residency assumptions; global services (DNS, identity, CDN) processing personal data unassessed; key custody theatre — CMK where provider still controls key use without customer approval; deletion workflows that miss replicas, indexes and backups.
+
+## Interview follow-ups
+
+**Q: Residency vs sovereignty in one minute?** A: Residency = data location; sovereignty = legal/operational control over access, addressed by key custody, access restrictions and sovereign cloud constructs.
+
+**Q: How do you verify a service's residency?** A: Provider residency documentation per service, contract addenda, technical tests (resource inventory, flow logs), and re-verification when adopting new features.
+
+**Q: Global SaaS with EU customers?** A: EU cell for personal data, minimised global metadata, transfer mechanisms documented, customer-facing transparency on sub-processors.
+
+**Q: Encryption solves sovereignty?** A: Customer-held keys with approval-gated use substantially mitigate compelled-access risk; metadata, availability and legal process still need addressing.
+
+**Q: Data subject deletion across cells?** A: Identity-to-cell routing, deletion propagation to replicas/indexes/backups with tombstones, evidence logs per request.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Pin regions by policy; verify storage, processing, backup, telemetry, support paths.
+- Map data flows including logs and AI calls; classify before architecting.
+- Key custody (XKS/EKM/HSM) and lockbox access for sovereignty.
+- Cell per jurisdiction for regulated data; global plane carries minimal metadata.
+- Evidence: inventory scans, flow logs, DPIA, contracts aligned with controls.
 
-## Mastery check
+## Primary sources
 
-- Explain Data residency, sovereignty and compliance architecture in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- AWS Documentation, Well-Architected Framework pillars (six pillars): https://docs.aws.amazon.com/wellarchitected/latest/framework/workloads.html
+- AWS Documentation, What Is AWS Control Tower? (landing zone, controls, Account Factory): https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html
+- Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones

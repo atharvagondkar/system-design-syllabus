@@ -5,62 +5,75 @@ order: 330
 ---
 # Metrics / logging / analytics platform family
 
-> 16.2 Canonical case families · Priority P1
+## Prompt, objective, constraints
+Design a metrics/logging/analytics platform: services emit metrics, logs, and traces; teams query dashboards and alerts in near real time and analyse history. Objective: high-throughput ingestion, time-series storage with rollups, cardinality control, query performance, and cost management. Constraints: ingest is write-dominated and bursty during incidents (exactly when data matters most); cardinality explosions are the classic outage; retention is tiered by resolution.
 
-## Why this matters
+## Diagram
 
-Metrics / logging / analytics platform family is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| producers          |     | stream ingest +    |     | columnar store /   |
+| (logs/metrics)     | --> | buffer             | --> | OLAP               |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- alerts + dashboards ----+
+```
 
-## Core intuition
+## Clarifying questions
+Ingest volume: events/points per second, log GB/day? Cardinality: series count, label dimensions? Query patterns: dashboards, alerting, ad-hoc investigation? Freshness: alerting latency? Retention per resolution? Multi-tenancy and isolation? Sampling acceptable for traces/logs?
 
-Ingestion firehose, TSDB/OLAP serving, retention and cardinality control.
+## Structure
+Agents/collectors on hosts → ingestion gateway (auth, rate limit, schema validation) → stream buffer (Kafka) → stream processors (aggregation, rollups, alert evaluation) → hot time-series store + columnar/object storage for logs and long retention → query layer with caching → dashboards/alerts. Supporting: schema/cardinality governance, downsampling jobs, cost attribution per team.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Quantified model solution
+Hypothetical: 50k hosts/services emitting 200 series each every 15 s → 50k × 200 / 15 ≈ 667k points/s. At ~2-4 bytes/point compressed in a TSDB (delta-of-delta timestamps, XOR float compression as in Gorilla-style encoding), ingest storage ≈ 2-5 GB/day for raw points before replication — small; the real costs are index/cardinality memory and query fan-out. Logs are the volume: 10 TB/day raw logs compressed ~10:1 in columnar/object storage; hot searchable window 7 days, archive 13 months at cold prices. Traces sampled head-based 1-5% plus tail-based retention of errors/slow traces.
 
-## Deep dive
+Rollups: 15 s raw for 2 days, 1 min for 30 days, 5 min/1 h for 13 months — each tier ~10-60× smaller. Alerting evaluates on the stream or hot store with sub-minute latency; alert rules are queries with thresholds, for-duration, and routing (paging vs ticket). Cardinality control: label allowlists, per-tenant series quotas, dropping high-cardinality labels (user IDs, request IDs belong in logs/traces, not metric labels); a series-count circuit breaker per tenant protects the platform during a bad deploy. Query layer: fan-out to shards by series hash, merge, cache dashboard queries (30-60 s TTL), and cap query cost (time range × series) with timeouts so one ad-hoc query cannot starve alerting.
 
-- **Ingestion firehose, TSDB/OLAP serving** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Retention and cardinality control** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Ingestion backpressure: Kafka buffer absorbs incident bursts; load shedding drops debug logs before metrics, sampled traces before errors — priority classes defined in advance.
 
-## How to reason about it in an interview
+Schema governance for logs and events mirrors metric cardinality discipline: versioned event schemas, required fields for service and trace correlation, and rejection or quarantine of malformed payloads at ingestion keep downstream queries trustworthy instead of forcing every dashboard author to defensively parse free text.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Metrics / logging / analytics platform family into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
+| Choice | Wins when | Loses when |
+|---|---|---|
+| Push ingestion (agents) | short-lived jobs, control | agent management, backpressure |
+| Pull scraping (Prometheus-style) | service discovery, simplicity | ephemeral/short tasks |
+| TSDB (hot) + object (cold) | cost/performance balance | query complexity across tiers |
+| Logs in search index | full-text investigation | cost at TB/day scale |
+| Logs in columnar/object + scan | cheap retention | slower ad-hoc queries |
+| Head sampling traces | simple, predictable cost | misses rare errors |
+| Tail sampling | keeps interesting traces | buffering cost/complexity |
+| Precomputed rollups | dashboard latency | flexibility, storage of tiers |
 
-## Worked example (hypothetical)
+## Scaling and cloud mapping
+Partition ingestion and storage by tenant/series hash; stream processing for rollups and alerts. AWS: Kinesis/MSK, Managed Prometheus/Grafana or self-hosted, OpenSearch for hot logs, S3 + Athena for archive. GCP: Pub/Sub, Managed Service for Prometheus, BigQuery for analytics, Cloud Logging. Azure: Event Hubs, Azure Monitor/Prometheus, Log Analytics, Data Explorer. Multi-region: ingest regionally, replicate aggregates/alerts globally; raw data stays regional for cost and compliance.
 
-Suppose a team must apply Metrics / logging / analytics platform family under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+Cardinality explosion from a label with unbounded values (user ID) taking down the TSDB. Alerting depending on the same overloaded pipeline it monitors — independent minimal health path. Incident log storms filling disks and dropping the evidence. Dashboard queries scanning raw retention because rollups were skipped. Clock skew corrupting time-series ordering. No per-tenant quotas: one team's debug logging starves everyone's alerting. Retention "forever" on hot storage.
 
-## Follow-up questions to expect
+## Interview follow-ups
+**Q: Cardinality suddenly 100×?** A: Per-tenant quotas and circuit breakers, top-offender reporting, drop/relabel rules deployed without restart.
+**Q: Alert latency under a minute?** A: Stream evaluation or hot-store queries on raw resolution; for-duration trades speed vs flapping.
+**Q: Logs vs metrics vs traces — which for what?** A: Metrics for alerting/trends (cheap, aggregated), logs for discrete events, traces for request causality; link by IDs.
+**Q: Cost cut 40%?** A: Sampling, rollup tiers, cold archive, cardinality governance, log level discipline — measured by tenant attribution.
+**Q: Query p99 during incident?** A: Cache dashboards, cap ad-hoc query cost, isolate alerting capacity from exploration.
 
-- How would you measure whether Metrics / logging / analytics platform family is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Rubric & closing
+Strong answers compute points/s and log volume separately, govern cardinality, tier retention with rollups, and protect alerting capacity. Closing: "Collectors push metrics, logs, and sampled traces through a buffered ingestion tier into stream processors that roll up, alert, and write hot time-series plus columnar archives. Cardinality quotas and priority shedding keep incidents from drowning the platform, queries are cost-capped and cached, and retention tiers match resolution to age. Cost is attributed per tenant so volume decisions stay honest."
 
 ## Cheat sheet
+- Points/s = hosts × series / interval; logs dominate bytes, cardinality dominates risk.
+- Rollups: raw days, 1-min weeks, hourly months — 10-60× per tier.
+- No unbounded label values; per-tenant series quotas and breakers.
+- Priority shedding: debug logs first, metrics/errors last.
+- Alerting capacity isolated from ad-hoc query load.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain Metrics / logging / analytics platform family in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq

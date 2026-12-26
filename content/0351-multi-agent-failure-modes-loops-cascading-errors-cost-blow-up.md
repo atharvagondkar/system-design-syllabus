@@ -7,63 +7,82 @@ order: 351
 
 > 17.2 Multi-agent systems design · Priority P0
 
-## Why this matters
+## Definition
 
-Multi-agent failure modes: loops, cascading errors, cost blow-up is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**Multi-agent failure modes** are the ways systems of interacting agents break beyond single-agent errors: **loops** (agents repeatedly triggering each other or repeating steps without progress), **cascading errors** (one agent's mistake poisoning others' inputs, amplifying through the system), and **cost blow-up** (token, tool, and time spend multiplying through parallelism, recursion, and retries). They share a root cause: agents are stochastic, verbose, and persuasive, so interactions create feedback paths that deterministic software does not have.
 
-## Core intuition
+## Diagram
 
-Infinite delegation loops, one agent's hallucination becoming another's ground truth, retry storms and runaway spend. Design angle: circuit breakers, step/token/cost ceilings, loop detection on state hashes, and kill switches per run/tenant.
+```text
++--------------------+     +--------------------+     +--------------------+
+| agent loop         |     | tool/agent calls   |     | cost + error       |
+|                    | --> |                    | --> | cascade            |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- circuit break / cap ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Single-agent failures are mostly local: a wrong answer, a failed tool call. Multi-agent failures are systemic — closer to distributed-systems failures (retry storms, cascading timeouts) crossed with social dynamics (groupthink, confident misinformation). An agent that hallucinates a fact does not just err; it writes that fact into shared state or a brief, where three other agents treat it as ground truth and build on it. The defences are therefore also systemic: budgets, circuit breakers, provenance, verification gates, and hard termination conditions enforced outside the models.
 
-- **Infinite delegation loops, one agent's hallucination becoming another's ground truth** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Retry storms and runaway spend. Design angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Circuit breakers** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Step/token/cost ceilings** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Loop detection on state hashes, and kill switches per run/tenant** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Loops.** Forms: an agent repeating the same tool call; two agents handing off back and forth; an orchestrator respawning workers for the same gap; debate rounds that never converge. Detection: step counters, repeated-state hashing (same tool + same arguments), no-progress metrics (new information per step trending to zero), and handoff cycle detection. Cure: hard caps on steps, rounds, handoffs, and total agents, plus a defined escalation when caps trip — caps without escalation just convert loops into silent truncation.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Multi-agent failure modes: loops, cascading errors, cost blow-up into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Cascading errors.** Propagation paths: shared state (blackboard poisoning), briefs (orchestrator's wrong assumption replicated to all workers), and synthesis (one worker's hallucination laundered into the final answer with borrowed authority). Mitigations: provenance on every claim (who said it, based on what evidence), verification gates before results enter shared state, independence (workers that cannot see each other's drafts cannot copy errors), and contradiction checks at synthesis.
 
-## Worked example (hypothetical)
+**Cost blow-up.** Multiplicative factors: parallelism (n workers each re-reading instructions), recursion depth, retries at every layer (retry amplification: 3 retries at each of 3 layers = up to 27 attempts at the leaf), and verbose inter-agent messages. The arithmetic to internalise:
 
-Suppose a team must apply Multi-agent failure modes: loops, cascading errors, cost blow-up under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```
+retry amplification: attempts <= r1 x r2 x r3   (3 layers x 3 retries = 27)
+run cost = sum over agents (input + output tokens) + tool costs
+guardrails: per-run token ceiling, per-agent step cap, deadline, max agents
+alert when: cost_per_successful_task rises, not just cost_per_run
+```
 
-## Follow-up questions to expect
+Observability is the prerequisite for all of it: per-agent traces with inputs, outputs, tokens, latency, and parent linkage, so a failure can be attributed to a node in the tree rather than shrugged at.
 
-- How would you measure whether Multi-agent failure modes: loops, cascading errors, cost blow-up is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical post-mortem: a research system normally costs $0.40 per report. One query about an obscure company triggers a loop: the orchestrator judges coverage insufficient, spawns 5 more workers; their thin results again look insufficient; this repeats 6 rounds. Workers also retry a failing search API 3 times each. Spend for that single report reaches $11 — 27× normal — and the answer is still poor, because the information genuinely does not exist. Fixes that would have bounded it: a per-run ceiling of $1.50 enforced by the runtime; a gap-round cap of 2 with each round required to name new questions; deduplication of worker briefs (rounds 3–6 asked near-identical questions); and a "sufficient evidence or declare scarcity" exit, so absence of information is a valid terminal state rather than a trigger to search forever.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Failure | Early signal | Primary defence | Residual risk |
+|---|---|---|---|
+| Agent loop | Repeated tool calls, step count climbing | Step caps, state-hash detection, escalation | Premature cutoff on legitimately long tasks |
+| Handoff ping-pong | A→B→A cycles | Handoff budget, cycle detection | Escalation queue overload |
+| Cascading hallucination | Same unverified claim in many outputs | Provenance, verification gates, independence | Verifier shares blind spots |
+| Cost blow-up | Tokens per run spiking vs baseline | Run ceiling, subtree budgets, retry limits | Degraded answers when ceiling trips |
+| Retry storm | Tool error rate + call volume rising together | Circuit breakers, backoff with jitter, single retry layer | Slower recovery from transient faults |
+
+## Failure modes & traps
+
+- **Retries at every layer:** each layer's sensible retry multiplies the layer below; designate one retry owner per failure type.
+- **Treating agent agreement as truth:** agents sharing a base model and inputs agree on errors; independence of sources matters more than headcount.
+- **Caps that truncate silently:** a run cut at the budget returning a confident partial answer; flag incompleteness in the output.
+- **No per-run ceiling because "average cost is fine":** averages hide the tail; one looping run can cost more than a hundred normal ones.
+- **Shared state without provenance:** once a hallucination is on the blackboard, nobody can tell it from a verified fact.
+- **Debugging from final answers only:** without trace trees, every incident review is guesswork.
+
+## Interview follow-ups
+
+**Q: How do you detect a loop versus a legitimately long task?** A: Progress metrics — new sources, new facts, state changes per step — plus repeated tool-call hashing. Long tasks make progress; loops revisit states.
+
+**Q: Where do you put the cost ceiling?** A: In the runtime, per run and per subtree, counting actual tokens and tool spend, with graceful degradation and explicit incompleteness flags when it trips.
+
+**Q: How do you stop one worker's error infecting synthesis?** A: Provenance and evidence requirements, verification before results are trusted, contradiction checks, and workers independent of each other's drafts.
+
+**Q: Retry policy across layers?** A: One owner per failure class, bounded attempts, exponential backoff with jitter, circuit breakers on failing tools — never multiplicative retries.
+
+**Q: What metrics page you?** A: Cost per successful task, loop/cap-trip rate, p95 run duration, and error rate by agent role — tail metrics, not averages.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Multi-agent failure modes: loops, cascading errors, cost blow-up in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Loops: step/round/handoff caps + progress detection + escalation path.
+- Cascades: provenance, verification gates, worker independence.
+- Cost: runtime-enforced per-run ceiling; watch tail, not average.
+- Retry amplification multiplies across layers — one retry owner.
+- "Information does not exist" must be a valid terminal state.
+- Trace trees with per-agent tokens/latency are non-negotiable.

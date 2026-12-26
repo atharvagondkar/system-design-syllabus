@@ -7,64 +7,87 @@ order: 343
 
 > 17.1 Agent protocols: MCP, A2A & interoperability · Priority P1
 
-## Why this matters
+## Definition
 
-Agent gateway/router and AG-UI: agent-to-frontend event streaming is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+An **agent gateway/router** is the control point between clients and a fleet of agents, models, and tools: it authenticates the caller, selects a route (which agent, model tier, or tool set), enforces token, cost, and rate budgets, applies policy, and handles fallback when a provider fails. **AG-UI** (Agent–User Interaction Protocol, from the CopilotKit team) is the complementary southbound-to-frontend protocol: a typed, streaming event vocabulary by which an agent backend reports what it is doing to a user interface while a run is still in progress. The gateway decides *where work goes*; AG-UI decides *how progress is rendered* — the agent-to-frontend leg MCP (tools) and A2A (agents) leave unspecified.
 
-## Core intuition
+## Diagram
 
-Routing across agents/models/tools with policy, budgets and fallbacks; AG-UI-style typed event streams (run lifecycle, text deltas, tool calls, state snapshots/deltas) between agent backend and UI. Failure angle: partial state sync, reconnect/replay and human-in-the-loop interrupts over the stream.
+```text
++--------------------+     +--------------------+     +--------------------+
+| frontend UI        |     | agent              |     | agent run (AG-UI   |
+|                    | --> | gateway/router     | --> | events)            |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- reconnect: replay/snapshot ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+A chat API returning one blob after 40 seconds is unusable for an agent that plans, calls tools, edits state, and may need approval midway. The UI needs streaming text, tool cards, updating state — and must survive a laptop lid closing. So treat the run as an append-only event log with typed events, and the UI as a reducer folding events into view state. The gateway, meanwhile, is where routing economics live: cheap model first, escalate on low confidence, never let one tenant burn the shared provider quota.
 
-- **Routing across agents/models/tools with policy** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Budgets and fallbacks** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **AG-UI-style typed event streams (run lifecycle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Tool calls, state snapshots/deltas) between agent backend and UI. Failure angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Partial state sync** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Reconnect/replay and human-in-the-loop interrupts over the stream** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Gateway responsibilities.** (1) Identity and tenancy: verify the token, attach tenant, user, and session IDs to every downstream call for tracing and billing. (2) Routing: rules or a classifier map intent, latency budget, data-residency, and context length to a target; e.g. summarisation to a small model, code repair to a frontier model with tools. (3) Budgets: per-request caps on tokens, tool calls, wall-clock, and dollars, checked *before* each model call, not after the invoice. (4) Resilience: timeouts per hop, retries only on idempotent steps, circuit breakers per provider, and fallback chains that degrade model tier rather than fail the run. (5) Policy: PII redaction, tool allowlists per tenant, and audit logging of prompts, tool arguments, and decisions.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Agent gateway/router and AG-UI: agent-to-frontend event streaming into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**AG-UI event model.** A run emits lifecycle events (`RUN_STARTED`, `RUN_FINISHED`, `RUN_ERROR`, optionally `STEP_STARTED`/`STEP_FINISHED` per sub-step), text streaming (`TEXT_MESSAGE_START`, repeated `TEXT_MESSAGE_CONTENT` deltas, `TEXT_MESSAGE_END`), tool activity (`TOOL_CALL_START`, `TOOL_CALL_ARGS` deltas, `TOOL_CALL_END`, then a tool-result message), and shared-state synchronisation (`STATE_SNAPSHOT` for the full state object, `STATE_DELTA` carrying JSON Patch operations). `MESSAGES_SNAPSHOT` resyncs conversation history; `CUSTOM` and `RAW` are escape hatches. Transport is usually HTTP with Server-Sent Events, or WebSockets when the client must send interrupts upstream; AG-UI is transport-agnostic and also supports webhook-style delivery. Every event belongs to a `threadId`/`runId` pair, which is what makes reconnect possible: the client reconnects, asks for events after its last sequence number (or a fresh snapshot), and re-folds.
 
-## Worked example (hypothetical)
+```
+client state S0 --STATE_SNAPSHOT--> S1 --STATE_DELTA (JSON Patch)--> S2 --delta--> S3
+reconnect: send lastSeq -> server replays events (lastSeq, now] or fresh snapshot if gap too old
+cost check before each model call: spent + est_next_call <= min(request_budget, tenant_budget_left)
+```
 
-Suppose a team must apply Agent gateway/router and AG-UI: agent-to-frontend event streaming under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+State deltas keep bandwidth small but create a correctness obligation: patches must apply to the exact base version, so include a state version and fall back to a snapshot on mismatch. Human-in-the-loop fits the same stream: the agent emits a tool call marked as requiring approval, pauses the run, and resumes when the UI posts the decision — the pause is a first-class run state, not a hung HTTP request.
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Agent gateway/router and AG-UI: agent-to-frontend event streaming is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a support copilot handles 300 concurrent runs. Each run averages 8 model calls and 5 tool calls over 45 seconds. The gateway routes 70% of first turns to a small model at a hypothetical $0.15 per run and escalates 30% to a frontier model at $1.20, giving a blended $0.465 per run versus $1.20 for frontier-everything — a 61% saving, assuming escalation quality holds. AG-UI traffic: text deltas at roughly 20 tokens/second are tiny, but state snapshots of a 200 KB ticket object sent on every tool result would be 5 × 200 KB = 1 MB per run; sending JSON Patch deltas averaging 2 KB instead cuts that to about 10 KB plus one initial snapshot. If 5% of clients disconnect mid-run, replay from last sequence number avoids restarting runs that have already spent, say, $0.80 of model budget each.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strength | Weakness | Choose when |
+|---|---|---|---|
+| AG-UI typed events over SSE | Rich UI state, tool cards, approvals; simple one-way transport | Client must implement a reducer; snapshot/delta versioning discipline | Interactive agent products with shared state |
+| Plain token streaming (OpenAI-style SSE deltas) | Trivial to adopt | No tool/state/approval semantics; UI infers everything | Chat-only surfaces |
+| WebSocket custom protocol | Bidirectional, low latency | You invent event types, replay, and versioning yourself | Real-time collaboration, voice |
+| Polling a run-status endpoint | Works through any proxy, easy retries | Laggy UX, wasted requests, no token streaming | Background/batch agents |
+
+## Failure modes & traps
+
+- **Delta without versioning:** a missed `STATE_DELTA` silently corrupts the UI's copy of state; the user then approves an action against stale data. Version every state and snapshot on mismatch.
+- **Budget checked after the call:** a single long-context frontier call can exceed the whole request budget; estimate input tokens before dispatch.
+- **Fallback that changes semantics:** retrying a non-idempotent tool call (send email, charge card) on a second provider can double-execute. Fallback is safe for model calls, dangerous for side effects.
+- **Treating the stream as the record:** events are for rendering; persist the run's messages, tool results, and decisions in a store, or reconnect after server restart loses everything.
+- **Unbounded event retention:** replay logs grow; cap retention by time/size and degrade to snapshot-only resync.
+- **Leaking internals:** raw tool arguments may contain secrets or other tenants' data; the gateway must filter what reaches the frontend.
+
+## Interview follow-ups
+
+**Q: Why not just stream tokens and let the UI parse?** A: Parsing prose for tool calls and state is brittle and unversionable. Typed events separate text, tool activity, and state, so the UI renders each correctly and the protocol can evolve additively.
+
+**Q: How do you handle a client disconnecting mid-run?** A: The run continues server-side under its `runId`; events are logged with sequence numbers. On reconnect the client presents its last sequence; the server replays the gap or sends `STATE_SNAPSHOT` plus `MESSAGES_SNAPSHOT` if the gap expired.
+
+**Q: Where does routing intelligence live — gateway or agent?** A: Coarse, policy-driven routing (tenant, cost tier, residency, provider health) in the gateway; fine-grained decisions needing task context (escalate because the draft failed verification) inside the agent, which can request escalation through the gateway.
+
+**Q: How do you stop one tenant starving others at the provider?** A: Per-tenant token and concurrency quotas at the gateway, queueing with fairness (e.g. weighted fair queueing), and reserving headroom so interactive traffic is not blocked by batch runs.
+
+**Q: SSE or WebSockets for AG-UI?** A: SSE when the flow is mostly server-to-client and approvals/interrupts can be separate POSTs; WebSockets when the client sends frequent upstream signals such as voice frames or collaborative edits.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+- Gateway = auth, routing, budgets, policy, fallback, audit; AG-UI = typed agent-to-frontend events.
+- Event families: run lifecycle, text deltas, tool calls, `STATE_SNAPSHOT`/`STATE_DELTA` (JSON Patch), messages snapshot.
+- Reconnect = `threadId` + `runId` + last sequence number; replay or snapshot.
+- Check budget before each model call: `spent + estimated_next <= cap`.
+- Fallback freely for model calls; never blindly for side-effecting tools.
+- Persist run state server-side; the event stream is a view, not the database.
 
-## Mastery check
+## Primary sources
 
-- Explain Agent gateway/router and AG-UI: agent-to-frontend event streaming in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/
+- AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html

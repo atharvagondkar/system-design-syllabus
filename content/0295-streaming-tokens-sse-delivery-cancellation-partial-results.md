@@ -7,60 +7,76 @@ order: 295
 
 > 15.1 LLM inference serving · Priority P0
 
-## Why this matters
+## Definition
 
-Streaming tokens: SSE delivery, cancellation, partial results is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Token streaming delivers generated output incrementally to clients — typically Server-Sent Events (SSE) over HTTP, sometimes WebSockets — so users see text as it is produced instead of waiting for full completion. The design surface includes time-to-first-token optimisation, chunking/batching of token events, client disconnect and cancellation propagation to the GPU, partial-result persistence and billing, and reconnection/resume semantics.
 
-## Core intuition
+## Intuition
 
-Time-to-first-token optimisation, client disconnect handling, billing on partial generation.
+Perceived latency is dominated by first token and steady flow, not total completion. Streaming converts a 20-second wait into a 0.5-second wait plus reading time. But it turns a simple request-response into a long-lived connection with failure modes at every layer — proxies buffering, clients vanishing, generators needing to stop — each of which must be designed rather than discovered.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[GPU engine] --tokens--> [SSE stream] --> [Client renders incrementally]
+        disconnect -> cancel generation; persist partial + finish_reason
+```
 
-- **Time-to-first-token optimisation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Client disconnect handling, billing on partial generation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+SSE is the default transport: one-way server→client text events over HTTP/1.1 or HTTP/2, simple through proxies if buffering is disabled (`Cache-Control: no-cache`, `X-Accel-Buffering: no`, flush per event), with automatic client reconnection semantics that must be tamed (a reconnect must not regenerate and double-bill). WebSockets add bidirectional control (cancel, steer) at higher infrastructure cost. Token events are usually batched slightly — every token or every ~20–50 ms — balancing smoothness against per-event overhead; detokenisation must handle multi-byte UTF-8 split across tokens and markdown/code rendering incrementally.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Streaming tokens: SSE delivery, cancellation, partial results into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+perceived latency ~= TTFT; reading keeps pace if TPOT < human reading rate
+  (~15-25 tokens/s reading vs typical 30-80 tokens/s generation)
+connection load: concurrent streams = arrival_rate x mean_generation_seconds
+  1000 req/s x 12 s = 12k concurrent connections per tier to provision
+cancellation path: client disconnect -> gateway -> engine abort -> free KV/batch slot
+```
 
-## Worked example (hypothetical)
+Cancellation propagation is an economics feature: abandoned generations burn GPU until noticed. Engines check abort flags each iteration; gateways detect socket close promptly; billing meters tokens actually generated, with policy for partial output. Partial results need product semantics: persist partial answer with `finish_reason: cancelled/length/error`, allow resume/regenerate, and never present truncated output as complete. Backpressure: slow clients must not stall engine batching; buffer bounded per connection, drop/coalesce events, or disconnect laggards.
 
-Suppose a team must apply Streaming tokens: SSE delivery, cancellation, partial results under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: chat API, 1,000 req/s peak, mean generation 12 s, TTFT SLO p95 800 ms, TPOT 25 ms (40 tokens/s). Concurrent streams ≈ 12,000; gateway tier sized for connection count and file descriptors, not CPU. Streaming cuts perceived wait from ~12 s to <1 s. Disconnect analysis (hypothetical): 8% of users abandon mid-generation at mean 40% completion; without cancellation propagation each wastes ~7 s of batch slot; with abort within 100 ms of disconnect, recovered capacity ≈ 1,000 × 0.08 × 7 s ≈ 560 slot-seconds/s — equivalent to several GPUs. Billing: meter generated tokens including partials, disclose policy; idempotency key per request prevents reconnect-triggered regeneration. Load balancers configured for long-lived connections: idle timeouts above max generation, no response buffering, HTTP/2 stream limits accounted.
 
-- How would you measure whether Streaming tokens: SSE delivery, cancellation, partial results is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Transport | Direction | Proxy friendliness | Reconnect | Fits |
+| --- | --- | --- | --- | --- |
+| SSE | Server→client | Good if buffering off | Built-in (tame it) | Token streaming default |
+| WebSocket | Bidirectional | Needs upgrade support | Manual | Interactive agents, steering |
+| Chunked HTTP / gRPC stream | Server→client | Varies | Manual | Service-to-service |
+| Polling | Client pull | Universal | Natural | Batch jobs, simple clients |
+| Non-streaming | — | Universal | Retry whole | Short outputs, APIs |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Proxy/LB buffering** silently defeating streaming — tokens arrive in one lump; test through the real edge path, set flush headers.
+- **Zombie generations** after disconnect burning GPU and billing users; cancellation must reach the engine, verified by metrics.
+- **Reconnect regeneration**: SSE auto-reconnect replays request, double-generating and double-billing without idempotency/resume tokens.
+- **Partial output presented as final**, especially truncated code/JSON breaking downstream parsers; explicit finish reasons.
+- **Slow-client backpressure** stalling shared engine loops; bounded per-connection buffers.
+- **UTF-8/markdown split corruption** from naive per-token forwarding.
+- Idle-timeout kills on long generations at LB/gateway layers configured for normal APIs.
+
+## Interview follow-ups
+
+**Q: SSE vs WebSocket for chat?** A: SSE for token delivery simplicity and HTTP infrastructure; WebSocket when client must steer/cancel/interject mid-generation or multiplex streams.
+**Q: How do you bill partial generations?** A: Meter tokens generated until abort; policy disclosed; idempotency prevents double charge on reconnect.
+**Q: TTFT optimisation levers?** A: Queue priority, prefix caching, chunked prefill, smaller first-chunk, regional placement; measure queue vs prefill split.
+**Q: Client disconnects — exact sequence?** A: Gateway detects close, signals engine abort, engine frees KV and batch slot next iteration, partial persisted with cancelled reason, metrics record wasted tokens.
+**Q: Resume after network drop?** A: Server buffers generated tokens per request ID for a window; reconnect with offset replays missed events instead of regenerating.
+
+## Operational notes
+
+Client SDK design completes the picture: automatic reconnection with resume offsets, heartbeat events to distinguish slow generation from dead connections, and clear callbacks for token, completion, and error states. Heartbeats every fifteen to thirty seconds also keep intermediaries from closing idle-looking streams during long tool calls or queue waits. Document maximum generation duration and idle timeouts in the API contract so client teams set their own timeouts coherently instead of guessing.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Streaming tokens: SSE delivery, cancellation, partial results in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Stream via SSE; disable proxy buffering; flush per token/small batch.
+- Perceived latency = TTFT; generation faster than reading feels instant.
+- Concurrent streams = λ × generation time; size gateways for connections.
+- Cancellation must propagate to engine within ~100 ms; meter partial tokens.
+- Finish reasons explicit; partials persisted, never disguised as complete.
+- Idempotency/resume tokens prevent reconnect regeneration and double billing.

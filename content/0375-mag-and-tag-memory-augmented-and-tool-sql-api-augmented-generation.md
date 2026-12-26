@@ -7,62 +7,79 @@ order: 375
 
 > 17.4 The RAG family: types & when each wins · Priority P2
 
-## Why this matters
+## Definition
 
-MAG and TAG: memory-augmented and tool/SQL/API-augmented generation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**MAG** (Memory-Augmented Generation) and **TAG** (Tool-Augmented / Table-Augmented Generation in different literatures; here tool/SQL/API-augmented generation) name two directions beyond document RAG. MAG grounds generation in a persistent **memory** — episodic/semantic stores of prior interactions and facts — retrieved and injected at query time. TAG grounds generation in **structured computation**: the model writes SQL, calls APIs, or invokes tools to fetch exact values from databases and services, instead of retrieving text that mentions approximate values. Both recognise that many questions are not answered by passages: they are answered by remembering, or by computing.
 
-## Core intuition
+## Diagram
 
-Answering from persistent memory (MAG) or exact tool/SQL/API calls (TAG) instead of text retrieval. Design angle: exactness vs fuzziness — numbers, balances and live state should come from tools, not chunks; memory writes need the same ACL/audit care as data writes.
+```text
++--------------------+     +--------------------+     +--------------------+
+| query              |     | memory / tool /    |     | evidence           |
+|                    | --> | SQL (MAG/TAG)      | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- generate ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+"How many orders did we ship last Tuesday, and how does that compare with what you told me last week?" needs a database query and a memory, not a document chunk. RAG over text would retrieve reports that mention shipping and improvise numbers. The taxonomy lesson: match the grounding source to the question type — documents for knowledge, memory for continuity, tools/SQL for exact structured facts, computation for arithmetic. Systems that force every question through text retrieval hallucinate precisely where exactness was available.
 
-- **Answering from persistent memory (MAG) or exact tool/SQL/API calls (TAG) instead of text retrieval. Design angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Exactness vs fuzziness — numbers** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Balances and live state should come from tools, not chunks** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Memory writes need the same ACL/audit care as data writes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**MAG mechanics:** memory write path extracts episodes/facts from interactions into stores with provenance and timestamps; read path retrieves relevant memories for the current query (similarity + recency + entity match) and injects them labelled as memory, distinct from retrieved documents. Update/conflict rules decide when new facts supersede old. The generation prompt distinguishes "remembered" from "retrieved" from "computed" so answers can attribute correctly.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break MAG and TAG: memory-augmented and tool/SQL/API-augmented generation into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**TAG mechanics:** schema-aware text-to-SQL (tables, columns, joins, example queries provided), SQL validation (read-only, row limits, tenant filters injected), execution in a sandbox with timeouts, result shaping back into context; or API tool calls with typed parameters. The model plans the query, the database computes the answer; the model verbalises with the exact result. Self-correction loop: execution errors returned for query repair, bounded attempts.
 
-## Worked example (hypothetical)
+```
+router: question type -> documents (RAG) | memory (MAG) | SQL/API (TAG) | computation | combination
+TAG: schema + question -> SQL -> validate (read-only, ACL, LIMIT) -> execute -> verbalise exact result
+MAG: query -> retrieve memories (relevance+recency, labelled, dated) -> generate with attribution
+```
 
-Suppose a team must apply MAG and TAG: memory-augmented and tool/SQL/API-augmented generation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Routing** is the system design core: a classifier or the model itself decides grounding sources per question, often combining them — memory for user context, SQL for numbers, documents for policy text. Guardrails differ per source: SQL needs injection/ACL safety, memory needs privacy/poisoning controls, documents need freshness/ACL filtering.
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether MAG and TAG: memory-augmented and tool/SQL/API-augmented generation is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: an operations copilot. Question: "Are we above the error budget you flagged yesterday?" Routing decomposes: MAG retrieves yesterday's flagged budget and context (memory, dated); TAG queries the metrics warehouse for current error rate via validated SQL; RAG retrieves the error-budget policy definition. Answer: "Yesterday's flag was 0.8% against a 1.0% budget (memory, 12 May); current 24h rate is 1.13% (warehouse query, exact); policy defines breach as two consecutive days above budget (policy doc §3) — so today is day one above." Each clause attributes to its source type. A text-only RAG system would have retrieved an old report and guessed the current rate. Hypothetical, but this composition is the production pattern.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Grounding source | Answers | Exactness | Main risk |
+|---|---|---|---|
+| Document RAG | Knowledge, policy, procedures | As good as retrieval + faithfulness | Retrieval misses, stale chunks |
+| MAG (memory) | Continuity, preferences, history | As good as memory hygiene | Poisoning, stale facts, privacy |
+| TAG (SQL/API) | Counts, aggregates, current state | Exact from source systems | Query errors, ACL/injection safety |
+| Computation tools | Arithmetic, transforms | Exact | Wrong formula/inputs |
+| Parametric only | General knowledge | Unverifiable | Hallucination |
+
+## Failure modes & traps
+
+- **Text RAG for numeric questions:** retrieving passages that mention numbers instead of querying the system of record.
+- **Unvalidated SQL:** write access, missing tenant filters, or unbounded scans; read-only roles, injected ACL predicates, LIMITs, timeouts.
+- **Memory without dates/provenance:** stale remembered facts presented as current truth.
+- **Routing everything to one source:** mixed questions need composition; single-source answers are partial or invented.
+- **Attribution collapse:** blending memory, documents, and computed values without labels makes answers unauditable.
+- **Schema-blind text-to-SQL:** without table/column semantics and examples, query accuracy collapses.
+
+## Interview follow-ups
+
+**Q: When is TAG the right grounding?** A: Exact, current, structured facts — counts, aggregates, statuses — where a database/API is the system of record.
+
+**Q: How do you make text-to-SQL safe?** A: Read-only role, schema allowlist, injected tenant predicates, row/time limits, validation before execution, sandboxed run.
+
+**Q: MAG versus conversation history?** A: History is raw recent turns; memory is extracted, dated, retrievable facts/episodes across sessions with update rules.
+
+**Q: How does routing work?** A: Classify question type (knowledge, continuity, exact data, computation) and compose sources; label each in the prompt for attribution.
+
+**Q: Biggest MAG risk?** A: Poisoned or stale memory persisting across sessions; provenance, trust levels, and supersession rules.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain MAG and TAG: memory-augmented and tool/SQL/API-augmented generation in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Match grounding to question: documents, memory, SQL/API, computation.
+- TAG: schema-aware SQL, validated, read-only, ACL-injected, exact results.
+- MAG: dated, provenance-labelled memories; supersession over overwrite.
+- Router composes sources; attribution labels per clause.
+- Text RAG improvising numbers is the failure this taxonomy prevents.
+- Guardrails are source-specific: injection, privacy, freshness.

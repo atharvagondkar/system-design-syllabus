@@ -5,66 +5,74 @@ order: 340
 ---
 # A2A task lifecycle: states, messages vs artifacts, contextId
 
-> 17.1 Agent protocols: MCP, A2A & interoperability · Priority P0
+## Definition
+A2A task lifecycle defines the states a delegated unit of work moves through — in A2A 1.0 spelled `TASK_STATE_SUBMITTED`, `TASK_STATE_WORKING`, `TASK_STATE_INPUT_REQUIRED`, `TASK_STATE_AUTH_REQUIRED`, `TASK_STATE_COMPLETED`, `TASK_STATE_FAILED`, `TASK_STATE_CANCELED`, `TASK_STATE_REJECTED` (0.x used hyphenated names such as `input-required`) — and the distinction between messages (conversational turns) and artefacts (deliverable outputs), all grouped by contextId for multi-turn collaboration. Precise lifecycle semantics let clients build reliable UX and automation on top of opaque agents whose internal progress they cannot see.
 
-## Why this matters
+## Diagram
 
-A2A task lifecycle: states, messages vs artifacts, contextId is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| submitted          |     | working / input-   |     | completed/failed/c |
+|                    | --> | required           | --> | anceled            |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- contextId groups tasks ----+
+```
 
-## Core intuition
+## Intuition
+A task is a ticket with a status board. Messages are the discussion thread on the ticket; artefacts are the attached deliverable. Context is the project folder grouping related tickets and discussion. Confusing these — treating a chatty status message as the deliverable, or starting a new context for every follow-up — breaks clients that need to track, resume, and audit delegated work.
 
-Submitted/working/input-required/auth-required/completed/failed/canceled/rejected states; messages negotiate, artifacts deliver outputs, contextId groups related tasks, terminal tasks cannot restart. Design angle: durable task store, resumable multi-turn delegation and what happens when the remote agent stalls in working forever. Source: A2A Protocol, 'Life of a Task', checked 2026-12-26, https://a2a-protocol.org/latest/topics/life-of-a-task/
+## How it works / Formal theory
+States and transitions:
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+submitted -> working -> completed | failed | canceled | rejected
+working -> input-required -> working   (clarification loop)
+working -> auth-required -> working    (credential/consent needed)
+terminal: completed, failed, canceled, rejected (no further transitions)
+task: { id, contextId, status: {state, message?, timestamp},
+        artifacts: [...], history: [messages] }
+```
 
-## Deep dive
+Messages have roles (user/agent), parts (text, file, data), and optionally reference tasks/artefacts. Artefacts have IDs, names, descriptions, and parts; they may stream incrementally (append chunks) for long deliverables. ContextId groups tasks and messages into one collaboration: follow-up messages with the same contextId let the agent use prior conversation; a new contextId starts fresh. Clients must not assume context implies shared state beyond what the agent declares — opacity again — but should reuse context for related work and start new contexts for unrelated or sensitive work to bound data sharing.
 
-- **Submitted/working/input-required/auth-required/completed/failed/canceled/rejected states** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Messages negotiate** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Artifacts deliver outputs, contextId groups related tasks, terminal tasks cannot restart. Design angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Durable task store** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Resumable multi-turn delegation and what happens when the remote agent stalls in working forever. Source** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **A2A Protocol, 'Life of a Task', checked 2026-12-26, https://a2a-protocol.org/latest/topics/life-of-a-task/** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Idempotency and concurrency: message sends may carry client-generated IDs to dedupe retries; multiple tasks can run in one context; cancellation is a request the agent honours cooperatively, with terminal state reported truthfully. History: servers may return message history with tasks (capability-declared), with retention limits. Errors: failed tasks carry a status message explaining failure class (invalid input, upstream error, policy refusal as rejected) so clients can decide retry vs escalate. Auth-required pauses work until credentials/consent arrive out of band, rather than failing.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: a travel-planning agent delegates flight research. Task 1 in context C: submitted → working → input-required ("aisle or window, and is a red-eye acceptable?") → client answers → working → completed with artefact: ranked itinerary JSON plus summary message. Client then sends a follow-up in context C ("same trip, add hotels near the venue") creating Task 2 that reuses trip constraints without resending them. A third request with a new context starts an unrelated trip, preventing constraint bleed. One delegated task is canceled when the user changes plans; the agent confirms canceled state and partial artefacts are marked incomplete. Audit log reconstructs who asked what, which artefacts were delivered, and final states per task.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break A2A task lifecycle: states, messages vs artifacts, contextId into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Retention and privacy cut across the lifecycle: history and artefacts may contain sensitive data, so servers declare retention, support deletion, and avoid echoing full history by default. Large artefacts are delivered by reference with signed, expiring URLs rather than inline payloads, and artefact metadata (media type, size, checksum) lets clients verify integrity before use. Task lists and filtering APIs help clients reconcile after crashes — listing non-terminal tasks for a context is the recovery path when a client loses local state. Metrics per state (time in working, input-required frequency, failure classes) reveal whether an agent's skills match its card's promises.
 
-## Worked example (hypothetical)
+Clients should also render state transitions incrementally rather than waiting for terminal states, because visible progress — working, waiting for input, delivering artefacts — is what makes long delegation tolerable in interactive products.
 
-Suppose a team must apply A2A task lifecycle: states, messages vs artifacts, contextId under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Concept | Purpose | Lifetime | Client handling |
+|---|---|---|---|
+| Message | conversation, clarification, status | turn | display, answer input-required |
+| Artefact | deliverable output | task + retention | validate, store, cite |
+| Task | unit of work with lifecycle | until terminal + retention | poll/stream, cancel, budget |
+| Context | grouping related tasks/messages | collaboration | reuse for follow-ups, new for isolation |
+| History | prior messages in task/context | server retention policy | request explicitly, cap size |
 
-## Follow-up questions to expect
+## Failure modes & traps
+Treating status messages as artefacts, so automation consumes chatter as deliverables. New context per message, forcing agents to re-ask constraints; or one eternal context leaking sensitive data across unrelated work. Polling terminal tasks forever, or assuming completed means correct — validate artefacts. Cancellation assumed instant while agent keeps spending. Input-required with no timeout, tasks hanging indefinitely. History growth unbounded, blowing response sizes and privacy retention.
 
-- How would you measure whether A2A task lifecycle: states, messages vs artifacts, contextId is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Message vs artefact?** A: Messages converse; artefacts deliver. Automation consumes artefacts; humans read both.
+**Q: When reuse contextId?** A: Follow-ups needing prior constraints; new context for unrelated/sensitive work to bound sharing.
+**Q: Task stuck in working?** A: Heartbeat/status timestamps, client timeout policy, cancellation, escalation path.
+**Q: Auth-required vs failed?** A: Auth-required is resumable pause for credentials/consent; failed is terminal.
+**Q: Duplicate message send on retry?** A: Client message IDs with server dedupe; task creation idempotent per key.
 
 ## Cheat sheet
+- States: submitted, working, input/auth-required, completed/failed/canceled/rejected.
+- Messages = conversation; artefacts = deliverables; contextId groups collaboration.
+- Reuse context for follow-ups; new context bounds data sharing.
+- Cancellation cooperative; terminal state reported truthfully.
+- Validate artefacts; completed ≠ correct.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Primary sources
 
-## Mastery check
 
-- Explain A2A task lifecycle: states, messages vs artifacts, contextId in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/

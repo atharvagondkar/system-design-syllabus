@@ -7,62 +7,82 @@ order: 363
 
 > 17.3 Agent harness, context & memory engineering · Priority P1
 
-## Why this matters
+## Definition
 
-Human-in-the-loop design: approvals, interrupts, escalation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+**Human-in-the-loop (HITL)** design decides where a person must approve, correct, or take over an agent's work: **approvals** before consequential actions, **interrupts** that pause a running agent for input or redirection, and **escalation** paths when the agent is stuck, uncertain, or out of its authority. Good HITL is a designed interface with explicit triggers, context packages for the human, timeouts, and resume mechanics — not a vague promise that "a human reviews things".
 
-## Core intuition
+## Diagram
 
-Approval UX and state machine for pausing runs (minutes to days), editing proposed actions, and resuming; timeout/default-deny policy. Scaling angle: approval queues as the throughput bottleneck and rubber-stamping risk.
+```text
++--------------------+     +--------------------+     +--------------------+
+| agent proposes     |     | human approval     |     | execute or revise  |
+| action             | --> | gate               | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- escalation path ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Intuition
 
-## Deep dive
+Full autonomy and full manual control are both wrong defaults. The design variable is *which decisions* need a human, based on irreversibility, impact, and model confidence. Reversible, low-impact actions should flow without friction; irreversible or high-impact actions need approval; low-confidence situations need escalation. Every approval request taxes human attention, so the system must spend that attention where it buys the most risk reduction — an agent that asks permission for everything trains humans to approve everything, which is worse than asking rarely and meaningfully.
 
-- **Approval UX and state machine for pausing runs (minutes to days)** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Editing proposed actions, and resuming** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Timeout/default-deny policy. Scaling angle** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Approval queues as the throughput bottleneck and rubber-stamping risk** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works
 
-## How to reason about it in an interview
+**Approval gates.** Classify actions by reversibility × impact. Auto-allow reversible/low-impact (read, draft, sandbox edits). Approve-before-execute for irreversible/high-impact (send external email, payment, deploy, delete). The approval request must carry a decision-ready package: what action, exact arguments/diff, why the agent proposes it, expected effect, and undo options. Approving a vague summary is rubber-stamping; approving a concrete diff is review.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Human-in-the-loop design: approvals, interrupts, escalation into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Interrupts.** The human can pause a running agent, inject correction or new information, and resume; the agent can also interrupt itself to ask a clarifying question. Mechanically this needs durable state: checkpoint the run, release compute, resume on response with the human's input appended to context. Streaming UIs (AG-UI-style events) surface progress so interrupts are informed.
 
-## Worked example (hypothetical)
+**Escalation.** Triggers: confidence below threshold, repeated tool failures, policy denial, budget exhaustion, out-of-scope request, user frustration signals. Escalation hands over with a summary package — goal, progress, attempts, current state, recommended next step — to a human or a more capable agent, with SLA expectations.
 
-Suppose a team must apply Human-in-the-loop design: approvals, interrupts, escalation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```
+gate if: irreversible OR impact > threshold OR confidence < floor
+approval package = action + exact args/diff + rationale + effect + undo path
+timeout policy: expire -> cancel action (safe default) or proceed (only if pre-authorised class)
+measure: approval rate, override rate, time-to-decide, incidents per 1k actions
+```
 
-## Follow-up questions to expect
+**Feedback loop:** approval/override decisions are labelled data — they reveal where gates are misplaced and where the agent errs; review override patterns and adjust thresholds, prompts, or policy. **Timeouts:** an approval that never comes must resolve safely — cancel by default for irreversible actions, with reminders and delegation to a backup approver.
 
-- How would you measure whether Human-in-the-loop design: approvals, interrupts, escalation is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Worked example
 
-## Common traps
+Hypothetical: a customer-support agent drafts replies and can issue refunds. Policy: replies auto-send for informational intents; refunds ≤ $25 auto-issue; refunds $25–$200 need agent-lead approval with the conversation, order, and rationale attached; above $200 escalate to a human specialist. Of 1,000 daily cases, suppose 700 auto-resolve, 220 need reply review, 60 need refund approval, 20 escalate. If review takes 40 seconds average, human time is roughly 3.1 hours/day versus reviewing everything at 11 hours. Override data shows leads reject 8% of refund proposals, mostly one intent category — a signal to fix that flow or lower its auto-limit. The numbers are hypothetical; the tiering by impact and the override feedback loop are the design.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| HITL mode | Human role | Latency added | Best for | Risk |
+|---|---|---|---|---|
+| Approve-before-execute | Gatekeeper | Minutes–hours | Irreversible, high-impact actions | Approval fatigue, rubber-stamping |
+| Review-after (audit) | Auditor | None upfront | Reversible actions, quality sampling | Harm done before review |
+| Interrupt/steer | Collaborator | Interactive | Long creative/analytical runs | Human becomes bottleneck |
+| Escalation on uncertainty | Rescuer | When triggered | Low-confidence, stuck, out-of-scope | Trigger thresholds mis-set |
+| Full autonomy + monitoring | Supervisor of metrics | None | Proven, low-risk, high-volume | Silent drift without sampling |
+
+## Failure modes & traps
+
+- **Approval fatigue:** gating low-risk actions trains reflexive approval; reserve gates for irreversible/high-impact decisions.
+- **Context-free approvals:** "Approve action?" without diff, rationale, or effect is not review; package the decision.
+- **No timeout policy:** runs hang forever awaiting approval; expire safely, remind, delegate.
+- **Escalation without handover package:** the human restarts from zero; summary, attempts, and state must travel.
+- **Ignoring override data:** rejections are free labelled feedback; unreviewed, the same errors recur.
+- **Confidence theatre:** gating on uncalibrated model self-confidence; validate thresholds against actual error rates.
+
+## Interview follow-ups
+
+**Q: Which actions get approval gates?** A: Irreversible or high-impact ones — sends, payments, deploys, deletions — classified by reversibility × impact, not by tool name alone.
+
+**Q: How do you avoid rubber-stamping?** A: Few, meaningful gates; decision-ready packages with exact diffs; monitor approval/override rates and decision times.
+
+**Q: What happens when approval times out?** A: Safe default — cancel the irreversible action, remind and delegate to a backup approver; never silently proceed.
+
+**Q: How do interrupts work mechanically?** A: Durable checkpoint, compute released, human input appended on resume; progress streaming makes the interrupt informed.
+
+**Q: How do HITL decisions improve the system?** A: Overrides are labelled data: they retune thresholds, reveal weak flows, and build eval sets.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Human-in-the-loop design: approvals, interrupts, escalation in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Gate by irreversibility × impact; spend human attention where it buys risk reduction.
+- Approval package: action, exact args/diff, rationale, effect, undo.
+- Interrupts need durable checkpoint + resume; escalation needs handover package.
+- Timeout resolves safely: cancel irreversible actions by default.
+- Measure approval/override rates; feed overrides back into design.
+- Calibrate confidence triggers against real error rates.

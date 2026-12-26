@@ -7,60 +7,72 @@ order: 275
 
 > 14.1 Pipelines & quality · Priority P0
 
-## Why this matters
+## Definition
 
-Streaming ingestion design (clickstream/events) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Streaming ingestion is the collector tier that receives high-volume events — clicks, impressions, app telemetry, IoT readings — validates and buffers them, and delivers them durably to a log such as Kafka/Kinesis for downstream processing. It is the front door of every analytics and ML system: design decisions here (schema validation, buffering, loss policy, partitioning key) determine data quality and cost everywhere downstream. The classic prompt: design clickstream ingestion for a product with tens of millions of daily users.
 
-## Core intuition
+## Intuition
 
-Collector tier, schema validation, buffering to Kafka, loss vs latency trade-offs. Analytics-event design staple.
+Clients are unreliable, networks drop, and traffic is spiky; downstream consumers want clean, ordered-enough, deduplicatable events. The collector's job is to absorb that mismatch: accept fast, acknowledge only what is durably buffered, shed or degrade gracefully under overload, and never let a malformed event poison the stream. Think of it as a shock absorber between chaotic producers and orderly consumers.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```
+[Clients: SDK buffer] --> [Collector] --> [Kafka partitions] --> [Consumers]
+   validate schema at edge; malformed -> dead-letter topic
+```
 
-- **Collector tier** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Schema validation, buffering to Kafka, loss vs latency trade-offs. Analytics-event design staple** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Architecture: client SDK batches events (e.g., flush every 10 s or 50 events) and sends HTTPS to a load balancer; stateless collector services authenticate, validate against a schema registry, enrich minimally (server timestamp, geo from IP, user-agent parsing), and produce to Kafka partitioned by a key such as user_id or session_id to preserve per-user ordering. Kafka retention (days) decouples ingestion from processing; stream processors (Flink/Spark Streaming) or warehouse loaders consume at their own pace. Sizing maths:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Streaming ingestion design (clickstream/events) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+events/day = DAU x events_per_user_day
+avg EPS = events/day / 86400; peak EPS = avg x peak_factor (3-10x)
+bandwidth = peak EPS x avg_event_bytes; storage/day = events x bytes x replication
+partitions >= peak EPS / per-partition throughput (~10-50k msg/s typical)
+```
 
-## Worked example (hypothetical)
+Delivery semantics: SDKs retry with backoff, so duplicates are guaranteed; every event carries a client-generated UUID and event timestamp, enabling downstream dedupe. Acknowledgement policy trades loss vs latency: ack after Kafka write with `acks=all` and min in-sync replicas gives durability at some latency; ack-on-receive is faster and loses data on collector crash. Backpressure: when Kafka or collectors saturate, options are client-side buffering, sampling low-value events, or load-shedding with 429s — decided in advance per event priority. Schema validation at the edge rejects or quarantines malformed events to a dead-letter topic with reason codes, never silently drops.
 
-Suppose a team must apply Streaming ingestion design (clickstream/events) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: 20M DAU, 60 events/user/day = 1.2B events/day ≈ 13,900 EPS average; peak factor 5 gives ~70,000 EPS. At 500 bytes/event average, peak ingress ≈ 35 MB/s ≈ 280 Mbps; daily volume 600 GB, ×3 replication = 1.8 TB/day into Kafka, 7-day retention ≈ 12.6 TB before compression (columnar/batch compression typically 3–5x on JSON-ish events). Partitioning by user_id hash into, say, 200 partitions gives ~350 EPS/partition at peak — comfortable — while preserving per-user order for sessionisation. Collectors: if one instance handles 5,000 EPS with validation, peak needs 14 instances plus headroom; autoscale on request rate with pre-warmed minimums for morning ramp. Loss budget stated explicitly: analytics tolerates 0.1% loss; billing-adjacent events travel a separate, stricter path.
 
-- How would you measure whether Streaming ingestion design (clickstream/events) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Choice | Pros | Cons | Notes |
+| --- | --- | --- | --- |
+| HTTPS collector + Kafka | Full control, portable | Operate collectors | Default interview answer |
+| Kinesis/Pub/Sub managed | Less ops, auto-scale | Cost, limits, lock-in | Shard/throughput maths still needed |
+| Direct client → Kafka | Fewer hops | Auth/security nightmare | Almost never for public clients |
+| Ack after durable write | Minimal loss | Higher latency | For valuable events |
+| Ack on receive + buffer | Fast, smooth | Loss on crash | High-volume telemetry |
+| Validate at edge | Clean stream | Collector CPU, schema ops | Quarantine, don't drop |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- **Retry duplicates without event IDs**: every network blip double-counts; UUID + dedupe window downstream is non-negotiable.
+- **Hot partitions**: partitioning by a skewed key (one celebrity user, one huge tenant) saturates a single partition while others idle.
+- **Clock skew**: client timestamps lie; store both client event time and server receive time, and decide which drives windowing.
+- **Schema drift**: app release ships renamed fields; unvalidated, downstream jobs break or silently null. Registry with compatibility checks plus quarantine topic.
+- **No load-shedding plan**: a viral spike or retry storm melts collectors, losing everything instead of sampled something. Priority tiers and 429 + jittered backoff.
+- **PII in events**: free-text fields and URLs leak emails/tokens into the lake; allowlist fields, scrub at collector, govern retention.
+- Oversized events (embedded payloads) blowing message-size limits; store blobs separately, pass references.
+
+## Interview follow-ups
+
+**Q: How do you guarantee no event loss?** A: You don't absolutely; you bound it — SDK disk buffering, retries with IDs, ack after replicated Kafka write, and a stated loss budget per event class with monitoring on drop rates.
+**Q: Ordering guarantees?** A: Per-partition only; partition by user/session for local order, accept global disorder, use event time + watermarks downstream.
+**Q: Traffic spikes 10x for an hour. What happens?** A: Collectors autoscale, Kafka absorbs burst within retention, consumers lag but catch up; if ingress exceeds provisioned throughput, shed low-priority events first per policy.
+**Q: How do schemas evolve safely?** A: Registry-enforced backward compatibility, additive changes, version field on every event, quarantine for violators with producer alerts.
+**Q: Cost levers?** A: SDK batching and compression, sampling verbose debug events, tiered retention (hot Kafka days, object storage months), right-sized partitions.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Streaming ingestion design (clickstream/events) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Size it: EPS avg/peak, bytes/event, bandwidth, retention × replication, partition count.
+- Collector: auth, validate, enrich lightly, produce to Kafka; quarantine bad events with reasons.
+- Every event: UUID, client + server timestamps, schema version; duplicates expected, dedupe downstream.
+- Partition by user/session for local ordering; watch skew.
+- Ack policy = loss/latency trade, stated per event class; load-shed by priority.
+- SDK batching + compression + jittered retries protect the front door.

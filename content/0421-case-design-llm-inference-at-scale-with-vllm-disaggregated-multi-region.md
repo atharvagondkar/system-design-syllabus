@@ -7,63 +7,78 @@ order: 421
 
 > 17.9 Latest AI case playbooks · Priority P0
 
-## Why this matters
+## Prompt and objective
 
-Case: design LLM inference at scale with vLLM (disaggregated, multi-region) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Design LLM inference at scale with vLLM: serve a 70B-class open model (plus a small 8B router/summariser) to 50k concurrent users across three regions, p95 time-to-first-token (TTFT) under 800 ms, p95 inter-token latency under 60 ms, 99.9% availability, and cost per million output tokens minimised without breaching latency. Workloads mix chat, RAG generation and batch summarisation (hypothetical figures throughout).
 
-## Core intuition
+## Diagram
 
-Engine choice, prefill/decode pools, KV-aware routing, prefix-cache strategy, autoscaling and cost per token. Follow-ups: GPU shortage, a hot tenant, model upgrade rollout, and TTFT SLO breach diagnosis.
+```text
++--------------------+     +--------------------+     +--------------------+
+| global requests    |     | regional vLLM      |     | GPU pools          |
+|                    | --> | (disaggregated)    | --> |                    |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- failover / capacity ----+
+```
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Clarifying questions to ask first
 
-## Deep dive
+- Model sizes, context lengths, and quantisation tolerance — FP8/INT8 acceptable for which traffic?
+- Traffic shape: peak tokens/s, prompt:output ratio, diurnal pattern, burst factor?
+- Latency definition: TTFT vs end-to-end, streaming assumed, per-tenant SLO tiers?
+- GPU supply: owned vs cloud, spot tolerance, regions with capacity, interconnect (NVLink/InfiniBand) available?
+- Prefix sharing: how much shared system prompt / RAG context exists for prefix caching to exploit?
 
-- **Engine choice** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Prefill/decode pools, KV-aware routing** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Prefix-cache strategy** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Autoscaling and cost per token. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Model upgrade rollout, and TTFT SLO breach diagnosis** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Structure of the answer
 
-## How to reason about it in an interview
+Layers: global routing (region + tenant + model), per-region gateway (auth, rate limits, admission control), inference pools split by model and SLO tier, and within a pool, vLLM replicas with continuous batching, PagedAttention KV-cache management, prefix caching, and optionally disaggregated prefill/decode. Then capacity maths, autoscaling signals, and failure handling.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Case: design LLM inference at scale with vLLM (disaggregated, multi-region) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Quantified model solution
 
-## Worked example (hypothetical)
+Why vLLM: continuous batching admits requests at iteration granularity instead of waiting for a whole batch; PagedAttention pages the KV cache like virtual memory, cutting fragmentation waste from ~60–80% (static allocation) to under ~4%, which directly raises batch size and throughput. Prefix caching reuses KV blocks for shared system prompts/RAG boilerplate.
 
-Suppose a team must apply Case: design LLM inference at scale with vLLM (disaggregated, multi-region) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical capacity maths: a 70B model in FP8 ≈ 70 GB weights; on 2×80 GB GPUs with tensor parallelism TP=2, ~70 GB remains for KV cache. KV per token for a GQA model with 80 layers, 8 KV heads, head-dim 128, fp8 KV: `2 (K+V) × 80 × 8 × 128 × 1 byte ≈ 164 KB/token`. 70 GB KV ≈ 425k tokens resident — e.g. 100 concurrent requests × 4k context. Decode is memory-bandwidth bound: each step reads all weights, so larger batches amortise that read; expect (hypothetical) 2,500–4,000 output tok/s per replica at moderate batch, falling per-request latency as batch grows — the throughput/latency frontier you tune with `max_num_seqs` and a token budget per step.
 
-## Follow-up questions to expect
+Demand: 50k concurrent users, 10% actively generating, 30 tok/s per stream → 150k output tok/s peak; at 3k tok/s per replica → 50 replicas, +30% headroom and N+1 per AZ → ~70 replicas (140 GPUs) split across regions by user gravity. Prefill is compute-bound and spiky with long RAG prompts; decode is bandwidth-bound and steady — that asymmetry motivates disaggregation: prefill pool (compute-optimised, larger TP) streams KV blocks to decode pool over fast interconnect. Disaggregate only when prompt lengths are long and TTFT SLOs tight; otherwise the KV-transfer complexity and failure modes cost more than they save.
 
-- How would you measure whether Case: design LLM inference at scale with vLLM (disaggregated, multi-region) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Scheduling: admission control with per-tenant token buckets; priority queues (interactive > batch); batch jobs fill valleys and preempt first. Speculative decoding with a small draft model can give 1.5–2.5× decode speedup when acceptance rates are high; measure per workload. Autoscale on queued tokens and KV-cache utilisation, not GPU % — a replica at 95% KV occupancy is full even if SMs look idle. Scale-to-zero only for the 8B tier; 70B cold start (weight load + CUDA graphs) is minutes, so keep warm pools and pre-pull weights to local NVMe.
 
-## Common traps
+Multi-region: route by latency + capacity, pin sessions where prefix cache warmth matters, replicate only weights and config — KV state never crosses regions; failover sheds batch traffic first, then degrades 70B requests to the 8B model with a visible quality flag rather than queueing unboundedly.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Two alternates, and when each wins
 
-## Cheat sheet
+**Managed model APIs**: win below a sustained utilisation threshold (roughly, when GPUs would idle >50% of the day) and when model choice changes monthly. **Self-hosted vLLM**: wins at steady high volume, strict residency, fine-tuned weights, or when per-token API pricing exceeds amortised GPU cost — compute the crossover explicitly with utilisation in the denominator. TensorRT-LLM/SGLang are engine alternates: TRT-LLM for max single-model throughput on NVIDIA, SGLang when structured generation / prefix-heavy agent workloads dominate.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## Scaling and cloud mapping
 
-## Mastery check
+AWS: EKS with GPU node pools (p5/g6e class), Karpenter, S3 weight distribution, ALB + custom router. GCP: GKE with A3/A4 nodes, Cloud Storage, global external LB. Azure: AKS with ND-series, Blob storage, Front Door. On every cloud: reserve baseline capacity (reservations/committed use), burst on spot for batch tier only, and treat GPU quota as a launch-blocking dependency requested months ahead.
 
-- Explain Case: design LLM inference at scale with vLLM (disaggregated, multi-region) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+## Traps
+
+Sizing on requests/s instead of tokens; ignoring KV-cache as the real concurrency limit; TP across nodes without NVLink (all-reduce over Ethernet kills decode); autoscaling on CPU/GPU utilisation; one pool for interactive and batch; no admission control, so overload becomes timeouts for everyone; quantising without eval gates.
+
+## Interview follow-ups
+
+**Q: TTFT p95 breaches but decode is fine. Diagnose.** A: Prefill queueing — long prompts head-of-line block; chunked prefill, prefill/decode disaggregation, or prompt-length-based routing.
+
+**Q: How does prefix caching change routing?** A: Route by prefix hash for cache affinity, balanced against load; measure hit rate — a shared 2k-token system prompt can halve prefill cost.
+
+**Q: A GPU node dies mid-generation.** A: Requests on that replica fail; gateway retries idempotent generations on another replica, streaming clients resume with the partial output as context; no attempt to migrate KV state.
+
+**Q: When is TP=4 worse than TP=2?** A: When interconnect bandwidth makes all-reduce per layer dominate; decode steps are small, so communication latency, not FLOPs, sets the floor.
+
+**Q: Prove self-hosting is cheaper.** A: Cost per million tokens at measured utilisation including idle headroom, ops, and egress — compare against API price at the same SLO, not peak throughput.
+
+## Rubric and 60–90s closing
+
+Strong answers do KV-cache and tokens/s maths, separate prefill from decode economics, schedule by SLO tier with admission control, and name the utilisation crossover vs APIs. Close: "vLLM pools sized by KV memory and output tokens, continuous batching with prefix caching, disaggregation only where TTFT demands it, and routing that sheds batch before interactive — latency protected by admission control, cost by utilisation."
+
+## Primary sources
+
+
+- AWS Documentation, Choosing an AWS compute service (EC2, Lambda, ECS/EKS, Fargate, Batch): https://docs.aws.amazon.com/decision-guides/latest/decision-guides/choosing-aws-compute-service.html?tag=sekin0c-20
+- Google Cloud Documentation, Select a managed container runtime environment (Cloud Run incl. functions, GKE Autopilot): https://cloud.google.com/architecture/select-managed-container-runtime-environment
+- Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq

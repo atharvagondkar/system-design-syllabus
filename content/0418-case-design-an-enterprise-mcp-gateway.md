@@ -5,64 +5,78 @@ order: 418
 ---
 # Case: design an enterprise MCP gateway
 
-> 17.9 Latest AI case playbooks · Priority P0
+## Prompt, objective and constraints
+Design an enterprise gateway through which all AI agents and assistants access MCP (Model Context Protocol) tool servers — internal systems (CRM, ticketing, code, data warehouse) and approved third-party servers — with centralised security, policy, observability and cost control. Objective: enable broad tool access for agents without each team wiring credentials and security independently, and without shadow MCP servers bypassing controls. Constraints: regulated data, multiple identity providers/tenants, existing MCP clients (IDEs, chat assistants, agent frameworks), latency-sensitive interactive use, audit requirements.
 
-## Why this matters
+## Diagram
 
-Case: design an enterprise MCP gateway is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+```text
++--------------------+     +--------------------+     +--------------------+
+| enterprise hosts   |     | MCP gateway +      |     | internal MCP       |
+|                    | --> | registry           | --> | servers            |
++--------------------+     +--------------------+     +--------------------+
+         ^                                                     |
+         +---- revoke in seconds ----+
+```
 
-## Core intuition
+## Clarifying questions
+- Scale: users/agents, tool calls/day, servers count? Assume 20k employees, 150 approved servers, 3M tool calls/day, peak 300 calls/sec.
+- Deployment: cloud, on-prem, hybrid? Assume hybrid — some servers must run near internal systems; gateway federates.
+- Risk tiers: read-only vs state-changing vs irreversible tools; data classifications per server.
+- Client types and auth: interactive user-delegated vs autonomous agent workloads.
 
-Approved server registry, OAuth/token brokering, tool pinning, per-team allowlists, rate limits, audit and rollout. Follow-ups: tool poisoning incident, shadow MCP servers, and latency budget of the gateway hop.
+## Structure of the answer
+Server registry and approval → identity and token brokering → policy enforcement (allowlists, scopes, confirmation) → protocol handling (MCP transports, tool definition pinning) → observability/audit → operations (rollout, incident response, shadow-server discovery).
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Quantified model solution
+**Registry and approval.** Central catalogue of MCP servers: owner, version, tool definitions (name/description/schema) hashed and pinned at approval, data classification, permission scopes, egress destinations. Definition changes block pending re-approval with diff review — the rug-pull defence. Per-team/role allowlists determine which servers/tools each client population sees; tool lists are filtered per caller, reducing both risk and context bloat (150 servers × 20 tools = 3,000 tool definitions is unusable context; filtered views show tens).
 
-## Deep dive
+**Identity and token brokering.** Users authenticate via enterprise IdP (OIDC/SAML); agents present workload identity plus user-delegated grant where applicable. The gateway brokers downstream credentials: OAuth token exchange/on-behalf-of for SaaS APIs, vaulted secrets for internal systems, short-lived audience-bound tokens per call. Clients and agents never see raw downstream credentials. Effective permission = user grant ∩ agent policy ∩ tool scope ∩ resource policy.
 
-- **Approved server registry, OAuth/token brokering** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Per-team allowlists** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Audit and rollout. Follow-ups** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Tool poisoning incident, shadow MCP servers, and latency budget of the gateway hop** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Policy enforcement.** Per-tool scopes (read/write/delete, resource constraints, value caps), argument validation against schemas plus semantic rules (recipient domains, amount limits), DLP scanning of arguments/results for secrets/PII, egress allowlists, rate limits per user/team/tool in calls and data volume, confirmation gates for irreversible actions with parameter display, idempotency keys for state-changing calls.
 
-## How to reason about it in an interview
+**Protocol and performance.** Gateway speaks MCP to clients (streamable HTTP/SSE; stdio servers wrapped/hosted in managed runtime with sandboxing — restricted filesystem/network, resource limits). Hypothetical budget: gateway adds p95 ≤ 25ms per call (auth cached, policy compiled, DLP streaming where possible) against tool latencies 50ms–3s; 300 calls/sec peak is modest for stateless replicas; connection management for long-lived SSE sessions is the scaling concern, handled with sticky-free session state in Redis-class store and regional deployment near users/servers.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Case: design an enterprise MCP gateway into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Observability and audit.** Every call logged: caller chain (user/agent/grant), server/tool definition version, argument hash plus vaulted payload for reconstruction, policy decisions, latency, outcome. Dashboards per server/tool/team: volume, error rate, denial rate, data volume egress. Anomaly alerts: novel destinations, volume spikes, denial storms (possible injection probing). Audit retention per regulatory need, tamper-evident storage.
 
-## Worked example (hypothetical)
+**Shadow MCP control.** Endpoint/network discovery for unapproved servers, IDE/client configuration management pushing gateway endpoints, egress rules so direct server connections fail, and a fast approval path so teams are not incentivised to bypass.
 
-Suppose a team must apply Case: design an enterprise MCP gateway under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Deployment mapping.** AWS: EKS/ECS gateway, ALB, IAM + Secrets Manager/KMS, DynamoDB/Postgres registry, ElastiCache sessions, WAF. GCP: GKE/Cloud Run, Cloud Load Balancing, IAM/Secret Manager, Cloud SQL, Memorystore. Azure: AKS/Container Apps, API Management or App Gateway, Entra ID, Key Vault, Azure SQL/Cosmos, Azure Managed Redis. On-prem/hybrid: same gateway container near internal systems, federated registry/policy sync.
 
-## Follow-up questions to expect
+## Alternatives and when each wins
+**Direct client-to-server connections with endpoint management** wins for tiny, trusted, read-only deployments — zero gateway latency/complexity, but no central policy, audit or credential brokering. **Per-team gateways** win when domains have genuinely different compliance regimes and central team is a bottleneck, at the cost of inconsistent policy. **Central enterprise gateway** wins at scale with mixed risk tiers, regulated data and audit needs — the stated constraints.
 
-- How would you measure whether Case: design an enterprise MCP gateway is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Scaling
+Stateless gateway replicas behind load balancers; policy and registry cached with push invalidation (revocation must propagate in seconds); session state externalised; regional cells for latency and data residency; per-server circuit breakers and bulkheads so one failing MCP server cannot cascade; load shedding by priority (interactive over batch agents). Watch DLP scanning cost at high payload volumes — tier inspection by data classification.
 
-## Common traps
+## Traps
+- Approving servers once with silent auto-updates; rug pulls inherit trust.
+- Tool descriptions treated as trusted instructions in client context.
+- Gateway brokering credentials but not scoping them per tool/resource.
+- Showing all tools to all callers: context bloat plus unnecessary attack surface.
+- Audit logs without definition versions, making past-call reconstruction impossible.
+- Approval process so slow that shadow servers proliferate.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q: Tool poisoning incident response?** A: Pinning blocks changed definitions; revoke server version at gateway, audit historical calls under prior definitions, rotate brokered credentials, notify owners/users.
+**Q: Shadow MCP servers?** A: Discovery, network egress control, managed client config, and a fast approval lane; measure bypass attempts.
+**Q: Latency budget of the gateway hop?** A: p95 ≤ ~25ms added via auth/policy caching and compiled policies; DLP tiered by classification; regional deployment.
+**Q: Local stdio servers?** A: Host in managed sandboxed runtime or wrap with endpoint agent enforcing same policy/audit; never unsandboxed with user credentials.
+**Q: Per-team allowlists vs global?** A: Global registry, team/role-scoped views and scopes; least privilege by default, expansion by approval.
 
-## Cheat sheet
+## Rubric
+Strong answers: registry with pinned definitions and re-approval, identity + token brokering with scoped grants, per-caller tool filtering, argument/DLP/egress policy, confirmation gates, complete audit with versions, shadow-server control, quantified latency/scale. Weak answers: a reverse proxy with API keys and logging, ignoring definition integrity and credential scoping.
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
+## 60–90 second closing
+"The gateway is the control plane for tool access: servers are registered, vetted and pinned by definition hash, so rug pulls block pending re-approval. Callers authenticate as users or agents with delegated grants; the gateway brokers short-lived, scoped downstream credentials so clients never hold raw secrets. Policy — allowlists, per-tool scopes, argument validation, DLP, egress rules, confirmation for irreversible actions — is enforced per call, and every call is audit-logged with definition versions. Filtered tool views keep context usable and attack surface small. With p95 overhead around 25ms and regional stateless replicas, it scales to enterprise volume while making shadow servers both detectable and unnecessary."
 
-## Mastery check
+## Primary sources
 
-- Explain Case: design an enterprise MCP gateway in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+
+- Model Context Protocol, Architecture overview (host/client/server, `server/discover`, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture
+- Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
+- Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
+- Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/
+- AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html
+- Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
+- Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference
