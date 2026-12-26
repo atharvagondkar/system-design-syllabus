@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,57 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="object-vs-block-vs-file-storage">Object vs block vs file storage</h1>
-<blockquote>8.1 Storage types &amp; object storage · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Object vs block vs file storage is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>S3 vs EBS vs NFS/EFS semantics: mutability, latency, sharing model. Choosing storage is in every media/file design.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>S3 vs EBS vs NFS/EFS semantics</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Latency, sharing model. Choosing storage is in every media/file design</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Object vs block vs file storage into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Object vs block vs file storage under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Object vs block vs file storage is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Block storage presents a raw volume of fixed-size blocks that a host formats with a filesystem (AWS EBS, Azure Managed Disks, GCP Persistent Disk). File storage presents a shared hierarchical filesystem with directories, permissions, and POSIX-like semantics over a network protocol (NFS, SMB; AWS EFS, Azure Files). Object storage stores whole objects under flat keys in buckets, accessed over HTTP APIs with metadata, no partial in-place updates (S3, GCS, Azure Blob).</p>
+<h2 id="intuition">Intuition</h2>
+<p>Block storage is a hard drive over the network: one machine owns it, latency is lowest, and you manage the filesystem. File storage is a shared network drive: many machines see the same folders, but coordination semantics cost performance. Object storage is a warehouse of labelled boxes: you hand over a complete box and retrieve it whole by label; it scales to exabytes and is cheap, but you cannot reach in and change one item inside the box.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Block:  [Host FS] --&gt; [Volume: fixed blocks]        (one host, low latency)
+File:   [Many hosts] --&gt; [Shared FS: dirs/POSIX]    (shared namespace)
+Object: [Clients] --&gt; [HTTP API: PUT/GET by key]    (flat, whole-object)</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>The differences follow from the unit of access and who manages metadata. Block: the host filesystem owns metadata; the service guarantees durable blocks, typically single-attach (multi-attach exists with caveats), latency sub-millisecond to a few ms, IOPS provisioned (gp3 baseline 3,000 IOPS, io2 up to 256,000). File: the service owns metadata and locking; consistency is close-to-open or stronger depending on protocol; throughput scales with size or provisioned modes; metadata operations (stat, list) are the usual bottleneck. Object: flat keyspace, prefix-based listing, strong read-after-write consistency on S3/GCS/Azure Blob today, objects from bytes to 5 TB (S3 single PUT 5 GB, multipart to 5 TB), per-request pricing, and durability engineered to 11 nines by erasure coding across facilities.</p>
+<pre><code>cost shape: block ~ $/GB-month + provisioned IOPS
+            file  ~ $/GB-month (higher) + throughput
+            object~ $/GB-month (lowest) + per-request + egress</code></pre>
+<p>Databases want block (random small writes, fsync semantics). Shared application content, home directories, and legacy apps expecting paths want file. Backups, media, data lakes, static assets, and anything accessed by key over HTTP want object. Latency ordering is block &lt; file &lt; object for small operations; throughput at scale reverses for large sequential reads via parallelism.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a service stores 40 TB of user uploads, reads each file a few times in the first week, then rarely. On block volumes at a hypothetical $0.08/GB-month, storage alone is about $3,280/month and you operate filesystems and replication yourself. On object storage at $0.023/GB-month it is about $920/month, with lifecycle rules moving cold data to infrequent-access tiers at roughly half that. The database beside it, 2 TB with 20,000 random IOPS, belongs on block storage regardless of the per-GB price, because object storage cannot serve 8 KB random writes with fsync latency. A shared config/content directory mounted by 50 app servers belongs on file storage despite higher $/GB, because the alternative — syncing files to each host — is an operational liability.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Aspect</th><th>Block</th><th>File</th><th>Object</th></tr></thead><tbody>
+<tr><td>Access unit</td><td>4 KB blocks, random</td><td>Files/directories, POSIX</td><td>Whole objects by key, HTTP</td></tr>
+<tr><td>Sharing</td><td>Usually one host</td><td>Many hosts, locking</td><td>Unlimited readers via API/CDN</td></tr>
+<tr><td>Latency</td><td>Lowest (sub-ms–ms)</td><td>Low-ms, metadata-bound</td><td>Tens of ms first byte</td></tr>
+<tr><td>Scale</td><td>TB per volume</td><td>TB–PB per filesystem</td><td>Exabytes per bucket</td></tr>
+<tr><td>Updates</td><td>In-place byte writes</td><td>In-place file writes</td><td>Replace whole object (or multipart)</td></tr>
+<tr><td>Cost/GB</td><td>Medium + IOPS</td><td>Highest</td><td>Lowest + requests/egress</td></tr>
+<tr><td>Fits</td><td>Databases, boot volumes</td><td>Shared content, legacy apps</td><td>Media, backups, lakes, static</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Object vs block vs file storage in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Running a database on object storage directly (without a storage engine designed for it) and discovering no random-write or fsync semantics.</li>
+<li>Treating S3 prefixes as directories for performance or rename semantics: rename is copy+delete, listing is eventually consistent in some edge cases historically, and hot prefixes once throttled.</li>
+<li>File storage metadata storms: millions of tiny files and directory listings collapse throughput long before bandwidth limits.</li>
+<li>Block volume snapshots mistaken for backups with retention and cross-region copies configured.</li>
+<li>Ignoring per-request and egress pricing on object storage for chatty small-object workloads.</li>
+<li>Multi-attach block volumes without a cluster filesystem corrupting data.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q1: Where do you store 100 million user photos?</strong> Object storage plus CDN; metadata in a database. Block/file cannot scale or serve HTTP delivery economically.</p>
+<p><strong>Q2: Why not put everything on file storage for simplicity?</strong> Cost per GB, metadata bottlenecks, and weaker scale; and databases still prefer block semantics.</p>
+<p><strong>Q3: An app needs shared POSIX access and strong consistency. Options?</strong> Managed NFS (EFS/FSx, Azure Files, Filestore) accepting metadata limits, or redesign to object storage with a metadata service.</p>
+<p><strong>Q4: How does object storage achieve 11 nines durability?</strong> Erasure coding/replication across devices and facilities with continuous repair; durability is about not losing objects, distinct from availability.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Block = network hard drive, one host, lowest latency, databases.</li>
+<li>File = shared filesystem, POSIX, metadata-bound, legacy/shared content.</li>
+<li>Object = flat keys, HTTP, whole-object writes, cheapest at scale, media/backups/lakes.</li>
+<li>S3: 5 GB single PUT, 5 TB multipart max, strong read-after-write.</li>
+<li>Price all three dimensions: capacity, operations/IOPS, egress.</li>
+<li>Rename in object storage is copy + delete; prefixes are not folders.</li>
 </ul></article><nav class='pager'><a href='0163-ordering-and-deduplication-in-event-pipelines.html'>&larr; Ordering and deduplication in event pipelines</a><a class='next' href='0165-object-storage-internals-metadata-multipart-upload.html'>Object storage internals: metadata, multipart upload &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

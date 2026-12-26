@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,59 +532,57 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="partition-key-choice-and-ordering-skew">Partition key choice and ordering/skew</h1>
-<blockquote>7.2 Kafka &amp; stream processing · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Partition key choice and ordering/skew is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Key cardinality, hot partitions, null-key round-robin, ordering only within a partition.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Key cardinality</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Hot partitions</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Null-key round-robin, ordering only within a partition</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Partition key choice and ordering/skew into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Partition key choice and ordering/skew under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Partition key choice and ordering/skew is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>A partition key is the field whose hash (or range) decides which partition of a topic, table, or shard receives a record. In Kafka, all records with the same key go to the same partition (while partition count is fixed), so ordering is guaranteed only within that key's partition, never across the whole topic. The same choice in DynamoDB, Cassandra, or a sharded database also decides load distribution: a key with few distinct values, or one very popular value, creates a hot partition while others idle.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Think of checkout lanes where everyone with the same surname must use the same lane so their receipts stay in sequence. If surnames are evenly spread, lanes balance. If half the customers share one surname, that lane queues while others are empty, and adding lanes does not help that surname. Partitioning therefore trades two things against each other: the ordering and locality you get by co-locating related records, and the parallelism you lose when related records are concentrated.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Record key --hash--&gt; partition (Kafka: murmur2 mod partition count)
+  Same key: same partition, ordered. Null key: sticky batching.
+Skewed key (one celebrity/tenant): hot partition, consumer lag
+Fix: composite key, key salting + merge, more partitions (ordering cost).</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Kafka's default partitioner hashes the key with murmur2 and takes it modulo the partition count; a null key uses a sticky round-robin strategy that fills batches before rotating. Ordering per key holds only if the producer does not reorder retries — set <code>max.in.flight.requests.per.connection</code> appropriately (Kafka's idempotent producer preserves order with up to 5 in flight) and <code>enable.idempotence=true</code>. Consumer parallelism is capped by partition count: extra consumers in a group sit idle.</p>
+<p>Skew is quantified by comparing the busiest partition to the mean:</p>
+<pre><code>mean_load = total_rate / partitions
+skew_ratio = max_partition_rate / mean_load
+usable_parallelism &lt;= total_rate / max_partition_rate   # the hot partition is the ceiling</code></pre>
+<p>A skew ratio near 1.0 is healthy; above roughly 2, tail latency and consumer lag concentrate on one partition. Cardinality matters too: with K distinct keys and P partitions, if K &lt; P some partitions can never receive data under pure key hashing. Remedies include choosing a higher-cardinality key (user_id instead of country), salting a hot key (<code>key#0</code>..<code>key#15</code>) and merging on read, splitting a celebrity key onto a dedicated topic, or using a composite key such as <code>(tenant_id, user_id)</code> when ordering is only needed per user within a tenant. Increasing partition count later breaks key-to-partition mapping for existing keys, so ordering across the change is lost unless you migrate to a new topic.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: an orders topic receives 120,000 events/sec across 60 partitions, so mean load is 2,000/sec per partition. Keying by <code>merchant_id</code> looks natural for per-merchant ordering, but the largest merchant generates 30% of traffic: 36,000/sec lands on one partition, a skew ratio of 18. A single consumer task processing 5,000/sec falls behind by 31,000/sec, accumulating about 111 million messages of lag per hour on that partition while 59 partitions are nearly empty. Re-keying by <code>order_id</code> balances load but loses per-merchant order. Keying by <code>(merchant_id, order_id)</code> also balances, and per-order ordering — the actual requirement, since an order's created/paid/shipped events must stay sequenced — is preserved. If per-merchant aggregates are needed, a stream processor re-partitions by merchant after a pre-aggregation step that cuts volume 50:1, so the hot key becomes 720/sec and fits.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Key choice</th><th>Ordering kept</th><th>Balance</th><th>Cost</th></tr></thead><tbody>
+<tr><td>Entity id (order_id, user_id)</td><td>Per entity</td><td>Usually good if many entities</td><td>Cross-entity order lost</td></tr>
+<tr><td>Tenant/merchant id</td><td>Per tenant</td><td>Poor with big tenants</td><td>Hot partition, lag</td></tr>
+<tr><td>Null / round-robin</td><td>None</td><td>Best</td><td>Consumers must tolerate any order</td></tr>
+<tr><td>Salted hot key</td><td>Per salt bucket only</td><td>Good</td><td>Read-side merge, dedupe complexity</td></tr>
+<tr><td>Composite (tenant, entity)</td><td>Per entity in tenant</td><td>Good</td><td>Tenant-level scans scatter</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Partition key choice and ordering/skew in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Assuming topic-wide ordering: Kafka never provides it; a global sequence needs one partition and caps throughput at one consumer.</li>
+<li>Low-cardinality keys such as <code>status</code> or <code>country</code> with 200 partitions: most partitions stay empty forever.</li>
+<li>Celebrity keys: one viral post, one giant tenant, one test account sending synthetic load.</li>
+<li>Adding partitions to fix skew: the hot key still hashes to one partition; you only spread the other keys thinner.</li>
+<li>Keying by a field that changes, like email, splitting one entity's history across partitions.</li>
+<li>Forgetting that partition count also caps consumer parallelism and multiplies file handles, replication traffic, and leader-election time.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q1: Your topic has 100 partitions but lag grows on one. First checks?</strong> Compare per-partition rates and key distribution; a skew ratio well above 2 points to a hot key, not undersized consumers. Adding consumers cannot split one partition.</p>
+<p><strong>Q2: How do you keep per-user ordering and still scale past one user's volume?</strong> If one user truly exceeds a partition, ordering and parallelism conflict; salt the key and resequence with per-user sequence numbers at the consumer, accepting buffering.</p>
+<p><strong>Q3: What breaks when partition count increases?</strong> The hash modulo changes, so a key moves partition; consumers may see newer events before older ones still in the old partition. Migrate via a new topic or accept a bounded disorder window.</p>
+<p><strong>Q4: When is a null key correct?</strong> When events are independent (metrics, clicks for aggregate counting) and balance matters more than sequence.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Ordering scope = one partition = one key value; never topic-wide.</li>
+<li>Skew ratio = max partition rate / mean rate; investigate above ~2.</li>
+<li>Consumer parallelism ≤ partition count.</li>
+<li>High cardinality + even popularity is the ideal key; check both.</li>
+<li>Salting spreads a hot key but pushes merge/resequencing to readers.</li>
+<li>Partition-count increases remap keys and break per-key ordering across the change.</li>
 </ul></article><nav class='pager'><a href='0152-kafka-retention-compaction-and-tiered-storage.html'>&larr; Kafka retention, compaction and tiered storage</a><a class='next' href='0154-schema-registry-and-event-schema-evolution.html'>Schema registry and event schema evolution &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

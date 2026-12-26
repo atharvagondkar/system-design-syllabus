@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,60 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="storage-cost-modelling">Storage cost modelling</h1>
-<blockquote>8.2 Backup, DR &amp; data platforms · Priority P2</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Storage cost modelling is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Per-GB-month across tiers, request and egress costs, compression/dedupe savings. FinOps angle on storage choices.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Per-GB-month across tiers</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Request and egress costs, compression/dedupe savings. FinOps angle on storage choices</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Storage cost modelling into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Storage cost modelling under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Storage cost modelling is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Storage cost modelling estimates the total cost of storing and serving data over time, including capacity ($/GB-month by tier), redundancy overhead (replication/erasure coding), requests and operations, data transfer/egress, retrieval fees, minimum-duration charges, and the growth rate of the dataset. The output is a monthly/annual cost curve per design option, not a single $/GB figure.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Storage looks deceptively cheap — cents per GB-month — so designs ignore it until egress, request charges, or replication multipliers produce a bill nobody predicted. The discipline is to model the whole lifecycle: how data arrives, how often it is read, how long it lives, what redundancy it carries, and how it leaves. Most surprises come from movement (egress, retrieval) and multiplication (replicas, versions, derivatives), not from raw capacity.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Stored bytes x tier price  +  requests x price  +  egress x price
+        |                           |                     |
+        +-----------&gt; [Total $/month + unit cost] &lt;-------+</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Build the model from quantities you can estimate: ingest rate, retention, read/write request rates, average object size, egress volume, redundancy factor.</p>
+<pre><code>stored_bytes(t) = ingest_rate x retention   (steady state, before redundancy)
+capacity_cost   = stored_bytes x redundancy_overhead x tier_price
+request_cost    = (PUTs + GETs) x per_request_price
+egress_cost     = bytes_out x egress_price   (often $0.05-0.09/GB, CDN cheaper)
+total_monthly   = capacity + requests + egress + retrieval + monitoring fees</code></pre>
+<p>Growth compounds: data growing 5%/month doubles in 14 months; model at 12/24 months, not just today. Tiering changes capacity price by 2–20× but adds retrieval/minimum-duration terms. Small objects invert the economics: 100 million 10 KB objects are 1 TB of capacity (~$23/month hot) but request charges, metadata, and minimum billable sizes dominate. Egress is frequently the largest line for media: serving 1 PB/month at $0.05/GB is $50,000, dwarfing the $23,000 to store that petabyte hot for a month — hence CDNs and cache-hit-ratio engineering. Reserved/committed-use discounts and lifecycle automation are modelled as multipliers with expiry dates, not permanent facts. Sensitivity analysis on the two or three dominant terms beats false precision on the rest.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a photo service ingests 5 TB/day of originals, keeps derivatives at 30% of original size, retains everything. After one year stored data ≈ 5 × 365 × 1.3 ≈ 2.37 PB and growing 195 TB/month. All-hot at $0.023/GB-month: year-end capacity cost ≈ $54,600/month and rising. Tiering originals older than 90 days (75% of bytes) to infrequent-access at $0.0125 and older than a year to archive at $0.004 cuts blended price to roughly $0.010/GB, about $23,700/month. Reads: 300 TB/month egress via CDN at a hypothetical $0.02/GB = $6,000; direct from storage at $0.05 would be $15,000. Requests: 2 billion GETs/month at $0.0004/1,000 = $800. The model shows capacity tiering and egress path matter; request pricing is noise at this object size — the opposite conclusion from a small-object workload.</p>
+<p>Unit economics tie the model to the product: cost per user, per upload, per view, or per GB retained, tracked over time. A storage bill growing in line with revenue is a different conversation from one growing because retention is infinite and derivatives are never expired. Presenting both the absolute curve and the unit curve lets stakeholders choose retention and quality trade-offs with eyes open, instead of discovering them in a finance review.</p>
+<p>Tagging and showback close the loop: when each team sees the storage and egress cost of its features, retention defaults get challenged and orphaned datasets get deleted. A model nobody owns drifts from reality within quarters, so reconcile modelled versus billed cost monthly and investigate variances above a threshold.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Cost component</th><th>Scales with</th><th>Typical trap</th></tr></thead><tbody>
+<tr><td>Capacity</td><td>Bytes × redundancy × tier</td><td>Forgetting replicas/versions/derivatives</td></tr>
+<tr><td>Requests</td><td>Object count, access rate</td><td>Small objects make this dominate</td></tr>
+<tr><td>Egress</td><td>Bytes served out</td><td>Largest line for media; CDN mitigates</td></tr>
+<tr><td>Retrieval</td><td>Archive reads</td><td>Restore events spike unexpectedly</td></tr>
+<tr><td>Minimum duration</td><td>Early delete/move</td><td>Churny data in archive tiers</td></tr>
+<tr><td>Growth</td><td>Ingest − deletion over time</td><td>Modelling today only</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Storage cost modelling in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Quoting $/GB-month as "the storage cost" while egress is 3× larger.</li>
+<li>Forgetting redundancy: 3× replication triples raw capacity; EC overhead and cross-region copies add more.</li>
+<li>Versions, soft-deletes, snapshots, and derivatives silently multiplying stored bytes.</li>
+<li>Archive tiers for data deleted within minimum duration, paying for time not used.</li>
+<li>Modelling steady state when retention is infinite: cost grows linearly forever.</li>
+<li>Ignoring per-object monitoring/metadata fees on billions of small objects.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q1: Estimate storage cost for a video platform, 1M uploads/day.</strong> State assumptions: average size, derivatives multiplier, retention, tiering, egress per view. Multiply through; identify dominant term (usually egress + capacity growth).</p>
+<p><strong>Q2: When do request costs dominate?</strong> Many small objects accessed frequently; fix by packing, caching, or larger objects.</p>
+<p><strong>Q3: How do you cut a storage bill by half?</strong> Tier cold data, expire versions/derivatives, compress/transcode efficiently, dedupe, negotiate committed pricing — in order of measured contribution.</p>
+<p><strong>Q4: Why model 24 months out?</strong> Growth compounds; today's cheap design is next year's budget problem, and tiering/retention decisions have long tails.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Total = capacity×redundancy + requests + egress + retrieval + minimums.</li>
+<li>Steady-state bytes = ingest rate × retention; infinite retention grows forever.</li>
+<li>Egress often exceeds capacity cost for served media; CDN changes the maths.</li>
+<li>Small objects: requests/metadata dominate. Large objects: capacity/egress dominate.</li>
+<li>Model growth at 12/24 months; sensitivity-test dominant terms.</li>
+<li>Count versions, snapshots, derivatives, and replicas as stored bytes.</li>
 </ul></article><nav class='pager'><a href='0173-data-lakes-warehouses-and-lakehouse-formats.html'>&larr; Data lakes, warehouses and lakehouse formats</a><a class='next' href='0175-distributed-file-systems-hdfs-gfs-model.html'>Distributed file systems (HDFS/GFS model) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,56 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="stream-processing-windows-watermarks-late-data">Stream processing: windows, watermarks, late data</h1>
-<blockquote>7.2 Kafka &amp; stream processing · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Stream processing: windows, watermarks, late data is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Tumbling/sliding/session windows, event time vs processing time, allowed lateness. Flink/Kafka Streams model.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Tumbling/sliding/session windows</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Event time vs processing time, allowed lateness. Flink/Kafka Streams model</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Stream processing: windows, watermarks, late data into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Stream processing: windows, watermarks, late data under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Stream processing: windows, watermarks, late data is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Stream processing computes aggregates over unbounded event streams by slicing them into windows: tumbling (fixed, non-overlapping), sliding (fixed length, advancing by a smaller step), session (gap-based), and global windows. Because events arrive out of order, a watermark is the processor's estimate that event time has progressed to a point T, meaning events with timestamps ≤ T are expected to be complete. Events arriving after the watermark passes their window's end are late data, handled by allowed lateness, side outputs, or dropping.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Counting orders per minute is easy if every order arrives instantly and in order. In reality a phone goes offline in a tunnel and uploads ten minutes later. Waiting forever for stragglers means results never emit; emitting immediately means results are wrong. Watermarks formalize the trade: emit when you believe the data is complete enough, and decide explicitly what late arrivals do — update the result, go to a side stream for correction, or get discarded.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Events (event time) --&gt; Window operator [10:00-10:05) --&gt; aggregate
+Watermark: "events before T are complete" -&gt; window fires
+Late event (after watermark): allowed lateness / side output / drop
+Processing time vs event time: choose explicitly, state the bound.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Distinguish event time (when it happened), ingestion time, and processing time (when the processor sees it). Correct aggregates use event time. A common watermark strategy tracks the maximum event timestamp seen and subtracts a bounded out-of-orderness delay:</p>
+<pre><code>watermark = max_event_time_seen - allowed_out_of_orderness
+window [start, end) fires when watermark &gt;= end
+with allowed lateness L, state is kept until watermark &gt;= end + L</code></pre>
+<p>Flink, Kafka Streams, and Beam/Dataflow all implement this model (the Dataflow model paper's "what/where/when/how" framing). Sliding windows of length W and slide S place each event in W/S windows, multiplying state. Session windows merge when events bridge the gap. Triggers decide emission: early firings (speculative results), on-time firing at the watermark, and late firings per late event. Accumulation mode decides whether late firings emit the full updated aggregate or just the delta. Idle sources are a classic stall: one silent partition holds back the combined watermark, so idleness detection (Flink's <code>withIdleness</code>) excludes quiet inputs after a timeout.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a fraud feature counts transactions per card per 5-minute tumbling window. Mobile events lag up to 90 seconds, so allowed out-of-orderness is 90s and allowed lateness is 2 minutes. A transaction timestamped 10:03:20 arriving at 10:04:50 is on time for window [10:00,10:05) because the watermark (max seen 10:04:50 minus 90s = 10:03:20) has not passed 10:05. The window fires around 10:06:30 processing time. Another event for 10:04:10 arriving at 10:07:00 is late but within lateness (watermark &lt; 10:07), so it triggers a late firing with the corrected count. One arriving at 10:09:00 is beyond lateness and goes to a side output for offline reconciliation. State cost: 2 million active cards × (window state ~100 bytes) ≈ 200 MB before replication and overhead — the reason window state lives in RocksDB, not heap.</p>
+<p>Watermark generation can also be periodic (emitted every few hundred milliseconds based on the current maximum) or punctuated (emitted when a special marker event arrives). Periodic generation is the usual default because it bounds emission delay even when traffic is bursty; punctuated watermarks suit sources that embed explicit progress markers, such as batch files converted into events with end-of-batch records.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Window type</th><th>Use</th><th>State cost</th><th>Emission</th></tr></thead><tbody>
+<tr><td>Tumbling</td><td>Per-minute metrics</td><td>1 window/event</td><td>Once per window</td></tr>
+<tr><td>Sliding/hopping</td><td>Rolling 1h every 1m</td><td>W/S windows/event</td><td>Frequent, overlapping</td></tr>
+<tr><td>Session</td><td>User activity bursts</td><td>Variable, merges</td><td>After gap of inactivity</td></tr>
+<tr><td>Global + trigger</td><td>Running totals</td><td>Unbounded unless purged</td><td>Trigger-defined</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Stream processing: windows, watermarks, late data in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Using processing time for business aggregates: a deploy backlog shifts events into the wrong minute and numbers become unreproducible on replay.</li>
+<li>Watermark held back by one idle partition, so no windows fire anywhere; add idleness timeouts.</li>
+<li>Allowed lateness set to hours "to be safe": state grows linearly and late firings surprise downstream consumers that assumed finality.</li>
+<li>Downstream sinks that cannot accept updates (append-only tables without keys) receiving late corrections as duplicate rows.</li>
+<li>Clock skew on producers writing future timestamps, dragging the watermark forward and making everyone else late.</li>
+<li>Sliding windows with W/S = 60 silently multiplying state and CPU by 60.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q1: How do you choose allowed out-of-orderness?</strong> Measure the event-time lag distribution (arrival minus event timestamp) and pick a percentile, e.g. p99, balancing result latency against completeness; revisit as clients change.</p>
+<p><strong>Q2: A window result must be final for billing. Late data policy?</strong> Long allowed lateness plus a correction stream, or delay final emission; never silently drop billable events — route them to reconciliation.</p>
+<p><strong>Q3: Why did all windows stop firing after adding a new source?</strong> The combined watermark is the minimum across inputs; a new idle or backfilling source pins it. Use idleness detection and per-source watermarks.</p>
+<p><strong>Q4: Tumbling vs hopping for "orders in the last hour, updated every minute"?</strong> Hopping window 1h/1m, or a tumbling 1m aggregate plus a rolling sum; the latter is cheaper in state.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Watermark = max event time seen − bounded out-of-orderness.</li>
+<li>Window fires when watermark ≥ window end; state purged at end + allowed lateness.</li>
+<li>Event time for correctness; processing time only for operational metrics.</li>
+<li>Idle inputs stall the global watermark — configure idleness.</li>
+<li>Late data options: update (late firing), side output, drop — choose per consumer's ability to accept corrections.</li>
+<li>Sliding window state multiplier = window length / slide.</li>
 </ul></article><nav class='pager'><a href='0154-schema-registry-and-event-schema-evolution.html'>&larr; Schema registry and event schema evolution</a><a class='next' href='0156-stateful-stream-processing-and-exactly-once-state.html'>Stateful stream processing and exactly-once state &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
