@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,57 @@
 </aside>
 <main><article><h1 id="byzantine-faults-and-when-they-matter">Byzantine faults and when they matter</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P2</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Byzantine faults and when they matter is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Crash vs Byzantine failure models; why internal systems assume crash faults and blockchains do not.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Crash vs Byzantine failure models</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Why internal systems assume crash faults and blockchains do not</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Byzantine faults and when they matter into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A Byzantine fault is arbitrary, potentially malicious behaviour by a node: lying, sending contradictory messages to different peers, forging data, or colluding — as opposed to crash faults where a node simply stops. Byzantine fault tolerance (BFT) protocols (PBFT, and modern descendants in blockchains and some databases) reach agreement despite up to f Byzantine nodes out of n, requiring n ≥ 3f + 1. The name comes from the Byzantine Generals problem (Lamport, Shostak, Pease, 1982).</p>
+<h2 id="intuition">Intuition</h2>
+<p>Crash faults are honest silence; Byzantine faults are dishonesty. A crashed node sends nothing, so majorities work: 2f+1 nodes tolerate f crashes because any two majorities intersect in a live, honest node. A Byzantine node can tell one peer "commit" and another "abort", so intersection must contain enough honest nodes to outvote lies — hence 3f+1, with quorums of 2f+1 intersecting in at least f+1 nodes, guaranteeing an honest majority in the overlap. Signatures prevent forgery but not equivocation (signing two contradictory statements).</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Crash faults: node stops / is slow (usual assumption, quorum f+1 of 2f+1)
+Byzantine: node lies, sends conflicting messages (need 3f+1, BFT)
+Matters: blockchains, multi-org untrusted systems, some aerospace
+Inside one datacentre: crash-fault consensus (Raft/Paxos) suffices.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>PBFT (Castro–Liskov, 1999): client request to primary; primary multicasts pre-prepare; replicas exchange prepare messages (quorum 2f+1), then commit messages (quorum 2f+1), then execute and reply; client waits for f+1 matching replies. View changes replace a faulty primary. Message complexity O(n²) per decision in classic PBFT, which limited scale; modern BFT (HotStuff, used in Diem/Libra lineage) uses threshold signatures and leader-based pipelining for O(n) communication.</p>
+<pre><code>Crash tolerance:     n &gt;= 2f + 1, quorum f+1 majority
+Byzantine tolerance: n &gt;= 3f + 1, quorum 2f+1, intersection &gt;= f+1 (honest majority)
+f=1 Byzantine -&gt; n=4 minimum. f=3 -&gt; n=10.
+Assumptions: cryptographic signatures, eventual synchrony for liveness (partial synchrony)</code></pre>
+<p>Where Byzantine faults actually arise: multi-organisation systems with no mutual trust (blockchains, consortium ledgers), adversarial environments, and — the mundane case — software bugs or corrupted state making a node behave arbitrarily rather than crashing cleanly. Within one organisation's datacentre, crash-fault tolerance plus checksums, authentication and monitoring is the standard economic choice.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Byzantine faults and when they matter under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Byzantine faults and when they matter is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: four banks settling shared transactions, none willing to trust another's infrastructure. Tolerating f=1 Byzantine bank requires n ≥ 4 nodes — exactly the consortium size — with quorums of 3. If one bank's node equivocates, signing conflicting settlement batches, the other three still intersect quorums in at least 2 honest nodes and agree on one history; the equivocation is also provable from the two signatures, enabling governance action. Contrast an internal payments database run by one company: Raft with 3–5 nodes, TLS, checksums and audit logs addresses realistic faults (crashes, disk corruption detected by checksums, operator error) at a fraction of BFT's complexity and latency. Choosing BFT internally "for safety" usually buys O(n²) messaging and operational pain against a threat model that access control already covers.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Aspect</th><th>Crash-fault tolerance (Raft/Paxos)</th><th>Byzantine fault tolerance (PBFT/HotStuff)</th></tr></thead><tbody>
+<tr><td>Fault model</td><td>Nodes stop or are unreachable</td><td>Nodes lie, equivocate, collude</td></tr>
+<tr><td>Nodes for f faults</td><td>2f+1</td><td>3f+1</td></tr>
+<tr><td>Quorum</td><td>Majority</td><td>2f+1</td></tr>
+<tr><td>Message complexity</td><td>O(n) per decision</td><td>O(n²) PBFT; O(n) HotStuff with threshold sigs</td></tr>
+<tr><td>Typical setting</td><td>One organisation's infrastructure</td><td>Multi-party, adversarial, blockchains</td></tr>
+<tr><td>Extra machinery</td><td>None</td><td>Signatures, view change, client reply quorums</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Byzantine faults and when they matter in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Deploying BFT inside one trust domain while neglecting authentication, checksums and backups — the realistic fault sources.</li>
+<li>Forgetting clients need f+1 matching replies; one replica's answer proves nothing.</li>
+<li>Assuming signatures prevent equivocation; they only make it attributable.</li>
+<li>Ignoring liveness assumptions: BFT safety holds asynchronously, progress needs partial synchrony and honest leader rotation.</li>
+<li>Correlated faults: one software bug in identical replicas can make many nodes Byzantine simultaneously, exceeding f.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why 3f+1 and not 2f+1?</strong> A: Quorums of 2f+1 from 3f+1 intersect in f+1 nodes, so at least one honest node — in fact an honest majority of the intersection — prevents conflicting decisions despite f liars.</p>
+<p><strong>Q: When do Byzantine faults matter in practice?</strong> A: Multi-organisation trust boundaries, blockchains, and arbitrary-behaviour bugs; rarely within one company's datacentre.</p>
+<p><strong>Q: PBFT vs HotStuff?</strong> A: HotStuff uses threshold signatures and pipelined leader proposals for linear communication and simpler view changes.</p>
+<p><strong>Q: Does BFT protect against a malicious client?</strong> A: No — it tolerates faulty replicas; client authentication, authorisation and input validation remain necessary.</p>
+<p><strong>Q: Crash fault as special case?</strong> A: Yes; a BFT protocol tolerates crashes too, but pays extra nodes and messages for the stronger model.</p>
+<p>A middle ground exists for arbitrary-behaviour bugs without full BFT: checksums and authenticated messages between replicas, deterministic state machines with cross-checking of state hashes, and watchdogs that halt a node whose behaviour diverges. Some storage systems use end-to-end checksums precisely so corrupted data is detected rather than propagated, which covers the realistic 'node lies because its disk or memory is corrupt' case. The interview-ready position is layered: name the threat model, match the mechanism to it, and reserve BFT's 3f+1 cost for genuine multi-party distrust or adversarial exposure.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Byzantine = arbitrary/malicious behaviour; crash = silence.</li>
+<li>n ≥ 3f+1, quorums 2f+1, intersection has honest majority.</li>
+<li>PBFT O(n²); HotStuff O(n) with threshold signatures.</li>
+<li>Use BFT across trust boundaries; crash tolerance plus security controls inside one.</li>
 </ul></article><nav class='pager'><a href='0137-distributed-transactions-across-shards-percolator-spanner.html'>&larr; Distributed transactions across shards (Percolator/Spanner)</a><a class='next' href='0139-flp-impossibility-and-partial-synchrony-intuition.html'>FLP impossibility and partial synchrony intuition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

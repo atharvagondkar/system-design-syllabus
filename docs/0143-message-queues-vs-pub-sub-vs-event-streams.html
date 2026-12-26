@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,56 +533,58 @@
 </aside>
 <main><article><h1 id="message-queues-vs-pub-sub-vs-event-streams">Message queues vs pub-sub vs event streams</h1>
 <blockquote>7.1 Queues &amp; pub-sub · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Message queues vs pub-sub vs event streams is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Competing consumers vs fan-out subscriptions vs replayable log. Choosing the right primitive is a core HLD move.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Competing consumers vs fan-out subscriptions vs replayable log. Choosing the right primitive is a core HLD move</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Message queues vs pub-sub vs event streams into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A <strong>message queue</strong> delivers each message to exactly one consumer from a competing pool, removing it after acknowledgement — work distribution. <strong>Pub-sub</strong> delivers each message to every interested subscriber — event broadcast, typically without retention for offline subscribers. An <strong>event stream</strong> (log) retains messages in an ordered, replayable sequence that consumers read at their own pace with independent offsets — broadcast plus history. RabbitMQ/SQS exemplify queues, SNS/Redis pub-sub exemplify pub-sub, Kafka/Kinesis exemplify streams. Modern systems blur lines, but retention, delivery cardinality and replay remain the distinguishing axes.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Ask three questions. Should each message be processed once by one worker, or seen by everyone? Must a consumer that was offline catch up, or is stale news worthless? Must history be replayable for new consumers, debugging or reprocessing? A job queue answers once/one/no-replay. A notification fan-out answers everyone/now/no-history. An order-events backbone answers everyone/catch-up/replay. Choosing wrong shows up as lost events (pub-sub used as a queue), duplicated work (queue semantics expected from broadcast), or inability to rebuild state (no retained log).</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Queue:    Producer --&gt; [queue] --&gt; one consumer of pool (work sharing)
+Pub-sub:  Publisher --&gt; [topic] --&gt; every subscriber gets a copy
+Stream:   Producer --&gt; [retained log] --&gt; consumers at own offset, replay
+Retention + replay is the stream difference; ack-delete is the queue one.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Queue: producers enqueue, consumers compete, ack deletes, visibility timeout redelivers unacked messages. Ordering usually best-effort or per-group FIFO. Pub-sub: topic fan-out to subscriptions; delivery to connected subscribers, sometimes with short retention. Stream: partitioned append-only log; consumers track offsets, retention by time/size, replay by resetting offset; ordering per partition.</p>
+<pre><code>                Cardinality    Retention        Replay     Ordering
+Queue           1 consumer     Until acked      No         Best-effort / FIFO group
+Pub-sub         All subscribers None/short     No         Usually none
+Event stream    All consumer groups Time/size-based Yes, via offset Per partition</code></pre>
+<p>Throughput and latency profiles differ: queues optimise per-message ack/delete, streams optimise sequential append/read with batching, reaching millions of messages/sec per cluster. Backpressure also differs: queues hide backlog in depth metrics; streams expose consumer lag per partition.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Message queues vs pub-sub vs event streams under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Message queues vs pub-sub vs event streams is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: an e-commerce platform with three flows. Image resizing jobs: queue — each job processed once by any worker, retries on failure, no replay value. OrderPlaced events consumed by inventory, billing, analytics and notifications, with new consumers added quarterly needing historical replay: event stream with 7-day retention, each service its own consumer group. Live price updates to connected browsers: pub-sub — a browser offline for a minute wants the current price, not 60 stale updates. Using pub-sub for OrderPlaced would lose events for any service down during publication; using a queue would deliver each order to only one of the four services; using a stream for browser prices wastes retention and forces offset management for ephemeral data.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Aspect</th><th>Queue</th><th>Pub-sub</th><th>Event stream</th></tr></thead><tbody>
+<tr><td>Delivery</td><td>One competing consumer</td><td>All subscribers</td><td>All consumer groups</td></tr>
+<tr><td>Retention</td><td>Until ack</td><td>None/short</td><td>Time/size policy, replayable</td></tr>
+<tr><td>Ordering</td><td>Optional FIFO</td><td>Rare</td><td>Per partition</td></tr>
+<tr><td>Scaling consumers</td><td>Add workers</td><td>Add subscribers</td><td>Add partitions + consumers</td></tr>
+<tr><td>Typical systems</td><td>SQS, RabbitMQ</td><td>SNS, Redis pub-sub</td><td>Kafka, Kinesis, Pulsar</td></tr>
+<tr><td>Failure mode if misused</td><td>Broadcast work done once</td><td>Offline consumers lose events</td><td>Over-engineered ephemeral data</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Message queues vs pub-sub vs event streams in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Pub-sub for must-not-lose events; any subscriber downtime loses messages.</li>
+<li>Expecting queue-style work distribution from a stream without consumer groups, duplicating processing.</li>
+<li>No retention planning on streams: replay needs exceed retention window during an incident.</li>
+<li>Ordering assumptions beyond per-partition/per-group guarantees.</li>
+<li>One system forced for all flows instead of matching pattern to flow.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Queue vs stream for task processing?</strong> A: Queue gives per-message ack, visibility timeout and DLQ semantics; streams require offset management and poison messages block partitions.</p>
+<p><strong>Q: When is pub-sub correct despite loss risk?</strong> A: Ephemeral, superseding data — live prices, presence, cache invalidation hints — where stale messages have no value.</p>
+<p><strong>Q: How does Kafka serve both queue and pub-sub patterns?</strong> A: Consumer groups: within a group partitions divide among consumers (queue-like), across groups every group sees all messages (pub-sub-like), with retention enabling replay.</p>
+<p><strong>Q: What decides retention length?</strong> A: Replay/recovery needs: longest consumer outage plus reprocessing time, balanced against storage cost.</p>
+<p><strong>Q: Ordering across the three?</strong> A: Streams per partition, FIFO queues per group, pub-sub generally unordered; design keys accordingly.</p>
+<p>Hybrid designs are common and legitimate: a stream as the durable backbone, with queue-like consumption per service, and pub-sub for ephemeral notifications derived from the stream. The architectural discipline is naming, for each flow, its cardinality, retention and replay requirements before choosing technology, because retrofitting retention onto a pub-sub flow after an incident is impossible — the events are gone. Schema governance grows with broadcast patterns too: queue payloads have one consumer to coordinate with, while stream events accumulate consumers over years, demanding backward-compatible schema evolution and a registry. Budget for that governance when choosing broadcast; it is the hidden cost behind the flexibility.</p>
+<p>A concise decision rule for interviews: one worker per message means queue; everyone, only now, means pub-sub; everyone, with history and replay, means stream. State retention and ordering scope alongside the choice, because those follow from the pattern and constrain downstream design.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Queue: one consumer, ack deletes, work distribution.</li>
+<li>Pub-sub: all subscribers, ephemeral, lossy for offline consumers.</li>
+<li>Stream: retained ordered log, consumer groups, replay via offsets.</li>
+<li>Choose by cardinality, retention and replay needs per flow.</li>
 </ul></article><nav class='pager'><a href='0142-hinted-handoff-and-sloppy-quorum-availability.html'>&larr; Hinted handoff and sloppy quorum availability</a><a class='next' href='0144-queue-semantics-visibility-timeout-ack-redelivery-dlq.html'>Queue semantics: visibility timeout, ack, redelivery, DLQ &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

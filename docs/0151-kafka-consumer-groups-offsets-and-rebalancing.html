@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,59 @@
 </aside>
 <main><article><h1 id="kafka-consumer-groups-offsets-and-rebalancing">Kafka consumer groups, offsets and rebalancing</h1>
 <blockquote>7.2 Kafka &amp; stream processing · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Kafka consumer groups, offsets and rebalancing is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Offset commit strategies, rebalance storms, cooperative rebalancing, exactly-once processing boundaries.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Offset commit strategies</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Rebalance storms</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Cooperative rebalancing, exactly-once processing boundaries</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Kafka consumer groups, offsets and rebalancing into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A Kafka <strong>consumer group</strong> is a set of consumers cooperatively reading a topic: each partition is assigned to exactly one consumer in the group, so the group collectively processes every record once (at-least-once), while different groups each receive the full stream independently. <strong>Offsets</strong> record each group's progress per partition, committed to the <code>__consumer_offsets</code> topic. <strong>Rebalancing</strong> redistributes partitions when consumers join, leave or are declared dead — the mechanism that provides elasticity and fault tolerance, and the source of many operational incidents.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Consumer groups give Kafka both queue semantics (within a group, work divides) and pub-sub semantics (across groups, everyone sees everything), with offsets replacing per-message acknowledgement. The group coordinator assigns partitions; consumers heartbeat to prove liveness; missed heartbeats or poll timeouts trigger rebalance. Rebalancing is where theory meets operations: during eager rebalancing all consumers stop processing, and flapping consumers cause rebalance storms that halt consumption entirely.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Topic P0 P1 P2 P3 --&gt; Consumer group: C1[P0,P1] C2[P2] C3[P3]
+  each partition: exactly one consumer per group; offsets committed
+  member joins/leaves/dies --&gt; rebalance partitions (pause risk)
+KIP-848 (Kafka 4.0 GA): broker-side incremental assignment, opt-in client.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Assignment strategies: range, round-robin, sticky, and cooperative-sticky (incremental rebalancing — only moving partitions pause, others keep consuming; the modern default recommendation). Key parameters: <code>session.timeout.ms</code> (heartbeat liveness, broker-side), <code>heartbeat.interval.ms</code>, <code>max.poll.interval.ms</code> (maximum time between polls before consumer is considered dead — long processing must respect it or pause partitions), <code>max.poll.records</code>.</p>
+<pre><code>Parallelism ceiling: consumers beyond partition count sit idle
+  50 partitions -&gt; at most 50 active consumers per group
+Offset commit: auto-commit risks loss/duplicates around crashes;
+  manual commit after processing = at-least-once; commit before = at-most-once
+Lag = log-end offset - committed offset, per partition; primary consumer health metric
+Static membership (group.instance.id): restarts rejoin without triggering rebalance</code></pre>
+<p>KIP-848's consumer group protocol (GA in Kafka 4.0, broker-side assignment, clients opt in with <code>group.protocol=consumer</code> — <a href="https://kafka.apache.org/40/getting-started/upgrade/">Kafka 4.0 upgrade docs</a>) reduces rebalance disruption.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Kafka consumer groups, offsets and rebalancing under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Kafka consumer groups, offsets and rebalancing is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: an order-processing group, topic with 60 partitions, 20 consumers each handling 3 partitions at 5,000 records/sec total. A deploy restarts consumers one by one; with eager rebalancing each restart pauses the whole group for seconds, and 20 restarts cause 20 pauses — lag spikes visibly. Cooperative-sticky rebalancing plus static membership reduces each restart's impact to its 3 partitions briefly moving. A consumer with a slow downstream call exceeding max.poll.interval.ms (default 5 minutes) gets evicted, its partitions reassigned, and when it returns it triggers another rebalance — a loop. Fix: bound processing time per poll (smaller max.poll.records), pause/resume partitions during long work, and make processing idempotent because eviction mid-batch guarantees redelivery of uncommitted records.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Aspect</th><th>Eager rebalancing</th><th>Cooperative-sticky</th><th>Static membership</th></tr></thead><tbody>
+<tr><td>Pause scope</td><td>All consumers, all partitions</td><td>Only moving partitions</td><td>None for known restarts</td></tr>
+<tr><td>Assignment churn</td><td>Full reassignment</td><td>Minimal movement</td><td>Partitions return to same member</td></tr>
+<tr><td>Fits</td><td>Legacy clients</td><td>Modern default</td><td>Deploys, rolling restarts</td></tr>
+<tr><td>Risk</td><td>Rebalance storms halt consumption</td><td>Slightly slower convergence</td><td>Dead member's partitions wait for session timeout</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Kafka consumer groups, offsets and rebalancing in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Processing time exceeding max.poll.interval.ms, causing eviction/rebalance loops.</li>
+<li>More consumers than partitions, with idle instances mistaken for capacity.</li>
+<li>Auto-commit offsets before processing completes, losing records on crash.</li>
+<li>Rebalance storms from flapping consumers or aggressive session timeouts.</li>
+<li>No lag monitoring; consumer failure discovered via downstream staleness instead.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: At-least-once vs at-most-once consumption?</strong> A: Commit offsets after processing for at-least-once (duplicates possible); before processing for at-most-once (loss possible).</p>
+<p><strong>Q: Why do rebalances hurt?</strong> A: Eager protocol revokes all partitions and pauses consumption; frequent membership changes compound into storms.</p>
+<p><strong>Q: Scale consumption beyond partition count?</strong> A: Increase partitions (carefully — key ordering and existing data), or parallelise within consumer with per-key ordering care.</p>
+<p><strong>Q: Static membership benefit?</strong> A: group.instance.id lets a restarting consumer reclaim its partitions without triggering group rebalance.</p>
+<p><strong>Q: Primary consumer health metric?</strong> A: Lag per partition and its trend, plus rebalance frequency and poll-interval violations.</p>
+<p>Offset management strategy deserves explicit choice per consumer: commit synchronously after each batch for simplicity, asynchronously for throughput with duplicate tolerance, or transactionally with output production for exactly-once stream processing. Consumer lag alerting should use time-based lag (how old is the next record) alongside record-count lag, because a million small records and a thousand large ones imply very different recovery times. Partition assignment also interacts with key-based state: sticky assignment preserves local caches and state stores across rebalances, which matters greatly for stateful consumers. Finally, group coordinator load and offset-topic health are cluster concerns; thousands of groups committing frequently can bottleneck coordinators if commit intervals are careless.</p>
+<p>Consumer deployment practice matters as much as configuration: rolling restarts one instance at a time, waiting for lag to recover between restarts, and avoiding deploys during peak lag. Autoscaling consumers on lag metrics works only up to partition count, beyond which partitions must increase first.</p>
+<p>Rebalance behaviour should be load-tested before production: kill consumers under peak throughput, measure lag growth and recovery time, and verify no duplicate-processing assumptions break. Consumer groups that only ever rebalance during incidents are untested exactly where it matters. Static membership, cooperative rebalancing and conservative session timeouts are cheap insurance, but only drills prove the combination works with real processing times, real payload sizes and real downstream latency. Include deploy-time restarts in the drill, since rolling deploys are the most frequent rebalance trigger in practice.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Group = queue semantics inside, pub-sub across groups; offsets track progress.</li>
+<li>Parallelism capped by partition count; commit after processing for at-least-once.</li>
+<li>Cooperative-sticky + static membership minimise rebalance pain.</li>
+<li>Respect max.poll.interval.ms; monitor lag per partition.</li>
 </ul></article><nav class='pager'><a href='0150-kafka-producer-acks-isr-and-durability.html'>&larr; Kafka producer acks, ISR and durability</a><a class='next' href='0152-kafka-retention-compaction-and-tiered-storage.html'>Kafka retention, compaction and tiered storage &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,56 +533,60 @@
 </aside>
 <main><article><h1 id="kafka-producer-acks-isr-and-durability">Kafka producer acks, ISR and durability</h1>
 <blockquote>7.2 Kafka &amp; stream processing · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Kafka producer acks, ISR and durability is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>acks=0/1/all, in-sync replicas, min.insync.replicas, unclean leader election. Explicitly expected micro-topic.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>In-sync replicas, min.insync.replicas, unclean leader election. Explicitly expected micro-topic</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Kafka producer acks, ISR and durability into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Kafka producer acknowledgements (<strong>acks</strong>) control when a produce request is considered successful: <code>acks=0</code> never waits, <code>acks=1</code> waits for the partition leader to append, <code>acks=all</code> (or -1) waits until all in-sync replicas (ISR) have appended. The <strong>ISR</strong> is the set of replicas caught up with the leader within <code>replica.lag.time.max.ms</code>. Combined with <code>min.insync.replicas</code>, acks=all defines the durability guarantee: a write acknowledged under acks=all with min.insync.replicas=2 survives loss of any one replica without data loss.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Every ack level trades latency and availability against durability. acks=0 is fire-and-forget: fastest, silent loss possible. acks=1 survives producer-side uncertainty but not leader death before replication — the classic acknowledged-but-lost write. acks=all waits for the ISR, so acknowledged writes exist on multiple brokers; its availability depends on ISR size staying at or above min.insync.replicas, meaning the system refuses writes rather than acknowledge them unsafely. That refusal is the feature: durability guarantees require saying no when replicas are insufficient.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Producer --acks=all--&gt; Partition leader --replicate--&gt; ISR followers
+                          | ack after all ISR append (min.insync=2, RF=3)
+acks=0: fire-and-forget   acks=1: leader only (loss if leader dies)
+Idempotent producer: broker dedupes retries by producer id + sequence.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Leader appends records, followers fetch and append; leader advances the high watermark (HW) to the minimum offset across ISR; consumers only see records up to HW. With acks=all, the leader responds after all ISR members append (bounded by request timeout). If ISR shrinks below min.insync.replicas, produce requests with acks=all fail with NotEnoughReplicasException. Unclean leader election (<code>unclean.leader.election.enable=true</code>) allows an out-of-sync replica to become leader after ISR loss, restoring availability at the cost of losing acknowledged writes — disabled by default in modern Kafka for good reason.</p>
+<pre><code>acks=0:   no response; loss invisible to producer
+acks=1:   leader append ack; leader crash before replication -&gt; acknowledged loss
+acks=all + min.insync.replicas=2, RF=3:
+          survives 1 broker loss with zero acknowledged loss;
+          writes rejected when ISR &lt; 2 (availability sacrificed for durability)
+Idempotent producer (enable.idempotence=true): producer ID + sequence per partition,
+  broker dedupes retries -&gt; no duplicates, ordering preserved across retries</code></pre>
+<p>Idempotence is enabled by default in modern clients and should stay on; it requires acks=all and bounded in-flight requests internally.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Kafka producer acks, ISR and durability under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Kafka producer acks, ISR and durability is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a payments event topic, RF=3, min.insync.replicas=2, acks=all, idempotent producers. Steady state produce latency p99 ~15 ms intra-region (leader append plus follower replication). One broker dies: ISR shrinks to 2, writes continue, durability intact. A second broker dies: ISR=1 &lt; min.insync.replicas, producers receive errors and must retry/queue — payments pause rather than risk loss. Contrast a metrics topic with acks=1, min.insync.replicas=1: writes continue through double failures at lower latency, accepting possible loss of seconds of metrics. Same cluster, opposite settings, chosen by data value. The dangerous configuration is the accidental one: acks=all with min.insync.replicas=1, which feels durable but acknowledges writes stored on a single broker whenever ISR shrinks.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Setting</th><th>Latency</th><th>Availability under replica loss</th><th>Acknowledged-write loss</th></tr></thead><tbody>
+<tr><td>acks=0</td><td>Lowest</td><td>Highest</td><td>Possible, invisible</td></tr>
+<tr><td>acks=1</td><td>Low</td><td>Continues while leader alive</td><td>Possible on leader crash</td></tr>
+<tr><td>acks=all, min.isr=1</td><td>Medium</td><td>Continues with ISR=1</td><td>Possible when ISR shrunk</td></tr>
+<tr><td>acks=all, min.isr=2, RF=3</td><td>Medium</td><td>Rejects writes at ISR&lt;2</td><td>None for 1 broker loss</td></tr>
+<tr><td>acks=all, min.isr=3, RF=3</td><td>Highest</td><td>Rejects writes at any replica loss</td><td>None, fragile availability</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Kafka producer acks, ISR and durability in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>acks=all with min.insync.replicas=1: durability theatre; single-copy acknowledgements when ISR shrinks.</li>
+<li>Unclean leader election enabled, trading acknowledged data for availability silently.</li>
+<li>Producer retries without idempotence creating duplicates and reordering.</li>
+<li>Request timeout shorter than replication time under load, causing retry storms.</li>
+<li>Assuming acks=all means all replicas (RF) — it means all <em>in-sync</em> replicas.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Durable Kafka producer config?</strong> A: acks=all, min.insync.replicas=2 with RF=3, idempotent producer enabled, retries with backoff.</p>
+<p><strong>Q: What is the high watermark?</strong> A: Minimum ISR offset; consumers see only records up to HW, so they never read data that could be lost on leader failover.</p>
+<p><strong>Q: ISR shrink causes?</strong> A: Follower lag beyond replica.lag.time.max.ms from GC, disk or network trouble; alert on under-replicated partitions.</p>
+<p><strong>Q: When is acks=1 acceptable?</strong> A: Loss-tolerant telemetry where latency/availability outrank completeness.</p>
+<p><strong>Q: Idempotent producer mechanism?</strong> A: Producer ID plus per-partition sequence numbers; broker dedupes retried batches.</p>
+<p>Producer configuration beyond acks decides behaviour under stress: delivery.timeout.ms bounds total retry time, max.in.flight.requests.per.connection interacts with ordering (idempotence makes up to 5 safe), and linger.ms plus batch.size trade latency for throughput. Buffer memory exhaustion under broker outage should surface as explicit producer errors with application-level queueing or shedding, not silent drops or unbounded memory growth. Load testing should include broker-failure scenarios verifying that acks=all producers error visibly rather than losing acknowledged data, and that ISR recovery restores normal latency without manual intervention. These behaviours are configuration, and configuration deserves the same review and testing as code.</p>
+<p>Rack awareness completes the durability picture: replicas placed across racks or availability zones ensure one facility failure shrinks ISR by at most one for RF=3, keeping min.insync.replicas=2 satisfiable. Without rack awareness, a single rack loss can take two replicas and halt acks=all writes cluster-wide.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>acks=all waits for ISR, not all replicas; pair with min.insync.replicas=2, RF=3.</li>
+<li>Writes rejected below min ISR — durability refusing unsafe acknowledgements.</li>
+<li>Unclean leader election trades acknowledged data for availability; keep disabled.</li>
+<li>Idempotent producer prevents retry duplicates; keep enabled.</li>
 </ul></article><nav class='pager'><a href='0149-kafka-architecture-topics-partitions-brokers-controllers.html'>&larr; Kafka architecture: topics, partitions, brokers, controllers</a><a class='next' href='0151-kafka-consumer-groups-offsets-and-rebalancing.html'>Kafka consumer groups, offsets and rebalancing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

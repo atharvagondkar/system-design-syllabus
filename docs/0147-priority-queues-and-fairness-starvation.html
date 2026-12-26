@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,56 +533,60 @@
 </aside>
 <main><article><h1 id="priority-queues-and-fairness-starvation">Priority queues and fairness/starvation</h1>
 <blockquote>7.1 Queues &amp; pub-sub · Priority P2</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Priority queues and fairness/starvation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Weighted fair queueing, tenant fairness in shared pipelines.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Weighted fair queueing, tenant fairness in shared pipelines</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Priority queues and fairness/starvation into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Priority queues order work by importance so urgent jobs execute before bulk work; fairness mechanisms prevent low-priority or heavy tenants from starving or monopolising shared capacity. Techniques: strict priority (always highest first), weighted fair queueing (proportional shares), aging (priority increases with waiting time), token buckets per tenant, and separate queues/pools per class. Starvation — low-priority work never running under sustained high-priority load — is the central failure to design against.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Strict priority is a promise that can become a lie: if urgent work arrives continuously, everything else waits forever, and "low priority" quietly becomes "never". Real systems need bounded unfairness: urgent work jumps the queue, but every job eventually runs, and no single tenant can consume the whole fleet. Aging and weighted shares convert priority from an absolute ranking into a controlled bias, which is what operators actually want.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>High priority queue ----&gt; Worker (served first, bounded share)
+Normal queue ---------&gt; Worker
+Low priority queue ---&gt; Worker (aging: priority rises with wait)
+Strict priority starves low; weighted fair queueing + aging prevents it.
+Per-tenant fairness: one tenant's flood must not starve others.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Strict priority: multiple queues, drain highest non-empty first; simple, starvation-prone. Weighted fair queueing: virtual finish times or deficit round robin allocate service proportional to weights (e.g. 70/20/10 across classes) while remaining work-conserving — idle class capacity is used by others. Aging: effective priority = base priority + wait_time × aging_rate, guaranteeing eventual promotion. Per-tenant fairness: token bucket or concurrency caps per tenant, fair-share scheduling across tenants (dominant resource fairness in multi-resource cases).</p>
+<pre><code>Aging guarantee: job with base priority p, aging rate a, max priority P
+  reaches top within (P - p) / a time units -&gt; bounded wait
+WFQ share: class i gets weight_i / sum(weights) of capacity when all backlogged
+Utilisation warning: at sustained utilisation near 100%, any priority scheme
+  produces unbounded queues somewhere; admission control/shedding required</code></pre>
+<p>Priority inversion — low-priority job holding a resource (lock, connection) that high-priority work needs — requires priority inheritance or resource partitioning, familiar from OS scheduling.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Priority queues and fairness/starvation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Priority queues and fairness/starvation is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a notification platform, capacity 10,000 messages/sec. Classes: transactional (password resets) 1,000/sec, product alerts 4,000/sec, marketing 8,000/sec offered. Strict priority: transactional and alerts consume 5,000/sec, marketing gets remaining 5,000/sec and its backlog grows 3,000/sec indefinitely — marketing effectively starves during campaigns. Weighted shares 50/30/20 with work conservation: when all backlogged, transactional gets 5,000/sec capacity (more than its 1,000 demand, surplus flows down), alerts 3,000, marketing 2,000 guaranteed — marketing drains slowly but predictably, and campaign senders can be told a completion time. Add aging within marketing so no campaign waits beyond a bounded window, and per-tenant token buckets so one sender cannot fill the marketing class alone.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Scheme</th><th>Urgent latency</th><th>Starvation risk</th><th>Fairness</th><th>Complexity</th></tr></thead><tbody>
+<tr><td>Strict priority</td><td>Best</td><td>High under load</td><td>None</td><td>Low</td></tr>
+<tr><td>Weighted fair queueing</td><td>Good</td><td>Bounded shares</td><td>Proportional</td><td>Medium</td></tr>
+<tr><td>Aging</td><td>Good</td><td>Bounded wait</td><td>Time-based</td><td>Low–medium</td></tr>
+<tr><td>Separate pools</td><td>Isolated</td><td>Pool-local</td><td>Hard partitioning</td><td>Capacity waste</td></tr>
+<tr><td>Per-tenant token buckets</td><td>Tenant-bounded</td><td>Low</td><td>Per-tenant caps</td><td>Medium</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Priority queues and fairness/starvation in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Strict priority with sustained high-priority load starving everything else indefinitely.</li>
+<li>Priority inflation: every team marks jobs urgent until priority means nothing; govern with quotas.</li>
+<li>Utilisation near 100% making queueing delay explode regardless of scheme (Little's law, queueing theory).</li>
+<li>Priority inversion via shared locks/connections held by low-priority work.</li>
+<li>Fairness defined per job instead of per tenant, letting one tenant flood with many small jobs.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Prevent starvation with strict priorities?</strong> A: Aging, minimum guaranteed shares, or maximum wait-time promotion to top class.</p>
+<p><strong>Q: WFQ vs strict priority?</strong> A: WFQ bounds each class's share while staying work-conserving; strict priority optimises urgent latency at starvation risk.</p>
+<p><strong>Q: Multi-tenant fairness mechanism?</strong> A: Per-tenant token buckets/concurrency caps plus fair-share scheduling across tenants.</p>
+<p><strong>Q: When separate pools instead?</strong> A: Hard isolation needs (latency-critical vs bulk) where shared-queue interference is unacceptable despite capacity waste.</p>
+<p><strong>Q: Priority inversion in job systems?</strong> A: Low-priority job holds DB connections/locks blocking urgent work; partition resources or apply inheritance/timeouts.</p>
+<p>Measurement closes the loop: per-class queue wait percentiles, per-tenant throughput shares, and oldest-job age per class reveal whether the scheduling policy delivers its intended bias. Policies should be reviewed against product promises — if marketing campaigns are sold with completion windows, the guaranteed share must mathematically support those windows at peak transactional load. Admission control complements scheduling: rejecting or deferring low-priority submissions at enqueue time, with honest feedback to submitters, beats accepting work into a queue where it will miss its deadline silently.</p>
+<p>Priority schemes also need protection against gaming through job splitting: a tenant submitting many small jobs should receive the same aggregate share as one submitting few large jobs, which is why fairness accounting belongs at tenant level with resource-weighted costs.</p>
+<p>Load shedding complements scheduling at overload: when queues exceed latency budgets, reject or degrade low-priority submissions explicitly rather than letting every class miss its target. Shedding decisions, like priority assignments, need product agreement in advance — which work is dropped first is a business decision, not an infrastructure improvisation.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Strict priority starves; aging and weighted shares bound unfairness.</li>
+<li>WFQ: proportional capacity when backlogged, work-conserving otherwise.</li>
+<li>Govern priority assignment with quotas; fairness per tenant, not per job.</li>
+<li>Near-100% utilisation defeats every scheme — add capacity or shed load.</li>
 </ul></article><nav class='pager'><a href='0146-delayed-scheduled-jobs-at-scale.html'>&larr; Delayed/scheduled jobs at scale</a><a class='next' href='0148-webhooks-delivery-retries-signing-ordering.html'>Webhooks: delivery, retries, signing, ordering &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

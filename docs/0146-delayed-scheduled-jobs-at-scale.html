@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,60 @@
 </aside>
 <main><article><h1 id="delayed-scheduled-jobs-at-scale">Delayed/scheduled jobs at scale</h1>
 <blockquote>7.1 Queues &amp; pub-sub · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Delayed/scheduled jobs at scale is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Timing wheels, delayed queues, cron leadership. Reminder/notification designs need this.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Timing wheels</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Delayed queues, cron leadership. Reminder/notification designs need this</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Delayed/scheduled jobs at scale into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Delayed and scheduled job systems execute work at a future time: one-off delays (send reminder in 24 hours, expire reservation in 15 minutes), recurring schedules (nightly billing, hourly sync), and timers inside workflows. Implementations: delay queues (SQS delay seconds up to 15 minutes, RabbitMQ delayed-message exchange), sorted-set schedulers (Redis ZSET scored by due time, polled by workers), database-backed schedulers (indexed due-time column), timing wheels, and managed schedulers (EventBridge Scheduler, Cloud Scheduler) plus workflow timers (Temporal).</p>
+<h2 id="intuition">Intuition</h2>
+<p>The naive approaches break at scale: sleeping threads do not survive restarts, cron on one machine is a single point of failure and cannot handle millions of individual timers, and polling a database every second for due jobs wastes load while still missing precision. The design problem is storing vast numbers of future triggers durably, firing each approximately on time exactly once (effectively), and surviving scheduler crashes without losing or duplicating firings.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Scheduler: timers in DB (run_at index) or Redis ZSET (score=due time)
+  Worker claims due jobs atomically (SKIP LOCKED / Lua) --&gt; execute
+SQS delay queue: max 15 min only. Long delays: timer store + enqueue
+at due time. Recurring: cron leader election, avoid double-fire.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Redis ZSET pattern: <code>ZADD timers due_timestamp job_id</code>; workers poll <code>ZRANGEBYSCORE -inf now</code>, claim due jobs atomically (Lua script removing and enqueueing), execute. Database pattern: index on <code>run_at</code>, claim with <code>SELECT ... FOR UPDATE SKIP LOCKED</code>. Timing wheel: hashed buckets by expiry, O(1) insert/cancel, used in Kafka (purgatory), Netty and OS timers. Hierarchical wheels handle wide time ranges.</p>
+<pre><code>Scale maths (hypothetical): 100M pending timers, 1M due per hour
+  Polling every 1 s with indexed due-time: cheap if index selective
+  Claim contention: SKIP LOCKED / atomic Lua prevents double-fire
+  Precision: poll interval 1 s -&gt; firing jitter ~0-1 s; sub-second needs finer wheels
+  Durability: timers in replicated store; scheduler stateless and horizontally scalable</code></pre>
+<p>Recurring schedules add cron-expression evaluation, timezone/DST handling, and missed-run policy (skip, catch up once, catch up all) after downtime.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Delayed/scheduled jobs at scale under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Delayed/scheduled jobs at scale is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a booking platform holds seat reservations for 15 minutes, 50,000 concurrent holds at peak, each needing an expiry job. SQS delay queues cap at 15 minutes (<a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/creating-sqs-standard-queues.html">AWS SQS queue docs</a>) — exactly the hold duration, no margin, and no cancellation when the user pays early; the expiry job would fire and must check state before releasing (acceptable: make expiry idempotent and state-checked). A Redis ZSET scheduler stores 50,000 timers trivially, polls each second, claims due holds atomically; payment removes the timer. For 100M reminder timers across a year, a partitioned database table indexed by run_at with SKIP LOCKED claiming by a fleet of schedulers scales further, at polling cost. Precision requirement is seconds, not milliseconds — matching mechanism to precision avoids over-engineering.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mechanism</th><th>Delay range</th><th>Cancellation</th><th>Scale</th><th>Precision</th></tr></thead><tbody>
+<tr><td>SQS delay queue</td><td>≤15 min</td><td>No</td><td>Managed, high</td><td>Seconds</td></tr>
+<tr><td>Redis ZSET + pollers</td><td>Arbitrary</td><td>Yes (ZREM)</td><td>Millions of timers</td><td>Poll interval</td></tr>
+<tr><td>DB table + SKIP LOCKED</td><td>Arbitrary</td><td>Yes</td><td>Very high, partitioned</td><td>Poll interval</td></tr>
+<tr><td>Timing wheel</td><td>Arbitrary (hierarchical)</td><td>Yes</td><td>Very high, in-memory</td><td>Tick interval</td></tr>
+<tr><td>Managed scheduler (EventBridge)</td><td>Cron/rate/one-off</td><td>Yes</td><td>Managed quotas</td><td>~Minute</td></tr>
+<tr><td>Temporal timers</td><td>Arbitrary</td><td>Yes, in workflow</td><td>Workflow scale</td><td>Seconds</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Delayed/scheduled jobs at scale in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Timers held in process memory, lost on deploy or crash.</li>
+<li>Double-firing when two scheduler instances claim the same due job without atomic claiming.</li>
+<li>Expiry jobs acting on stale state (releasing a paid reservation) instead of checking current state.</li>
+<li>Cron timezone/DST bugs firing jobs an hour off or twice.</li>
+<li>Polling storms: every scheduler instance scanning the full timer table every second.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Design 100M one-off timers.</strong> A: Partitioned store indexed by due time, atomic claiming (SKIP LOCKED or Lua), stateless scheduler fleet, idempotent firing handlers.</p>
+<p><strong>Q: Cancellation handling?</strong> A: Remove from scheduler if cheap; otherwise fire-and-check-state, making handlers idempotent and state-aware.</p>
+<p><strong>Q: Missed recurring runs after downtime?</strong> A: Explicit policy per job: skip, run once, or catch up all — billing usually catches up, cache warming skips.</p>
+<p><strong>Q: Precision requirements?</strong> A: Match mechanism: minute-level managed schedulers, second-level polling, sub-second timing wheels.</p>
+<p><strong>Q: Exactly-once firing?</strong> A: Atomic claim plus idempotent handler gives effectively-once; pure exactly-once firing is not achievable.</p>
+<p>Scheduler reliability patterns include running multiple scheduler instances with leader election or partitioned claiming so no single instance is critical, and persisting next-fire times for recurring jobs so restarts resume correctly. Clock discipline matters: schedulers should use monotonic time for intervals and wall time only for calendar schedules, with explicit timezone storage per schedule rather than server-local assumptions. Audit trails of firings — scheduled time, actual fire time, handler outcome — make 'did the billing job run?' answerable and expose systematic lateness before it becomes a correctness issue.</p>
+<p>For recurring schedules, store the schedule definition and last/next fire times durably, and make firing claim the occurrence atomically. That combination prevents both missed runs after restarts and duplicate runs when scheduler instances overlap during deploys.</p>
+<p>Timer firing storms deserve planning: millions of timers set for the same moment (midnight expiries, campaign launches) should be jittered or rate-limited at firing time so downstream systems are not overwhelmed by perfectly punctual scheduling. Precision is a budget to spend where it matters.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Durable timer store + atomic claiming + idempotent, state-checking handlers.</li>
+<li>Redis ZSET or DB SKIP LOCKED for arbitrary delays; SQS delay ≤15 min.</li>
+<li>Timing wheels for high-scale in-memory timers; managed schedulers for cron.</li>
+<li>Define missed-run and timezone policy for recurring jobs.</li>
 </ul></article><nav class='pager'><a href='0145-task-queues-and-background-job-systems.html'>&larr; Task queues and background job systems</a><a class='next' href='0147-priority-queues-and-fairness-starvation.html'>Priority queues and fairness/starvation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

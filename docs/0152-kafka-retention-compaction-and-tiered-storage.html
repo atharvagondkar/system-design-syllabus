@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,57 @@
 </aside>
 <main><article><h1 id="kafka-retention-compaction-and-tiered-storage">Kafka retention, compaction and tiered storage</h1>
 <blockquote>7.2 Kafka &amp; stream processing · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Kafka retention, compaction and tiered storage is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Time/size retention, log compaction for changelog topics, replay for backfills.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Time/size retention</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Log compaction for changelog topics, replay for backfills</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Kafka retention, compaction and tiered storage into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Kafka <strong>retention</strong> deletes log segments by age (<code>retention.ms</code>) or size (<code>retention.bytes</code>), bounding how far back consumers can replay. <strong>Log compaction</strong> instead retains at least the latest record per key indefinitely, deleting superseded values — turning a topic into a changelog of current state per key, with tombstones (null values) marking deletions. <strong>Tiered storage</strong> offloads older segments to object storage (S3/GCS/Azure Blob) while keeping them readable through Kafka, decoupling retention length from broker disk. Cleanup policy per topic: <code>delete</code>, <code>compact</code>, or both.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Retention answers "how much history do we keep?"; compaction answers "do we need history, or only latest state per key?". Event topics need time-bounded history for replay and recovery. State topics — user profiles, configuration, materialised view changelogs — need the latest value per key forever, without storing every intermediate update. Tiered storage changes the economics of long retention: months of history on cheap object storage instead of broker SSDs, at higher read latency for old data.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Partition log segments [old][...][active]
+  Retention: delete segments past time/size (replay window bounded)
+  Compaction: keep latest record per key (changelog/table snapshot)
+  Tiered storage: old segments -&gt; object storage, local disk for hot tail</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Segments roll by size/time; retention deletes whole closed segments past policy — deletion granularity is segment-level, so actual retention overshoots by up to a segment. Compaction: background log cleaner copies segments retaining the latest record per key, preserving original offsets (gaps appear); dirty ratio triggers cleaning; tombstones retained for <code>delete.retention.ms</code> (default 24 h) so consumers see deletions before tombstones vanish. Compacted topics underpin Kafka Streams state stores and ksqlDB tables, and consumer offsets/<code>__consumer_offsets</code> itself uses compaction.</p>
+<pre><code>Retention sizing: ingest rate x retention x RF / compression ratio
+  e.g. 100 MB/s, 7 days, RF=3, 4x compression -&gt; ~45 TB cluster-wide
+Compaction keeps: latest per key + tombstones for delete.retention.ms
+  min.cleanable.dirty.ratio default 0.5; segment.ms bounds compaction latency
+Tiered storage: local retention short (hours-days), remote retention long (weeks-months)
+  reads of remote segments fetch from object storage: higher latency, same API</code></pre>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Kafka retention, compaction and tiered storage under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Kafka retention, compaction and tiered storage is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: two topics on one cluster. Order events: 200 MB/sec compressed to 50 MB/sec, retention 7 days, RF=3 → 50 × 86,400 × 7 × 3 ≈ 91 TB. Extending replay to 90 days for compliance reprocessing would need ~1.2 PB on brokers; tiered storage keeps 2 days local (~26 TB) and 88 days in object storage at a fraction of SSD cost, with replay reads slower but acceptable for rare reprocessing. User-profile changelog: 500M users, updates 10,000/sec; time retention would either lose profiles of inactive users or retain years of updates. Compaction retains latest profile per user — 500M records ≈ 500 GB at 1 KB — indefinitely, and a new consumer bootstraps current state by reading the compacted topic from the beginning.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Policy</th><th>Keeps</th><th>Deletes</th><th>Fits</th><th>Watch out</th></tr></thead><tbody>
+<tr><td>Time/size retention</td><td>Recent history</td><td>Old segments</td><td>Event streams, replay windows</td><td>Retention &lt; outage/replay need</td></tr>
+<tr><td>Compaction</td><td>Latest per key</td><td>Superseded values</td><td>Changelogs, state, config</td><td>Tombstone retention, cleaner load</td></tr>
+<tr><td>Compact + delete</td><td>Latest per key within window</td><td>Old and superseded</td><td>State with bounded history</td><td>Deleted keys vanish after window</td></tr>
+<tr><td>Tiered storage</td><td>Long history, remote segments</td><td>Local copies after offload</td><td>Compliance, long replay</td><td>Remote read latency, vendor support</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Kafka retention, compaction and tiered storage in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Retention shorter than maximum consumer downtime, causing offset-out-of-range and forced resets (data skipped or replayed from start).</li>
+<li>Compaction expected to be immediate; cleaner lag and dirty-ratio thresholds delay it, so deleted/superseded data lingers.</li>
+<li>Tombstone retention too short: consumers offline longer miss deletions and retain ghost state.</li>
+<li>Segment size too large, making retention deletion coarse and disk usage overshoot.</li>
+<li>Null keys on compacted topics: keyless records cannot compact and accumulate.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Retention vs compaction in one line?</strong> A: Retention bounds history by age/size; compaction keeps latest value per key indefinitely.</p>
+<p><strong>Q: How do Kafka Streams use compaction?</strong> A: Changelog topics for state stores are compacted, so stores rebuild current state by replaying latest-per-key records.</p>
+<p><strong>Q: Tiered storage trade-off?</strong> A: Cheap long retention on object storage versus higher latency reading remote segments and operational dependency on the tier.</p>
+<p><strong>Q: Consumer falls behind retention — what happens?</strong> A: Offset out of range; auto.offset.reset policy (earliest/latest) decides skip or full replay, both usually bad — alert on lag versus retention.</p>
+<p><strong>Q: Tombstone purpose and retention?</strong> A: Null-value record deletes a key in compacted topics; retained for delete.retention.ms so all consumers observe the deletion.</p>
+<p>Storage economics should be reviewed per topic: ingest rate, compression ratio, retention, replication and tiering together decide cost, and a single verbose topic can dominate cluster spend. Producer-side compression choice (lz4 for speed, zstd for ratio) and record format (Avro/Protobuf versus JSON) often save more than retention cuts. Compaction cleaner threads and I/O also need capacity headroom; an overloaded cleaner falls behind, dirty ratios climb, and compacted topics grow like uncompacted ones. Monitoring should cover cleaner lag, segment counts, disk usage per broker and remote-storage fetch latency where tiering is enabled.</p>
+<p>Retention changes are operationally sensitive: shortening retention deletes data immediately and irreversibly, so changes deserve review, gradual rollout and confirmation that no consumer still needs the history being removed.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Delete policy: age/size-bounded history. Compact: latest per key forever.</li>
+<li>Segment-level deletion; compaction preserves offsets, leaves gaps.</li>
+<li>Tiered storage: short local, long remote retention on object storage.</li>
+<li>Retention must exceed worst consumer outage plus replay needs.</li>
 </ul></article><nav class='pager'><a href='0151-kafka-consumer-groups-offsets-and-rebalancing.html'>&larr; Kafka consumer groups, offsets and rebalancing</a><a class='next' href='0153-partition-key-choice-and-ordering-skew.html'>Partition key choice and ordering/skew &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

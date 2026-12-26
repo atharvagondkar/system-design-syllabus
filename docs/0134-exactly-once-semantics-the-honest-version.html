@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,60 @@
 </aside>
 <main><article><h1 id="exactly-once-semantics-the-honest-version">Exactly-once semantics: the honest version</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Exactly-once semantics: the honest version is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>At-least-once delivery plus idempotent processing; exactly-once within Kafka transactions and its boundaries.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>At-least-once delivery plus idempotent processing</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Exactly-once within Kafka transactions and its boundaries</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Exactly-once semantics: the honest version into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Exactly-once semantics would mean every message is delivered and its effects applied precisely one time despite crashes, retries and network failures. End-to-end exactly-once delivery over an unreliable network is impossible in the general case: a sender that times out cannot distinguish "message lost" from "acknowledgement lost", so it must retry (risking duplicates) or not (risking loss). The honest engineering version is <strong>effectively-once processing</strong>: at-least-once delivery combined with idempotent consumers or transactional state updates, so observable effects happen once even if messages arrive twice.</p>
+<h2 id="intuition">Intuition</h2>
+<p>The impossibility is the Two Generals problem in work clothes. Any finite exchange of acknowledgements leaves one side unsure whether the last message arrived. Systems that advertise exactly-once have scoped the claim: Kafka's exactly-once covers produce-consume-transform within Kafka (idempotent producer plus transactions) provided downstream effects are also transactional or idempotent; the moment an effect escapes to an external system — an email sent, a card charged — the guarantee needs that system's cooperation via idempotency keys.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Producer retry --&gt; broker dedupe (producer id + sequence)
+Consume-transform-produce: output + offset commit atomically (Kafka txn)
+External side effect (charge card): idempotency key at the gateway
+True exactly-once across systems: impossible. Effectively-once =
+at-least-once delivery + idempotent processing.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Building blocks: idempotent producers (producer ID + sequence number, broker dedupes retries); transactional writes (Kafka transactions atomically writing output records and consumer offsets); idempotent consumers (dedupe store/inbox keyed by message ID); idempotency keys on APIs (client-generated key, server stores result); deterministic processing with state checkpointing (Flink/Kafka Streams exactly-once state via barriers/transactions).</p>
+<pre><code>Delivery semantics:
+  At-most-once:  send once, no retry        -&gt; loss possible, no duplicates
+  At-least-once: retry until ack            -&gt; no loss, duplicates possible
+  Effectively-once: at-least-once + idempotent processing -&gt; effects once
+Kafka EOS scope: idempotent producer + transactions across Kafka topics/offsets;
+  external side effects still need idempotency keys at the target.</code></pre>
+<p>Flink achieves exactly-once state semantics with distributed snapshots (Chandy-Lamport barriers) plus transactional sinks; sinks that cannot transact fall back to at-least-once with idempotent writes (e.g. upserts keyed by deterministic IDs).</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Exactly-once semantics: the honest version under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Exactly-once semantics: the honest version is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a payment consumer processing Kafka messages, 5,000/sec, charging cards via an external gateway. A consumer crashes after charging but before committing its offset; on restart it reprocesses the message and would charge twice. Fix: pass an idempotency key (the order ID) to the gateway, which returns the original result for repeats; record processed order IDs in the same database transaction as the ledger entry. Now redelivery is harmless: gateway dedupes, ledger insert conflicts and is skipped. Kafka transactions alone would not have helped, because the card charge is outside Kafka. Cost: dedupe storage for order IDs (retained, say, 30 days: 5,000 × 86,400 × 30 ≈ 13 billion rows is too many — so dedupe keys live in the orders table itself as a unique constraint, not a separate ever-growing log).</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Claim</th><th>Actually guarantees</th><th>Boundary</th><th>Requirement</th></tr></thead><tbody>
+<tr><td>At-most-once</td><td>No duplicates</td><td>Everywhere</td><td>Accept loss</td></tr>
+<tr><td>At-least-once</td><td>No loss</td><td>Everywhere</td><td>Handle duplicates</td></tr>
+<tr><td>Kafka exactly-once</td><td>Atomic produce + offset commit</td><td>Within Kafka</td><td>Transactional producer/consumer</td></tr>
+<tr><td>Flink exactly-once</td><td>State + transactional sinks</td><td>Supported sinks</td><td>Checkpointing, 2PC sinks</td></tr>
+<tr><td>Effectively-once</td><td>Effects applied once</td><td>End-to-end with cooperation</td><td>Idempotency keys/dedupe at targets</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Exactly-once semantics: the honest version in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Believing a broker feature removes the need for idempotent consumers with external side effects.</li>
+<li>Dedupe window shorter than the maximum redelivery delay, letting old duplicates through.</li>
+<li>Non-deterministic processing (timestamps, random IDs) making replays produce different effects that dedupe cannot match.</li>
+<li>Idempotency keys generated per attempt instead of per logical operation, defeating dedupe.</li>
+<li>Exactly-once configured but consumer isolation level left at read-uncommitted, exposing aborted transaction records.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Is exactly-once possible at all?</strong> A: Delivery, no, in general. Effectively-once processing, yes, with at-least-once delivery plus idempotency/transactions at every effect boundary.</p>
+<p><strong>Q: What does Kafka's exactly-once actually cover?</strong> A: Idempotent producing and atomic consume-transform-produce across Kafka topics and offsets; external systems still need idempotency keys.</p>
+<p><strong>Q: How do idempotency keys work on APIs?</strong> A: Client sends a unique key per logical request; server stores key plus result and replays the result for retries within a retention window.</p>
+<p><strong>Q: Flink exactly-once mechanism?</strong> A: Barrier-based distributed snapshots for state, two-phase-commit sinks for outputs; non-transactional sinks need idempotent writes.</p>
+<p><strong>Q: Design a dedupe store.</strong> A: Unique constraint on message/operation ID in the same transaction as effects; prune beyond redelivery horizon; partition by key for scale.</p>
+<p>Retention and key design decide whether idempotency works in practice. Keys must be stable per logical operation, scoped to the acting account or aggregate, and retained longer than any possible retry or redelivery — including manual replays weeks later, which argues for anchoring dedupe in durable business records (unique constraints on order IDs, payment references) rather than expiring caches. Response replay matters too: a duplicate request should return the original result, including generated IDs, not an error. Systems that dedupe effects but return inconsistent responses still confuse clients into retrying or double-acting downstream.</p>
+<p>A useful review question for any pipeline claiming exactly-once is: where exactly does the guarantee end? Trace one message from producer to final side effect and mark each boundary — broker, consumer state, database, external API — checking which mechanism (idempotent producer, transaction, dedupe, idempotency key) covers it. Unmarked boundaries are where duplicates will eventually appear.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Timeout ambiguity (lost message vs lost ack) makes pure exactly-once delivery impossible.</li>
+<li>Effectively-once = at-least-once + idempotent processing.</li>
+<li>Kafka/Flink EOS is scoped; external side effects need idempotency keys.</li>
+<li>Dedupe retention must exceed maximum redelivery delay.</li>
 </ul></article><nav class='pager'><a href='0133-transactional-outbox-and-inbox-patterns.html'>&larr; Transactional outbox and inbox patterns</a><a class='next' href='0135-ordering-guarantees-per-key-causal-total-order.html'>Ordering guarantees: per-key, causal, total order &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

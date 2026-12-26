@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,60 @@
 </aside>
 <main><article><h1 id="queue-semantics-visibility-timeout-ack-redelivery-dlq">Queue semantics: visibility timeout, ack, redelivery, DLQ</h1>
 <blockquote>7.1 Queues &amp; pub-sub · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Queue semantics: visibility timeout, ack, redelivery, DLQ is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>At-least-once mechanics, poison messages, dead-letter handling and replay tooling.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>At-least-once mechanics</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Poison messages</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Dead-letter handling and replay tooling</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Queue semantics: visibility timeout, ack, redelivery, DLQ into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Queue semantics define what happens between a consumer receiving a message and finishing it. <strong>Visibility timeout</strong>: after delivery, the message is hidden from other consumers for a window; if not acknowledged/deleted within it, the message reappears for redelivery. <strong>Ack</strong> confirms processing and removes the message. <strong>Redelivery</strong> repeats delivery after timeout or nack, giving at-least-once semantics. A <strong>dead-letter queue (DLQ)</strong> receives messages that exceed a maximum receive count, isolating poison messages for inspection instead of infinite retry loops.</p>
+<h2 id="intuition">Intuition</h2>
+<p>The visibility timeout is a lease on processing: long enough to finish the work, short enough that a crashed consumer's message returns promptly. Every parameter is a trade-off between duplicate processing (timeout too short, slow consumer still working when redelivery starts) and recovery latency (timeout too long, crashed consumer's work waits). The DLQ is the admission that some messages will never succeed — malformed payloads, deleted references — and must be quarantined rather than blocking or looping forever.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Producer --&gt; Queue --&gt; Consumer receives (visibility timeout starts)
+                          | success: ack/delete
+                          | crash/timeout: message reappears (redelivery)
+                          | poison: receive count &gt; max --&gt; DLQ
+SQS: visibility default 30s, max 12h. At-least-once: dedupe consumers.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>SQS model: receive sets visibility timeout (default 30 s, max 12 hours — <a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/creating-sqs-standard-queues.html">AWS SQS queue docs</a>); consumer deletes on success, extends visibility via ChangeMessageVisibility for long work, or lets it expire for redelivery. Receive count increments per delivery; redrive policy moves messages to DLQ after maxReceiveCount (commonly 3–5). RabbitMQ model: manual ack/nack, prefetch limits unacked messages per consumer, dead-letter exchanges route nacked/expired messages. Kafka has no per-message visibility; offsets commit after processing, redelivery is replay from last committed offset, and poison messages need application-level DLQ topics.</p>
+<pre><code>Visibility timeout sizing: &gt; p99 processing time + margin
+  too short -&gt; duplicates while original still processing
+  too long  -&gt; crash recovery delayed by full timeout
+At-least-once = ack after processing. Ack before processing = at-most-once (loss risk).
+DLQ policy: maxReceiveCount 3-5, alarm on DLQ depth &gt; 0, replay tooling after fix</code></pre>
+<p>Idempotent consumers remain mandatory: redelivery is normal operation, not an anomaly.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Queue semantics: visibility timeout, ack, redelivery, DLQ under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Queue semantics: visibility timeout, ack, redelivery, DLQ is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: an image-processing queue, processing time p50 8 s, p99 45 s. Visibility timeout set to 30 s causes ~5% of jobs to reappear while still processing, duplicating expensive work and racing writes to the same output. Raising timeout to 90 s eliminates most duplicates but a crashed worker's job now waits up to 90 s for redelivery — acceptable for images, not for payment webhooks. Better: heartbeat extension — worker extends visibility every 20 s while processing, timeout 30 s — combining prompt crash recovery with no false redelivery. Poison handling: a corrupt image crashes the processor repeatedly; after 3 receives it lands in the DLQ, alarm fires, engineers inspect payload, fix decoder, redrive DLQ messages back to the main queue.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mechanism</th><th>SQS</th><th>RabbitMQ</th><th>Kafka</th></tr></thead><tbody>
+<tr><td>In-flight hiding</td><td>Visibility timeout</td><td>Unacked until ack/nack</td><td>Offset not yet committed</td></tr>
+<tr><td>Redelivery trigger</td><td>Timeout expiry</td><td>Nack/requeue, consumer disconnect</td><td>Restart from committed offset</td></tr>
+<tr><td>Poison isolation</td><td>DLQ via redrive policy</td><td>Dead-letter exchange</td><td>App-level DLQ topic</td></tr>
+<tr><td>Ordering</td><td>FIFO queues per group</td><td>Per queue, single consumer caveats</td><td>Per partition</td></tr>
+<tr><td>Backpressure</td><td>Consumer pull rate</td><td>Prefetch limit</td><td>Consumer poll rate, lag metrics</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Queue semantics: visibility timeout, ack, redelivery, DLQ in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Visibility timeout shorter than p99 processing time, manufacturing duplicates.</li>
+<li>Acking before processing completes (or before effects commit), converting crashes into message loss.</li>
+<li>No DLQ, so one poison message loops forever consuming consumer capacity.</li>
+<li>DLQ without alarms or replay tooling — a silent graveyard.</li>
+<li>Retry without backoff/jitter, hammering a failing downstream dependency.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Size a visibility timeout.</strong> A: Above p99 processing time with margin, or use heartbeat extension for variable-duration work.</p>
+<p><strong>Q: Why do duplicates still occur with correct timeouts?</strong> A: Crash after processing before ack, network delays, and redelivery races are inherent to at-least-once.</p>
+<p><strong>Q: DLQ maxReceiveCount trade-off?</strong> A: Too low quarantines transient failures; too high wastes capacity retrying poison. 3–5 with backoff is typical.</p>
+<p><strong>Q: Kafka poison message handling?</strong> A: Skip-and-DLQ in consumer logic, or pause partition; never let one record block a partition indefinitely.</p>
+<p><strong>Q: Prefetch/backpressure role?</strong> A: Limits in-flight messages per consumer so slow consumers do not hoard work others could process.</p>
+<p>Operational metrics complete the semantics: queue depth, age of oldest message, receive-count distribution, DLQ depth and redelivery rate. Age of oldest message is usually the best user-facing SLO proxy, because depth alone says nothing about processing speed. Alerting should distinguish a growing backlog from a poison-message loop: the first needs capacity, the second needs quarantine. Redrive procedures deserve rehearsal — bulk-moving DLQ messages back after a fix can overwhelm downstream systems if done without rate limiting, recreating the incident that filled the DLQ.</p>
+<p>Visibility and ack choices should be reviewed whenever processing time distribution changes — a downstream dependency slowing down silently converts a correct timeout into a duplicate generator. Dashboards plotting processing p99 against configured timeout make that drift visible before it corrupts work.</p>
+<p>Queue configuration should be version-controlled and reviewed like code, because visibility timeouts, redrive policies and DLQ wiring are correctness parameters. Console-clicked queue settings drift silently and surprise teams during incidents.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Visibility timeout = processing lease; size above p99 or extend by heartbeat.</li>
+<li>Ack after effects commit; redelivery is normal, consumers idempotent.</li>
+<li>DLQ after 3–5 receives, with alarms and redrive tooling.</li>
+<li>Kafka: offsets instead of visibility; poison handling is application logic.</li>
 </ul></article><nav class='pager'><a href='0143-message-queues-vs-pub-sub-vs-event-streams.html'>&larr; Message queues vs pub-sub vs event streams</a><a class='next' href='0145-task-queues-and-background-job-systems.html'>Task queues and background job systems &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

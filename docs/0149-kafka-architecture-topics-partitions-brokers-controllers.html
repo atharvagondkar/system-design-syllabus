@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,63 @@
 </aside>
 <main><article><h1 id="kafka-architecture-topics-partitions-brokers-controllers">Kafka architecture: topics, partitions, brokers, controllers</h1>
 <blockquote>7.2 Kafka &amp; stream processing · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Kafka architecture: topics, partitions, brokers, controllers is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Partition as unit of parallelism and ordering, leader/follower replicas, KRaft metadata. The streaming default; know it cold.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Partition as unit of parallelism and ordering</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Leader/follower replicas, KRaft metadata. The streaming default</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Know it cold</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Kafka architecture: topics, partitions, brokers, controllers into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Apache Kafka is a distributed event-streaming platform built on partitioned, replicated, append-only logs. <strong>Topics</strong> are named streams split into <strong>partitions</strong>, each an ordered sequence of records on a broker, replicated across brokers with one leader per partition. <strong>Brokers</strong> store partitions and serve reads/writes. <strong>Controllers</strong> (KRaft mode: a Raft-based quorum of controller nodes; ZooKeeper mode was removed in Kafka 4.0 — <a href="https://kafka.apache.org/40/getting-started/upgrade/">Kafka 4.0 upgrade docs</a>) manage cluster metadata, leader election and partition assignment. Producers append to partition leaders; consumers normally read from leaders (rack-aware follower fetching exists in supported versions) tracking offsets.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Kafka's core idea is that a log is the right abstraction for event data: appends are sequential and fast, reads are sequential and cache-friendly, retention decouples producers from consumers, and offsets make consumption resumable and replayable. Partitioning is the scaling unit — parallelism, ordering scope and throughput ceiling all follow from partition count and key choice. Everything else (replication, ISR, consumer groups) is machinery to keep those logs durable and available.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Producers --key hash--&gt; Topic partitions P0 P1 P2 ... (append-only logs)
+                           | leader per partition, replicas (ISR)
+                           v
+                        Brokers (store + serve)   KRaft controllers:
+Consumers &lt;--fetch offset-- partitions            metadata Raft quorum
+Kafka 4.0+: KRaft only, ZooKeeper removed. Partition = parallelism unit.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Record flow: producer chooses partition by key hash (or round-robin/sticky for keyless), batches records, sends to partition leader; leader appends to its log segment, followers replicate; producer ack depends on acks setting and ISR. Segments roll by size/time; indexes map offsets and timestamps to file positions; page cache serves most reads. KRaft controllers maintain metadata log (topics, partitions, configs, leader elections) via Raft among typically 3–5 controller nodes, optionally combined with broker roles in small clusters.</p>
+<pre><code>Partition count sizing: throughput need / per-partition throughput;
+  also &gt;= max consumer parallelism desired; too many partitions -&gt; metadata,
+  file handles, leader-election time on broker failure
+Ordering: within partition only. Key choice = ordering + distribution decision.
+Replication factor 3 standard; min.insync.replicas=2 with acks=all for durability
+Broker failure: controller elects new leaders for its partitions from ISR</code></pre>
+<p>Storage: log segments on disk, retention by time/size or compaction; tiered storage offloads old segments to object storage in newer Kafka.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Kafka architecture: topics, partitions, brokers, controllers under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Kafka architecture: topics, partitions, brokers, controllers is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: an events platform ingesting 500,000 records/sec at 1 KB each = 500 MB/sec. Assume, hypothetically, a broker sustains roughly 100–200 MB/sec of produce throughput with replication on suitable hardware (disk/network/message-size dependent — benchmark), so provision at least 6–10 brokers for headroom and failure tolerance. Topic with 100 partitions across 10 brokers: each broker leads ~10 partitions, consumers parallelise up to 100 per group. Replication factor 3 triples storage/network: 500 MB/sec ingest becomes ~1.5 GB/sec of replication traffic cluster-wide. Retention 7 days at 500 MB/sec ≈ 300 TB logical, 900 TB with replication before compression; compression (lz4/zstd, often 3–5x on JSON) and tiered storage become economic necessities, not optimisations.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Aspect</th><th>Kafka</th><th>RabbitMQ</th><th>Kinesis</th></tr></thead><tbody>
+<tr><td>Model</td><td>Partitioned retained log</td><td>Queues/exchanges, ack-delete</td><td>Partitioned shards, retained</td></tr>
+<tr><td>Ordering</td><td>Per partition</td><td>Per queue caveats</td><td>Per shard</td></tr>
+<tr><td>Replay</td><td>Offset reset within retention</td><td>No (consumed = gone)</td><td>Sequence number within retention</td></tr>
+<tr><td>Throughput</td><td>Very high, batching</td><td>Moderate per queue</td><td>Per-shard limits, managed</td></tr>
+<tr><td>Operations</td><td>Self-managed or Confluent/MSK</td><td>Self-managed</td><td>Fully managed AWS</td></tr>
+<tr><td>Fits</td><td>Event backbone, streaming</td><td>Task queues, routing</td><td>AWS-native streaming</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Kafka architecture: topics, partitions, brokers, controllers in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Too few partitions capping consumer parallelism and throughput; too many causing slow leader election and metadata bloat.</li>
+<li>Hot partitions from skewed keys saturating one broker while others idle.</li>
+<li>Replication factor 1 or min.insync.replicas=1 silently sacrificing durability.</li>
+<li>Retention shorter than consumer outage/replay needs.</li>
+<li>Treating Kafka as a database: no per-record updates/deletes except via compaction semantics.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How choose partition count?</strong> A: From throughput per partition, consumer parallelism needs, and growth headroom, balanced against metadata/election overhead.</p>
+<p><strong>Q: KRaft vs ZooKeeper?</strong> A: KRaft embeds Raft-based metadata quorum in Kafka, removing ZooKeeper operations and scaling metadata better.</p>
+<p><strong>Q: What happens when a broker dies?</strong> A: Controller elects new partition leaders from ISR; producers/consumers refresh metadata and continue; under-replicated partitions alert.</p>
+<p><strong>Q: Key choice consequences?</strong> A: Defines ordering scope and load distribution; high-cardinality keys spread load, skewed keys create hot partitions.</p>
+<p><strong>Q: Kafka vs queue for tasks?</strong> A: Kafka lacks per-message ack/visibility semantics; poison messages block partitions — queues fit task distribution better.</p>
+<p>Capacity planning must include failure headroom: losing one broker shifts its partition leaders and replication load onto survivors, so clusters run comfortably below saturation in steady state — many operators target 50–70% utilisation. Rack/zone awareness spreads replicas across failure domains so one zone loss keeps ISR intact. Monitoring centres on under-replicated partitions, ISR shrink/expand events, request latency percentiles, disk usage per broker, and controller election stability. Kafka's performance depends heavily on page cache and sequential disk I/O, so co-locating latency-sensitive random-I/O workloads on broker disks undermines the design assumptions.</p>
+<p>Producer and consumer client configuration is part of architecture, not tuning trivia: batching, linger, compression, fetch sizes and session timeouts decide whether the cluster's theoretical throughput is reachable and how failures manifest. Defaults rarely match production intent.</p>
+<p>Metadata scale is the quiet constraint in large clusters: hundreds of thousands of partitions stress controller failover, client metadata refresh and rebalance times. Partition count per broker should be budgeted explicitly, and topic creation governed, rather than discovered as a limit during an incident.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Topic → partitions → replicated append-only logs, one leader per partition.</li>
+<li>KRaft controllers (Raft) manage metadata and elections.</li>
+<li>Partition count = parallelism and ordering scope; key choice is critical.</li>
+<li>RF=3, min.insync.replicas=2, acks=all is the durable standard.</li>
 </ul></article><nav class='pager'><a href='0148-webhooks-delivery-retries-signing-ordering.html'>&larr; Webhooks: delivery, retries, signing, ordering</a><a class='next' href='0150-kafka-producer-acks-isr-and-durability.html'>Kafka producer acks, ISR and durability &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

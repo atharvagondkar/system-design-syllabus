@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,60 @@
 </aside>
 <main><article><h1 id="idempotent-consumers-and-dedupe-stores">Idempotent consumers and dedupe stores</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Idempotent consumers and dedupe stores is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Dedupe keys with TTL, processed-message tables, ordering of side effects.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Dedupe keys with TTL</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Processed-message tables, ordering of side effects</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Idempotent consumers and dedupe stores into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>An idempotent consumer processes the same message multiple times with the same observable effect as processing it once. Because at-least-once delivery guarantees duplicates — retries, redeliveries after crashes, rebalancing — idempotency is the consumer-side obligation that turns at-least-once delivery into effectively-once processing. Implementations: a dedupe store recording processed message IDs transactionally with effects (inbox pattern), naturally idempotent operations (upserts keyed by deterministic IDs, setting absolute values), or version checks that reject stale/duplicate updates.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Duplicates are not an edge case; they are the delivery contract. A consumer that crashes after applying an effect but before acknowledging will see the message again. Designing for that replay from the start — asking "what happens if this runs twice, or ten times, possibly concurrently?" — is cheaper than auditing double-charges later. The strongest designs make the operation itself idempotent so no separate dedupe bookkeeping can drift from the effect.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Message (id=m) --&gt; Consumer --txn: [insert inbox m + apply effect]--&gt; DB
+Redelivery of m: inbox insert conflicts -&gt; skip effect, ack
+Natural idempotency: INSERT ON CONFLICT DO NOTHING, SET status='paid'
+Dedupe store retention must exceed redelivery window.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Patterns in descending robustness: (1) natural idempotency — <code>INSERT ... ON CONFLICT DO NOTHING</code> with deterministic keys, <code>SET status='paid'</code> rather than increment; (2) inbox/dedupe table — message ID primary key inserted in the same transaction as effects, conflict means duplicate; (3) version/sequence checks — apply update only if its version exceeds the stored version (optimistic concurrency); (4) dedupe cache (Redis SET NX with TTL) — fast but the cache write and effect are not atomic, so a crash between them reopens duplicates.</p>
+<pre><code>Consumer transaction:
+  BEGIN;
+    INSERT INTO inbox(message_id) VALUES (?)   -- duplicate -&gt; unique violation -&gt; skip
+    ... apply business effects ...
+  COMMIT;  -- then ack/offset-commit; crash before ack -&gt; redelivery -&gt; dedupe hit
+Dedupe retention &gt; max redelivery horizon (broker retention + replay policy)
+Concurrent duplicates: unique constraint serialises; loser must handle violation gracefully</code></pre>
+<p>Message IDs must be stable across redelivery (producer-assigned event ID, not broker offset alone if replays regenerate), and scoped appropriately (per aggregate or global UUID).</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Idempotent consumers and dedupe stores under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Idempotent consumers and dedupe stores is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: an inventory consumer decrements stock per OrderPlaced event, 3,000 events/sec. Without idempotency, a deploy causing 1% redelivery double-decrements ~30 orders/sec, corrupting stock within minutes. With an inbox table: each event ID inserts in the same transaction as the decrement; duplicates hit the unique constraint and skip. Cost: one extra indexed insert per event, and inbox growth of 3,000 rows/sec ≈ 260M rows/day, so prune IDs older than 7 days (broker retention) in batches, keeping ~1.8B rows worst-case — too many; instead partition inbox by day and drop old partitions, or store dedupe as a unique column on the orders table itself where the business record already lives. Natural-idempotency alternative: record <code>stock_reservations(order_id PRIMARY KEY, qty)</code> and compute availability from reservations, making the reservation insert itself the dedupe.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Technique</th><th>Atomic with effect?</th><th>Extra storage</th><th>Weakness</th></tr></thead><tbody>
+<tr><td>Natural idempotency (upsert/absolute set)</td><td>Yes, inherent</td><td>None</td><td>Not all operations can be shaped this way</td></tr>
+<tr><td>Inbox/dedupe table</td><td>Yes, same transaction</td><td>One row per message</td><td>Growth; pruning discipline</td></tr>
+<tr><td>Version check</td><td>Yes</td><td>Version column</td><td>Needs ordered versions per aggregate</td></tr>
+<tr><td>Redis dedupe cache</td><td>No</td><td>TTL'd keys</td><td>Crash window reopens duplicates</td></tr>
+<tr><td>Broker exactly-once</td><td>Within broker only</td><td>Broker state</td><td>External effects unprotected</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Idempotent consumers and dedupe stores in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Dedupe check and effect in separate transactions/systems, reopening the crash window.</li>
+<li>Message IDs regenerated on producer retry, so duplicates look like new messages.</li>
+<li>Dedupe retention shorter than replay/redelivery horizon, including manual replays.</li>
+<li>Concurrent duplicate delivery racing past a check-then-act dedupe without a unique constraint.</li>
+<li>Side effects outside the transaction (email, API call) fired before dedupe commits.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Where should dedupe live?</strong> A: In the same transaction as the effects — inbox table or unique constraint on the business record.</p>
+<p><strong>Q: How long retain dedupe IDs?</strong> A: Beyond the maximum possible redelivery: broker retention, consumer downtime, and manual replay policy, whichever is longest.</p>
+<p><strong>Q: Idempotent vs deduped — difference?</strong> A: Idempotent operations are inherently repeat-safe; dedupe records IDs to skip repeats of non-idempotent operations.</p>
+<p><strong>Q: Handle concurrent duplicates?</strong> A: Unique constraint as arbiter; the loser catches the violation and treats it as already-processed.</p>
+<p><strong>Q: External API side effect?</strong> A: Pass an idempotency key to that API; local dedupe alone cannot cover effects outside your transaction.</p>
+<p>Testing idempotency should be routine: replay production-shaped message streams twice, shuffle duplicates concurrently, and assert final state equals single-delivery state. Chaos exercises that kill consumers between effect and acknowledgement specifically hunt the dedupe window. Metrics matter too — duplicate rate, dedupe-hit rate and redelivery lag tell operators whether duplicates are a trickle from deploys or a flood from a misconfigured visibility timeout. A sudden dedupe-hit spike often signals an upstream retry storm or a consumer group rebalance loop, making idempotency telemetry double as pipeline health monitoring. Finally, document for each consumer which pattern it uses and its dedupe retention, so replay decisions during incidents are informed rather than guessed.</p>
+<p>Dedupe design should also specify behaviour when the dedupe store is unavailable: fail closed (pause consumption) for correctness-critical consumers, or fail open with alerting where duplicates are tolerable. Deciding during an incident invites the wrong default.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>At-least-once delivery ⇒ duplicates are normal; consumers must be idempotent.</li>
+<li>Best: naturally idempotent writes; next: inbox table in the effect transaction.</li>
+<li>Stable message IDs, unique constraint arbiter, retention beyond redelivery horizon.</li>
+<li>Cache-based dedupe is not atomic with effects.</li>
 </ul></article><nav class='pager'><a href='0135-ordering-guarantees-per-key-causal-total-order.html'>&larr; Ordering guarantees: per-key, causal, total order</a><a class='next' href='0137-distributed-transactions-across-shards-percolator-spanner.html'>Distributed transactions across shards (Percolator/Spanner) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

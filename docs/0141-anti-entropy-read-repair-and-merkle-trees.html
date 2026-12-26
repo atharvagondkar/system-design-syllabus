@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,56 +533,56 @@
 </aside>
 <main><article><h1 id="anti-entropy-read-repair-and-merkle-trees">Anti-entropy, read repair and Merkle trees</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Anti-entropy, read repair and Merkle trees is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Background reconciliation of replicas, Merkle-tree diffing in Dynamo/Cassandra.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Background reconciliation of replicas, Merkle-tree diffing in Dynamo/Cassandra</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Anti-entropy, read repair and Merkle trees into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Anti-entropy is the background process by which replicas compare state and repair divergence, ensuring eventual consistency actually converges. <strong>Read repair</strong> fixes stale replicas opportunistically during reads: when a quorum read finds differing versions, the newest is written back to stale replicas. <strong>Merkle trees</strong> make comparison efficient: hashes of data ranges form a tree, so two replicas compare root hashes and descend only into differing branches, locating divergent keys with logarithmic communication instead of exchanging full datasets. Dynamo, Cassandra and Riak use these mechanisms; version control and file sync use Merkle structures similarly.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Replicas diverge constantly — missed writes during downtime, partial quorum writes, hinted handoffs never delivered. Read repair heals hot data quickly because reads touch it, but cold data nobody reads can stay divergent indefinitely, until the one read that matters finds it stale or a replica failure makes the divergence permanent loss. Anti-entropy is the scheduled audit that bounds divergence for all data, and Merkle trees make that audit cheap enough to run continuously.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Replicas diverge (missed writes) --&gt; anti-entropy repair
+  Merkle tree compare: hash ranges, sync only differing leaves
+  Read repair: quorum read finds stale replica, writes back latest
+Scheduled full/incremental repair is not optional in Dynamo-style DBs.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Merkle tree: leaf hashes over key ranges (or individual keys), parent hash = hash of children, root summarises the dataset. Comparing replicas: exchange roots; if equal, done; if different, compare children recursively until differing leaf ranges are identified, then stream those keys. Cassandra builds Merkle trees per token range during repair; cost is disk I/O to build trees plus streaming of differences.</p>
+<pre><code>Dataset 1M keys, 100 divergent:
+  Full comparison: exchange 1M key hashes (~32 MB at 32 B/hash)
+  Merkle tree depth ~20: compare O(divergent x depth) hashes ~ 100 x 20 = 2,000 hashes
+Read repair: quorum read returns versions v5, v5, v3 -&gt; return v5, write v5 to stale replica
+Hinted handoff + read repair + anti-entropy = layered convergence (fast, opportunistic, complete)</code></pre>
+<p>Repair scheduling matters: full repair of large datasets is I/O-heavy, so systems use incremental repair (only data changed since last repair, tracked via SSTable marking in Cassandra), sub-range repair, and throttling to protect foreground latency.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Anti-entropy, read repair and Merkle trees under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Anti-entropy, read repair and Merkle trees is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical: a Cassandra-like cluster, 10 TB per node, replication factor 3. A node is down for 6 hours receiving no writes; hinted handoff covers the first 3 hours of missed writes (Cassandra's default <code>max_hint_window_in_ms</code>; configurable), the rest diverge. Read repair fixes hot keys as traffic touches them, but cold keys remain stale on the rejoined node. Scheduled anti-entropy repair builds Merkle trees over token ranges: root comparison shows most ranges identical; differing ranges stream only the missing mutations — say 40 GB rather than 10 TB. Repair runs throttled over 4 hours to limit foreground impact. Without anti-entropy, a second node failure before cold data is read could reduce some keys to a single stale copy, converting divergence into data loss. Repair cadence must be shorter than the tombstone grace period (default 10 days in Cassandra) or deleted data can resurrect.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mechanism</th><th>When it runs</th><th>Coverage</th><th>Cost</th><th>Weakness</th></tr></thead><tbody>
+<tr><td>Hinted handoff</td><td>Node rejoins (short outages)</td><td>Writes during outage window</td><td>Stored hints</td><td>Window limited; hint holder may die</td></tr>
+<tr><td>Read repair</td><td>During quorum reads</td><td>Hot/read data</td><td>Extra write on divergence</td><td>Cold data never healed</td></tr>
+<tr><td>Anti-entropy (Merkle)</td><td>Scheduled/background</td><td>All data</td><td>Tree building I/O + streaming</td><td>Operationally heavy at scale</td></tr>
+<tr><td>Full streaming</td><td>Node replacement</td><td>All data</td><td>Full dataset transfer</td><td>Slow, network-heavy</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Anti-entropy, read repair and Merkle trees in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Repair interval longer than tombstone grace period: deleted rows resurrect from stale replicas.</li>
+<li>Repair storms: simultaneous full repairs across nodes saturating disk/network and hurting foreground traffic.</li>
+<li>Assuming read repair suffices; cold divergence accumulates silently.</li>
+<li>Merkle tree building over huge datasets without incremental/sub-range strategies.</li>
+<li>Clock-based version comparison during repair resurrecting older writes with newer timestamps.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why Merkle trees instead of exchanging key lists?</strong> A: Logarithmic comparison: identical subtrees are pruned by one hash, so cost scales with divergence, not dataset size.</p>
+<p><strong>Q: Read repair vs anti-entropy?</strong> A: Read repair is opportunistic and covers hot data; anti-entropy is systematic and bounds divergence for cold data.</p>
+<p><strong>Q: Tombstone grace period interaction?</strong> A: Repairs must complete within the grace period or deletions may be forgotten and data resurrects.</p>
+<p><strong>Q: Incremental repair benefit?</strong> A: Only data changed since last repair is processed, cutting I/O dramatically on large datasets.</p>
+<p><strong>Q: How verify convergence?</strong> A: Repair completion metrics, divergence sampling via Merkle root comparison, and stale-read rate monitoring.</p>
+<p>Repair operations deserve the same engineering as backups: scheduled, monitored, alerted when overdue, and tested by deliberately diverging a replica and verifying convergence. Modern Cassandra incremental repair and sub-range repair exist because naive full repair at petabyte scale never finishes. Track repair duration, bytes streamed, and time since last successful repair per node as SLOs. An unrepaired cluster is quietly accumulating divergence that converts the next failure from an availability event into a data-loss event, and the conversion is invisible until it happens.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Anti-entropy bounds divergence; read repair heals hot data opportunistically.</li>
+<li>Merkle trees: compare hashes, descend only into differing branches.</li>
+<li>Layered convergence: hinted handoff, read repair, scheduled anti-entropy.</li>
+<li>Repair cadence &lt; tombstone grace period; throttle to protect foreground.</li>
 </ul></article><nav class='pager'><a href='0140-lease-based-coordination-and-clock-assumptions.html'>&larr; Lease-based coordination and clock assumptions</a><a class='next' href='0142-hinted-handoff-and-sloppy-quorum-availability.html'>Hinted handoff and sloppy quorum availability &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
