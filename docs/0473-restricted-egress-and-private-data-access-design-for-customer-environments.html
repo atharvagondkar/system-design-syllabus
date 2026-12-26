@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -531,61 +531,79 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="restricted-egress-and-private-data-access-design-for-customer-environments">Restricted-egress and private-data-access design for customer environments</h1>
-<blockquote>18.8 Forward-deployed &amp; customer-environment architecture · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Restricted-egress and private-data-access design for customer environments is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>No-internet-egress operation, private endpoints to customer data, allowlisted model endpoints, and data that never leaves the boundary. Follow-ups: using managed model APIs under egress bans, and telemetry with redaction/aggregation only.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>No-internet-egress operation</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Private endpoints to customer data</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Allowlisted model endpoints, and data that never leaves the boundary. Follow-ups</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Using managed model APIs under egress bans, and telemetry with redaction/aggregation only</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Restricted-egress and private-data-access design for customer environments into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Restricted-egress and private-data-access design for customer environments under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Restricted-egress and private-data-access design for customer environments is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<main><article><h2 id="definition">Definition</h2>
+<p>Restricted-egress design assumes a deployment may not call the public internet, or may call only an allow-listed set of endpoints, while private-data-access design ensures the product reaches customer data through private networking with customer-controlled identity and keys. Together they define how software operates inside a customer environment without exfiltrating data or depending on external services: private endpoints for cloud services, VPC/VNet peering or PrivateLink-style connections, egress proxies with domain allow-lists, and data access via scoped roles rather than copied datasets.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+------------------+  +------------------+  +------------------+
+|       AWS        |  |       GCP        |  |      Azure       |
++------------------+  +------------------+  +------------------+
+         \                    |                    /
+          \                   v                   /
+           +--------------------------------------+
+           |  Restricted-egress and private-data-   |
+           |       access design for customer       |
+           +--------------------------------------+
+           | policy / identity / network / cost |
+           +--------------------------------------+</code></pre>
+<h2 id="intuition">Intuition</h2>
+<p>Security teams think in terms of paths: if the software can reach the internet, a bug or compromise can send data there; if it cannot, whole classes of exfiltration and command-and-control die by construction. Designing for restricted egress forces every external dependency to justify itself. Model APIs, package registries, licence servers, telemetry endpoints, and even DNS resolution become explicit decisions with named endpoints, rather than ambient assumptions inherited from SaaS development.</p>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Inventory every outbound dependency and classify it: eliminate, mirror inside, allow-list, or make optional. Container images and packages come from a customer-side registry mirror populated through a controlled sync. Model access uses private endpoints to the cloud's model service inside the customer boundary, or self-hosted models where even that is too much. Telemetry becomes store-and-forward with customer review, or is disabled. DNS is private, with split-horizon zones so internal names never leak to public resolvers.</p>
+<p>Enforcement layers:</p>
+<pre><code>network:  private subnets, no internet gateway route, egress firewall/proxy allow-list
+identity: scoped workload roles, short-lived credentials, customer-managed keys
+data:     private endpoints, row/column-level authorisation, query audit logging
+verify:   egress logs reviewed, canary destinations alert if ever contacted</code></pre>
+<p>Private data access patterns: read through customer-owned views or APIs that enforce row-level security, rather than bulk-copying tables into the product's store; where copies are necessary, encrypt with customer keys, set retention, and prove deletion. For AI workloads, retrieval indexes and prompt logs are data copies and must be treated as such, with the same residency and retention rules as source documents. Break-glass support access is separate from product egress and separately audited.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: an analytics agent deploys in a retailer's AWS account with no internet egress. Images sync nightly from the vendor registry into the retailer's ECR through a one-way replication job the retailer controls. The model is reached via a Bedrock VPC endpoint; the agent queries the warehouse through a private endpoint using a read-only role scoped to approved schemas, with query logging to the retailer's SIEM. Licence validation uses a signed file renewed monthly. Telemetry is a weekly aggregate report the retailer reviews before sending. An egress firewall denies everything else, and an alert fires if any workload attempts a non-allow-listed destination, turning policy into a monitored signal.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Egress posture</th><th>Dependencies allowed</th><th>Operational cost</th><th>Assurance</th></tr></thead><tbody>
+<tr><td>Open internet</td><td>Any SaaS/API</td><td>Lowest</td><td>Lowest; exfiltration path exists</td></tr>
+<tr><td>Allow-listed egress proxy</td><td>Named vendor endpoints</td><td>Medium; list maintenance</td><td>High if enforced at network layer</td></tr>
+<tr><td>Private endpoints only</td><td>Cloud services inside boundary</td><td>Medium-high; mirroring needed</td><td>Very high</td></tr>
+<tr><td>Fully air-gapped</td><td>None; manual bundles</td><td>Highest; update lag</td><td>Highest</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<p>The right posture is the strictest one the product can operate under without breaking its update and support story; promising air-gap and then needing weekly cloud calls is worse than an honest allow-list.</p>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Restricted-egress and private-data-access design for customer environments in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Hidden dependencies: package installs at runtime, public DNS, NTP, certificate revocation checks, or a library phoning home for updates.</li>
+<li>Allow-list enforced in application config rather than network policy, so a compromise bypasses it.</li>
+<li>Data copies forgotten: vector indexes, caches, prompt logs, and backups outside the retention and deletion design.</li>
+<li>Over-scoped data roles granting the product every schema when it needs three views.</li>
+<li>Egress logs unmonitored, so denied-connection attempts, the earliest compromise signal, are invisible.</li>
+<li>Update path so manual that security patches lag months behind.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you design for no internet egress?</strong> A: Inventory dependencies; mirror artifacts inside, use private endpoints for cloud services, signed licence files, store-and-forward telemetry, and enforce with network policy, not app config.</p>
+<p><strong>Q: What counts as a data copy in an AI product?</strong> A: Vector indexes, embedding stores, prompt and trace logs, caches, and backups; all inherit residency, retention, and deletion rules.</p>
+<p><strong>Q: How should the product access customer data?</strong> A: Through scoped, read-only roles and customer-owned views or APIs with row-level security and query audit, minimising bulk copies.</p>
+<p><strong>Q: Allow-list versus air-gap?</strong> A: Allow-list named endpoints through an egress proxy when updates and licensing need a path; air-gap only when the product truly operates offline and patch lag is acceptable.</p>
+<p><strong>Q: How do you verify egress policy works?</strong> A: Deny-by-default firewall, logged denials with alerting, and periodic tests attempting non-allow-listed destinations from workloads.</p>
+<p>Time and name services are easy to forget: workloads still need trustworthy NTP, private DNS resolution, and certificate renewal inside the boundary, so the design includes internal time sources, split-horizon DNS zones, and a private certificate authority or pre-provisioned certificates with monitored expiry. A restricted-egress deployment that fails because certificates expired and renewal required the internet has confused strictness with fragility.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Classify every outbound dependency: eliminate, mirror, allow-list, optional.</li>
+<li>Enforce egress at the network layer; monitor denied attempts.</li>
+<li>Private endpoints + scoped roles + customer keys for data access.</li>
+<li>Indexes, logs, and caches are data copies with retention duties.</li>
+<li>Strictest operable posture beats promised air-gap with hidden calls.</li>
+</ul>
+<h2 id="primary-sources">Primary sources</h2>
+<ul>
+<li>AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html</li>
+<li>AWS Documentation, Agentic AI Lens guardrails/evaluations (Bedrock Guardrails, AgentCore Evaluations/Observability): https://docs.aws.amazon.com/wellarchitected/latest/agentic-ai-lens/agentsec04-bp01.html</li>
+<li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
+<li>Google Cloud Documentation, Configure Model Armor on a gateway (Agent Gateway guardrails): https://cloud.google.com/gemini-enterprise-agent-platform/govern/configure-model-armor</li>
+<li>Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference</li>
+<li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
+<li>Model Context Protocol, Architecture overview (host/client/server, <code>server/discover</code>, deprecations): https://modelcontextprotocol.io/docs/draft/learn/architecture</li>
+<li>Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/</li>
+<li>Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/</li>
+<li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0472-forward-deployed-architecture-deploying-into-the-customer-s-cloud-account-vpc.html'>&larr; Forward-deployed architecture: deploying into the customer's cloud account/VPC</a><a class='next' href='0474-security-review-readiness-questionnaires-pen-tests-compliance-evidence.html'>Security review readiness: questionnaires, pen tests, compliance evidence &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
