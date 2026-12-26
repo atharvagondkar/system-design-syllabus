@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,80 @@
 </aside>
 <main><article><h1 id="dns-resolution-ttls-anycast-geo-routing">DNS: resolution, TTLs, anycast, geo-routing</h1>
 <blockquote>2.1 Networking &amp; protocols · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>DNS: resolution, TTLs, anycast, geo-routing is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Record types, caching TTL trade-offs, health-checked failover and latency-based routing. DNS is the first load balancer and a failover tool.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Record types, caching TTL trade-offs</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Health-checked failover and latency-based routing. DNS is the first load balancer and a failover tool</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break DNS: resolution, TTLs, anycast, geo-routing into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>The Domain Name System maps names to records — A/AAAA (IP addresses), CNAME (alias), MX, TXT, SRV — through a hierarchy of root, TLD and authoritative servers, with recursive resolvers caching answers for a time-to-live (TTL). Beyond naming, DNS is a traffic-steering layer: anycast routing, geo/latency-based answers and health-checked failover make it the first load balancer every request meets.</p>
+<h2 id="intuition">Intuition</h2>
+<p>DNS sits in front of everything, so its properties bound your design: caching makes it fast but stale; TTLs trade freshness against load and failover speed; resolver behaviour (often the ISP's or a public resolver, not the user's location) can mislead geo-routing. Treating DNS as mere plumbing misses both a powerful global-traffic tool and a classic outage source.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Client --&gt; Recursive resolver --cache hit--&gt; IP answer
+                | miss
+                v
+           Root -&gt; TLD -&gt; Authoritative DNS
+                              |
+              +---------------+---------------+
+              v               v               v
+          Geo/anycast     Health-aware    TTL bounds
+          nearest PoP     failover        staleness</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Resolution path for <code>api.example.com</code>:</p>
+<pre><code>client -&gt; stub resolver -&gt; recursive resolver (cache check)
+  miss -&gt; root (.) -&gt; TLD (.com) -&gt; authoritative (example.com)
+  answer cached at each layer for TTL seconds</code></pre>
+<p>TTL trade-off quantified: with TTL 300 s, a record change takes up to 5 minutes to propagate to compliant caches (some resolvers clamp or ignore TTLs, extending this). Query load on authoritative servers scales as <code>clients / TTL</code>; TTL 60 s with 10M clients behind shared resolvers is manageable, TTL 5 s invites load and still does not guarantee fast failover because of non-compliant caching and client-side pinning.</p>
+<p>Steering mechanisms:</p>
+<pre><code>Round-robin A records     crude balancing; no health awareness
+Weighted/latency routing  resolver location -&gt; nearest healthy region
+Geo-routing               answer by resolver/client-subnet geography
+Anycast                   same IP announced from many sites; BGP routes
+                          each client to a topologically near instance
+Health-checked failover   withdraw record/IP when endpoint unhealthy</code></pre>
+<p>Anycast suits stateless UDP/TCP edge services (DNS itself, CDN ingress): failover is routing convergence, seconds to minutes, but a route change mid-TCP-connection can break it, so anycast usually fronts connection-terminating edges. EDNS Client Subnet lets resolvers pass a truncated client IP so geo answers reflect the user, not the resolver — with privacy trade-offs.</p>
+<p>DNS also carries service discovery (SRV), email authentication (SPF/DKIM/DMARC in TXT), certificate validation (CAA records) and increasingly HTTPS/SVCB records advertising HTTP/3 and connection parameters.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply DNS: resolution, TTLs, anycast, geo-routing under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether DNS: resolution, TTLs, anycast, geo-routing is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical global API in three regions (us, eu, apac), latency-based routing, TTL 60 s. A user in Frankfurt queries via a resolver that supports client-subnet: authoritative DNS returns the eu endpoint (RTT ~15 ms vs ~90 ms to us). Region eu fails health checks: records withdrawn, new resolutions return us within ~60 s plus resolver slack; existing connections die and clients reconnect to the new answer. Design consequences: failover RTO via DNS is minutes, not seconds — acceptable for region loss, too slow for AZ loss, which is handled by load balancers inside the region. Lowering TTL to 10 s pre-emptively before a planned migration, then raising it after, is the standard manoeuvre.</p>
+<pre><code>user -&gt; resolver -&gt; authoritative DNS (latency/geo/health aware)
+                        |-&gt; eu endpoint (healthy, nearest)
+                        |-&gt; us endpoint (failover)
+client -&gt; regional LB -&gt; service fleet</code></pre>
+<p>Capacity note (hypothetical): 100M daily users, average 20 resolutions/day after caching ≈ 23k queries/s to authoritative infrastructure — anycast DNS providers absorb this trivially; self-hosting authoritative DNS is rarely justified.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mechanism</th><th>Failover speed</th><th>Precision</th><th>Caveat</th></tr></thead><tbody>
+<tr><td>DNS geo/latency routing</td><td>TTL-bound, ~minutes</td><td>Resolver-level</td><td>Resolver location ≠ user</td></tr>
+<tr><td>Anycast IP</td><td>BGP convergence</td><td>Topological</td><td>TCP mid-flow route changes</td></tr>
+<tr><td>Global LB (L7)</td><td>Seconds</td><td>Per-request</td><td>Cost, extra hop</td></tr>
+<tr><td>Client-side endpoint list</td><td>App-controlled</td><td>Exact</td><td>Old clients, update lag</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain DNS: resolution, TTLs, anycast, geo-routing in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>TTL too high before migration</strong>: hours of stale answers; lower TTL days ahead.</li>
+<li><strong>TTL near zero for failover</strong>: resolver non-compliance and query load; failover still not instant.</li>
+<li><strong>CNAME at zone apex</strong>: not allowed traditionally; use ALIAS/ANAME provider features.</li>
+<li><strong>Geo-routing by resolver IP</strong>: users behind distant resolvers/VPNs land in wrong region.</li>
+<li><strong>DNS as single point of failure</strong>: provider outage takes every service down; multi-provider DNS for critical names.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How fast can DNS failover really be?</strong></p>
+<p>A: TTL plus resolver slack — plan minutes. Sub-minute failover needs anycast or L7 global balancing.</p>
+<p><strong>Q: Why anycast for CDN/DNS but not databases?</strong></p>
+<p>A: Stateless edge tolerates route changes; stateful connections and consistency need pinned endpoints.</p>
+<p><strong>Q: TTL choice for a normal API record?</strong></p>
+<p>A: 60–300 s balances propagation, load and failover; lower temporarily around migrations.</p>
+<p><strong>Q: How does DNS help DDoS resilience?</strong></p>
+<p>A: Anycast spreads attack traffic across sites; provider scrubbing; DNS itself must be over-provisioned.</p>
+<p><strong>Q: Client caches DNS forever (JVM default historically)?</strong></p>
+<p>A: Set cache TTLs in runtimes; otherwise failover never reaches long-lived services.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>DNS security and correctness details round out the picture. DNSSEC signs records so resolvers can verify authenticity, protecting against cache-poisoning redirection, at the cost of larger responses and key-management complexity; adoption is partial, so it complements rather than replaces TLS certificate validation. Negative caching matters operationally: NXDOMAIN answers are cached for the SOA negative TTL, so a record created moments after a failed lookup may remain invisible until that cache expires — a classic "I added the record but it does not resolve" incident. Wildcard records simplify subdomain fleets but can mask typos and complicate certificate issuance. For internal service discovery, DNS-based approaches (headless services, SRV records) are simple but inherit TTL staleness during deploys and scaling events; client-side load balancing with a real registry reacts faster. Choosing between them is again a freshness-versus-simplicity trade, and stating the expected staleness window makes the choice defensible either way in an interview.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Resolution: stub → recursive (cached) → root → TLD → authoritative.</li>
+<li>TTL trades freshness/failover speed vs query load; plan minutes for DNS failover.</li>
+<li>Anycast: one IP, many sites, BGP picks near; best for stateless edge.</li>
+<li>Geo answers key on resolver/client-subnet, not true user location.</li>
+<li>Lower TTL before migrations; multi-provider DNS for critical names.</li>
 </ul></article><nav class='pager'><a href='0019-client-server-model-and-request-lifecycle.html'>&larr; Client–server model and request lifecycle</a><a class='next' href='0021-tcp-vs-udp-reliability-ordering-head-of-line-blocking.html'>TCP vs UDP: reliability, ordering, head-of-line blocking &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

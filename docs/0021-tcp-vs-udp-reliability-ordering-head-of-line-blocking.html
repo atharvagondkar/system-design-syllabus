@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,74 @@
 </aside>
 <main><article><h1 id="tcp-vs-udp-reliability-ordering-head-of-line-blocking">TCP vs UDP: reliability, ordering, head-of-line blocking</h1>
 <blockquote>2.1 Networking &amp; protocols · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>TCP vs UDP: reliability, ordering, head-of-line blocking is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Handshake, retransmission, congestion control vs fire-and-forget. Decides choices for video, gaming, DNS and QUIC discussions.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Retransmission, congestion control vs fire-and-forget. Decides choices for video</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Gaming, DNS and QUIC discussions</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break TCP vs UDP: reliability, ordering, head-of-line blocking into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>TCP provides a reliable, ordered byte stream over IP: connection handshake, sequence numbers, acknowledgements, retransmission of lost segments, flow control (receiver window) and congestion control (sender window). UDP provides unreliable, unordered datagrams with minimal header: no handshake, no retransmission, no ordering — the application decides what reliability it needs.</p>
+<h2 id="intuition">Intuition</h2>
+<p>TCP's guarantees are exactly right when every byte matters and order matters — web pages, API calls, file transfer. They are exactly wrong when timeliness beats completeness: a retransmitted video frame arriving 200 ms late is useless, and TCP's in-order delivery makes fresh data wait behind it (head-of-line blocking). Choosing between them is choosing which failure you prefer: delay or loss.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>TCP:  [seg1][seg2 X lost][seg3] --&gt; receiver waits, retransmit
+      ordered byte stream; loss stalls everything behind it (HOL)
+
+UDP:  [dgram1][dgram2 X][dgram3] --&gt; app uses 1 and 3 now
+      no order/reliability; app adds only what it needs (QUIC, DNS)</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>TCP mechanics that matter for design:</p>
+<pre><code>Handshake: SYN, SYN-ACK, ACK = 1 RTT before data (TCP Fast Open can piggyback)
+Slow start: congestion window grows exponentially until loss/congestion signal
+Retransmission: timeout (RTO) or fast retransmit on 3 duplicate ACKs
+Flow control: receiver advertises window; sender may not exceed it
+Throughput bound: window / RTT  (64 KB window, 100 ms RTT -&gt; ~5 Mbps max)
+                 bandwidth-delay product = bandwidth x RTT = bytes in flight</code></pre>
+<p>The bandwidth-delay product explains why window scaling matters on fat, long links: 1 Gbps × 100 ms = 12.5 MB must be in flight to saturate the pipe.</p>
+<p>Head-of-line (HOL) blocking: TCP delivers bytes in order; one lost segment stalls all later data even if it arrived. HTTP/2 multiplexing many streams over one TCP connection inherits this — one loss stalls every stream. QUIC (UDP-based) gives each stream independent delivery, removing that coupling.</p>
+<p>UDP design obligations: if you need reliability, rebuild selective pieces — sequence numbers, ACKs, retransmission of what matters, congestion control (mandatory politeness; uncontrolled UDP can congest networks and get throttled). Protocols built on UDP include DNS, QUIC/HTTP3, WebRTC media, game state sync, and metrics/log shipping where loss is acceptable.</p>
+<p>Connection cost comparison: TCP+TLS ≈ 2 RTT before first application byte (TLS 1.3); UDP-based QUIC combines transport+TLS in 1 RTT, 0-RTT on resumption.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply TCP vs UDP: reliability, ordering, head-of-line blocking under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether TCP vs UDP: reliability, ordering, head-of-line blocking is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical live video / voice call: 1.5 Mbps stream, 50 packets/s of 3.75 KB... more realistically 20 ms audio frames, jitter buffer 60 ms. A lost packet retransmitted via TCP arrives after RTO (often ≥200 ms) — past its playout deadline, and blocks subsequent audio behind it. With UDP: receiver conceals the gap (packet-loss concealment), plays on; late packets are dropped. Result: occasional brief artefacts instead of freezes. Contrast a hypothetical payment API: every byte must arrive exactly and in order; TCP (under HTTPS) is non-negotiable, and application-level idempotency handles retries above it.</p>
+<pre><code>TCP:  [1][2][X lost][4][5] -&gt; delivery stalls at 2 until X retransmitted
+UDP:  [1][2][  gap  ][4][5] -&gt; play 4,5 on time; conceal gap
+QUIC: stream A stalls on its loss; stream B unaffected</code></pre>
+<p>Throughput check (hypothetical): single TCP flow, 1 Gbps link, 80 ms RTT, 1 MB effective window → max ~100 Mbps (1 MB / 0.08 s × 8). Window scaling or parallel flows needed to fill the link.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Property</th><th>TCP</th><th>UDP</th></tr></thead><tbody>
+<tr><td>Delivery</td><td>Reliable, ordered</td><td>Best-effort, unordered</td></tr>
+<tr><td>Setup</td><td>1 RTT handshake</td><td>None</td></tr>
+<tr><td>Congestion control</td><td>Built in</td><td>Application's problem</td></tr>
+<tr><td>HOL blocking</td><td>Yes, per connection</td><td>No (per-datagram)</td></tr>
+<tr><td>Header</td><td>20+ bytes</td><td>8 bytes</td></tr>
+<tr><td>Typical use</td><td>HTTP, DB, files, APIs</td><td>Media, games, DNS, QUIC</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain TCP vs UDP: reliability, ordering, head-of-line blocking in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Assuming TCP message boundaries</strong>: it is a byte stream; framing (length prefix/delimiter) is the application's job.</li>
+<li><strong>Nagle + delayed ACK interaction</strong>: small writes delayed up to ~40–200 ms; TCP_NODELAY for latency-sensitive RPC.</li>
+<li><strong>Uncontrolled UDP floods</strong>: no congestion control harms networks and invites rate limiting.</li>
+<li><strong>HOL blocking via HTTP/2 on lossy mobile links</strong>: motivation for HTTP/3.</li>
+<li><strong>TIME_WAIT exhaustion</strong>: many short TCP connections from one host exhaust ephemeral ports; reuse connections.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why is DNS usually UDP?</strong></p>
+<p>A: Small request/response, no setup RTT, retry at application level; TCP fallback for large/truncated answers (DNSSEC, zone transfer).</p>
+<p><strong>Q: Can UDP be reliable?</strong></p>
+<p>A: Yes — application-level ACKs/retransmission (QUIC, WebRTC data channels), selectively, without HOL coupling.</p>
+<p><strong>Q: What limits single-flow TCP throughput?</strong></p>
+<p>A: min(congestion window, receiver window) / RTT; needs window ≥ bandwidth-delay product.</p>
+<p><strong>Q: Gaming position updates: TCP or UDP?</strong></p>
+<p>A: UDP with sequence numbers; stale positions are worthless, newest wins.</p>
+<p><strong>Q: Why did QUIC build on UDP instead of a new IP protocol?</strong></p>
+<p>A: Middleboxes/NATs pass UDP; new transport protocols get blocked. UDP is the deployable substrate.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>Bufferbloat is the TCP pathology worth naming: oversized buffers in routers and endpoints let queues grow until latency reaches seconds while throughput looks healthy, destroying interactive performance on otherwise fast links. Modern congestion controls (BBR and similar) estimate bottleneck bandwidth and round-trip propagation delay directly, pacing packets to keep queues short, and active queue management (fq_codel, ECN marking) signals congestion before buffers fill. For application design the lessons are concrete: set sensible socket buffer sizes, prefer pacing over bursting large writes, and measure latency under load rather than idle ping. UDP-based protocols inherit the obligation to implement congestion control themselves; QUIC does, with per-connection controllers comparable to TCP's. Finally, MTU and fragmentation matter for UDP: datagrams larger than the path MTU fragment at IP layer, and losing one fragment loses the whole datagram, so media and QUIC implementations cap packet sizes around 1200 bytes to stay safely below typical MTUs.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>TCP: reliable ordered stream, 1 RTT setup, congestion+flow control, HOL blocking.</li>
+<li>UDP: datagrams, no guarantees; rebuild only needed reliability.</li>
+<li>Throughput ≤ window/RTT; BDP = bandwidth × RTT bytes in flight.</li>
+<li>Timeliness &gt; completeness (media/games) → UDP; exactness → TCP.</li>
+<li>QUIC = UDP + per-stream reliability + TLS 1.3 in 1 RTT.</li>
 </ul></article><nav class='pager'><a href='0020-dns-resolution-ttls-anycast-geo-routing.html'>&larr; DNS: resolution, TTLs, anycast, geo-routing</a><a class='next' href='0022-http-1-1-vs-http-2-vs-http-3-quic.html'>HTTP/1.1 vs HTTP/2 vs HTTP/3 (QUIC) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

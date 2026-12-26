@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,73 @@
 </aside>
 <main><article><h1 id="grpc-and-protocol-buffers-vs-rest-json">gRPC and Protocol Buffers vs REST/JSON</h1>
 <blockquote>2.1 Networking &amp; protocols · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>gRPC and Protocol Buffers vs REST/JSON is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Binary serialisation, streaming RPCs, schema evolution, browser limitations. The internal-services default in many large systems.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Binary serialisation, streaming RPCs</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Schema evolution, browser limitations. The internal-services default in many large systems</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break gRPC and Protocol Buffers vs REST/JSON into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>gRPC is an RPC framework running over HTTP/2, using Protocol Buffers (protobuf) interface definitions: services and messages are declared in <code>.proto</code> files, code is generated for clients and servers, and payloads are compact binary. REST/JSON is a resource-oriented style over HTTP with human-readable JSON payloads and no mandatory schema. The comparison is really typed-contract-plus-binary versus flexible-text-plus-universality.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Inside a datacentre, services call each other millions of times per second; payload size, serialisation CPU and contract safety dominate, and both sides are controlled by the same organisation — gRPC's home turf. At the public edge, clients are browsers and third parties you do not control; debuggability, cacheability and universal tooling dominate — REST/JSON's home turf. Most mature systems use both, with a gateway translating at the boundary.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Browser/mobile --REST/JSON--&gt; API gateway --gRPC/protobuf--&gt; Services
+                                   |              order/inventory/pay
+                                   v
+                         Deadline + cancellation propagate per hop
+Internal: typed contracts, streaming, binary. Edge: cacheable, debuggable.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Protobuf encoding: each field is a varint tag (field number + wire type) plus value; field names never travel. A message <code>{id: 12345, name: "ada", active: true}</code> is roughly 10 bytes binary versus ~40 bytes JSON, and parsing avoids text-to-number conversion. Schema evolution rules: add fields with new numbers (old readers ignore them), never reuse a deleted field number (reserve it), changing a field's type is breaking. This gives forward/backward compatibility discipline that JSON APIs must enforce by convention.</p>
+<p>gRPC call types: unary, server-streaming, client-streaming, bidirectional streaming — all multiplexed over HTTP/2 connections with per-call deadlines, cancellation propagation and metadata (headers). Deadlines propagate across hops: remaining budget travels with the call, so downstream services stop work the caller no longer awaits.</p>
+<pre><code>service Inventory {
+  rpc Reserve(ReserveRequest) returns (ReserveResponse);
+  rpc WatchStock(WatchRequest) returns (stream StockUpdate);
+}
+message ReserveRequest { string sku = 1; int32 qty = 2; string idempotency_key = 3; }</code></pre>
+<p>Operational considerations: binary payloads need tooling to inspect (grpcurl, reflection); load balancing needs care because HTTP/2 connections are long-lived — use L7 balancing or client-side load balancing with service discovery, otherwise one connection pins load to one backend. Browsers cannot speak native gRPC (no control over HTTP/2 framing); gRPC-Web via proxy is the workaround, losing some streaming. REST retains advantages: HTTP caching semantics (ETag, Cache-Control, CDN), human debuggability with curl, and universal client support.</p>
+<p>Performance framing (hypothetical orders): protobuf payloads often 2–5x smaller than equivalent JSON and serialise several times faster; at 100k internal QPS that is real CPU and bandwidth. At 100 QPS public API traffic, the difference is noise next to network RTT.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply gRPC and Protocol Buffers vs REST/JSON under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether gRPC and Protocol Buffers vs REST/JSON is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical checkout path: gateway (REST/JSON public) → order service → inventory, pricing, payment services (gRPC internal), 30k orders/s peak. Internal calls: 4 per order = 120k RPC/s. JSON at a hypothetical 800 B average payload and 20 µs parse each way versus protobuf 250 B and 5 µs: bandwidth 96 MB/s vs 30 MB/s, serialisation CPU roughly 4.8 cores vs 1.2 cores across the fleet — meaningful but not decisive. The decisive factors are contract safety across 40 services owned by 12 teams (generated clients, compile-time breakage instead of runtime surprises) and deadline propagation preventing cascading timeouts. Public API stays REST for third-party developers, with the gateway transcoding.</p>
+<pre><code>browser/partner --REST/JSON--&gt; gateway --gRPC--&gt; order svc
+                                              |-&gt; inventory (gRPC)
+                                              |-&gt; pricing   (gRPC)
+                                              |-&gt; payment   (gRPC, deadline 800ms)</code></pre>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>gRPC + protobuf</th><th>REST + JSON</th></tr></thead><tbody>
+<tr><td>Payload</td><td>Binary, compact, fast</td><td>Text, verbose, slower parse</td></tr>
+<tr><td>Contract</td><td>.proto schema, codegen</td><td>Convention/OpenAPI, runtime checks</td></tr>
+<tr><td>Streaming</td><td>Native, bidirectional</td><td>SSE/WebSocket add-ons</td></tr>
+<tr><td>Browser support</td><td>Via gRPC-Web proxy</td><td>Native</td></tr>
+<tr><td>Caching</td><td>Weak (POST-like calls)</td><td>HTTP cache semantics, CDN</td></tr>
+<tr><td>Debugging</td><td>Needs tooling</td><td>curl, readable logs</td></tr>
+<tr><td>Load balancing</td><td>L7 or client-side needed</td><td>Simple L4/L7</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain gRPC and Protocol Buffers vs REST/JSON in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Field-number reuse</strong> in protobuf after deletion: old data decodes into wrong fields; reserve numbers.</li>
+<li><strong>L4 balancing gRPC</strong>: one HTTP/2 connection pins all calls to one backend; fleet imbalance during deploys.</li>
+<li><strong>No deadlines</strong>: gRPC without deadlines recreates cascading timeout failures; always set and propagate.</li>
+<li><strong>Giant messages</strong>: protobuf is not a blob store; stream or reference object storage for large payloads.</li>
+<li><strong>Breaking JSON changes by convention</strong>: renaming a field breaks clients silently; version or add-only discipline.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Public API — gRPC or REST?</strong></p>
+<p>A: REST/JSON (or GraphQL) for universality and caching; gRPC internally. Transcode at gateway.</p>
+<p><strong>Q: How does schema evolution work safely?</strong></p>
+<p>A: Additive fields, reserved numbers, no type changes; deploy readers before writers for new fields.</p>
+<p><strong>Q: Streaming use case for gRPC?</strong></p>
+<p>A: Server-streaming for watch/subscribe APIs, bidirectional for interactive sessions; flow control via HTTP/2 windows.</p>
+<p><strong>Q: Why is load balancing gRPC tricky?</strong></p>
+<p>A: Long-lived multiplexed connections; use L7 proxy balancing per-call or client-side balancing with discovery.</p>
+<p><strong>Q: When is JSON's cost irrelevant?</strong></p>
+<p>A: Low QPS, human-facing APIs, cacheable GETs — debuggability and ecosystem win.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>Contract governance is where gRPC programmes succeed or fail organisationally. A central schema repository with compatibility checks in CI, style rules (naming, pagination fields, error detail types), and deprecation policy prevents forty teams from evolving forty dialects. Standard error model matters: canonical status codes plus structured error details let clients distinguish retryable unavailability from validation failure without parsing messages. Interceptors provide the cross-cutting layer — authentication, logging, tracing, rate limiting — analogous to HTTP middleware, and should be standardised rather than reinvented per service. Versioning strategy is additive evolution within a package version, with breaking changes requiring a new package version and parallel deployment. For REST estates the equivalents are OpenAPI linting, contract tests and API review boards; the tooling differs, the governance need does not. Mentioning this layer in an interview reframes the protocol choice as an organisational decision, which is how senior engineers actually evaluate it.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Protobuf: field numbers on wire, compact binary, strict evolution rules.</li>
+<li>gRPC: HTTP/2, streaming, deadlines/cancellation propagation, codegen contracts.</li>
+<li>REST/JSON: universal, cacheable, debuggable; verbose, convention-based contracts.</li>
+<li>Default: gRPC inside, REST at edge, gateway transcodes.</li>
+<li>Balance gRPC at L7 or client-side; never pin via L4.</li>
 </ul></article><nav class='pager'><a href='0024-websockets-sse-and-long-polling-compared.html'>&larr; WebSockets, SSE and long polling compared</a><a class='next' href='0026-rest-vs-graphql-over-fetching-n-1-caching.html'>REST vs GraphQL: over-fetching, N+1, caching &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

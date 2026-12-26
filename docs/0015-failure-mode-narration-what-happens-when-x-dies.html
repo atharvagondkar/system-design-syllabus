@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,88 @@
 </aside>
 <main><article><h1 id="failure-mode-narration-what-happens-when-x-dies">Failure-mode narration: what happens when X dies</h1>
 <blockquote>1.3 Architecture narration &amp; deep dives · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Failure-mode narration: what happens when X dies is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Walk node, AZ and region failures through the design: detection, failover, data loss window, user-visible impact. Reliability talk separates staff-level answers.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Walk node, AZ and region failures through the design</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Data loss window, user-visible impact. Reliability talk separates staff-level answers</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Failure-mode narration: what happens when X dies into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Failure-mode narration walks specific failures — a process, node, availability zone, region, dependency, or bad deploy — through the design, stating detection, failover mechanism, data-loss window (RPO), recovery time (RTO), and user-visible impact. It replaces the claim "the system is highly available" with a checkable story per failure class.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Components fail routinely at scale: with thousands of nodes, daily hardware failures are normal, and AZ or dependency outages are yearly certainties. A design's real availability is determined by its failure behaviour, not its steady state. Interviewers probe this because it separates candidates who have been paged from those who have only drawn diagrams — and because redundancy without failover semantics (replicas nobody promotes, backups nobody restored) is decoration.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Client --&gt; LB --&gt; App instance X  --dies--&gt; LB ejects X
+                     |                         traffic -&gt; survivors
+                     v
+                  DB primary --dies--&gt; replica promoted (fencing!)
+                     |
+                     v
+                  Cache --dies--&gt; DB absorbs miss storm?
+For each box: detect -&gt; fail over -&gt; data loss? -&gt; user impact?</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>For each failure, answer five questions:</p>
+<pre><code>1. Detection:  health checks, heartbeat timeout, error-rate alert (how fast?)
+2. Blast radius: which users/requests affected, what fraction?
+3. Failover:   automatic or manual, promotion mechanism, split-brain guard
+4. Data impact: RPO (loss window), in-flight request fate, duplicate risk
+5. Recovery:   RTO, backfill/re-replication load, thundering herd on return</code></pre>
+<p>Failure classes in widening scope:</p>
+<pre><code>process crash     -&gt; restart, LB ejects instance; seconds; no data loss if stateless
+node loss         -&gt; replicas absorb; re-replication traffic; capacity dip
+AZ loss           -&gt; multi-AZ quorum survives; capacity -1/3; failover minutes
+region loss       -&gt; DNS/traffic shift; async replication lag = RPO; RTO minutes-hours
+dependency outage -&gt; timeouts, circuit breaker, degraded mode, queue buffering
+bad deploy/config -&gt; canary, automatic rollback, feature flag kill switch
+data corruption   -&gt; backups, point-in-time restore, immutable event log replay</code></pre>
+<p>Availability arithmetic disciplines the story: three serial dependencies at 99.9% each give 99.7% composite. Redundancy in parallel helps only if failover is automatic and tested:</p>
+<pre><code>A_parallel = 1 - (1-A1)(1-A2)   two independent 99.9% -&gt; 99.9999% idealised
+(correlation — shared AZ, shared deploy, shared config — destroys independence)</code></pre>
+<p>Timeouts, retries with backoff+jitter, circuit breakers and bulkheads (isolated thread/connection pools per dependency) are the mechanisms that keep one failure from cascading into total outage via retry storms and pool exhaustion.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Failure-mode narration: what happens when X dies under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
+<p>Hypothetical order service: stateless app tier across 3 AZs, primary DB with synchronous standby in a second AZ and async replica in another region, queue for fulfilment.</p>
 <ul>
-<li>How would you measure whether Failure-mode narration: what happens when X dies is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
+<li><strong>App node dies</strong>: LB health check ejects in ~10 s; in-flight requests retry idempotently; no user impact beyond a blip.</li>
+<li><strong>Primary DB dies</strong>: standby promoted automatically (target &lt;60 s); synchronous replication means RPO ≈ 0 for committed orders; writes pause during promotion, reads continue from replicas; app tier queues or returns retryable 503s.</li>
+<li><strong>AZ loss</strong>: quorum and capacity survive on 2 AZs if provisioned at ≤66% peak utilisation across three; failover as above.</li>
+<li><strong>Region loss</strong>: traffic shifts via DNS to secondary region; async lag (hypothetical ~5 s) is the data-loss window; orders in that window need reconciliation; RTO ~15 min including cache warm-up.</li>
+<li><strong>Payment provider down</strong>: circuit breaker opens after error threshold; orders accepted as "pending payment" with queued retries, or checkout degrades with a clear message — a product decision stated aloud.</li>
 </ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<pre><code>detect (health/heartbeat) -&gt; isolate (LB eject / breaker)
+-&gt; failover (promote / shift traffic) -&gt; recover (re-replicate, backfill)
+-&gt; verify (error budget, data reconciliation)</code></pre>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Strategy</th><th>RPO</th><th>RTO</th><th>Cost</th></tr></thead><tbody>
+<tr><td>Backups only</td><td>Hours</td><td>Hours</td><td>Lowest</td></tr>
+<tr><td>Async replica, manual promote</td><td>Seconds–minutes</td><td>Minutes–hours</td><td>Moderate</td></tr>
+<tr><td>Sync standby, auto failover</td><td>~0</td><td>Seconds–minute</td><td>Write latency, complexity</td></tr>
+<tr><td>Multi-region active-active</td><td>~0–seconds</td><td>Seconds</td><td>Highest; conflict handling</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Failure-mode narration: what happens when X dies in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Replicas without promotion</strong>: data copied but nobody can serve writes; failover untested equals failover absent.</li>
+<li><strong>Retry storms</strong>: every client retrying a dead dependency multiplies load; backoff, jitter, budgets and breakers required.</li>
+<li><strong>Split-brain</strong>: two primaries accepting writes during partition; fencing/quorum must prevent it.</li>
+<li><strong>Correlated redundancy</strong>: replicas in one AZ, or one bad deploy to all — independence is the assumption to defend.</li>
+<li><strong>Recovery overload</strong>: returning node/region receives full traffic with cold caches; gradual ramp and request coalescing.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How fast must failover be?</strong></p>
+<p>A: Set by error budget: 99.99% allows ~4.3 min/month, so minute-scale failover consumes the budget in one event.</p>
+<p><strong>Q: What happens to in-flight requests?</strong></p>
+<p>A: Ambiguous outcome; idempotency keys let clients retry safely and learn the true result.</p>
+<p><strong>Q: How do you test failure handling?</strong></p>
+<p>A: Chaos drills, game days, restore-from-backup rehearsals; untested runbooks are hypotheses.</p>
+<p><strong>Q: Dependency slow, not down — worse?</strong></p>
+<p>A: Often yes: threads pile up waiting. Timeouts, deadlines and bulkheads bound the damage.</p>
+<p><strong>Q: Data corruption discovered after a week?</strong></p>
+<p>A: Point-in-time restore plus event-log replay; immutable backups with retention beyond detection lag.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>Two failure classes deserve explicit mention because candidates omit them. The first is slow failure: a dependency that responds in 10 seconds instead of failing fast, exhausting thread pools and connection pools while health checks still pass. Deadlines, timeouts and circuit breakers exist precisely for this grey failure, and bulkheads ensure one slow dependency cannot consume every thread. The second is bad-data failure: a poison message crashing consumers in a loop, a corrupted record breaking reads, or a buggy deploy writing invalid state that replication faithfully copies everywhere. Defences are schema validation at write boundaries, dead-letter queues with replay tooling, immutable backups predating detection lag, and canary deploys that limit how much bad state can be written before detection. Narrating one slow-failure and one bad-data scenario, alongside the standard node/AZ/region walk, covers the failure space interviewers actually probe and demonstrates operational experience beyond box redundancy.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Per failure: detection, blast radius, failover, RPO, RTO, user impact.</li>
+<li>Serial availability multiplies; parallel helps only if independent + automatic.</li>
+<li>Timeouts, backoff+jitter, circuit breakers, bulkheads stop cascades.</li>
+<li>Sync standby RPO≈0; async replica RPO = lag; backups RPO = interval.</li>
+<li>Untested failover/restore does not exist.</li>
 </ul></article><nav class='pager'><a href='0014-bottleneck-hunting-and-scaling-the-design-10x-100x.html'>&larr; Bottleneck hunting and scaling the design 10x/100x</a><a class='next' href='0016-cost-and-operability-as-design-constraints.html'>Cost and operability as design constraints &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

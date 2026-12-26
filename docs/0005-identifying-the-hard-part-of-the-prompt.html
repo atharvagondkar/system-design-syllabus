@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,88 @@
 </aside>
 <main><article><h1 id="identifying-the-hard-part-of-the-prompt">Identifying the hard part of the prompt</h1>
 <blockquote>1.1 Framing the problem · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Identifying the hard part of the prompt is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Every prompt has one crux (hot partition, fan-out, ordering, exactly-once). Naming it early focuses the deep dive where the marks are.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Every prompt has one crux (hot partition</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Ordering, exactly-once). Naming it early focuses the deep dive where the marks are</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Identifying the hard part of the prompt into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>The <strong>hard part</strong> (crux) of a design prompt is the one sub-problem whose difficulty is intrinsic — where scale, consistency, ordering or skew forces a non-obvious mechanism — while the rest is competent plumbing. Examples: fan-out to millions of followers, exactly-once payment effects, a hot partition (one viral key), global ordering, low-latency geospatial matching, or counting accurately at high write rates.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Interview time is scarce and grading is concentrated. A candidate who spends thirty minutes on CRUD endpoints and five on the crux scores below one who sketches the plumbing in ten and spends twenty-five where the physics bites. Naming the crux early also signals seniority: it shows you can distinguish a system that is merely large from one that is genuinely hard, and it invites the interviewer to steer the deep dive to where they intended.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Prompt --&gt; Requirements --&gt; Scale estimate
+                                |
+              +-----------------+-----------------+
+              v                 v                 v
+        Hot key/skew?     Consistency?      Fan-out?
+              |                 |                 |
+              +---------&gt; THE HARD PART &lt;---------+
+                                |
+                                v
+              Deep dive here; standard boxes elsewhere</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Find the crux by stress-testing each requirement against four multipliers:</p>
+<pre><code>1. Scale x100      which component saturates first, and why?
+2. Skew            what if 1% of keys/users take 90% of traffic?
+3. Failure         what if a node/AZ/region dies mid-operation?
+4. Adversary/time  duplicates, retries, out-of-order, clock skew?</code></pre>
+<p>The component that breaks under the mildest multiplier is usually the crux. Quantify it: a component is the bottleneck when its required throughput exceeds a known ceiling.</p>
+<pre><code>single primary DB writes      ~10k-50k simple writes/s (hardware dependent)
+single partition/key          one node's throughput; no fleet size helps
+fan-out amplification         writes_out = writes_in x audience_size
+coordination (2PC/consensus)  latency &gt;= 1-2 RTT to quorum; throughput capped
+global counter                serialises on one row/key unless sharded</code></pre>
+<p>Common prompt-to-crux mapping:</p>
+<pre><code>feed/timeline     -&gt; fan-out + hot (celebrity) accounts
+chat              -&gt; ordering per conversation, presence, offline delivery
+booking/payments  -&gt; atomicity, idempotency, double-spend prevention
+search            -&gt; index freshness vs query latency, ranking at scale
+rate limiter      -&gt; distributed counting accuracy vs latency
+ride hailing      -&gt; geospatial index, matching under churn
+URL shortener     -&gt; key generation uniqueness, hot-link caching
+notifications     -&gt; fan-out, dedup, provider rate limits, retries</code></pre>
+<p>State the crux as a sentence with numbers: "The hard part is timeline reads at 700k QPS with authors who have 50M followers; everything else is standard." Then allocate time accordingly and return to plumbing only as needed to support the deep dive.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Identifying the hard part of the prompt under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Identifying the hard part of the prompt is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Prompt: "Design a view counter for videos" (hypothetical: 1B views/day ≈ 11,600/s average, 50,000/s peak, concentrated on trending videos).</p>
+<p>Naive design — increment a row per view — serialises updates on hot rows: a viral video at 20,000 views/s would need 20,000 row updates/s on one key, contending locks and WAL. The crux is <strong>accurate-enough counting under hot-key write skew</strong>, not storage. Solution shape: count in memory per edge/server with periodic flush, or shard the counter into N sub-counters and sum on read.</p>
+<pre><code>view event -&gt; edge aggregator (in-memory counts, 5-10s window)
+           -&gt; queue -&gt; counter service -&gt; sharded counters (video_id, shard)
+read       -&gt; sum shards (cached total, refreshed periodically)</code></pre>
+<p>Maths: aggregating 10 s windows at 1,000 edge nodes cuts writes from 50,000/s to at most 100 flushes/s per hot video. Trade-off stated: counts lag seconds and a crashed aggregator loses its window — acceptable for view counts, unacceptable for billing. That acceptability judgement is the interview signal.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Signal in prompt</th><th>Likely crux</th><th>First mechanism to discuss</th></tr></thead><tbody>
+<tr><td>"Millions of followers"</td><td>Fan-out amplification</td><td>Hybrid push/pull</td></tr>
+<tr><td>"Never double-charge"</td><td>Exactly-once effect</td><td>Idempotency keys, ledger</td></tr>
+<tr><td>"Real-time, global"</td><td>Latency vs consistency</td><td>Regional cells, eventual sync</td></tr>
+<tr><td>"One item goes viral"</td><td>Hot partition</td><td>Key splitting, cache, aggregation</td></tr>
+<tr><td>"Exact ranking/counts"</td><td>Coordination cost</td><td>Sharded counters, approx sketches</td></tr>
+<tr><td>"Works offline"</td><td>Sync/conflict resolution</td><td>CRDTs, vector clocks, LWW policy</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Identifying the hard part of the prompt in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Treating every box as equally hard</strong>: uniform depth means shallow everywhere; graders look for depth at the crux.</li>
+<li><strong>Crux by fashion</strong>: declaring "we need Kafka and Kubernetes" without identifying which requirement forces them.</li>
+<li><strong>Missing skew</strong>: designing for average keys when one key carries the load.</li>
+<li><strong>Solving a harder problem than asked</strong>: exactly-once global ordering for a like counter wastes the budget that accuracy-per-dollar needed.</li>
+<li><strong>Never naming it</strong>: even a correct deep dive earns less if the interviewer cannot tell you chose it deliberately.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Two candidate cruxes — how choose?</strong></p>
+<p>A: Pick the one with tighter physics (lower ceiling, worse skew) and mention the runner-up as the second deep dive if time allows.</p>
+<p><strong>Q: Interviewer redirects your deep dive. Response?</strong></p>
+<p>A: Follow immediately; their redirect reveals the intended crux. Park your topic in one sentence.</p>
+<p><strong>Q: How do you verify a crux quantitatively?</strong></p>
+<p>A: Compare required rate to a component ceiling: QPS per partition, writes per row, RTTs per operation, bytes per link.</p>
+<p><strong>Q: Prompt seems trivial (URL shortener). Where is depth?</strong></p>
+<p>A: Key uniqueness without coordination, hot-link cache behaviour, abuse/rate limiting, analytics pipeline — pick per stated scale.</p>
+<p><strong>Q: What if the crux is operational, not algorithmic?</strong></p>
+<p>A: Say so: multi-region failover, backfill, or schema migration under load can be the real difficulty; design the runbook, not just boxes.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Stress with scale x100, skew, failure, retries/disorder; first break = crux.</li>
+<li>Ceilings: single partition = one node; fan-out multiplies writes; consensus costs RTTs.</li>
+<li>Name crux with numbers in minute five; budget deep-dive time to it.</li>
+<li>Plumbing gets a sketch; the crux gets mechanisms, maths and failure modes.</li>
+<li>Acceptability judgement (lag/loss tolerated?) is part of the solution.</li>
 </ul></article><nav class='pager'><a href='0004-read-heavy-vs-write-heavy-characterisation.html'>&larr; Read-heavy vs write-heavy characterisation</a><a class='next' href='0006-back-of-the-envelope-estimation-qps-storage-bandwidth.html'>Back-of-the-envelope estimation: QPS, storage, bandwidth &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

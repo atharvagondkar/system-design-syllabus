@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,80 @@
 </aside>
 <main><article><h1 id="tls-handshake-certificates-and-termination">TLS handshake, certificates and termination</h1>
 <blockquote>2.1 Networking &amp; protocols · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>TLS handshake, certificates and termination is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Where TLS terminates (edge, LB, service), session resumption cost, mTLS between services. Security and latency both hinge on this.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Where TLS terminates (edge, LB, service)</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Session resumption cost, mTLS between services. Security and latency both hinge on this</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break TLS handshake, certificates and termination into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>TLS (Transport Layer Security) encrypts and authenticates a connection: the server presents a certificate chain binding its public key to a domain, signed by a certificate authority the client trusts; both sides derive session keys via (EC)DHE key exchange, giving confidentiality, integrity and forward secrecy. <strong>Termination</strong> is where TLS is decrypted — edge/CDN, load balancer, or the service itself — deciding where plaintext exists and who manages certificates.</p>
+<h2 id="intuition">Intuition</h2>
+<p>TLS placement is simultaneously a latency decision (handshake RTTs, session resumption), a security decision (where plaintext and private keys live), and an operational decision (certificate issuance/rotation across fleets). Interviewers probe it because "HTTPS everywhere" is easy to say and the details — mTLS between services, termination at the edge vs end-to-end — reveal production maturity.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Client --ClientHello (SNI, key share)--&gt; Server
+Client &lt;--ServerHello + cert + Finished-- Server   (1 RTT, TLS 1.3)
+Client --Finished + HTTP request--------&gt; Server
+Termination: at edge/LB (inspect, route) vs passthrough to backend
+             (end-to-end, backend sees client cert)</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>TLS 1.3 handshake (1 RTT):</p>
+<pre><code>ClientHello: supported versions/ciphers, key share (ECDHE), SNI (hostname)
+ServerHello: chosen cipher, key share; then encrypted:
+             certificate chain, CertificateVerify (signature), Finished
+Client: verifies chain to trusted root, hostname match, expiry;
+        Finished -&gt; application data flows
+Session resumption: pre-shared key tickets -&gt; 1 RTT, or 0-RTT early data
+                    (replay risk: idempotent requests only)</code></pre>
+<p>TLS 1.2 needed 2 RTT and allowed non-forward-secret RSA key transport; 1.3 mandates ephemeral key exchange (forward secrecy: compromising the server key later does not decrypt recorded traffic) and encrypts most of the handshake.</p>
+<p>Certificate operations: automated issuance (ACME/Let's Encrypt style), short lifetimes (weeks) with automated rotation, OCSP stapling for revocation status without client latency/privacy leaks, CAA DNS records restricting which CAs may issue. SNI lets one IP serve many certificates; encrypted ClientHello (ECH) hides SNI for privacy.</p>
+<p>Termination options:</p>
+<pre><code>Edge/CDN termination   lowest client latency, cacheable; plaintext inside
+                       provider network; re-encrypt to origin
+LB termination         central cert management; plaintext LB-&gt;service
+                       (often re-encrypted in zero-trust setups)
+Service termination    end-to-end encryption; cert on every instance,
+                       automation mandatory; LB becomes L4 passthrough
+mTLS service-to-service both sides present certs; identity for authz,
+                       SPIFFE-style workload identity, short-lived certs</code></pre>
+<p>CPU cost: handshake is asymmetric-crypto heavy (ECDHE + signing); session resumption and connection reuse amortise it. At high connection rates, TLS termination capacity sizes edge fleets.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply TLS handshake, certificates and termination under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether TLS handshake, certificates and termination is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical global API, mobile clients, RTT to nearest edge 30 ms, to origin region 120 ms. Terminating TLS at the edge: handshake 1 RTT × 30 ms instead of 120 ms, saving ~90 ms per cold connection; resumption tickets shared across edge fleet enable 0/1-RTT reconnects. Edge re-encrypts to origin over persistent, pooled connections (handshake cost amortised to near zero). Internal services use mTLS with 24-hour certificates issued by an internal CA, identity-based authorisation per service. Trade-off stated: plaintext exists at the edge provider — acceptable for public API traffic, not for regulated payloads, which would terminate at origin and pay the latency.</p>
+<pre><code>client --TLS(1 RTT, edge)--&gt; CDN edge --TLS pooled--&gt; origin LB
+origin: gateway --mTLS--&gt; services (workload identity certs)
+cert automation: ACME at edge; internal CA + auto-rotation inside</code></pre>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Termination point</th><th>Latency</th><th>Plaintext exposure</th><th>Ops burden</th></tr></thead><tbody>
+<tr><td>CDN edge</td><td>Lowest</td><td>Provider network</td><td>Provider-managed certs</td></tr>
+<tr><td>Load balancer</td><td>Low</td><td>Internal network</td><td>Centralised certs</td></tr>
+<tr><td>Service (end-to-end)</td><td>Higher (origin RTT)</td><td>Minimal</td><td>Cert automation everywhere</td></tr>
+<tr><td>mTLS internal</td><td>Handshake per conn (pooled)</td><td>Minimal</td><td>Internal PKI to run</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain TLS handshake, certificates and termination in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Expired certificate outage</strong>: the classic; automate issuance/rotation and alert on expiry horizon.</li>
+<li><strong>0-RTT replay</strong>: early data replayable; restrict to idempotent requests.</li>
+<li><strong>TLS interception breaking pinning</strong>: certificate pinning in mobile apps vs rotation — pin backup keys or avoid pinning.</li>
+<li><strong>Handshake CPU saturation</strong>: connection floods exhaust asymmetric crypto; resumption, rate limits, hardware acceleration.</li>
+<li><strong>Clock skew</strong>: certificate validity checks fail on badly skewed client/server clocks.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Why forward secrecy?</strong></p>
+<p>A: Ephemeral session keys mean later key compromise cannot decrypt recorded traffic.</p>
+<p><strong>Q: Terminate at LB or pass through?</strong></p>
+<p>A: Terminate for L7 routing/inspection and central certs; passthrough when end-to-end encryption is a compliance requirement.</p>
+<p><strong>Q: How do services authenticate each other?</strong></p>
+<p>A: mTLS with short-lived workload certificates; authorisation policy on identity, not IP.</p>
+<p><strong>Q: Certificate rotation without downtime?</strong></p>
+<p>A: Overlap validity, deploy new cert before old expires, automate; monitor expiry as an SLO.</p>
+<p><strong>Q: TLS 1.3 vs 1.2 latency?</strong></p>
+<p>A: 1 RTT vs 2 RTT handshake; 1.3 also encrypts handshake and mandates forward secrecy.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>Certificate transparency and revocation complete the trust picture. Public certificates are logged in append-only transparency logs, letting domain owners detect mis-issuance; monitoring those logs for your domains is cheap insurance. Revocation remains the weak joint: CRLs are bulky and OCSP queries leak browsing behaviour and add latency, so stapling plus short certificate lifetimes are the practical mitigation — a compromised short-lived certificate expires before revocation would propagate. Internally, the same automation principle applies with a private CA: workload certificates lasting hours, issued after attestation of identity, rotated without human involvement. Key management deserves one sentence in any design: private keys live in HSMs or cloud KMS where feasible, never in source control or plain environment variables, with access audited. Interviewers rarely demand PKI depth, but a candidate who mentions expiry alerting, automated rotation and stapling unprompted signals they have operated TLS rather than merely enabled it.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>TLS 1.3: 1 RTT, ECDHE forward secrecy, resumption PSK, 0-RTT with replay caveat.</li>
+<li>Chain of trust: leaf → intermediate → root; verify hostname, expiry, revocation (OCSP staple).</li>
+<li>Termination point trades latency vs plaintext exposure vs ops.</li>
+<li>Automate certificates (ACME, short lifetimes); expiry outages are self-inflicted.</li>
+<li>mTLS gives workload identity for service-to-service authorisation.</li>
 </ul></article><nav class='pager'><a href='0022-http-1-1-vs-http-2-vs-http-3-quic.html'>&larr; HTTP/1.1 vs HTTP/2 vs HTTP/3 (QUIC)</a><a class='next' href='0024-websockets-sse-and-long-polling-compared.html'>WebSockets, SSE and long polling compared &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

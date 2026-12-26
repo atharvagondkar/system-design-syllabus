@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,73 @@
 </aside>
 <main><article><h1 id="whiteboard-diagramming-discipline">Whiteboard diagramming discipline</h1>
 <blockquote>1.3 Architecture narration &amp; deep dives · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Whiteboard diagramming discipline is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Label data flows, protocols and storage types; keep the diagram legible as it grows. A messy diagram makes a correct design look confused.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Label data flows</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Protocols and storage types</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Keep the diagram legible as it grows. A messy diagram makes a correct design look confused</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Whiteboard diagramming discipline into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Whiteboard diagramming discipline is the set of conventions that keep an architecture sketch legible and unambiguous as it grows: consistent shapes for clients, services, queues and stores; labelled arrows showing direction, protocol and sync/async nature; grouping by tier or region; and annotations for scale, ownership and failure boundaries.</p>
+<h2 id="intuition">Intuition</h2>
+<p>The diagram is shared memory for the interview. A legible one lets the interviewer follow your reasoning, spot the crux, and ask precise questions; a tangle of unlabelled boxes forces them to guess, and guesses rarely favour the candidate. Discipline also helps the designer: drawing a labelled arrow is a commitment that exposes missing pieces — an arrow into a queue with no consumer, a cache with no fill path.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>+----------------------------------------------------------+
+| Client --&gt; LB --&gt; Service --&gt; Cache --&gt; DB   (main flow) |
+|                     |                                    |
+|                     +--&gt; Queue --&gt; Worker  (async path)  |
+|  Labels: QPS, p99, consistency on each arrow             |
+|  Inset box: deep dive detail, drawn only when asked      |
++----------------------------------------------------------+</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Adopt a small, consistent vocabulary and state it once:</p>
+<pre><code>[ rectangle ]  service / process        (( cylinder ))  database/store
+{ rounded }    queue / log              &lt; diamond &gt;     decision / LB
+--- arrow ---&gt; synchronous call         - - dashed - -&gt; async/event flow
+==== double == replicated / data sync   [ dashed box ]  region/AZ boundary</code></pre>
+<p>Layout rules: flow left to right (client → edge → services → data), async paths below the request path, regions as enclosing boxes. Leave white space around the crux for deep-dive expansion; cramming the HLD into a corner starves the part that earns marks.</p>
+<p>Label every arrow with verb + protocol + payload where it matters: <code>POST /posts (HTTPS)</code>, <code>publish post_created</code>, <code>SQL upsert</code>. Annotate components with the numbers from estimation: <code>app tier 30k QPS</code>, <code>primary writes 8k/s</code>, <code>cache hit 95%</code>. Mark ownership: the service that writes a store gets the solid arrow; readers get dashed.</p>
+<p>Evolve the diagram in passes rather than redrawing: pass 1 request path only; pass 2 async path; pass 3 failure/scale annotations (replicas, partitions, second region). Erasing is expensive in time and attention; additions in a different colour or corner (deep-dive inset) preserve the main story.</p>
+<pre><code>client -&gt; CDN -&gt; LB -&gt; [API svc] --SQL--&gt; ((primary DB)) ==repl==&gt; ((replica))
+                          |  \--cache--&gt; [Redis]
+                          |   - -publish- -&gt; {queue} -&gt; [workers] -&gt; ((search idx))
+                          +-- annotation: 30k QPS peak, p99 200 ms</code></pre>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Whiteboard diagramming discipline under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Whiteboard diagramming discipline is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical chat design sketched in three passes. Pass 1 (2 minutes): client ⇄ WebSocket gateway → message service → partitioned message store; presence in Redis. Pass 2: async path — message service publishes to delivery queue; push-notification worker for offline users; media via object storage + CDN, referenced by URL in messages. Pass 3 annotations: gateway fleet holds 10M concurrent connections (~10k–50k per node → 200–1,000 nodes, hypothetical), message store partitioned by conversation_id, ordering via per-conversation sequence numbers.</p>
+<p>The interviewer can now point at any arrow and ask a precise question, and the candidate can answer by tracing. Compare a single-pass sketch with fifteen boxes and crossing arrows: even if the same system is intended, the reasoning is invisible and ungradeable.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Practice</th><th>Benefit</th><th>Cost</th></tr></thead><tbody>
+<tr><td>Consistent shapes/labels</td><td>Instant readability</td><td>Seconds to state legend</td></tr>
+<tr><td>Left-to-right flow, async below</td><td>Request path obvious</td><td>Async feedback loops need care</td></tr>
+<tr><td>Numbers on components</td><td>Quantitative credibility</td><td>Clutter if overdone</td></tr>
+<tr><td>Deep-dive inset box</td><td>Main diagram stays clean</td><td>Must keep inset consistent</td></tr>
+<tr><td>Full redraw for neatness</td><td>Pretty board</td><td>Minutes lost, story interrupted</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Whiteboard diagramming discipline in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Unlabelled arrows</strong>: direction and sync/async unknown; half the design is ambiguous.</li>
+<li><strong>Box soup</strong>: every component same shape; stores, queues and services indistinguishable.</li>
+<li><strong>No boundaries</strong>: regions/AZs unmarked, so failure discussion has no referent.</li>
+<li><strong>Diagram ahead of narration</strong>: drawing silently for minutes; narrate while drawing.</li>
+<li><strong>Cramped crux</strong>: no room to expand the deep dive where detail belongs.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Virtual whiteboard vs physical — differences?</strong></p>
+<p>A: Same discipline; use text labels generously since handwriting legibility varies, and keep a written assumptions list beside the diagram.</p>
+<p><strong>Q: How much detail per box?</strong></p>
+<p>A: Name, role, scale number; internals only in the deep-dive inset.</p>
+<p><strong>Q: Interviewer asks about a component you have not drawn?</strong></p>
+<p>A: Add it in place with labelled arrows; show where it attaches rather than describing it in the abstract.</p>
+<p><strong>Q: When do you redraw?</strong></p>
+<p>A: Almost never; annotate, inset, or start a second board for the deep dive.</p>
+<p><strong>Q: What annotations matter most?</strong></p>
+<p>A: QPS/latency per tier, partition keys on stores, sync vs async arrows, region boundaries.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>Diagramming also has a collaborative dimension: the board is where interviewer and candidate negotiate the design, so invite annotation — "shall I expand the fan-out piece here?" — and incorporate their additions visibly rather than defending the original sketch. When a component is replaced during discussion, cross it out and draw the successor beside it instead of erasing; the visible history shows reasoning evolution and prevents confusion about which version is current. Colour, if available, should encode meaning consistently (for example one colour for the request path, another for async, a third for failure annotations), not decoration. In remote interviews, typed labels beat handwriting for legibility, and a short written legend plus assumptions list beside the diagram compensates for the lack of shared physical pointing. Finally, photograph or snapshot the board mentally before wrap-up: the summary should walk the diagram left to right, and candidates who cannot navigate their own sketch lose the closing minutes to searching it.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Shapes: rectangle service, cylinder store, rounded queue, dashed region.</li>
+<li>Solid = sync, dashed = async; label arrows with protocol + payload.</li>
+<li>Flow left→right; async below; leave space at the crux.</li>
+<li>Annotate QPS, latency, partition keys, ownership.</li>
+<li>Three passes: request path, async path, scale/failure; narrate while drawing.</li>
 </ul></article><nav class='pager'><a href='0016-cost-and-operability-as-design-constraints.html'>&larr; Cost and operability as design constraints</a><a class='next' href='0018-handling-follow-up-twists-and-changing-requirements.html'>Handling follow-up twists and changing requirements &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

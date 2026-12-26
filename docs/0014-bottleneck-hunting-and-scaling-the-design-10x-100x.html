@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,83 @@
 </aside>
 <main><article><h1 id="bottleneck-hunting-and-scaling-the-design-10x-100x">Bottleneck hunting and scaling the design 10x/100x</h1>
 <blockquote>1.3 Architecture narration &amp; deep dives · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Bottleneck hunting and scaling the design 10x/100x is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Find the first component to saturate (DB writes, hot key, fan-out) and show the next scaling step. Interviewers always ask what breaks first.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Find the first component to saturate (DB writes</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Hot key, fan-out) and show the next scaling step. Interviewers always ask what breaks first</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Bottleneck hunting and scaling the design 10x/100x into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Bottleneck hunting is identifying the component that saturates first as load grows, and scaling analysis is showing the concrete next step at 10x and 100x load — which component changes, what mechanism replaces it, and what new bottleneck that creates. A design without a named first bottleneck is unfinished, because "add more servers" is only true for the stateless tier.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Systems saturate at their least parallelisable point: a single primary's write throughput, one hot partition, a global lock, a third-party rate limit, egress bandwidth. Everything else can be replicated. Interviewers ask "what breaks first at 10x?" to see whether you know where your own design's serial fraction lives. Answering with the component, its ceiling, and the load at which it binds is a strong senior signal.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Load 1x:   Client --&gt; LB --&gt; App xN --&gt; DB primary
+Load 10x:  Client --&gt; CDN --&gt; Cache --&gt; App x10N --&gt; Read replicas
+Load 100x: Client --&gt; Edge --&gt; Sharded cache/app --&gt; Partitioned store
+                              |
+                    First saturated resource = bottleneck;
+                    scale that tier, re-measure, repeat.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Method: list components with required load vs ceiling, compute utilisation and headroom, rank by headroom ascending.</p>
+<pre><code>component        load now    ceiling      headroom   at 10x
+app tier         30k QPS     5k/server    add servers fine
+primary DB write 8k/s        ~20k/s       2.5x       SATURATES
+cache            200k ops/s  1M ops/s     5x         add nodes
+hot key (viral)  3k/s        1 partition  ~1x        ALREADY HOT
+egress           20 Gbps     CDN-backed   large      cost-bound</code></pre>
+<p>Utilisation near 100% is itself a failure mode: queueing delay grows as roughly <code>1/(1-utilisation)</code>, so a component at 90% utilisation has ~10x the queueing delay of one at 50%. Provision to 50–70% at peak.</p>
+<p>Scaling moves by bottleneck type:</p>
+<pre><code>stateless CPU      -&gt; horizontal replicas behind LB
+DB read load       -&gt; cache, read replicas, denormalisation
+DB write load      -&gt; partition/shard by key, batching, async writes
+hot key/partition  -&gt; key splitting, aggregation, cache the hot value
+fan-out            -&gt; hybrid push/pull, tiered thresholds
+bandwidth/egress   -&gt; CDN, compression, regional serving
+coordination       -&gt; reduce scope (per-entity locks), async, CRDTs
+third-party limit  -&gt; queue + rate shaping, multiple providers, cache</code></pre>
+<p>At 100x, qualitative changes appear: single-region becomes multi-region, exact counts become approximate, synchronous becomes asynchronous, and cost per request must fall or the business model breaks. State which of these your 100x story invokes.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Bottleneck hunting and scaling the design 10x/100x under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Bottleneck hunting and scaling the design 10x/100x is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical booking service: 2k bookings/s peak now, primary DB handling writes plus availability reads.</p>
+<p>10x (20k bookings/s): app tier scales out trivially. Primary write ceiling (~20k simple txns/s hypothetical) binds first, and seat-inventory rows for popular events are hot. Moves: cache availability reads (stale seconds, verified at booking), partition bookings by event/venue, keep inventory decrement as atomic conditional update per event partition. New bottleneck: cross-event reporting queries — served from a replica/analytics store, off the primary.</p>
+<p>100x (200k bookings/s): single-region latency and the payment provider's rate limit (hypothetical 5k/s per merchant account) bind. Moves: regional cells with inventory partitioned by venue geography (a seat belongs to one region), payment requests queued with idempotency and multiple provider accounts, waiting-room admission control for onsale spikes. Consistency stays strong per seat because partitioning aligns with the invariant's scope.</p>
+<pre><code>now:   LB -&gt; app -&gt; primary DB
+10x:   LB -&gt; app fleet -&gt; cache + partitioned DB (by event)
+100x:  regional cells (venue-owned inventory) + queued payments</code></pre>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Scaling move</th><th>Relieves</th><th>New cost / bottleneck</th></tr></thead><tbody>
+<tr><td>Read replicas</td><td>Read QPS</td><td>Replication lag, stale reads</td></tr>
+<tr><td>Sharding</td><td>Write QPS, storage</td><td>Cross-shard queries, rebalancing</td></tr>
+<tr><td>Caching</td><td>Read load, latency</td><td>Invalidation, stampede risk</td></tr>
+<tr><td>Async queue</td><td>Burst absorption</td><td>Lag, ordering, dedup burden</td></tr>
+<tr><td>Multi-region</td><td>Latency, availability</td><td>Consistency, conflict resolution</td></tr>
+<tr><td>Approximation</td><td>Counting/ranking cost</td><td>Accuracy, user trust</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Bottleneck hunting and scaling the design 10x/100x in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>"Add servers" for stateful tiers</strong>: replicas do not raise write ceilings.</li>
+<li><strong>Ignoring skew</strong>: fleet capacity is irrelevant when one partition takes 50% of load.</li>
+<li><strong>Scaling the wrong axis</strong>: 10x users vs 10x data vs 10x per-user activity stress different components; ask which.</li>
+<li><strong>No headroom policy</strong>: designing to 95% utilisation guarantees queueing collapse at peak.</li>
+<li><strong>Forgetting cost scaling</strong>: 100x load at constant cost/request may exceed revenue; efficiency becomes the bottleneck.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: What breaks first in most designs?</strong></p>
+<p>A: The primary database's writes or a hot key — the least parallelisable points.</p>
+<p><strong>Q: How do you find bottlenecks in production?</strong></p>
+<p>A: Saturation metrics per component (CPU, IOPS, queue depth, lock waits), load tests to ceiling, and tracing to see where time accumulates.</p>
+<p><strong>Q: 10x traffic for one hour (event) vs permanently?</strong></p>
+<p>A: Event: autoscale, admission control, cache aggressively. Permanent: re-architecture and cost optimisation become worthwhile.</p>
+<p><strong>Q: When does sharding hurt?</strong></p>
+<p>A: When queries span shards (global search, joins) or the partition key is skewed; scatter-gather latency tails follow.</p>
+<p><strong>Q: How much headroom is right?</strong></p>
+<p>A: Peak utilisation 50–70% for latency-sensitive tiers; more headroom where failure cost is high or scaling is slow.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>Load testing and production telemetry turn bottleneck hunting from speculation into measurement. The signals to watch per component are utilisation, queue depth, latency percentiles and error rate — the USE method (utilisation, saturation, errors) applied resource by resource. Saturation (queueing) usually appears before utilisation hits 100%, because bursts and variance create queues at moderate average load. In interviews, stating how you would verify a claimed bottleneck — "I would load-test the primary to its write ceiling and watch WAL fsync latency and lock waits" — earns as much credit as naming it. Also distinguish throughput bottlenecks from latency bottlenecks: a component can have spare QPS capacity while its p99 latency, multiplied through fan-out, caps user experience. Finally, remember organisational bottlenecks at 100x: on-call load, deploy frequency, data-migration windows and cost approval can bind before any technical ceiling, and a scaling story that includes automation and cell-based isolation addresses them directly.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Rank components by headroom = ceiling ÷ peak load; lowest breaks first.</li>
+<li>Queueing delay ~1/(1−utilisation); provision peak at 50–70%.</li>
+<li>Match move to bottleneck: replicas≠writes, sharding≠hot key.</li>
+<li>10x = partition/cache/async; 100x = regions, approximation, cost redesign.</li>
+<li>Always name the next bottleneck after each fix.</li>
 </ul></article><nav class='pager'><a href='0013-trade-off-narration-options-decision-consequence.html'>&larr; Trade-off narration: options, decision, consequence</a><a class='next' href='0015-failure-mode-narration-what-happens-when-x-dies.html'>Failure-mode narration: what happens when X dies &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

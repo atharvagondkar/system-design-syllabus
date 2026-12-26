@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,58 +533,77 @@
 </aside>
 <main><article><h1 id="read-heavy-vs-write-heavy-characterisation">Read-heavy vs write-heavy characterisation</h1>
 <blockquote>1.1 Framing the problem · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Read-heavy vs write-heavy characterisation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Classify the workload ratio early; it decides caching, replication, fan-out-on-write vs read, and where the bottleneck will sit.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Classify the workload ratio early</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>It decides caching</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Fan-out-on-write vs read, and where the bottleneck will sit</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Read-heavy vs write-heavy characterisation into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A workload is <strong>read-heavy</strong> when read operations greatly outnumber writes (ratios of 10:1 to 1000:1 are common for feeds, catalogues, URL redirects), <strong>write-heavy</strong> when writes dominate or are the scarce resource (logging, telemetry, clickstreams, IoT ingestion), and <strong>balanced</strong> when both matter (chat, collaborative editing, marketplaces). Characterise by operations/second, bytes/second and cost per operation — a system can be read-heavy by count yet write-heavy by bytes if writes are large uploads.</p>
+<h2 id="intuition">Intuition</h2>
+<p>The ratio decides where you may spend effort. When reads outnumber writes 100:1, it is rational to do expensive work once on write — denormalise, precompute feeds, build indexes, fan out to followers — to make each read trivial. When writes dominate, the opposite holds: accept writes with minimal synchronous work (append, acknowledge, process later) and pay at query time, because delaying ingestion loses data or back-pressures producers.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Read-heavy:   Clients --reads--&gt; Cache/Replicas --&gt; Primary (few writes)
+                           hit: most reads stop early
+
+Write-heavy:  Clients --writes--&gt; Partitioned log/store --&gt; Async readers
+                                  |  append + batch
+                                  v
+                           Compaction / indexing / aggregation
+
+Ratio + skew + bytes decide which path is the hard one.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Quantify three ratios, not one:</p>
+<pre><code>op ratio    = read QPS / write QPS
+byte ratio  = read bytes/s / write bytes/s
+cost ratio  = (read QPS x cost/read) / (write QPS x cost/write)</code></pre>
+<p>Fan-out decision follows from the ratio. Fan-out-on-write (push) costs <code>followers</code> writes per post but makes timeline reads O(1) lookups; fan-out-on-read (pull) costs one write but merges <code>following</code> timelines per read. Push wins when reads per post are high and follower counts are modest; pull wins for celebrity accounts with millions of followers — hence hybrid designs.</p>
+<p>Caching economics also follow:</p>
+<pre><code>effective DB read QPS = read QPS x (1 - cache hit ratio)
+hit ratio 95% at 100k read QPS  -&gt;  5k QPS reaches the database</code></pre>
+<p>Write-heavy systems optimise for append throughput: log-structured storage, batching, partitioning by time or producer, and compaction in the background. Read-heavy systems optimise for locality: caches, CDN, read replicas, materialised views.</p>
+<p>Skew matters as much as ratio. A read-heavy system where 1% of keys take 90% of reads (viral post, hot product) is a caching problem; uniform reads are a replica-count problem. Similarly, write skew creates hot partitions that cap throughput regardless of fleet size.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Read-heavy vs write-heavy characterisation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Read-heavy vs write-heavy characterisation is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical social feed: 100M DAU, each reads 200 timeline items/day and posts 0.5/day.</p>
+<pre><code>reads  = 100M x 200 / 86,400 = ~231,000 QPS avg (~700k peak)
+writes = 100M x 0.5 / 86,400 = ~580 posts/s avg
+ratio  = 400:1  -&gt; strongly read-heavy</code></pre>
+<p>With average 200 followers, fan-out-on-write generates 580 × 200 = 116,000 timeline inserts/s — feasible for a partitioned store, and reads become single-key lookups served mostly from cache. But an account with 50M followers posting once would inject 50M inserts; hybrid handling (pull for mega-accounts, merge at read) caps that blast radius. Contrast a hypothetical metrics pipeline: 5M devices × 1 sample/10 s = 500,000 writes/s, reads are occasional dashboard queries. There, ingestion uses a partitioned log (Kafka-style), batching and columnar storage; a per-write database transaction would be absurd.</p>
+<pre><code>read-heavy:  write -&gt; fan-out/denormalise -&gt; cache/replicas -&gt; many readers
+write-heavy: many producers -&gt; append log -&gt; batch/compact -&gt; rare queries</code></pre>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Dimension</th><th>Read-heavy</th><th>Write-heavy</th></tr></thead><tbody>
+<tr><td>Optimise</td><td>Read latency, cache hit ratio</td><td>Ingest throughput, durability</td></tr>
+<tr><td>Precompute</td><td>On write (materialise)</td><td>Lazily / in batch</td></tr>
+<tr><td>Storage</td><td>Denormalised, many indexes</td><td>Append-only, few indexes, partitioned</td></tr>
+<tr><td>Scaling lever</td><td>Replicas, CDN, cache tiers</td><td>Partition count, batching, backpressure</td></tr>
+<tr><td>Typical failure</td><td>Cache stampede, hot key</td><td>Ingestion lag, partition hotspot, disk fill</td></tr>
+<tr><td>Consistency</td><td>Stale reads often acceptable</td><td>Ordering/dedup at ingest is the fight</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Read-heavy vs write-heavy characterisation in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Counting ops, ignoring bytes</strong>: 100:1 by count but writes are 5 MB videos — bandwidth and storage are write-dominated.</li>
+<li><strong>Averaging away skew</strong>: mean followers 200 hides the 50M-follower account that breaks fan-out.</li>
+<li><strong>Caching a write-heavy path</strong>: cache invalidation churn with near-zero hit ratio wastes memory and adds latency.</li>
+<li><strong>Synchronous indexing on ingest</strong>: secondary indexes per write cap throughput; defer to async builders.</li>
+<li><strong>Ratio drift</strong>: launch day is write-heavy (signups, uploads); steady state turns read-heavy. Design for the phase that can kill you.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Ratio is 1:1 — what then?</strong></p>
+<p>A: Neither precompute nor defer everything; chat-like systems need per-conversation ordering, presence and delivery state, so partition by conversation and keep both paths lean.</p>
+<p><strong>Q: When does fan-out-on-write lose?</strong></p>
+<p>A: When followers per author or write rate makes insert amplification exceed read savings — roughly when followers × writes approaches read QPS saved.</p>
+<p><strong>Q: How does ratio affect database choice?</strong></p>
+<p>A: Read-heavy favours replicas and cache-friendly key-value access; write-heavy favours LSM-tree stores with high append throughput over B-tree random writes.</p>
+<p><strong>Q: Reads are heavy but must be fresh. Options?</strong></p>
+<p>A: Short TTLs, write-through invalidation, or versioned reads; accept lower hit ratio and size the database for the miss stream.</p>
+<p><strong>Q: What metric warns the characterisation was wrong?</strong></p>
+<p>A: Cache hit ratio far below model, replica lag under write load, or ingest queue depth growing at peak.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Compute op, byte and cost ratios separately; skew beats averages.</li>
+<li>Read-heavy: spend on write (fan-out, denormalise), cache reads, replicas.</li>
+<li>Write-heavy: append fast, batch, partition, process asynchronously.</li>
+<li>DB read load = read QPS × (1 − hit ratio); 95% hits cut load 20x.</li>
+<li>Hybrid fan-out: push for normal accounts, pull for mega-accounts.</li>
 </ul></article><nav class='pager'><a href='0003-assumptions-constraints-and-out-of-scope-narration.html'>&larr; Assumptions, constraints and out-of-scope narration</a><a class='next' href='0005-identifying-the-hard-part-of-the-prompt.html'>Identifying the hard part of the prompt &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

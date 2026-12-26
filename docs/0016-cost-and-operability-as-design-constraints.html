@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,83 @@
 </aside>
 <main><article><h1 id="cost-and-operability-as-design-constraints">Cost and operability as design constraints</h1>
 <blockquote>1.3 Architecture narration &amp; deep dives · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Cost and operability as design constraints is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Rough infra cost drivers, operational burden of each component, and build-vs-buy. Real systems are judged on cost per request, not just correctness.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Rough infra cost drivers</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Operational burden of each component, and build-vs-buy. Real systems are judged on cost per request, not just correctness</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Cost and operability as design constraints into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Cost is the infrastructure spend per unit of work — per 1,000 requests, per DAU per month, per GB stored or egressed. Operability is the human cost of running the system: number of moving parts, failure modes, upgrade and backfill procedures, on-call burden, and how safely a tired engineer can change it at 3 a.m. Both are design constraints with the same status as latency: a correct design that bankrupts the product or cannot be operated is a failed design.</p>
+<h2 id="intuition">Intuition</h2>
+<p>At small scale, engineering time dominates and managed services win. At large scale, unit economics dominate: egress fees, storage replication and idle headroom become line items that decide viability. Interviewers raise cost to test whether candidates design for the business or for the diagram — and operability to test whether the design survives contact with deploys, migrations and incidents.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Design option
+   |        |           |              |
+   v        v           v              v
+ Compute  Storage    Egress      Ops burden
+ $/1k req $/GB-mo    $/GB out    on-call, deploys, backups
+   |        |           |              |
+   +--------+-----+-----+--------------+
+                  v
+      Total cost per unit of work vs budget ceiling</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Build a rough unit-cost model from the estimation numbers:</p>
+<pre><code>monthly cost = compute (instances x $/hr x 730)
+             + storage (GB x $/GB-month x replication)
+             + egress (GB out x $/GB)          &lt;- often the surprise
+             + requests/ops fees (managed services, CDN)
+             + redundancy headroom (multi-AZ/region multiplier)
+unit cost    = monthly cost / (DAU x 30)   or per 1,000 requests</code></pre>
+<p>Order-of-magnitude anchors (hypothetical, vary by provider): object storage ~$0.02/GB-month, egress to internet ~$0.05–0.09/GB, a mid-size VM ~$50–200/month, CDN egress cheaper than origin egress. The exact prices matter less than identifying the dominant term: for media, egress; for data-heavy analytics, storage+scan; for request-heavy APIs, compute.</p>
+<p>Operability checklist per component added:</p>
+<pre><code>- Who owns it? What pages at night, and what is the runbook?
+- How are schema changes, backfills and rebalancing done online?
+- What is the blast radius of a bad config/deploy? Canary? Rollback?
+- Observability: metrics, logs, traces, per-tenant breakdown?
+- Build vs buy: managed service premium vs staffing a datastore team</code></pre>
+<p>Complexity budget: each new stateful system (queue, cache, search index, second database) adds failure modes and upgrade work. Prefer boring, well-understood components; spend novelty only at the crux.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Cost and operability as design constraints under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Cost and operability as design constraints is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical video service: 10M DAU, each watches 20 minutes/day at 2 Mbps average bitrate.</p>
+<pre><code>egress/user/day = 20 min x 60 s x 2 Mbps / 8 = 300 MB/day
+total egress    = 10M x 300 MB = 3 PB/day = 90 PB/month
+at $0.05/GB     = 90M GB x $0.05 = $4.5M/month egress alone
+via CDN at $0.02/GB effective (hypothetical negotiated) = $1.8M/month</code></pre>
+<p>Design consequences stated aloud: CDN with high hit ratio is a cost feature, not just latency; adaptive bitrate caps and efficient codecs (30–50% bitrate saving) beat server optimisation; storing multiple renditions trades cheap storage (~$0.02/GB-month) against expensive egress. Operability: transcoding fleet is stateless and autoscaled (easy), catalogue DB is small (easy), the hard operational surface is CDN cache invalidation and origin shielding during viral spikes.</p>
+<p>Contrast a hypothetical internal tool at 500 users: the same architecture would be absurd; one managed database and a monolith minimise the dominant cost — engineer time.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Choice</th><th>Cost effect</th><th>Operability effect</th></tr></thead><tbody>
+<tr><td>Managed DB/queue</td><td>Premium per unit</td><td>Far less on-call, upgrades handled</td></tr>
+<tr><td>Self-hosted at scale</td><td>Cheaper per unit</td><td>Dedicated team, incident ownership</td></tr>
+<tr><td>Multi-region active-active</td><td>~2x+ infra</td><td>Conflict handling, complex failover</td></tr>
+<tr><td>Extra cache tier</td><td>Saves DB/egress cost</td><td>Invalidation bugs, another failure mode</td></tr>
+<tr><td>Microservices split</td><td>More instances, network</td><td>Independent deploys; distributed debugging</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Cost and operability as design constraints in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Egress blindness</strong>: designing media delivery without pricing bytes out.</li>
+<li><strong>Idle headroom everywhere</strong>: 3x over-provisioning in every tier compounds to an unaffordable bill; autoscale and right-size.</li>
+<li><strong>Resume-driven components</strong>: adding Kafka, service mesh and three databases for 100 QPS.</li>
+<li><strong>No migration story</strong>: schema change or backfill requiring downtime the NFRs forbid.</li>
+<li><strong>Observability as afterthought</strong>: no per-endpoint latency/error metrics means incidents are undiagnosable.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you estimate cost quickly?</strong></p>
+<p>A: Dominant term first: egress GB, storage GB-months, instance count from QPS; multiply by anchor prices, state assumptions.</p>
+<p><strong>Q: Build vs buy for a queue?</strong></p>
+<p>A: Buy/managed until scale or special requirements (ordering, retention) justify operating one; operating stateful infra is a staffing decision.</p>
+<p><strong>Q: Cost must halve — levers?</strong></p>
+<p>A: Cache hit ratio up, colder storage tiers, smaller instances/autoscaling, codec/bitrate, reserved capacity, drop multi-region to multi-AZ.</p>
+<p><strong>Q: What makes a system operable?</strong></p>
+<p>A: Few stateful parts, automated failover/rollback, dashboards per SLO, runbooks, safe backfill tooling, boring technology.</p>
+<p><strong>Q: When is over-engineering justified?</strong></p>
+<p>A: When the crux demands it or growth makes retrofit far costlier than building now — with numbers.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>FinOps habits translate cost awareness into routine practice: tag resources by service and team so unit costs are attributable, alert on cost anomalies the way you alert on errors, and review the largest line items monthly because architectures drift. Reserved or committed-use discounts can cut compute cost 30–60% for steady baseload, while spot/preemptible capacity suits stateless and batch work that tolerates interruption. Data-transfer pricing deserves special suspicion: cross-AZ and cross-region traffic fees quietly punish chatty architectures, which is another argument for co-locating tightly coupled services and caching aggressively at edges. Operability has an analogous routine: error budgets governing release pace, blameless postmortems converting incidents into design changes, and toil measurement so manual work gets automated before it consumes the team. In an interview, one sentence connecting these — "we would track cost per thousand requests and error budget together, since both are budgets the design spends" — signals production maturity economically and operationally at once.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Unit cost = monthly spend ÷ DAU-months or per 1,000 requests.</li>
+<li>Find the dominant term: egress, storage, or compute; optimise that.</li>
+<li>Anchors: storage ~$0.02/GB-mo, egress ~$0.05–0.09/GB (hypothetical).</li>
+<li>Each stateful component adds on-call surface; spend complexity at the crux.</li>
+<li>Managed services trade money for engineer time — often correctly.</li>
 </ul></article><nav class='pager'><a href='0015-failure-mode-narration-what-happens-when-x-dies.html'>&larr; Failure-mode narration: what happens when X dies</a><a class='next' href='0017-whiteboard-diagramming-discipline.html'>Whiteboard diagramming discipline &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
