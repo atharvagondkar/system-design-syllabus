@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,65 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="timeouts-deadlines-and-cancellation-propagation">Timeouts, deadlines and cancellation propagation</h1>
-<blockquote>2.3 Scaling basics · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Timeouts, deadlines and cancellation propagation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Per-hop timeouts, overall deadlines, retry budgets. Missing timeouts turn one slow dependency into a cascading outage.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Per-hop timeouts</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Overall deadlines, retry budgets. Missing timeouts turn one slow dependency into a cascading outage</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Timeouts, deadlines and cancellation propagation into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Timeouts, deadlines and cancellation propagation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Timeouts, deadlines and cancellation propagation is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>A timeout bounds how long a caller waits for one attempt; a deadline is an absolute point in time by which the whole operation must finish, propagated across every hop so downstream work stops when the answer is no longer useful. Cancellation propagation is the mechanism — context objects, gRPC deadlines, HTTP/2 stream resets, database statement timeouts — that turns 'the client gave up' into 'the system stopped spending resources'. Together they prevent slow dependencies from converting into thread-pool exhaustion and cascading failure.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Without deadlines, a request is like a relay team where each runner waits forever for the baton: one stalled leg freezes everyone behind it, and the crowd at the start keeps growing. A deadline is the race clock. Each participant can see how much time remains, decides whether starting is worthwhile, and abandons work that cannot finish before the clock runs out — freeing capacity for requests that still can succeed.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>User SLO 800ms
+  Gateway (deadline: now+800ms)
+    -&gt; Service A (remaining ~600ms)
+         -&gt; DB call (timeout 200ms)   -&gt; Service B (remaining ~300ms)
+Deadline expiry: cancel downstream work, free threads/connections.
+Retry only if remaining budget fits another attempt + backoff.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Budget arithmetic drives the design. If the user-facing SLO is 800 ms and the handler does 100 ms of its own work plus two serial downstream calls, each call gets at most roughly 300 ms with headroom, not a default 30-second socket timeout. Deadlines should shrink as they propagate: a service receiving a request with 500 ms remaining sets its own downstream timeouts to min(its configured cap, remaining − reserve). gRPC carries this natively as an absolute deadline in metadata; in HTTP systems it is often a header such as X-Deadline-Ms or a remaining-budget value, with care for clock skew by sending durations rather than timestamps between machines.</p>
+<p>Timeouts exist at several layers and must be ordered: connect timeout (short, ~100–250 ms within a region), read/response timeout per attempt, overall request deadline, and queue-wait timeout before work even starts. Little's Law shows why this matters: with 200 threads and a downstream that hangs for 30 s, a service sustains under 7 requests/s through that path; at a 300 ms timeout the same pool sustains hundreds per second of failed-but-fast responses, preserving capacity for healthy traffic. Hedged requests and retries only make sense inside the remaining budget — retrying after the deadline has passed is pure waste that amplifies load during incidents.</p>
+<p>Cancellation must reach the expensive resource: cancelling the HTTP handler while the SQL query runs for another minute, or the GPU inference continues, saves nothing. Wire context cancellation into database drivers (statement timeout), downstream RPCs, queue consumers (check deadline before starting a message), and batch loops. Also distinguish client disconnects — stop work nobody wants — from internal deadlines, and log deadline-exceeded separately from downstream errors so dashboards show budget exhaustion versus dependency failure.</p>
+<pre><code>remaining = deadline - now;  downstream_timeout = min(cap, remaining - reserve)
+max_throughput_through_hang = threads / hang_duration   (Little's Law)
+retry only if remaining &gt; expected_attempt_latency + backoff</code></pre>
+<pre><code>Client deadline 800ms ─▶ API (700 left) ─▶ Service A (450 left) ─▶ DB stmt timeout 400ms
+                              └──▶ Service B (cancelled when budget expires)</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a search API has a 600 ms p99 budget. It fans out to 6 shard services in parallel; each shard is 99% likely to answer within 200 ms, so the chance at least one exceeds 200 ms is 1 − 0.99^6 ≈ 5.8% — the fan-out tail dominates. Setting a per-shard deadline of 250 ms and returning partial results from the shards that answered keeps p99 near 300 ms including merging, at the cost of occasionally missing one shard's documents. Without the deadline, a single hung shard with a 5-second socket timeout would push those 5.8% of requests to 5 seconds, blowing the SLO and holding connection-pool slots that then queue healthy requests behind them.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mechanism</th><th>Scope</th><th>Typical value</th><th>Failure it prevents</th></tr></thead><tbody>
+<tr><td>Connect timeout</td><td>TCP/TLS establishment</td><td>100–250 ms intra-region</td><td>Dead host stalls</td></tr>
+<tr><td>Per-attempt timeout</td><td>One RPC/HTTP call</td><td>p99 of dependency + margin</td><td>Slow dependency pile-up</td></tr>
+<tr><td>Deadline</td><td>Whole operation, propagated</td><td>User SLO minus reserve</td><td>Work nobody is waiting for</td></tr>
+<tr><td>Queue-wait timeout</td><td>Before execution starts</td><td>Small fraction of budget</td><td>Executing already-stale requests</td></tr>
+<tr><td>Statement timeout</td><td>Database query</td><td>Below caller's remaining budget</td><td>Runaway queries holding locks</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Timeouts, deadlines and cancellation propagation in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Default library timeouts (30 s, 60 s, infinite) are the most common cause of cascading failure; every outbound call needs an explicit, budgeted timeout.</li>
+<li>Setting the client timeout shorter than the server's work guarantees wasted server effort and client retries that double the load.</li>
+<li>Propagating absolute timestamps across machines with skewed clocks causes premature or never-firing deadlines; propagate remaining duration.</li>
+<li>Retrying without checking remaining budget turns a latency incident into a load incident.</li>
+<li>Cancelling only the edge handler while queries and downstream calls continue saves no capacity where it matters.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you pick a timeout value for a dependency?</strong></p>
+<p>From its latency distribution under load: around p99–p99.5 plus margin, capped by the caller's remaining budget. A timeout far above p99.9 only delays failure detection; far below p95 manufactures errors.</p>
+<p><strong>Q: Deadline or per-call timeout — which matters more?</strong></p>
+<p>The deadline, because it composes across hops and retries. Per-call timeouts are how each hop enforces its slice of the deadline; without propagation, nested timeouts multiply into minutes.</p>
+<p><strong>Q: What do you return when the deadline expires mid-fan-out?</strong></p>
+<p>Partial results if the product tolerates them (search, recommendations), otherwise a fast, explicit timeout error. Decide per endpoint in advance; do not improvise during an incident.</p>
+<p><strong>Q: How does cancellation interact with retries?</strong></p>
+<p>A retry is a new attempt inside the same deadline. Check remaining budget before each attempt, use backoff with jitter, and stop when the next attempt cannot plausibly finish in time.</p>
+<p><strong>Q: Should queue consumers honour deadlines?</strong></p>
+<p>Yes: if a message's usefulness expires (OTP, price quote), check age before processing and drop or deprioritise stale work instead of spending capacity on answers nobody needs.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Timeout = one attempt; deadline = whole operation, propagated and shrinking per hop.</li>
+<li>Budget from the SLO backwards; never accept library defaults of 30 s+.</li>
+<li>Little's Law: hang duration directly caps throughput through a fixed pool.</li>
+<li>Propagate remaining duration, not absolute timestamps (clock skew).</li>
+<li>Cancellation must reach DB statements and downstream RPCs to free real capacity.</li>
 </ul></article><nav class='pager'><a href='0040-idempotency-fundamentals.html'>&larr; Idempotency fundamentals</a><a class='next' href='0042-clock-skew-ntp-and-why-wall-clocks-lie.html'>Clock skew, NTP and why wall clocks lie &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

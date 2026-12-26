@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,82 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="durability-vs-availability-vs-consistency-vocabulary">Durability vs availability vs consistency vocabulary</h1>
-<blockquote>2.3 Scaling basics · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Durability vs availability vs consistency vocabulary is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Precise definitions interviewers test: data not lost vs system responding vs reads seeing writes. Sloppy usage undermines the whole answer.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Precise definitions interviewers test</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Data not lost vs system responding vs reads seeing writes. Sloppy usage undermines the whole answer</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Durability vs availability vs consistency vocabulary into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<blockquote>2.2 Performance concepts · Priority P0</blockquote>
+<h2 id="definition">Definition</h2>
+<p>Three distinct guarantees are routinely conflated. <strong>Durability</strong>: acknowledged data is not lost, despite failures (measured as probability of loss, or RPO). <strong>Availability</strong>: the system responds successfully to requests within a latency bound (measured in nines / error budget). <strong>Consistency</strong>: reads reflect writes according to a stated model — strong/linearisable (reads see the latest completed write), read-your-writes, monotonic reads, or eventual (replicas converge if writes stop).</p>
+<h2 id="intuition">Intuition</h2>
+<p>Each guarantee is bought with different mechanisms and they trade against each other. Durability comes from replication and backups; availability from redundancy and failover; strong consistency from coordination. A system can be highly durable but unavailable (data safe on disk, service down), available but inconsistent (replicas answering with stale data during a partition), or consistent but unavailable (refusing writes to avoid divergence). Precise vocabulary is what lets a design state which combination each operation gets.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Durability:    acked write survives disk/node loss (replication, backup)
+Availability:  request succeeds now (redundancy, failover)
+Consistency:   read sees latest write (quorum, linearizability)
+Choose per operation: payments strict, like-counts eventual.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>CAP theorem frames one slice: during a network partition, a system must choose consistency (reject/queue operations to avoid divergence) or availability (serve possibly stale/divergent data). Outside partitions, the everyday trade is latency vs consistency (PACELC: else, latency vs consistency): synchronous cross-region replication buys consistency/durability with write latency.</p>
+<p>Mechanisms per guarantee:</p>
+<pre><code>durability:   synchronous replication, WAL/fsync, backups, erasure coding
+              RPO = max data-loss window; 11-nines object storage claims
+availability: redundancy, auto-failover, load shedding, graceful degradation
+              error budget per operation
+consistency:  quorum reads/writes (R+W&gt;N), consensus (Raft/Paxos),
+              single-leader serialisation, version vectors, CRDTs</code></pre>
+<p>Quorum arithmetic (N replicas, W write quorum, R read quorum):</p>
+<pre><code>R + W &gt; N  -&gt; read quorum intersects write quorum (strong-ish reads)
+N=3, W=2, R=2: tolerates 1 failure, consistent reads
+N=3, W=1, R=1: fastest, stale reads and loss risk on node failure
+W=N: durable/consistent writes, availability dies with any replica</code></pre>
+<p>Consistency models ladder, strongest to weakest: linearisable &gt; sequential &gt; causal &gt; read-your-writes/monotonic (session guarantees) &gt; eventual. Most product features need session guarantees, not linearisability; payments/inventory invariants need the strong end, usually scoped per account/item rather than globally.</p>
+<p>Vocabulary precision in answers: never say "the database is consistent" — say "booking writes are linearisable per event; availability reads are eventually consistent with ≤5 s staleness; acknowledged bookings are durable with RPO 0 via synchronous standby."</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Durability vs availability vs consistency vocabulary under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
+<p>Hypothetical banking-adjacent wallet: balances, transfers, statements, notifications.</p>
 <ul>
-<li>How would you measure whether Durability vs availability vs consistency vocabulary is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
+<li><strong>Transfer</strong>: strong consistency per account (serialisable debit/credit), durability RPO 0 (synchronous replication before acknowledge), availability 99.95% — during partition, reject rather than risk double-spend (CP choice).</li>
+<li><strong>Balance read</strong>: read-your-writes for the owner; replica reads with session token; staleness for other viewers not applicable.</li>
+<li><strong>Statement/history</strong>: eventual, seconds of lag acceptable, availability 99.99% via replicas.</li>
+<li><strong>Notifications</strong>: at-least-once delivery, duplicates acceptable with dedup IDs, durability via queue retention.</li>
 </ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<pre><code>transfer:  CP - consistency+durability over availability
+history:   AP - availability over freshness
+one system, three guarantee profiles, chosen per operation</code></pre>
+<p>Numbers attached: synchronous standby in another AZ adds ~1–3 ms write latency; cross-region synchronous would add 70–150 ms, so region failure accepts RPO of seconds (async) or write unavailability — stated as an explicit business decision.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Guarantee</th><th>Mechanism</th><th>Cost</th><th>Failure if absent</th></tr></thead><tbody>
+<tr><td>Durability</td><td>Sync replication, backups</td><td>Write latency, storage</td><td>Acknowledged data lost</td></tr>
+<tr><td>Availability</td><td>Redundancy, failover, shedding</td><td>Headroom, complexity</td><td>Downtime, error budget burn</td></tr>
+<tr><td>Strong consistency</td><td>Quorums, consensus, single leader</td><td>Latency, partition unavailability</td><td>Stale reads, invariant violations</td></tr>
+<tr><td>Eventual consistency</td><td>Async replication, anti-entropy</td><td>Conflict handling</td><td>Temporary divergence</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Durability vs availability vs consistency vocabulary in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Conflating durability with availability</strong>: backups exist, service still down for hours.</li>
+<li><strong>"Eventually consistent" as a shrug</strong>: no staleness bound, no conflict policy, no session guarantees.</li>
+<li><strong>Global strong consistency demand</strong>: coordination everywhere, latency and availability destroyed; scope per entity.</li>
+<li><strong>CAP misuse</strong>: invoking CAP for non-partition scenarios; PACELC latency trade is the daily one.</li>
+<li><strong>Acknowledging before durable</strong>: write acked from memory, crash loses it; fsync/replication before ack for RPO 0.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Can a system be durable but unavailable?</strong></p>
+<p>A: Yes — data intact on replicated storage while the service tier is down; restore/failover time is availability loss, not data loss.</p>
+<p><strong>Q: Quorum N=5, W=3, R=3 properties?</strong></p>
+<p>A: R+W&gt;N gives intersecting quorums; tolerates 2 failures for reads and writes.</p>
+<p><strong>Q: Where is eventual consistency unacceptable?</strong></p>
+<p>A: Invariants: balances, inventory, unique usernames, seat booking — scope strong consistency there.</p>
+<p><strong>Q: Read-your-writes implementation?</strong></p>
+<p>A: Route author reads to primary, or session token with version check on replicas, or write-through cache.</p>
+<p><strong>Q: Durability of object storage "11 nines"?</strong></p>
+<p>A: Probability model over erasure-coded fragments across devices/AZs; distinct from availability nines.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>Real systems also expose these guarantees through APIs, and the exposure design matters. Consistency tokens let clients request read-your-writes or bounded staleness explicitly; session guarantees are usually the right default for user-facing reads. Durability acknowledgements should be honest: a write acknowledged before replication must not be described as durable, and clients performing financial operations need to know which acknowledgement level they received. Availability behaviour under overload — fast rejection with retry guidance versus queueing — is part of the contract too. Testing these guarantees requires fault injection: kill replicas during writes and verify no acknowledged data vanished, partition the network and observe which side serves traffic, restore backups and measure actual RPO and RTO. Interviewers reward candidates who describe verification, because guarantees that are never tested degrade silently as systems evolve. The vocabulary, the per-operation profile, and the test story together form a complete answer: what is promised, where, and how anyone knows the promise holds.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Durability = data not lost (RPO); availability = responds (nines); consistency = reads reflect writes (model).</li>
+<li>CAP: partition forces consistency vs availability; PACELC adds latency trade.</li>
+<li>Quorums: R+W&gt;N for consistent reads; W=N kills write availability.</li>
+<li>Choose guarantee profile per operation, scoped per entity.</li>
+<li>State staleness bounds and conflict policy for eventual paths.</li>
 </ul></article><nav class='pager'><a href='0037-availability-maths-nines-composite-availability.html'>&larr; Availability maths: nines, composite availability</a><a class='next' href='0039-sync-vs-async-communication-patterns.html'>Sync vs async communication patterns &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,75 @@
 </aside>
 <main><article><h1 id="stateless-vs-stateful-services">Stateless vs stateful services</h1>
 <blockquote>2.2 Performance concepts · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Stateless vs stateful services is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Why stateless app tiers scale horizontally, where session state goes, and what sticky sessions cost you. Foundational scaling move.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Why stateless app tiers scale horizontally</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Where session state goes, and what sticky sessions cost you. Foundational scaling move</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Stateless vs stateful services into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>A <strong>stateless service</strong> keeps no client/session data in local memory between requests: each request carries or references everything needed (token, IDs), and any instance can serve any request. A <strong>stateful service</strong> holds state locally — sessions, connections, in-memory data structures, local disk — so requests must return to the same instance or state must be replicated/synchronised.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Statelessness is the foundational scaling move because it makes instances interchangeable: load balancers route freely, autoscaling adds/removes nodes without draining concerns, deploys are rolling restarts, and a crashed instance loses nothing but in-flight requests. Stateful tiers (databases, caches, WebSocket gateways, stream processors) are where the hard problems concentrate — which is why architecture pushes state into as few, purpose-built components as possible and keeps everything else stateless.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Stateless: LB --&gt; App A / App B / App C (any instance, any request)
+                    |         state in DB/cache/session store
+Stateful:  LB --sticky--&gt; App A (session in local memory)
+                    A dies -&gt; sessions lost, deploys painful</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Where session state goes in a stateless design:</p>
+<pre><code>1. Client-held token (JWT-style): signed claims, no server lookup;
+   revocation hard, size limits, clock/expiry discipline
+2. Shared session store (Redis-like): lookup per request (~0.5-1 ms),
+   instant revocation, store is stateful tier to scale/protect
+3. Database-backed sessions: durable, slower, usually cached in front</code></pre>
+<p>Sticky sessions (LB affinity) are the anti-pattern compromise: they reintroduce imbalance (one hot instance), complicate deploys, and lose sessions on instance death — acceptable only as a migration step.</p>
+<p>Stateful service scaling mechanisms: partitioning/sharding (each node owns a key range), replication (leader/follower, quorum), consensus for coordination, consistent hashing for placement. Each adds failure semantics: failover, split-brain prevention, rebalancing data movement, replica lag.</p>
+<p>The twelve-factor framing: processes are disposable, state lives in backing services. Caches are a grey zone — local in-memory cache makes an instance technically stateful but safely so if treated as disposable (miss = recompute), while correctness must never depend on local cache contents.</p>
+<p>Connection state is unavoidable state: WebSocket gateways, database connection holders and stream processors are stateful by nature; design isolates them into a thin tier with presence/routing registries so the rest stays stateless.</p>
+<p>Capacity consequence: stateless tier scales linearly with instances behind an LB; stateful tier scales by partitioning with coordination costs. Estimation should state both.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Stateless vs stateful services under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Stateless vs stateful services is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical e-commerce API: 30k QPS peak, sessions for 5M logged-in users.</p>
+<p>Stateful version: session in app memory, sticky LB. Deploy kills sessions (users logged out), one instance with heavy users saturates while others idle, autoscaling-in drops carts. Stateless version: JWT access token (15 min) + refresh token in shared store; cart in database/cache keyed by user_id; any of 60 app instances serves any request; deploys roll freely; instance loss = retry.</p>
+<pre><code>client --JWT--&gt; LB -&gt; any app instance -&gt; session/cart store (Redis-like)
+                                        -&gt; DB (orders, inventory)
+state concentrated in: session store + DB (both built for it)
+app tier: disposable, autoscaled 20-&gt;80 instances by QPS</code></pre>
+<p>Session store sizing: 5M sessions × 500 B = 2.5 GB, replicated; lookup adds ~1 ms — budgeted in latency. Token-only alternative removes lookup but complicates revocation (logout, ban) — hybrid: short-lived JWT plus revocation list checked for sensitive operations.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Property</th><th>Stateless tier</th><th>Stateful tier</th></tr></thead><tbody>
+<tr><td>Scaling</td><td>Add instances, linear</td><td>Partition/replicate, coordination</td></tr>
+<tr><td>Load balancing</td><td>Any instance</td><td>Affinity or key routing</td></tr>
+<tr><td>Deploy/restart</td><td>Trivial, rolling</td><td>Draining, state handoff</td></tr>
+<tr><td>Failure impact</td><td>In-flight requests only</td><td>Data/connection loss, failover</td></tr>
+<tr><td>Latency</td><td>Possible store lookup</td><td>Local state is fast</td></tr>
+<tr><td>Examples</td><td>API/app services</td><td>DB, cache, WS gateway, Kafka</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Stateless vs stateful services in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Hidden local state</strong>: in-memory rate-limit counters or caches treated as authoritative; behaviour differs per instance.</li>
+<li><strong>Sticky sessions as architecture</strong>: imbalance and deploy pain baked in.</li>
+<li><strong>JWT without revocation story</strong>: stolen token valid until expiry; keep lifetimes short.</li>
+<li><strong>Session store as SPOF</strong>: stateless app tier fronting an unreplicated session store.</li>
+<li><strong>Local disk uploads</strong>: files written to instance disk vanish on restart; use object storage.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Where does session state live?</strong></p>
+<p>A: Token, shared store, or DB — trade lookup latency vs revocation; state the choice and sizing.</p>
+<p><strong>Q: Is a cache stateful?</strong></p>
+<p>A: Yes, but disposable state; correctness must survive its loss, only latency suffers.</p>
+<p><strong>Q: WebSocket tier scaling?</strong></p>
+<p>A: Stateful gateways plus presence registry; app logic stays stateless behind them.</p>
+<p><strong>Q: Rate limiting in stateless tier?</strong></p>
+<p>A: Shared counters (Redis-like) or approximate local counters with periodic sync; exactness vs latency trade.</p>
+<p><strong>Q: Why not make everything stateless?</strong></p>
+<p>A: Data must live somewhere; concentrate state in systems built for durability/consistency.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>State placement also determines deployment and scaling mechanics. Stateless tiers suit autoscaling groups and container orchestration: instances start fast, health checks gate traffic, and scale-in is safe. Stateful tiers need stable identities, persistent volumes, ordered startup and careful membership changes — the reason stateful operators and StatefulSet-style abstractions exist. Data gravity follows: computation migrates toward large state rather than moving state to computation, shaping region and cell design. Backup and disaster recovery differ correspondingly; stateless tiers are redeployed from images, stateful tiers are restored from snapshots and logs with tested RTO. Security posture differs too, since stateful stores concentrate sensitive data and attract encryption, access-control and audit requirements. A concise interview framing is that architecture is largely the art of deciding where state lives, how it is partitioned and replicated, and keeping everything else disposable — then the scaling, failure and deployment stories follow from that single decision.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Stateless = any instance serves any request; state in tokens/shared stores.</li>
+<li>Benefits: linear scaling, free LB routing, rolling deploys, cheap failure.</li>
+<li>Stateful tiers scale by partition/replication/consensus — the hard part.</li>
+<li>Avoid sticky sessions; isolate unavoidable state (WS gateways, DBs).</li>
+<li>Size and replicate the session store; short-lived tokens + revocation plan.</li>
 </ul></article><nav class='pager'><a href='0033-compression-gzip-brotli-zstd-trade-offs.html'>&larr; Compression: gzip/brotli/zstd trade-offs</a><a class='next' href='0035-vertical-vs-horizontal-scaling.html'>Vertical vs horizontal scaling &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

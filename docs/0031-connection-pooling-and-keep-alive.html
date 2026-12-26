@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,56 +533,66 @@
 </aside>
 <main><article><h1 id="connection-pooling-and-keep-alive">Connection pooling and keep-alive</h1>
 <blockquote>2.2 Performance concepts · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Connection pooling and keep-alive is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Pool sizing, connection churn cost, TIME_WAIT exhaustion. A classic production incident and interview probe.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Connection churn cost, TIME_WAIT exhaustion. A classic production incident and interview probe</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Connection pooling and keep-alive into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Connection pooling maintains a reusable set of established connections (to databases, caches, downstream services) so requests borrow rather than create them. Keep-alive is the HTTP/TCP mechanism that reuses one connection for many requests. Together they amortise handshake costs — TCP 1 RTT, TLS 1–2 RTT, database authentication and session setup — across thousands of operations.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Creating a connection is expensive and, at scale, dangerous: thousands of clients opening fresh connections per request exhaust ephemeral ports, flood servers with handshake CPU, and pile into TIME_WAIT. Pooling converts connection setup into a fixed cost and, equally important, acts as a concurrency limiter protecting downstream systems from unbounded parallelism.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>App instances x100 --pool 50 each--&gt; 5,000 conns --X--&gt; DB (chokes)
+App instances x100 --pool 10 each--&gt; PgBouncer --&gt; 200 server conns --&gt; DB
+Keep-alive: reuse TCP/TLS; pool wait = queue, size for concurrency.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Pool sizing follows Little's Law: concurrent usage = QPS × hold time.</p>
+<pre><code>DB pool: 5,000 QPS x 5 ms query = 25 concurrent -&gt; pool ~30-50
+HTTP client pool per downstream: 2,000 QPS x 30 ms = 60 concurrent
+Pool too small -&gt; requests queue waiting for a connection (added latency)
+Pool too large -&gt; downstream overwhelmed; queueing moves into the DB,
+                  memory per connection (DB: MBs each) explodes</code></pre>
+<p>A widely quoted pool-sizing heuristic (HikariCP folklore, not a law — benchmark your workload) is surprisingly small: connections ≈ (core_count × 2) + effective_spindle_count for the database server, because beyond CPU saturation extra connections only queue. Application fleets multiply pools: 100 app instances × pool 50 = 5,000 potential DB connections — hence external poolers (PgBouncer-style transaction pooling) between app tier and database.</p>
+<p>Keep-alive parameters: idle timeout (server closes idle connections; client must handle reuse of a half-closed connection with retry on idempotent requests), max requests per connection (rebalancing across backends, especially HTTP/2), TCP keepalive probes for dead peers behind NATs/firewalls that silently drop idle mappings.</p>
+<p>Failure mechanics: connection churn from short-lived clients fills TIME_WAIT (default ~60 s); a host with ~28k ephemeral ports per destination IP:port can open at most ~28k/60 ≈ 470 new connections/s to the same endpoint. That arithmetic alone mandates pooling/keep-alive for high-QPS service calls. Stale pooled connections after a downstream restart or failover cause error bursts unless pools validate or evict on error and retry idempotently.</p>
+<pre><code>app instances (100) --pool 20 each--&gt; pooler --200 conns--&gt; DB primary
+without pooler: 2,000 DB connections, most idle, memory + scheduler cost</code></pre>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Connection pooling and keep-alive under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Connection pooling and keep-alive is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical service calling a pricing API at 3,000 QPS, RTT 2 ms in-datacentre, TLS to downstream. Without keep-alive: 3,000 new TCP+TLS handshakes/s, each 2 RTT ≈ 4 ms added latency, ephemeral port consumption 3,000 × 60 s TIME_WAIT = 180,000 sockets — beyond per-destination limits, connections start failing. With pooling: concurrency = 3,000 × 0.01 s (10 ms call) = 30 connections reused indefinitely; handshake cost vanishes; downstream sees 30 steady connections. Incident variant: pool size left at default 5 while QPS grew — requests queue 6-deep for connections, p99 latency jumps 10x while downstream sits idle. Pool wait time is a first-class metric.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Setting</th><th>Too small</th><th>Too large</th></tr></thead><tbody>
+<tr><td>DB pool</td><td>Queueing for connections</td><td>DB memory/context-switch overload</td></tr>
+<tr><td>HTTP pool</td><td>Serialised downstream calls</td><td>Downstream connection flood</td></tr>
+<tr><td>Idle timeout</td><td>Churn, handshake cost</td><td>Stale connections, NAT drops</td></tr>
+<tr><td>Max conn lifetime</td><td>Reconnect churn</td><td>Load imbalance across backends</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Connection pooling and keep-alive in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Pool multiplication across fleet</strong>: per-instance pools × instances overwhelm the database; use a pooler.</li>
+<li><strong>No pool-wait metric</strong>: latency blamed on downstream while requests queue locally.</li>
+<li><strong>Stale connection errors after failover</strong>: validate on borrow or retry idempotent requests once.</li>
+<li><strong>Unbounded pool</strong>: removes backpressure; downstream collapse instead of local queueing.</li>
+<li><strong>Long transactions holding connections</strong>: pool starvation for everyone else; keep transactions short.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How big should a DB pool be?</strong></p>
+<p>A: From concurrency maths and DB cores — often tens, not hundreds; fleet total matters, add a pooler.</p>
+<p><strong>Q: Why do connections fail at high churn?</strong></p>
+<p>A: Ephemeral port exhaustion with TIME_WAIT; ~ports/60s caps new connections/s per destination.</p>
+<p><strong>Q: HTTP/2 and pooling?</strong></p>
+<p>A: One multiplexed connection per backend; pool becomes connection count for balancing, cap lifetime/requests.</p>
+<p><strong>Q: Pool exhausted — immediate mitigations?</strong></p>
+<p>A: Shed load, fix slow queries holding connections, raise pool only if downstream has capacity.</p>
+<p><strong>Q: Keep-alive timeout mismatch client vs server?</strong></p>
+<p>A: Client reuses connection server just closed → errors; set client idle timeout below server's, retry idempotent once.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>Pool behaviour during downstream failure deserves explicit design. When a database slows, connections are held longer, the pool empties, and application threads queue — the pool becomes the queueing point, which is actually protective if waits are bounded and excess load sheds fast with clear errors. Unbounded pool waits convert downstream slowness into application-wide thread exhaustion and cascading timeouts. Set pool acquisition timeouts shorter than request deadlines, and alert on wait-queue length. Connection validation strategy matters too: validating every borrow adds a round trip per query, while never validating surfaces stale connections as user errors; validate-on-error with retry, or lightweight periodic validation, balances the two. For HTTP client pools, per-route limits prevent one slow downstream from consuming every connection, mirroring bulkhead isolation. These settings — pool size, acquisition timeout, idle eviction, validation, per-route caps — are the operational surface interviewers probe after the sizing formula, because production incidents live in exactly these defaults.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Pool size from Little's Law: QPS × hold time, plus headroom.</li>
+<li>Fleet pools multiply: 100 × 50 = 5,000 DB connections; insert a pooler.</li>
+<li>Churn cap ≈ ephemeral ports ÷ TIME_WAIT (~470/s typical per destination).</li>
+<li>Monitor pool wait time and active/idle counts.</li>
+<li>Cap connection lifetime for rebalancing; handle stale-connection retries.</li>
 </ul></article><nav class='pager'><a href='0030-amdahl-s-law-and-parallelisation-limits.html'>&larr; Amdahl's Law and parallelisation limits</a><a class='next' href='0032-serialisation-formats-json-protobuf-avro-parquet.html'>Serialisation formats: JSON, Protobuf, Avro, Parquet &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

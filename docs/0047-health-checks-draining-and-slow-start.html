@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,63 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="health-checks-draining-and-slow-start">Health checks, draining and slow start</h1>
-<blockquote>3.1 Load balancers &amp; routing · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Health checks, draining and slow start is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Active vs passive health, connection draining on deploy, warming new nodes. How LBs avoid sending traffic into a hole.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Active vs passive health</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Connection draining on deploy, warming new nodes. How LBs avoid sending traffic into a hole</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Health checks, draining and slow start into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Health checks, draining and slow start under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Health checks, draining and slow start is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Health checks are periodic probes — TCP connect, HTTP request to a health endpoint, or protocol-specific checks — that decide whether a backend receives traffic. Draining is the graceful removal of a backend: stop sending new connections/requests while allowing in-flight work to finish within a timeout. Slow start is the mirror on return: ramp a backend's share of traffic gradually over seconds to minutes so cold caches, JIT warmup, and empty connection pools do not cause it to fail under a sudden full load. Together they govern how fleets change membership without dropping requests.</p>
+<h2 id="intuition">Intuition</h2>
+<p>A restaurant host seats parties only at tables whose waiter is present (health check), stops seating new parties at a table whose waiter is ending a shift while letting seated guests finish (draining), and gives a new waiter a few tables first rather than a full section on their first minute (slow start). Skipping any of the three produces a familiar production incident: traffic to dead servers, deploys that reset connections, or a freshly deployed instance melting under load it would handle easily once warm.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>LB --health probe every few s--&gt; Backend A/B/C
+   fail x2 -&gt; eject A; pass -&gt; slow-start ramp weight 0 -&gt; full
+Deploy: stop new requests to A (drain), wait in-flight, then kill.
+Passive checks: real error rate ejects faster than probes alone.</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Health check design is a latency-versus-false-positive trade-off. With a 5 s interval and 2 consecutive failures to mark unhealthy, detection takes 5–10 s, during which a dead backend still receives its share of requests and errors them (mitigated by retries to other backends and by passive health checking — ejecting a backend after consecutive 5xx responses observed on real traffic, as Envoy's outlier detection does). Checks that are too aggressive flap: a backend under load responds slowly to probes, gets ejected, its load shifts to peers, they slow down and get ejected — a cascading ejection. Deep health checks that verify database connectivity can eject the whole fleet when the database blips; shallow checks (process up, event loop responsive) plus dependency-aware readiness at startup are usually safer. Kubernetes separates liveness (restart me) from readiness (send me traffic); conflating them causes restart loops during dependency outages.</p>
+<p>Draining mechanics differ by layer. L7 balancers stop routing new requests and wait for in-flight ones, typically with a drain timeout of 30–120 s aligned to p99 request duration and client timeouts. L4/connection draining lets existing connections finish but long-lived WebSocket/gRPC connections may never end, so a hard deadline with graceful GOAWAY/close frames is needed. Deploys should sequence: mark unready, wait for balancer propagation (endpoint updates are eventually consistent — allow several seconds), drain, then terminate. Skipping the propagation wait is why rolling deploys drop a trickle of requests.</p>
+<p>Slow start quantifies warmup. A JVM service may need 30–60 s of JIT compilation and cache filling before reaching full throughput; sending it full share immediately raises its latency, triggers timeouts and retries, and can eject it via outlier detection, after which the cycle repeats. Implementations ramp effective weight linearly or exponentially from near zero to full over a configured window (AWS ALB slow start: 30–900 s; Envoy: slow start window with aggression parameter). Capacity maths during deploys must account for this: with 20 backends and 2 draining plus 2 warming at half weight, effective capacity is 17/20 = 85% — deploys during peak need headroom or smaller batches.</p>
+<pre><code>detection_time ≈ interval x failure_threshold
+healthy_capacity_during_deploy = total - draining - warming_discount
+required_headroom &gt;= (draining + warming) / fleet_size</code></pre>
+<pre><code>new backend: weight 0% ──ramp 60s──▶ 100%      draining backend: new reqs 0, in-flight finish ≤ timeout
+health: probe every 5s, 2 fails = out, 2 passes = back in (then slow start)</code></pre>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a fleet of 30 instances serves 9,000 requests/s, 300/s each at 70% CPU. A deploy replaces 3 at a time. Without draining, terminating an instance resets its roughly 300 in-flight requests (at 1 s average duration, Little's Law gives ~300 concurrent), producing a visible error spike every deploy wave. With readiness removal, a 10 s propagation wait, and 60 s drain, errors drop to near zero. Without slow start, each new instance receives 300/s immediately while its caches are cold; its p99 hits 4 s, outlier detection ejects it, and the remaining 27 instances absorb extra load at 78% CPU. With a 90 s slow-start ramp, the new instance reaches full share only when warm, and fleet p99 stays flat through the deploy in this hypothetical.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Mechanism</th><th>Trigger</th><th>Protects against</th><th>Risk if misconfigured</th></tr></thead><tbody>
+<tr><td>Active health checks</td><td>Periodic probes</td><td>Sending traffic to dead backends</td><td>Flapping, cascading ejection</td></tr>
+<tr><td>Passive/outlier detection</td><td>Real-traffic errors</td><td>Slow-but-up backends</td><td>Ejecting during downstream outage</td></tr>
+<tr><td>Draining</td><td>Deploy/scale-in</td><td>Reset in-flight requests</td><td>Stuck long-lived connections</td></tr>
+<tr><td>Slow start</td><td>Backend joins/returns</td><td>Cold-cache overload</td><td>Under-using capacity if too slow</td></tr>
+<tr><td>Readiness vs liveness split</td><td>Orchestrator probes</td><td>Restart loops</td><td>Traffic to unready pods if merged</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Health checks, draining and slow start in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li>Deep health checks that fail the whole fleet when a shared dependency blips, converting a partial outage into a total one.</li>
+<li>Terminating instances immediately after marking unready, before balancer endpoint updates propagate.</li>
+<li>No drain deadline for long-lived connections, so deploys hang or get force-killed mid-request anyway.</li>
+<li>Slow start absent for JIT/cache-warm services, causing ejection loops on every deploy.</li>
+<li>Health-check intervals so long that a dead backend errors traffic for minutes; pair active checks with passive ejection and retries.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Active vs passive health checking?</strong></p>
+<p>Active probes detect death without sacrificing user requests but can flap and miss partial failure; passive outlier detection uses real outcomes and catches slow/erroring backends. Production systems run both, with ejection caps so a dependency outage cannot eject everyone.</p>
+<p><strong>Q: How long should draining take?</strong></p>
+<p>At least p99.9 request duration, commonly 30–120 s, with a hard cap after which connections are closed gracefully. Align it with client timeouts so drained requests are not retried as duplicates.</p>
+<p><strong>Q: Why did our deploy drop requests despite readiness probes?</strong></p>
+<p>Usually propagation delay: the pod is marked unready but some balancers/clients still hold the old endpoint list. Add a pre-stop sleep of several seconds before shutdown, and ensure connection draining at the L7 tier.</p>
+<p><strong>Q: How do you size slow start?</strong></p>
+<p>Measure time-to-full-throughput for a cold instance under load test; set the ramp to that duration. JVM and cache-heavy services often need 60–300 s; small stateless services may need almost none.</p>
+<p><strong>Q: What headroom do deploys need?</strong></p>
+<p>Enough that draining plus warming instances do not push survivors past safe utilisation. With batches of b out of n and target utilisation u, require u × n/(n−b) to stay below your saturation threshold.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Detection time ≈ interval × failure threshold; add passive outlier ejection.</li>
+<li>Shallow readiness checks; deep checks eject fleets during dependency blips.</li>
+<li>Drain: stop new work, wait propagation, finish in-flight, hard deadline.</li>
+<li>Slow start ramps weight over measured warmup time (30–900 s typical).</li>
+<li>Deploy capacity = fleet − draining − warming discount; keep headroom.</li>
 </ul></article><nav class='pager'><a href='0046-rendezvous-hrw-hashing-and-maglev.html'>&larr; Rendezvous (HRW) hashing and Maglev</a><a class='next' href='0048-anycast-and-global-traffic-management-gslb.html'>Anycast and global traffic management (GSLB) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

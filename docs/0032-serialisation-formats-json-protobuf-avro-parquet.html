@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,75 @@
 </aside>
 <main><article><h1 id="serialisation-formats-json-protobuf-avro-parquet">Serialisation formats: JSON, Protobuf, Avro, Parquet</h1>
 <blockquote>2.2 Performance concepts · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Serialisation formats: JSON, Protobuf, Avro, Parquet is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Size, speed, schema evolution and columnar analytics formats. Choice affects bandwidth, storage and compatibility strategy.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Schema evolution and columnar analytics formats. Choice affects bandwidth</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Storage and compatibility strategy</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Serialisation formats: JSON, Protobuf, Avro, Parquet into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<h2 id="definition">Definition</h2>
+<p>Serialisation converts in-memory structures to bytes for network or storage. <strong>JSON</strong> is text, self-describing, universal. <strong>Protobuf</strong> is binary with an external schema and field numbers. <strong>Avro</strong> is binary with schema stored alongside/registered, strong schema-evolution support, common in streaming. <strong>Parquet</strong> is a columnar file format for analytics: data stored by column with encoding and compression per column chunk.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Format choice trades size, speed, schema discipline and query pattern. Row formats (JSON, Protobuf, Avro) suit record-at-a-time processing: APIs, events, RPC. Columnar formats suit scanning millions of rows for a few columns: analytics queries read only needed columns, and same-type values compress extremely well. Picking Parquet for an API or JSON for a petabyte scan are symmetric mistakes.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>Record:  JSON (text, schema-optional) | Protobuf/Avro (binary, schema)
+         APIs, events, RPC: read whole record
+Columnar: Parquet [col A][col B][col C]... scan 2 of 50 cols = 4% bytes
+         analytics: read only needed columns, compress per column</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Size/speed characteristics (hypothetical record with 10 fields):</p>
+<pre><code>JSON:     ~250 B (field names + text numbers), slow parse, human-readable
+Protobuf: ~80 B (tags + varints), fast, schema required to decode
+Avro:     ~75 B (no tags; schema defines order), fast, schema registry
+Parquet:  columnar; dictionary + RLE + compression -&gt; often 5-10x smaller
+          than row JSON for analytical datasets</code></pre>
+<p>Schema evolution: Protobuf adds fields by number, reserves deleted numbers. Avro resolves writer vs reader schema (defaults for new fields, promotion rules) with a registry enforcing compatibility modes (backward/forward/full). JSON evolves by convention — flexible and dangerous; JSON Schema or contract tests add discipline. Parquet embeds schema in file metadata; adding columns is supported, renaming is painful.</p>
+<p>Query pattern maths for columnar: a table with 50 columns, query aggregating 2 columns over 1B rows. Row format reads all 50 columns' bytes; Parquet reads 2/50 = 4% of data, further reduced by predicate pushdown (min/max statistics per row group skip chunks) and dictionary encoding. That is the difference between scanning 500 GB and 10 GB.</p>
+<p>Streaming systems (Kafka-style) pair Avro/Protobuf with a schema registry: messages carry a schema ID, consumers fetch schema, compatibility checked at registration so producers cannot break consumers silently. Event design still matters: additive changes only, no semantic repurposing of fields.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Serialisation formats: JSON, Protobuf, Avro, Parquet under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Serialisation formats: JSON, Protobuf, Avro, Parquet is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical clickstream: 200k events/s, event = user_id, ts, page, device, campaign, ~200 B JSON.</p>
+<pre><code>JSON ingest:     200k x 200 B = 40 MB/s = 3.5 TB/day
+Avro (~70 B):    14 MB/s = 1.2 TB/day (plus compression gains)
+Analytics: daily aggregation by campaign over 30 days
+  row JSON scan: ~105 TB read
+  Parquet (2 cols of 12, compressed): ~1-2 TB read</code></pre>
+<p>Architecture: producers emit Avro with registry-checked schemas to the log; stream processors consume row-wise; a compactor writes hourly Parquet partitions (by date/hour) to object storage for analytics. API responses to browsers remain JSON; internal RPC uses Protobuf. Each format sits where its trade wins.</p>
+<pre><code>producers --Avro+registry--&gt; event log -&gt; stream jobs (row-wise)
+                                      -&gt; compactor -&gt; Parquet on object store
+analytics queries -------------------------------&gt; scan few columns
+browser API &lt;--- JSON --- gateway &lt;--- Protobuf --- services</code></pre>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Format</th><th>Size/speed</th><th>Schema</th><th>Best for</th></tr></thead><tbody>
+<tr><td>JSON</td><td>Largest, slowest</td><td>Optional/convention</td><td>Public APIs, debugging, config</td></tr>
+<tr><td>Protobuf</td><td>Compact, fast</td><td>.proto, field numbers</td><td>Internal RPC, mobile payloads</td></tr>
+<tr><td>Avro</td><td>Compact, fast</td><td>Registry, evolution rules</td><td>Event streaming, data pipelines</td></tr>
+<tr><td>Parquet</td><td>Smallest for scans</td><td>Embedded in file</td><td>Analytics, data lake</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Serialisation formats: JSON, Protobuf, Avro, Parquet in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Schema-less event chaos</strong>: producers change JSON fields freely; consumers break silently. Registry + compatibility checks.</li>
+<li><strong>Field-number reuse</strong> (Protobuf) or incompatible Avro change deployed without registry gate.</li>
+<li><strong>Parquet tiny files</strong>: millions of small files destroy scan performance; compact toward larger files (often ~100 MB–1 GB targets, workload-dependent).</li>
+<li><strong>JSON numbers/dates ambiguity</strong>: no native date/binary; agree encodings (ISO-8601, base64) explicitly.</li>
+<li><strong>Over-nested documents</strong> in columnar storage: shredding cost, poor compression.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Avro vs Protobuf for Kafka events?</strong></p>
+<p>A: Both work with a registry; Avro's resolution rules suit evolving event schemas, Protobuf suits teams already on gRPC.</p>
+<p><strong>Q: Why is Parquet fast for analytics?</strong></p>
+<p>A: Column pruning, predicate pushdown via statistics, dictionary/RLE encoding, compression.</p>
+<p><strong>Q: When keep JSON internally?</strong></p>
+<p>A: Low volume, debuggability valued, heterogeneous consumers; cost is small there.</p>
+<p><strong>Q: Schema change process?</strong></p>
+<p>A: Additive only, defaults for new fields, compatibility check in CI/registry, deploy consumers first.</p>
+<p><strong>Q: Binary format in logs/debugging?</strong></p>
+<p>A: Tooling to decode with schema; log sampled decoded events, keep raw bytes for replay.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>Format choice also interacts with evolution of the data itself. Event schemas accrete optional fields over years; consumers must tolerate unknown fields, and producers must never change a field's meaning — a price field silently switching from dollars to cents is a semantic breaking change no registry can detect. Documentation and ownership metadata in the registry, plus contract tests between producer and key consumers, guard the semantic layer. For analytics, partitioning layout matters as much as format: Parquet files partitioned by date and clustered by common filter columns enable partition pruning, while over-partitioning creates the tiny-files problem. Compression codec choice inside Parquet (snappy for speed, zstd for ratio) repeats the CPU-versus-bytes trade at file level. Finally, data contracts between teams — schema, freshness, quality checks, deprecation notice — turn format decisions into organisational agreements. In interviews, mentioning registries, compatibility modes and data contracts signals pipeline experience beyond naming formats.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Row formats for records/APIs/events; columnar Parquet for scans.</li>
+<li>Protobuf/Avro ~3x smaller and faster than JSON (hypothetical typical).</li>
+<li>Registry-enforced compatibility prevents producer/consumer breakage.</li>
+<li>Parquet wins via column pruning + pushdown + encoding; avoid tiny files.</li>
+<li>JSON at the edge for universality; binary inside for efficiency.</li>
 </ul></article><nav class='pager'><a href='0031-connection-pooling-and-keep-alive.html'>&larr; Connection pooling and keep-alive</a><a class='next' href='0033-compression-gzip-brotli-zstd-trade-offs.html'>Compression: gzip/brotli/zstd trade-offs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

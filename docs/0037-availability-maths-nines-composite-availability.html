@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,58 +532,79 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="availability-maths-nines-composite-availability">Availability maths: nines, composite availability</h1>
-<blockquote>2.3 Scaling basics · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Availability maths: nines, composite availability is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>99.9% vs 99.99% downtime budgets; serial dependencies multiply, parallel redundancy adds. Quantifies reliability claims.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>99.9% vs 99.99% downtime budgets</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Serial dependencies multiply, parallel redundancy adds. Quantifies reliability claims</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Availability maths: nines, composite availability into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
+<blockquote>2.2 Performance concepts · Priority P0</blockquote>
+<h2 id="definition">Definition</h2>
+<p>Availability is the fraction of time, or of requests, for which a system meets its service-level objective. It is quoted in "nines": 99.9% (three nines), 99.99% (four nines). Composite availability computes end-to-end availability from components: serial dependencies multiply, parallel redundancy combines via failure probabilities.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Nines convert vague reliability ambition into downtime budgets and architecture obligations. Each additional nine cuts allowed downtime tenfold and typically multiplies cost and complexity: three nines is achievable with multi-AZ redundancy and automated failover; four nines demands eliminating manual recovery and most single-region risks; five nines is a research-grade operational commitment few systems honestly meet. Quoting a target without its budget and mechanism is marketing.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>99.9%   ~43 min down/month    99.99%  ~4.3 min/month
+99.95%  ~21.6 min/month       99.999% ~26 s/month
+Serial:   A = A1 x A2 x A3     (0.999^3 ~ 99.7%)
+Parallel: A = 1 - (1-A1)(1-A2) (redundancy buys nines, at cost)</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Downtime budgets:</p>
+<pre><code>availability   downtime/month   downtime/year
+99%            7.3 hours        3.65 days
+99.9%          43.2 minutes     8.76 hours
+99.95%         21.6 minutes     4.38 hours
+99.99%         4.32 minutes     52.6 minutes
+99.999%        26 seconds       5.26 minutes</code></pre>
+<p>Request-based SLIs are usually fairer than time-based: availability = successful requests ÷ total requests, where success includes latency bound (a 30 s response is a failure). Error budget = (1 − target) × requests; at 99.95% and 1B requests/month, budget = 500k failed requests.</p>
+<p>Composite maths:</p>
+<pre><code>serial (all must work):   A = A1 x A2 x ... x An
+  0.999 x 0.999 x 0.999 = 0.99700  (99.7%: three 3-nine deps)
+  10 deps at 99.95%     = 0.99501  (99.5%)
+parallel (either works):  A = 1 - (1-A1)(1-A2)
+  two independent 99.9% = 0.999999 (idealised; correlation erodes this)</code></pre>
+<p>Dependency budget allocation: to hit 99.95% end-to-end with five serial dependencies, each must average ~99.99% — or dependencies must be removed from the critical path (cache, queue, degrade gracefully). This arithmetic is the strongest argument for asynchronous decoupling and fallbacks.</p>
+<p>Planned maintenance, partial degradation and regional scope must be defined in the SLI, or the number is incomparable. Availability also differs per operation: reads 99.99%, writes 99.95%, admin 99% is a legitimate tiering.</p>
 <h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Availability maths: nines, composite availability under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Availability maths: nines, composite availability is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<p>Hypothetical checkout target 99.95% (21.6 min/month). Serial path: edge/LB 99.99%, app tier 99.99% (multi-AZ), DB 99.95% (auto-failover), payment provider 99.9%.</p>
+<pre><code>composite = 0.9999 x 0.9999 x 0.9995 x 0.9990 = 0.99830  (99.83%)
+budget blown by payment provider alone (43 min/month at 99.9%)</code></pre>
+<p>Fixes: remove payment from synchronous availability definition — accept order, queue payment with retries, confirm asynchronously (availability of order acceptance decouples from provider); add secondary provider; DB failover automation to 99.99%. New composite for order acceptance ≈ 0.9999³ ≈ 99.97%, inside target with margin. The maths forced an architecture change (async payment) that no amount of server tuning would achieve.</p>
+<pre><code>sync payment:  A = 99.83%  (misses 99.95% target)
+async + queue: A = 99.97%  (provider outage = delay, not failure)</code></pre>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Target</th><th>Typical architecture</th><th>Operational demand</th></tr></thead><tbody>
+<tr><td>99%</td><td>Single region, backups</td><td>Business-hours response</td></tr>
+<tr><td>99.9%</td><td>Multi-AZ, auto-failover</td><td>On-call, runbooks</td></tr>
+<tr><td>99.95%</td><td>Multi-AZ+, dependency fallbacks</td><td>Error-budget discipline</td></tr>
+<tr><td>99.99%</td><td>Multi-region or equivalent</td><td>Automated everything, drills</td></tr>
+<tr><td>99.999%</td><td>Cell-based, extreme redundancy</td><td>Dedicated reliability org</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Availability maths: nines, composite availability in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Multiplying wrong</strong>: adding nines instead of multiplying probabilities.</li>
+<li><strong>Ignoring dependencies</strong>: target exceeds what serial deps allow.</li>
+<li><strong>Time-based SLI hiding peak failure</strong>: down 40 min at peak vs 3 a.m. are different events; request-based SLI captures it.</li>
+<li><strong>Correlation</strong>: parallel replicas sharing AZ/deploy do not achieve idealised maths.</li>
+<li><strong>No latency in success definition</strong>: slow responses counted as available.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: Three dependencies at 99.9% — system availability?</strong></p>
+<p>A: 0.999³ ≈ 99.7%, about 2.2 hours/month downtime.</p>
+<p><strong>Q: How to beat dependency availability?</strong></p>
+<p>A: Cache, queue, degrade, dual providers — remove them from the serial path.</p>
+<p><strong>Q: Error budget exhausted — what changes?</strong></p>
+<p>A: Freeze risky launches, prioritise reliability work until budget recovers.</p>
+<p><strong>Q: 99.99% for an internal dashboard?</strong></p>
+<p>A: Almost never worth it; match target to failure cost.</p>
+<p><strong>Q: Availability vs durability in targets?</strong></p>
+<p>A: Separate SLIs: responding successfully vs not losing acknowledged data.</p>
+<h2 id="deeper-mechanics">Deeper mechanics</h2>
+<p>Availability engineering turns these numbers into operating practice through service-level objectives and error budgets. An SLO such as 99.95% successful requests over a rolling 30 days creates a budget that product and engineering spend jointly: feature launches, risky migrations and experiments consume budget, while reliability work replenishes it. Burn-rate alerting pages when consumption threatens exhaustion before the window ends, replacing noisy threshold alerts on raw error counts. Dependency SLOs should be negotiated and monitored the same way, since composite maths shows a chain is only as strong as its serial links; where a provider cannot meet the needed level, architecture must decouple from it. Availability also interacts with latency and correctness SLIs — a fast wrong answer is not available in any sense users accept — so mature SLOs bundle success, latency and freshness per critical journey. In interviews, presenting the target, its downtime budget, the composite calculation and the budget policy demonstrates the full discipline rather than a lone percentage.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>99.9/99.95/99.99/99.999% ≈ 43.2 min / 21.6 min / 4.3 min / 26 s per month.</li>
+<li>Serial: multiply. Parallel: 1 − Π(1−Ai), independence required.</li>
+<li>Request-based SLI with latency bound; error budget = (1−target) × requests.</li>
+<li>Dependencies cap your availability; decouple async to beat them.</li>
+<li>Tier targets per operation by failure cost.</li>
 </ul></article><nav class='pager'><a href='0036-single-point-of-failure-analysis.html'>&larr; Single point of failure analysis</a><a class='next' href='0038-durability-vs-availability-vs-consistency-vocabulary.html'>Durability vs availability vs consistency vocabulary &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deeper-mechanics'>Deeper mechanics</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
