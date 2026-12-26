@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -532,59 +532,54 @@
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
 <main><article><h1 id="multi-region-active-active-design">Multi-region active-active design</h1>
-<blockquote>13.2 Tenancy, regions &amp; platforms · Priority P0</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Multi-region active-active design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Conflict resolution, latency-based routing, data gravity, regulatory pinning.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Conflict resolution</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Latency-based routing</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Data gravity, regulatory pinning</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Multi-region active-active design into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Multi-region active-active design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Multi-region active-active design is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>Multi-region active-active design runs the same service in two or more regions simultaneously, all serving production traffic, with data replicated between them and traffic routed by latency, geography, or load. It buys low latency for global users, survival of a full region loss without failover delay, and capacity headroom — at the price of the hardest data problems in distributed systems: write conflicts, replication lag, consistency trade-offs, and split-brain risk. It is justified when latency, availability, or residency requirements genuinely demand it, not as a default badge of sophistication.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Active-passive waits for disaster, then promotes. Active-active has no promotion moment — every region is already live — but every write must reconcile with concurrent writes elsewhere, across links with 50–150 ms latency that physics will not negotiate. The design centre is therefore data: which data can be eventually consistent, which needs a home region, and what conflict resolution the business can tolerate.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Region A: writes] &lt;--async replication + conflict rules--&gt; [Region B]
+   route users to nearest; each region &lt;=50% peak to absorb the other</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p><strong>Traffic routing.</strong> GeoDNS/anycast/global load balancer sends users to the nearest healthy region; health-based withdrawal removes a failing region in DNS-TTL or anycast-convergence time. Session/data affinity may pin users to a home region for consistency while still serving reads globally.</p>
+<p><strong>Data replication patterns.</strong> (1) Single-writer per entity with home region: writes route to the entity's home, reads served locally from replicas — avoids conflicts, adds write latency for far users, home-region loss blocks writes for its entities. (2) Multi-writer with conflict resolution: last-writer-wins (simple, silently loses updates — acceptable for profile fields, dangerous for money), CRDTs (counters, sets, LWW registers with vector clocks), or application-level merge. (3) Globally consistent databases (Spanner-style TrueTime/consensus across regions): strong consistency with write latency bounded by inter-region RTT to quorum — pay latency on every write for correctness. (4) Partition by tenant/geography: each tenant's data lives primarily in one region (data residency bonus), cross-region access is the exception.</p>
+<p><strong>Consistency budget.</strong> Replication lag is typically sub-second to seconds; read-your-writes across regions is not free — route a user's reads to their write region briefly, or use session consistency tokens. CAP in practice: during inter-region partition, active-active chooses availability with divergence (then reconciliation) or consistency with regional write refusal — decide per data type in advance.</p>
+<p><strong>Operational costs.</strong> Schema/config/flag changes roll across regions with compatibility windows; capacity must absorb a region loss (N regions each running at ≤(N−1)/N utilisation for critical tiers — two regions means ≤50% each if either must absorb all traffic); testing includes region-kill game days, because untested active-active is a hypothesis. Cross-region data transfer costs and replication bandwidth are line items, not rounding errors.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: a collaboration product serves users in North America, Europe, and Asia; single-region p95 latency for Asian users is 280 ms against a 150 ms target, and a region outage last year cost 4 hours. Design: three active regions, documents homed to creator's region (single-writer per document, operational-transform/CRDT for concurrent editing within the home region), reads served from local replicas with lag typically under 1 s, user/profile data multi-writer LWW with vector-clock tie-breaking, billing single-writer in one region with async replication (correctness over latency). Capacity: each region provisioned for 60% of global peak so losing one region leaves two at 90% — tight but survivable with load shedding of non-critical features. Game day: region evacuated quarterly by shifting routing weights, verifying lag, error budgets, and runbooks. Modelled benefit: p95 latency under 120 ms in all regions, region loss becomes a capacity event instead of an outage.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Data pattern</th><th>Write latency</th><th>Conflicts</th><th>Consistency</th><th>Fits</th></tr></thead><tbody>
+<tr><td>Home-region single-writer</td><td>RTT to home for far users</td><td>None</td><td>Strong at home, lagging reads elsewhere</td><td>Documents, tenants, accounts</td></tr>
+<tr><td>Multi-writer LWW</td><td>Local</td><td>Silent loss</td><td>Eventual</td><td>Profile, preferences, presence</td></tr>
+<tr><td>CRDTs</td><td>Local</td><td>Merged by design</td><td>Eventual, convergent</td><td>Counters, sets, collaborative state</td></tr>
+<tr><td>Global consensus (Spanner-style)</td><td>Inter-region quorum RTT</td><td>None</td><td>Strong/external</td><td>Money, inventory invariants</td></tr>
+<tr><td>Partition by tenant/geo</td><td>Local for most</td><td>Rare cross-partition</td><td>Strong within partition</td><td>Residency, B2B tenancy</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Multi-region active-active design in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Multi-writer everything with LWW</strong>, silently losing financial updates to clock skew.</li>
+<li><strong>Capacity at 90% per region</strong>, so region loss cascades into overload of survivors.</li>
+<li><strong>Untested region evacuation</strong> — routing, lag, and quota surprises during the real event.</li>
+<li><strong>Read-your-writes violations</strong> confusing users whose writes vanish on cross-region reads.</li>
+<li><strong>Split-brain without fencing</strong> during partitions: both sides accepting writes that cannot merge.</li>
+<li><strong>Ignoring transfer costs</strong> of replication and cross-region chatter in unit economics.</li>
+<li><strong>Active-active for a regional user base</strong>, paying global complexity for no latency/availability need.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: When is active-active worth it?</strong> A: Global latency targets, region-loss survival without failover, or residency forcing regional processing — with data that tolerates eventual consistency or home-region writes. Otherwise active-passive is cheaper and safer.</p>
+<p><strong>Q: How do you avoid write conflicts?</strong> A: Prefer single-writer per entity/tenant (home region) or partition data geographically. Reserve multi-writer for data with safe merge semantics (CRDTs, LWW on non-critical fields).</p>
+<p><strong>Q: Capacity planning for region loss?</strong> A: Survivors must absorb peak: with N regions, run each at ≤(N−1)/N of capacity for critical tiers, plus load-shedding plans. Two regions at 80% each cannot survive losing one.</p>
+<p><strong>Q: Read-your-writes across regions?</strong> A: Pin session reads to the write region for a window, use consistency tokens/version checks, or accept and design UX for lag. Free global read-your-writes does not exist.</p>
+<p><strong>Q: Partition between regions — what happens?</strong> A: Pre-decided per data type: continue available with divergence and reconciliation, or refuse writes to preserve consistency. The worst outcome is deciding during the incident.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>All regions live; routing by geo/health; the hard problem is data, not traffic.</li>
+<li>Single-writer home region per entity/tenant avoids conflicts; CRDT/LWW only where merge is safe.</li>
+<li>Global consensus buys strong consistency at inter-region RTT per write.</li>
+<li>Capacity: each region ≤(N−1)/N utilisation or region loss cascades.</li>
+<li>Quarterly region-evacuation game days; pre-decide partition behaviour per data type.</li>
 </ul></article><nav class='pager'><a href='0261-multi-tenancy-models-shared-pooled-siloed.html'>&larr; Multi-tenancy models: shared, pooled, siloed</a><a class='next' href='0263-multi-region-active-passive-and-failover-drills.html'>Multi-region active-passive and failover drills &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

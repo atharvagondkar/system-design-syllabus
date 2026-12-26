@@ -297,7 +297,7 @@
 <li><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a></li>
 <li><a href='0442-search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry.html'>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</a></li>
 <li><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a></li>
-<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Cache/Front Door CDN</a></li>
+<li><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a></li>
 <li><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a></li>
 <li><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a></li>
 <li><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a></li>
@@ -313,7 +313,7 @@
 <li><a href='0457-quotas-limits-and-capacity-planning-per-cloud.html'>Quotas, limits and capacity planning per cloud</a></li>
 <li><a href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews</a></li>
 <li><a href='0459-multi-cloud-design-when-it-pays-when-it-s-a-tax.html'>Multi-cloud design: when it pays, when it's a tax</a></li>
-<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Anthos-GDC/Azure Arc-style patterns, air-gapped design</a></li>
+<li><a href='0460-hybrid-and-on-prem-outposts-anthos-gdc-azure-arc-style-patterns-air-gapped-desig.html'>Hybrid and on-prem: Outposts/Google Distributed Cloud (GDC)/Azure Arc-style patterns, air-gapped design</a></li>
 <li><a href='0461-migration-patterns-rehost-replatform-refactor-retire-and-strangler-fig.html'>Migration patterns: rehost, replatform, refactor, retire — and strangler fig</a></li>
 <li><a href='0462-portability-layers-kubernetes-terraform-otel-openai-compatible-apis-as-exit-ramp.html'>Portability layers: Kubernetes, Terraform, OTel, OpenAI-compatible APIs as exit ramps</a></li>
 <li><a href='0463-edge-and-distributed-cloud-placement-decisions.html'>Edge and distributed cloud placement decisions</a></li>
@@ -533,57 +533,59 @@
 </aside>
 <main><article><h1 id="batch-pipeline-design-partitioning-idempotent-reruns">Batch pipeline design: partitioning, idempotent reruns</h1>
 <blockquote>14.1 Pipelines &amp; quality · Priority P1</blockquote>
-<h2 id="why-this-matters">Why this matters</h2>
-<p>Batch pipeline design: partitioning, idempotent reruns is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.</p>
-<h2 id="core-intuition">Core intuition</h2>
-<p>Date partitioning, backfills, exactly-once file outputs, small-files problem.</p>
-<p>Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.</p>
-<h2 id="deep-dive">Deep dive</h2>
-<ul>
-<li><strong>Date partitioning</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-<li><strong>Exactly-once file outputs, small-files problem</strong> — define it precisely, state when it applies, and name the failure mode when it is ignored.</li>
-</ul>
-<h2 id="how-to-reason-about-it-in-an-interview">How to reason about it in an interview</h2>
-<ol>
-<li><strong>Clarify</strong> — scope, users, scale, and the metric that defines success.</li>
-<li><strong>Structure</strong> — break Batch pipeline design: partitioning, idempotent reruns into components or decision points before solving any of them.</li>
-<li><strong>Quantify</strong> — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.</li>
-<li><strong>Decide</strong> — pick an option, name what you are giving up, and state the evidence that would flip you.</li>
-<li><strong>Guardrail</strong> — failure modes, monitoring, rollback, and the human in the loop where one is needed.</li>
-</ol>
-<h2 id="worked-example-hypothetical">Worked example (hypothetical)</h2>
-<p>Suppose a team must apply Batch pipeline design: partitioning, idempotent reruns under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".</p>
-<h2 id="follow-up-questions-to-expect">Follow-up questions to expect</h2>
-<ul>
-<li>How would you measure whether Batch pipeline design: partitioning, idempotent reruns is working, and what is your guardrail metric?</li>
-<li>What breaks first at 10x scale, and what do you change then?</li>
-<li>What is the cheapest experiment that could prove your approach wrong?</li>
-<li>Where does a human need to stay in the loop, and what does that cost?</li>
-<li>How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?</li>
-</ul>
-<h2 id="common-traps">Common traps</h2>
-<ul>
-<li>Naming tools or frameworks instead of explaining the mechanism.</li>
-<li>Optimising one axis (scale) while silently wrecking another.</li>
-<li>No baseline: claiming improvement without stating "compared to what".</li>
-<li>Treating a demo result as production evidence; no eval, no monitoring, no rollback.</li>
-</ul>
-<h2 id="cheat-sheet">Cheat sheet</h2>
-<div class='table-wrap'><table><thead><tr><th>Question</th><th>One-line answer shape</th></tr></thead><tbody>
-<tr><td>What is it?</td><td>Problem, mechanism, boundary — in that order</td></tr>
-<tr><td>Why now?</td><td>The metric or risk that changed</td></tr>
-<tr><td>How measured?</td><td>Primary metric + guardrail + eval method</td></tr>
-<tr><td>What breaks?</td><td>First failure at scale + mitigation</td></tr>
-<tr><td>Trade-off?</td><td>What you gave up, and the flip condition</td></tr>
+<h2 id="definition">Definition</h2>
+<p>A batch pipeline processes a bounded chunk of data on a schedule — hourly, daily — transforming inputs into output tables or files. Sound batch design rests on two pillars: partitioning, which divides data into independently processable and replaceable slices (usually by date), and idempotency, which guarantees that rerunning the same partition produces the same output with no duplicates or side effects. Together they make backfills, retries, and late-data restatement routine instead of terrifying.</p>
+<h2 id="intuition">Intuition</h2>
+<p>Treat each partition as a pure function: output(partition) = f(input(partition), code_version). If that holds, failure recovery is "run it again", backfill is "run it for old dates", and correctness checking is "compare partition checksums". Every batch horror story — duplicated revenue, half-written tables, un-rerunnable jobs — traces to violating that purity with appends, wall-clock dependencies, or shared mutable state.</p>
+<h2 id="diagram">Diagram</h2>
+<pre><code>[Source] --&gt; [Partition by date] --&gt; [Transform] --&gt; [Atomic overwrite]
+   rerun same partition = same output (idempotent, no appends)</code></pre>
+<h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
+<p>Partition by the natural query and arrival dimension, almost always event/ingest date, sometimes plus a coarse key (country, tenant tier). Partition size targets: files of roughly 128 MB–1 GB for columnar formats; too many small files destroy query performance through metadata and open-file overhead (the small-files problem), too few huge partitions make reruns expensive and parallelism poor. Write pattern for idempotency is <strong>partition overwrite / atomic swap</strong>: write to a staging location, validate, then atomically replace the target partition (table-format commit in Iceberg/Delta, or rename swap in object storage). Readers see old or new, never half.</p>
+<pre><code>partitions_touched(backfill) = days x partitions_per_day
+rerun cost ~= partition_bytes / throughput_per_worker / parallelism
+file count target: partition_bytes / 256 MB  (order of magnitude)
+exactly-once output = deterministic transform + atomic partition commit
+                     + dedupe/merge keys for row-level identity</code></pre>
+<p>Scheduling uses data-aware orchestration: a task runs when its input partitions are complete (sensors/watermarks), not merely when the clock says so. Late data policy decides how many trailing partitions each run restates — e.g., every daily run reprocesses the last 3 days to absorb late arrivals. Backfills run the same code path as normal runs with a date range parameter; a separate backfill code path is a bug farm. Resource isolation matters: backfills get capped concurrency so they cannot starve the production schedule or the warehouse.</p>
+<h2 id="worked-example">Worked example</h2>
+<p>Hypothetical: daily orders pipeline, 2 TB/day raw events compressing to 300 GB/day columnar, partitioned by date. At 256 MB target files, that is ~1,200 files/day — healthy. A transform bug corrupts 14 days of gold revenue. Fix and backfill: 14 partitions × 300 GB = 4.2 TB scanned; at a hypothetical aggregate throughput of 2 GB/s, ~35 minutes of compute, run with concurrency cap 4 partitions at once to protect the warehouse. Because writes are partition overwrites, the backfill can be rerun after a mid-run failure with zero cleanup. Contrast the append-only version: duplicates require manual dedupe queries and nobody trusts the result. Validation per partition: row count within expected band, sum(revenue) reconciled to source control total within 0.01%, null-rate checks — failing partitions do not publish.</p>
+<h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
+<div class='table-wrap'><table><thead><tr><th>Choice</th><th>Pros</th><th>Cons</th><th>Use when</th></tr></thead><tbody>
+<tr><td>Date partitioning</td><td>Pruning, easy backfill</td><td>Hot partition if skewed</td><td>Default for event data</td></tr>
+<tr><td>Hash/key partitioning</td><td>Even parallelism</td><td>No date pruning</td><td>Joins, per-tenant processing</td></tr>
+<tr><td>Partition overwrite</td><td>Idempotent, atomic</td><td>Rewrites whole slice</td><td>Default write pattern</td></tr>
+<tr><td>Merge/upsert</td><td>Handles late updates</td><td>Costlier, key management</td><td>Mutable entities, CDC</td></tr>
+<tr><td>Append-only</td><td>Fast writes</td><td>Duplicates on rerun</td><td>Immutable raw landing only</td></tr>
+<tr><td>Full-table rebuild</td><td>Simple</td><td>Cost grows with history</td><td>Small dimension tables</td></tr>
 </tbody></table></div>
-<h2 id="mastery-check">Mastery check</h2>
+<h2 id="failure-modes-traps">Failure modes &amp; traps</h2>
 <ul>
-<li>Explain Batch pipeline design: partitioning, idempotent reruns in 60 seconds without jargon, then again in 3 minutes with depth.</li>
-<li>Give one example where it is the wrong choice, and say what you would do instead.</li>
-<li>Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.</li>
+<li><strong>Small-files problem</strong>: streaming micro-batches or over-partitioning (date × hour × country × ...) creates millions of tiny files; queries spend longer listing than reading. Compact regularly.</li>
+<li><strong>Non-deterministic transforms</strong>: <code>now()</code>, random sampling without seed, or unordered <code>LIMIT</code> make reruns differ from originals and break reconciliation.</li>
+<li><strong>Partial publish</strong>: writing directly into the live partition; a crash leaves half data visible. Stage, validate, atomic-swap.</li>
+<li><strong>Clock-based scheduling</strong>: job runs at 02:00 whether upstream landed or not, publishing empty partitions that downstream treats as truth.</li>
+<li><strong>Backfill storms</strong>: uncapped historical reruns saturate compute and delay today's SLA; cap and prioritise.</li>
+<li><strong>Skewed partitions</strong>: one tenant/country is 60% of volume; that partition dominates runtime — sub-partition or salt the key.</li>
+<li>Silent schema change in inputs shifting column meanings mid-backfill; pin schema version per run.</li>
+</ul>
+<h2 id="interview-follow-ups">Interview follow-ups</h2>
+<p><strong>Q: How do you guarantee exactly-once output from at-least-once execution?</strong> A: Deterministic transform plus atomic partition overwrite (or merge on stable keys); retries replace, never append, so duplicates cannot accumulate.</p>
+<p><strong>Q: Late data arrives 5 days after the partition published. Policy?</strong> A: Restatement window: rerun trailing N partitions each cycle, or trigger targeted rerun on late-arrival detection; beyond the window, book corrections as adjustments and say so.</p>
+<p><strong>Q: Partition granularity trade-off?</strong> A: Finer partitions prune better and rerun cheaper but multiply files and metadata; target 128 MB–1 GB files and partition only on columns queries actually filter.</p>
+<p><strong>Q: How do you validate a backfill?</strong> A: Row counts, control-total reconciliation, checksum/sample comparisons vs previous version, and downstream dashboard spot checks before declaring done.</p>
+<p><strong>Q: Daily batch vs streaming for this dataset?</strong> A: Freshness SLA decides; if stakeholders act on hourly data, micro-batch/stream; daily batch is cheaper and simpler to make correct.</p>
+<h2 id="cheat-sheet">Cheat sheet</h2>
+<ul>
+<li>Partition = pure function slice; rerun and backfill are the same operation.</li>
+<li>Write via staging + validation + atomic partition overwrite; never append to curated tables.</li>
+<li>Target 128 MB–1 GB files; compact small files; watch partition skew.</li>
+<li>Schedule on data completeness, not clock time; restate a trailing window for late data.</li>
+<li>Cap backfill concurrency; validate counts and control totals before publish.</li>
+<li>Deterministic code only: no wall-clock or unseeded randomness in transforms.</li>
 </ul></article><nav class='pager'><a href='0273-etl-vs-elt-and-pipeline-architecture.html'>&larr; ETL vs ELT and pipeline architecture</a><a class='next' href='0275-streaming-ingestion-design-clickstream-events.html'>Streaming ingestion design (clickstream/events) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#why-this-matters'>Why this matters</a><a class='toc-2' href='#core-intuition'>Core intuition</a><a class='toc-2' href='#deep-dive'>Deep dive</a><a class='toc-2' href='#how-to-reason-about-it-in-an-interview'>How to reason about it in an interview</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#follow-up-questions-to-expect'>Follow-up questions to expect</a><a class='toc-2' href='#common-traps'>Common traps</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#mastery-check'>Mastery check</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
