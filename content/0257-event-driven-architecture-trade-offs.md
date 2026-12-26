@@ -5,62 +5,63 @@ order: 257
 ---
 # Event-driven architecture trade-offs
 
-> 13.1 Service architecture · Priority P0
+## Definition
+Event-driven architecture (EDA) organises services around producing and consuming events — immutable facts that something happened (OrderPlaced, PaymentCaptured) — via brokers (Kafka, Pulsar, SNS/SQS, EventBridge) rather than direct request/response calls. Producers do not know consumers; consumers react asynchronously, maintain their own read models, and can be added without changing producers. The trade: temporal decoupling, scalability, and auditability of the event log, against eventual consistency, harder debugging (no single call stack), ordering/duplication handling, and schema governance across teams.
 
-## Why this matters
+## Intuition
+Request/response couples caller and callee in time: both must be up, and the caller waits. Events decouple: the order service publishes OrderPlaced and moves on; billing, fulfilment, notifications, and analytics each consume at their own pace, and a new fraud-check consumer next quarter requires zero producer changes. The system becomes a set of reactions to facts — powerful for workflows spanning many services, treacherous when a user needs an immediate consistent answer.
 
-Event-driven architecture trade-offs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Service] --event--> [Broker] --> [Consumer A] [Consumer B]
+   at-least-once: idempotent consumers; outbox for DB+event atomicity
+```
 
-Decoupling vs debuggability, event schema governance, choreography sprawl.
+## How it works / Formal theory
+**Event design.** Events are facts in past tense, immutable, with event ID, type, timestamp, aggregate ID, version/schema, and payload carrying enough data to be useful (event-carried state transfer) versus thin notifications requiring callback queries (chatty, coupling). Schema registry with compatibility rules (backward/forward) governs evolution; consumers must tolerate unknown fields. Ordering is per-key/partition at best; global ordering is a scalability trap. Delivery is at-least-once in practice: consumers must be idempotent (dedupe by event ID, upsert semantics), and exactly-once is an end-to-end property built from idempotency plus transactional outbox, not a broker checkbox.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**Patterns.** Event notification (thin), event-carried state transfer (fat payloads, consumer autonomy), event sourcing (events as the source of truth, state derived by replay), CQRS read models projected from events, saga/choreography for multi-step workflows (each service reacts and emits next event) versus orchestration (central coordinator — easier to reason about, more coupling). Choreography scales organisationally but workflow logic smears across services; observability via correlation IDs and event lineage tooling is mandatory.
 
-## Deep dive
+**Operational realities.** Consumer lag is the saturation metric; dead-letter queues with replay tooling handle poison events; schema breaking changes need versioned topics or upcasters; debugging requires tracing event causality across consumers (correlation/causation IDs on every event). Testing shifts to contract tests and event-flow integration tests. Data retention of the log enables replay to rebuild read models or onboard new consumers historically — a superpower with privacy implications (events containing PII retained forever complicate erasure; crypto-shredding or PII-free events with lookup are mitigations).
 
-- **Decoupling vs debuggability** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Event schema governance, choreography sprawl** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: e-commerce order flow. Orders publishes OrderPlaced (outbox → Kafka, keyed by order ID for per-order ordering). Consumers: Payments (authorise, emits PaymentAuthorised/Failed), Inventory (reserve), Fulfilment (on payment success), Notifications, Analytics, Fraud (new consumer added later with historical replay for model training). Peak sale: 5,000 orders/s; notifications consumer lags 10 minutes during peak without affecting checkout — temporal decoupling absorbing the spike. Failure drill: Payments down 20 minutes; events accumulate in Kafka (retention 7 days), orders accepted with 'pending payment' state, catch-up on recovery with idempotent consumers preventing double charges. Contrast synchronous chain: checkout availability would be the product of five services' availability and peak coupling would force scaling everything to the sale peak simultaneously.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
+| Dimension | Event-driven | Request/response |
+|---|---|---|
+| Coupling | Temporal + interface decoupling | Caller waits; both must be up |
+| Consistency | Eventual; read models lag | Immediate read-your-writes possible |
+| Scaling | Consumers scale/lag independently | Whole chain scales to peak together |
+| Extensibility | Add consumers freely | Modify callers/integrations |
+| Debugging | Causality tracing needed | Single call stack/trace |
+| Failure handling | Buffer, replay, DLQ | Timeouts, retries, circuit breakers |
+| User-facing queries | Awkward; need read models | Natural fit |
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Event-driven architecture trade-offs into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Failure modes & traps
+- **Events as remote procedure calls** (CommandDoX expecting a reply) recreating coupling with worse tooling.
+- **Non-idempotent consumers** double-charging on redelivery; at-least-once is the default assumption.
+- **Schema anarchy**: producers changing payloads without registry/compatibility checks breaking consumers silently.
+- **Choreography spaghetti**: workflow logic invisible across 12 services with no correlation IDs or lineage view.
+- **PII in immutable events** retained indefinitely, colliding with erasure obligations.
+- **No DLQ/replay tooling**: poison events blocking partitions while engineers improvise.
+- **Eventual consistency where users need immediacy** (payment confirmation screen) without UX design for pending states.
 
-## Worked example (hypothetical)
+## Interview follow-ups
+**Q: Choreography or orchestration for sagas?** A: Choreography for loose, evolving reactions across teams; orchestration when the workflow is complex, long-lived, and needs visibility/compensation control in one place. Many systems mix: orchestrated core, choreographed notifications/analytics.
 
-Suppose a team must apply Event-driven architecture trade-offs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Q: How do you guarantee no lost events on DB commit?** A: Transactional outbox: write state change and event row in one local transaction, relay publishes to broker. Dual-write without outbox loses or duplicates events on partial failure.
 
-## Follow-up questions to expect
+**Q: Ordering guarantees?** A: Per-key/partition ordering (key by aggregate ID) is the scalable unit. Consumers needing global order are usually misdesigned; use sequence numbers and gap handling where order matters.
 
-- How would you measure whether Event-driven architecture trade-offs is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: Fat or thin events?** A: Fat (event-carried state) for consumer autonomy and replay; thin notifications when data is sensitive or huge, accepting callback coupling. Decide per event with privacy and size in view.
 
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: Debugging a stuck workflow?** A: Correlation/causation IDs on every event, consumer lag dashboards, DLQ inspection, and event lineage search by aggregate ID to reconstruct the causal chain.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Event-driven architecture trade-offs in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Events = immutable past-tense facts; producers don't know consumers; at-least-once + idempotent consumers.
+- Transactional outbox for atomic publish; schema registry with compatibility rules.
+- Per-key ordering only; correlation/causation IDs for debugging choreography.
+- Consumer lag = saturation; DLQ + replay tooling; retention enables rebuilds (mind PII).
+- Choreography vs orchestration by workflow complexity and visibility needs.

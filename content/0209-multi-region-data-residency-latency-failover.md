@@ -5,62 +5,72 @@ order: 209
 ---
 # Multi-region: data residency, latency, failover
 
-> 10.2 Capacity & scaling operations · Priority P0
+## Definition
 
-## Why this matters
+Multi-region design runs a system in geographically separate cloud regions to serve users near them, survive a regional disaster, and satisfy data-residency law. The three goals pull in different directions: latency wants data everywhere, residency wants data pinned to a jurisdiction, and failover wants a warm copy ready to take over. Cross-region physics dominates every decision — tens to over a hundred milliseconds of round-trip latency makes synchronous writes and consensus expensive, so replication is usually asynchronous and consistency becomes a designed compromise rather than a default.
 
-Multi-region: data residency, latency, failover is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Regions are far enough apart that light itself is the bottleneck: no engineering removes 70 ms between continents. That single fact explains most multi-region architecture — data is copied asynchronously, users are pinned to a home region, conflicts are resolved after the fact, and failover accepts losing the last seconds of writes. Designs that pretend regions are just bigger AZs discover physics during their first cross-region transaction.
 
-Active-active data conflicts vs active-passive RTO; region pinning for compliance.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Users by region] --> [Region A] <--async replication--> [Region B]
+   data residency pins some data; failover shifts traffic (DNS/anycast)
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Active-active data conflicts vs active-passive RTO** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Region pinning for compliance** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Traffic steering uses GeoDNS or anycast to send users to the nearest healthy region, with health checks that withdraw a failed region. Data strategy is the hard core. Active-passive replicates asynchronously to a standby region; failover promotes it with RPO equal to replication lag. Active-active accepts writes in multiple regions and needs conflict handling: partition users or entities to a home region (single writer per entity, others read replicas), last-writer-wins with its data-loss semantics, or CRDTs for data types that merge cleanly.
 
-## How to reason about it in an interview
+```
+RTT: intra-region AZ ~1 ms; cross-region 30–150 ms (speed of light + routing)
+sync write cost ≥ 1 cross-region RTT per commit — usually prohibitive
+RPO (async) = replication lag, seconds to minutes under load
+residency: data class → allowed regions; routing must enforce, not assume
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Multi-region: data residency, latency, failover into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Data residency adds a routing constraint with legal force: EU personal data under GDPR transfer rules, Indian data under DPDP and sectoral localisation (payments data in India per RBI directions), health and government data with stricter pinning. The system needs a data-classification map, per-region storage, and proof that backups, logs, analytics exports, and support access do not leak data across borders — the copies people forget are the ones regulators find.
 
-## Worked example (hypothetical)
+Failover mechanics mirror AZ failover at larger scale and slower speed: detection, promotion, traffic shift via DNS with TTL-bounded delay, and the return journey — failback — which is its own risky migration once the primary region recovers with divergent data. Capacity in the standby region must absorb full load or a defined degraded subset, and quotas, certificates, and third-party dependencies must exist there before the event, not be provisioned during it.
 
-Suppose a team must apply Multi-region: data residency, latency, failover under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a SaaS product serves EU and Indian users from Frankfurt and Mumbai regions, each user's data pinned to their home region for residency, with the other region holding only encrypted backups that satisfy transfer rules. A Frankfurt outage fails EU traffic to a warm standby in Ireland — same residency boundary — with 8 seconds of replication lag as RPO and 4 minutes of DNS-shifted RTO. The tempting alternative, failing EU users over to Mumbai's spare capacity, is legally unavailable regardless of technical elegance. Meanwhile cross-region synchronous writes were rejected early: adding a 90 ms RTT to every commit would have tripled write latency for all users to insure against a rare regional loss.
 
-- How would you measure whether Multi-region: data residency, latency, failover is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Active-passive cross-region | Single writer, simpler consistency, residency-friendly | RTO minutes, RPO = replication lag, standby cost |
+| Active-active, home-region pinning | Local latency, single writer per entity, clean residency | Cross-region reads stale; user migration between regions is work |
+| Active-active, multi-writer + CRDT/LWW | Writes survive region loss with no promotion | Conflict semantics leak into product; LWW silently loses updates |
+| Single region, multi-AZ only | Cheapest, simplest, strong consistency | Regional disaster or residency demand is unanswerable |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- Treating regions like AZs and attempting synchronous cross-region transactions, destroying write latency for everyone.
+- Residency enforced in the primary database while backups, logs, analytics, or support tooling copy data across borders.
+- Standby region lacking quotas, certificates, secrets, or third-party allowlisting, so failover stalls on provisioning.
+- DNS TTLs of an hour delaying traffic shift long after the standby region is ready.
+- No failback plan, leaving the system running in the failover region with divergent data and no safe route home.
+- Active-active last-writer-wins on data where lost updates are unacceptable, such as balances or inventory.
+
+## Interview follow-ups
+
+**Q1. Why is cross-region sync replication rare?** Each commit pays at least one 30–150 ms RTT, coupling write latency and availability to the inter-region link for insurance against rare events.
+
+**Q2. How does residency change failover?** The failover target must be inside the legal boundary; spare capacity in the wrong jurisdiction is unusable however ready it is.
+
+**Q3. Home-region pinning vs multi-writer?** Pinning keeps single-writer consistency and residency clean at the cost of stale remote reads; multi-writer buys write availability with conflict complexity.
+
+**Q4. What is RPO in async failover?** Replication lag at the moment of failure — seconds to minutes of writes that must be reconciled or accepted as lost.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Multi-region: data residency, latency, failover in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Cross-region RTT 30–150 ms ⇒ async replication, designed consistency compromises.
+- GeoDNS/anycast steering with health-based withdrawal; mind DNS TTLs.
+- Residency pins data and failover targets; audit backups/logs/analytics copies.
+- Home-region pinning: single writer per entity, stale remote reads.
+- Plan failback as carefully as failover; standby needs quotas/certs pre-provisioned.

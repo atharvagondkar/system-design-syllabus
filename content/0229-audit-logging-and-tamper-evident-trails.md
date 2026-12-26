@@ -5,62 +5,68 @@ order: 229
 ---
 # Audit logging and tamper-evident trails
 
-> 11.2 Data protection & abuse · Priority P1
+## Definition
+An audit log is a durable, append-only record of security-relevant actions: who (authenticated principal, service identity, or API key), did what (verb and resource), when (trusted timestamp), from where (IP, device, session), with what result, and ideally the before/after state or a reference to it. It differs from debug/application logs, which are high-volume, sampled, and disposable. A tamper-evident trail adds cryptographic evidence that records were not altered, deleted, or reordered after the fact, without necessarily making alteration impossible. WORM (write once, read many) storage, object-lock retention, and separate administrative domains make alteration hard; hashing makes it detectable.
 
-## Why this matters
+## Intuition
+Think of a bank ledger crossed with a sealed evidence bag. Ordinary logs answer 'why did the request fail?'; audit logs answer 'who exported the customer table at 02:13, and can we prove nobody edited that answer later?' The adversary in scope includes a malicious insider or a compromised application credential, so the writer of an event must not also hold delete rights over its history. Separation of duties is the core intuition: the application may append, auditors may read, and nobody in the normal path may rewrite.
 
-Audit logging and tamper-evident trails is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Events] --> [Append-only log: hash-chained] --> [Anchor: KMS signature]
+                  tamper-evident: alter/delete/reorder breaks chain
+```
 
-Append-only audit stores, hash chaining, who-did-what reconstruction.
+## How it works / Formal theory
+Emit events at the authorisation decision point, not only in the UI, and capture denied attempts as well as successes. A useful schema is fixed and versioned: `event_id, ts, actor_id, actor_type, tenant_id, action, resource_type, resource_id, outcome, source_ip, session_id, request_id, before_hash, after_hash, reason`. Avoid storing secrets, full payloads, or unnecessary PII; store hashes or field-level diffs of sensitive values.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Tamper evidence usually uses a hash chain per stream (per tenant or per shard, to avoid a global serialisation point):
 
-## Deep dive
+```
+H_0 = SHA256(genesis || stream_id)
+H_n = SHA256(H_{n-1} || canonical(event_n) || n)
+```
 
-- **Append-only audit stores** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Hash chaining, who-did-what reconstruction** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Canonical serialisation matters: field order, Unicode normalisation, and number formatting must be deterministic or verification produces false alarms. Periodically anchor the chain head outside the system — sign it with a KMS/HSM key, publish it to a separate account, or use a transparency-log style Merkle tree. With a Merkle tree over a batch of `N` events, an inclusion proof is `O(log N)` hashes: for 1,048,576 events, 20 hashes (640 bytes with SHA-256) prove one event belongs to the anchored root. Verification recomputes hashes and checks sequence numbers for gaps.
 
-## How to reason about it in an interview
+Delivery must be reliable but must not silently lose events when the audit sink is down. The transactional outbox pattern writes the business change and audit event in one database transaction, then a relay publishes to append-only storage (for example S3 Object Lock in compliance mode, Azure immutable blob storage, or GCS retention-locked buckets). Decide explicitly between fail-closed (block a privileged action if it cannot be audited) and fail-open with local spooling and alerting; for privilege grants, exports, and deletions, fail-closed is usually correct. Retention is set by regulation and investigation needs — commonly 1–7 years — with legal hold overriding expiry. Clock discipline matters: record both event time and ingest time, synchronise with NTP, and treat timestamps as approximate unless a trusted timestamping authority is used.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Audit logging and tamper-evident trails into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: a SaaS admin console handles 40 million auditable actions per day. At 700 bytes per canonical event that is 28 GB/day raw, about 10 TB/year before compression; JSON with repeated keys typically compresses 5–10x in columnar/Parquet form, so budget roughly 1–2 TB/year retained. Partition chains by tenant hash into 256 streams: average 156,000 events/stream/day, so no single chain head is a throughput bottleneck, while a hot tenant still gets ordered records within its stream. Anchor each stream head every 5 minutes with a KMS signature: 256 × 288 = 73,728 signatures/day, trivial cost, and the maximum undetectable rewrite window is bounded by the anchoring interval plus detection lag. If an attacker deletes 1,000 events, sequence gaps and the next anchored head mismatch expose it even if they recompute the local chain.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Approach | Detects edit/delete | Prevents edit/delete | Cost / complexity | Weakness |
+|---|---|---|---|---|
+| Plain DB table + app logs | No | Only via permissions | Lowest | DBA/app credential can rewrite history |
+| Append-only WORM/object lock | Indirectly | Yes, until retention expiry | Low–medium | Does not prove completeness before ingest |
+| Hash chain | Yes, incl. reorder | No | Medium; canonicalisation care | Attacker can recompute whole chain if no external anchor |
+| Hash chain + signed anchors | Yes | Practically, for anchored prefix | Medium | Unanchored tail window remains |
+| Merkle transparency log | Yes, with inclusion proofs | No | Higher | Operational and proof-serving complexity |
 
-Suppose a team must apply Audit logging and tamper-evident trails under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+- **Auditing only successes:** denied privilege-escalation attempts are often the earliest intrusion signal.
+- **Mutable 'audit' table in the app database** with the same credentials as the application — one SQL injection erases evidence.
+- **Logging secrets or full request bodies**, turning the audit store into the highest-value breach target; hash sensitive fields instead.
+- **Non-canonical hashing** (dict ordering, floats) causing verification to fail on legitimate records and teams to disable it.
+- **A single global hash chain** serialising all writes; shard by tenant/stream and anchor each head.
+- **Fail-open by default** so an attacker first breaks the audit pipeline, then acts unrecorded; alert on audit-ingest lag and gaps.
+- **No read auditing:** who viewed/exported sensitive data matters as much as who changed it.
 
-## Follow-up questions to expect
+## Interview follow-ups
+**Q: Hash chain or WORM storage — which do you pick?** A: Both, for different jobs. WORM/object-lock prevents deletion within retention; the hash chain with externally signed anchors detects edits, reordering, and gaps, including by someone who bypasses storage controls. Either alone leaves a hole.
 
-- How would you measure whether Audit logging and tamper-evident trails is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: How do you avoid audit logging slowing every request?** A: Write the event in the same local transaction via an outbox (one extra indexed insert), relay asynchronously, and keep events small and schema-fixed. Only the highest-risk actions synchronously wait for durable append.
 
-## Common traps
+**Q: An attacker compromises the app server. What survives?** A: Events already relayed to a separate account with object-lock and anchored heads cannot be rewritten undetectably. The exposure is the unrelayed tail, so minimise relay lag, alert on it, and fail closed for privileged actions.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: How do you prove a specific event existed at a given time?** A: Show the event, its position in the chain or Merkle inclusion proof, and the signed anchor covering it with its timestamp. That proves existence no later than the anchor time, subject to clock trust.
+
+**Q: What do you do when verification fails?** A: Treat it as a security incident: freeze retention/deletion, preserve the suspect segment and anchors, identify the first divergent sequence number, and scope which actions after that point cannot be trusted.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Audit logging and tamper-evident trails in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Schema: actor, action, resource, outcome, time, source, request/session ID, before/after hash — no secrets.
+- `H_n = SHA256(H_{n-1} || canonical(event_n) || n)`; shard chains by tenant, anchor heads with KMS signatures.
+- Merkle inclusion proof = `log2(N)` hashes; 1M events → 20 hashes.
+- Outbox for atomicity; separate account + object lock/WORM; fail closed for privileged actions.
+- Audit denials and reads/exports, not just successful writes; alert on ingest lag and sequence gaps.

@@ -3,64 +3,93 @@ title: Cache penetration, breakdown and avalanche
 group: 4 · Caching
 order: 72
 ---
+
 # Cache penetration, breakdown and avalanche
 
-> 4.2 Cache failure modes & Redis · Priority P1
+## Definition
 
-## Why this matters
+Cache penetration is repeated requests for data that does not exist, so every request misses cache and hits the database. Cache breakdown is a hot key expiring and stampeding the backend (the stampede failure). Cache avalanche is mass simultaneous expiry or cache-tier failure sending the entire working set's load to the database at once. The three are often taught together because they share a symptom — database overload despite having a cache — but have distinct causes and fixes.
 
-Cache penetration, breakdown and avalanche is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Three ways a dam fails to protect the town. Penetration: water flows through holes that were never plugged — requests for non-existent data bypass cache by design. Breakdown: one section of the dam gives way under concentrated pressure — the hot key. Avalanche: the whole dam disappears at once — every key expires together or the cache tier dies. Diagnosing which failure you have matters, because plugging holes, reinforcing a section, and building a second dam are different work.
 
-The three classic cache failure modes: missing keys, hot-key expiry, mass expiry — and their distinct fixes.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Penetration: queries for non-existent keys always miss --> DB
+             fix: negative caching, bloom filter guard
+Breakdown:   one hot key expires --> stampede (see coalescing)
+Avalanche:   many keys expire together / cache dies --> DB flood
+             fix: TTL jitter, multi-layer cache, admission control
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **The three classic cache failure modes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Hot-key expiry, mass expiry — and their distinct fixes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Penetration defences: negative caching (store 'not found' with short TTL, invalidate on creation), request validation (reject malformed IDs before cache/DB), and Bloom filters guarding the keyspace — a compact probabilistic set of existing keys; if the filter says absent, return not-found without touching DB, accepting false positives (saying present when absent) at a tuned rate around 0.1–1% for ~10 bits per key. Bloom filters need rebuilding/updates as keys are created (counting Bloom or periodic rebuilds) and suit large, relatively stable keyspaces. Attack traffic enumerating random IDs is the adversarial form; rate limiting and authentication help at the edge.
 
-## How to reason about it in an interview
+Breakdown is the hot-key stampede: coalescing, SWR, early refresh, and never expiring the hottest keys without protection (or replicating them). Avalanche defences: TTL jitter so mass-written keys do not expire together, cache tier HA (replication, clustering, multi-AZ) so one node loss is partial, admission control and load shedding toward the database, circuit breakers that serve degraded responses when DB is saturated, and cache warming/gradual traffic ramping after incidents. The database must be sized or protected for plausible cache-miss rates, not just steady-state hit ratio — a 95% hit ratio means cache loss is a 20× DB load multiplier.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Cache penetration, breakdown and avalanche into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Monitoring distinguishes them: penetration shows high miss rate with many distinct non-existent keys and DB queries returning empty; breakdown shows miss spikes on specific hot keys; avalanche shows fleet-wide miss-rate jump correlated with expiry alignment or cache node loss. Each needs its own alarm and runbook, because the mitigations do not substitute for one another.
 
-## Worked example (hypothetical)
+```text
+penetration: miss_rate high, keys non-existent -> negative cache / Bloom filter
+breakdown: one hot key expires -> coalescing / SWR / early refresh
+avalanche: mass expiry or cache loss -> jitter, HA, shedding; DB load x 1/(1-hit_ratio)
+```
 
-Suppose a team must apply Cache penetration, breakdown and avalanche under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+Random IDs ─▶ cache miss ─▶ DB (penetration)   Bloom filter ─▶ reject before DB
+All TTLs aligned ─▶ simultaneous expiry ─▶ DB flood (avalanche)   jitter prevents
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Cache penetration, breakdown and avalanche is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: an API caches product lookups with 96% hit ratio; DB handles 4,000 queries/s of misses. Three incidents in one quarter illustrate the taxonomy. First, a scraper enumerates random product IDs at 30,000/s; all miss cache and DB, DB CPU saturates — penetration, fixed by negative caching plus a Bloom filter of valid IDs and edge rate limiting. Second, a viral product's key expires under 25,000 reads/s and stampedes — breakdown, fixed by single-flight and SWR. Third, a deploy warms 1 million keys with identical 1-hour TTLs; they expire together, miss rate jumps to 70%, DB load rises 17× — avalanche, fixed by ±20% TTL jitter and miss-rate admission control. Same symptom each time, three different fixes.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Failure | Cause | Signature | Primary fixes |
+|---|---|---|---|
+| Penetration | Non-existent keys requested repeatedly | Misses with empty DB results, many distinct keys | Negative caching, Bloom filter, validation, rate limits |
+| Breakdown | Hot key expiry/eviction | Miss spike on few keys, duplicate regeneration | Coalescing, SWR, early refresh, replication |
+| Avalanche | Mass expiry or cache tier loss | Fleet-wide miss-rate jump | TTL jitter, cache HA, shedding, warming, DB headroom |
+| (Pollution) | Cold/scan keys evict hot set | Hit ratio decay after batch jobs | LFU/TinyLFU admission, separate caches |
+
+## Failure modes & traps
+
+- No negative caching, so every lookup of a deleted/non-existent ID costs a DB query forever.
+- Bloom filter never updated as new keys are created, rejecting legitimate new entities as non-existent.
+- Bulk cache warming with identical TTLs, scheduling an avalanche for exactly one TTL later.
+- Database sized only for steady-state miss rate, with no shedding plan for cache loss (20× multiplier at 95% hit ratio).
+- Treating all miss spikes as stampede and adding locks, when the cause is penetration by random IDs.
+
+## Interview follow-ups
+
+**Q: Negative caching risks?**
+
+Newly created entities hidden until negative TTL expires — invalidate on creation or keep TTL short. Also cache only genuine not-found, not transient DB errors.
+
+**Q: When is a Bloom filter worth it?**
+
+Large keyspaces with heavy non-existent-key traffic (enumeration, typos, stale links). ~10 bits/key for 1% false positives; plan rebuild/update strategy for new keys.
+
+**Q: How do you survive total cache loss?**
+
+Admission control toward DB, degraded/static responses, circuit breakers, gradual rewarming with traffic ramping. Decide degraded behaviour before the incident.
+
+**Q: Jitter range for TTLs?**
+
+±10–20% typically spreads mass expiry enough without materially changing staleness budgets. Larger jitter for bulk-warmed sets.
+
+**Q: Which metrics separate the three failures?**
+
+Miss rate by key cardinality, empty-result rate, hot-key miss concurrency, and correlation with cache node events or expiry alignment.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Cache penetration, breakdown and avalanche in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Penetration: non-existent keys → negative cache + Bloom filter + validation.
+- Breakdown: hot-key expiry → coalescing/SWR/early refresh.
+- Avalanche: mass expiry/cache loss → jitter, HA, shedding, warming.
+- Cache loss multiplier = 1/(1−hit ratio); size DB protection accordingly.
+- Diagnose by signature before applying fixes; they do not substitute.

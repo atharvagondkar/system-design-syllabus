@@ -5,62 +5,63 @@ order: 254
 ---
 # Configuration management and dynamic config
 
-> 13.1 Service architecture · Priority P1
+## Definition
+Configuration management is how systems receive environment-specific and operational settings — endpoints, feature flags, limits, timeouts, credentials references — separate from code, with versioning, validation, safe rollout, and audit. Dynamic config goes further: settings change at runtime without redeploy or restart, propagated via a config service/watch mechanism, enabling kill switches, limit tuning during incidents, and gradual rollouts. The design tension is power versus blast radius: a config push can fix an outage in seconds or cause one fleet-wide, so config deserves the same engineering rigour as code.
 
-## Why this matters
+## Intuition
+Twelve-factor's rule — config in the environment, strict separation from code — exists because the same artefact must run in dev, staging, and production, and because incident response cannot wait for a deploy to raise a timeout. But every dynamic knob is also a way to break production without touching code. Mature systems treat config as a product: schema-validated, versioned, gradually rolled out, instantly revertible, and audited.
 
-Configuration management and dynamic config is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Config service: versioned] --> [Watch/poll] --> [App: atomic swap]
+        validate before apply; fail to last-known-good, never crash-loop
+```
 
-Config propagation, versioning, safe rollout of config changes (a top outage cause).
+## How it works / Formal theory
+**Config taxonomy.** Static/environment config (ports, endpoints, region) set at deploy via environment variables or mounted files from IaC. Dynamic/operational config (feature flags, rate limits, timeouts, sampling rates, kill switches) changed at runtime. Secrets are not config: they belong in a secrets manager with rotation and access control, referenced by config, never committed or logged. Business rules that change frequently may be data (database-backed, admin UI) rather than config — the boundary is who changes it and how fast.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**Mechanisms.** Environment variables/files: simple, immutable per deploy, restart to change. Config services (etcd, Consul KV, ZooKeeper, cloud parameter stores, LaunchDarkly-style flag platforms) with watch/long-poll/streaming updates to SDKs that cache locally: propagation in seconds, local evaluation, last-known-good on outage. GitOps: config in Git, reconciled by controllers (Argo CD/Flux) — review and history free, propagation slower. Schema validation on write and on load (types, ranges, cross-field rules) rejects bad config before it spreads; versioning with monotonic revisions lets clients report which version they run — essential incident forensics ('half the fleet on config v482, half on v483').
 
-## Deep dive
+**Safe rollout.** Config changes are production changes: review for high-blast-radius keys, staged rollout (canary instances/AZ first, watch golden signals, then fleet), automatic rollback on error-budget burn, audit log of who changed what when, and kill switches tested. Client behaviour on bad/unreachable config: fail to last-known-good or safe defaults, never crash-loop; validate before applying, apply atomically (swap whole config snapshot, not field-by-field torn reads).
 
-- **Config propagation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Versioning, safe rollout of config changes (a top outage cause)** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Scale maths.** Hypothetical: 5,000 instances watching a config key; a push triggers 5,000 notifications and potentially a thundering herd of downstream reconnections if the change alters endpoints. Mitigate with jittered apply delays, connection-pool gradual recycling, and hierarchical distribution (regional caches/CDN for config reads). Config read path must not depend on the systems it configures — circular dependencies turn outages into lockouts.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical incident: a downstream dependency slows; thread pools fill; the fix is cutting a timeout from 5 s to 800 ms and enabling a kill switch for a non-critical recommendation call. With dynamic config: change reviewed in the config UI, rolled to one AZ, error/latency watched for 5 minutes, then fleet-wide — total 12 minutes, no deploy. Without it: emergency deploy through a frozen pipeline, 90 minutes, during which checkout p99 breaches SLO. Counter-scenario the same week: an engineer sets a rate limit to 0 instead of 10,000 in a free-text field; schema validation (range 100–1,000,000) rejects it at write time. Both stories are the design brief: speed with guardrails. Audit log later shows exactly which config version each instance ran during the incident window.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Configuration management and dynamic config into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
+| Mechanism | Change speed | Safety controls | Fits | Risk |
+|---|---|---|---|---|
+| Env vars / files at deploy | Deploy cycle | Code review, immutable | Static/env settings | Slow incident response |
+| Config service + SDK cache | Seconds | Validation, staged rollout, audit | Flags, limits, kill switches | Bad push fleet-wide |
+| GitOps reconciliation | Minutes | Git review/history | Infra/app config | Slower emergency changes |
+| Database + admin UI | Seconds | App-level validation/audit | Business rules | Reinventing config platform |
+| Secrets manager | Rotation-driven | Access control, audit | Credentials/keys | Treating secrets as plain config |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+- **Secrets in config files/Git/env dumps**, leaked via logs and crash reports.
+- **Unvalidated free-text config** accepting timeout=0 or limit=-1 into production.
+- **Fleet-wide instant push** of high-blast-radius changes with no canary or rollback.
+- **Config service as hard dependency**: instances crash-looping when it is unreachable instead of using last-known-good.
+- **Torn updates** applied field-by-field, creating combinations never tested.
+- **No version reporting** from instances, so incident forensics cannot tell who ran what.
+- **Knob sprawl**: hundreds of undocumented flags nobody dares remove.
 
-Suppose a team must apply Configuration management and dynamic config under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: Dynamic config or redeploy?** A: Dynamic for operational knobs (limits, timeouts, kill switches, flags) where incident speed matters; redeploy for structural settings. Every dynamic knob needs validation, rollout, and audit proportional to blast radius.
 
-## Follow-up questions to expect
+**Q: How do you make config pushes safe?** A: Schema/range validation, review for dangerous keys, staged rollout with golden-signal gates, automatic rollback, versioned snapshots applied atomically, and full audit.
 
-- How would you measure whether Configuration management and dynamic config is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: Config service down — system behaviour?** A: Clients run last-known-good from local cache; new instances use safe defaults or last persisted snapshot. Config unavailability must never cascade into application outage.
 
-## Common traps
+**Q: Where do secrets fit?** A: Separate secrets manager with rotation/access control; config holds references. Secrets in config stores/Git/logs are a breach waiting for an audience.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: GitOps versus config service?** A: GitOps gives review/history and suits infrastructure config with minute-scale propagation. Runtime knobs needing second-scale incident response belong in a config/flag service with equivalent guardrails.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Configuration management and dynamic config in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Separate config from code; secrets in a secrets manager, referenced not embedded.
+- Dynamic config via watched service + local cache; last-known-good on outage, atomic snapshot apply.
+- Validate schema/ranges on write and load; version everything; instances report config version.
+- Staged rollout + auto-rollback + audit: config pushes are production changes.
+- Jitter applies to avoid thundering herds; no circular dependency on configured systems.

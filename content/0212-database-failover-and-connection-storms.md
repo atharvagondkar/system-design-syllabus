@@ -5,61 +5,73 @@ order: 212
 ---
 # Database failover and connection storms
 
-> 10.2 Capacity & scaling operations · Priority P1
+## Definition
 
-## Why this matters
+Database failover promotes a replica to primary when the current primary fails, restoring write availability. Connection storms are the secondary disaster: thousands of application instances simultaneously discovering the failure, retrying, and reconnecting to the new primary, overwhelming it with connection setup, authentication, and queued queries at its most fragile moment. The pair must be designed together, because a technically successful promotion followed by a self-inflicted connection flood still reads to users as an outage — and can knock the new primary over, triggering another failover cycle.
 
-Database failover and connection storms is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Imagine a stadium exit reopening after a blockage: everyone surges at once and the doorway jams worse than before. Applications behave identically — pooled connections die together, health checks fire together, retry timers align — unless jitter and backoff deliberately desynchronise them. The new primary is also at its weakest: cold caches, empty buffer pool, possibly replaying WAL. Failover design is therefore as much about pacing the crowd as about electing the new leader.
 
-Client reconnect thundering herds after failover, proxy-mediated switchover.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[App fleet: pools] ==connection storm==> [New DB primary]
+   defences: proxy/pooler, backoff+jitter, cap pool size, warm caches
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Client reconnect thundering herds after failover, proxy-mediated switchover** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Promotion mechanics: detect primary failure (with quorum/fencing discipline), select the most current replica, replay remaining WAL, increment epoch, and redirect clients via proxy, DNS, or service discovery. A proxy layer (PgBouncer, ProxySQL, cloud RDS Proxy) is the storm absorber: applications hold connections to the proxy, which queues, pools, and re-establishes a bounded number of backend connections to the new primary, so client reconnect behaviour is decoupled from database connection capacity.
 
-## How to reason about it in an interview
+```
+storm size ≈ app_instances × pool_size   (500 × 50 = 25,000 connection attempts)
+DB connection cost: memory per connection + auth + TLS + cache coldness
+retry: exponential backoff, base 100 ms, cap ~30 s, full jitter mandatory
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Database failover and connection storms into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Client-side discipline: connection pools with validation on borrow, bounded pool sizes sized from database capacity rather than instance count, backoff with full jitter on reconnect, and circuit breakers that fail fast instead of queueing unboundedly. Query behaviour during failover matters too — writes in flight may or may not have committed, so applications need idempotency or outcome-unknown handling rather than blind retry of non-idempotent writes.
 
-## Worked example (hypothetical)
+Warm standby practices reduce the fragile window: replicas with buffer pools kept warm, connection pre-establishment through the proxy, and read traffic already served by replicas so caches are hot. Failover drills measure the real numbers — promotion time, storm magnitude, error rate during transition — because the first full-scale test should not be the incident.
 
-Suppose a team must apply Database failover and connection storms under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: 400 application instances each pool 40 connections to a PostgreSQL primary — 16,000 connections, already beyond sensible direct limits, mediated by a proxy holding 800 backend connections. The primary dies; without a proxy, 16,000 reconnect attempts with TLS and authentication hit the promoted replica in seconds, its CPU saturates on connection setup, health checks fail, and automation considers failing back. With the proxy, application connections survive, the proxy re-establishes its 800 backend connections with jittered pacing, queues queries briefly, and clients see a 20-second latency bump. Same promotion, radically different user experience — the storm, not the election, was the risk.
 
-- How would you measure whether Database failover and connection storms is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Read replicas complicate failover choices: promoting the most current replica may conflict with keeping read capacity, and redirecting read traffic during promotion adds load to survivors. Connection-pool settings on the client — validation queries, max lifetime, idle timeout — determine how quickly stale connections to a dead primary are detected and discarded; pools that validate lazily can serve errors for minutes after promotion succeeds. Measuring failover from the client's perspective, as error rate and latency over time, is the only number users would recognise.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Direct connections, big pools | Simple topology, no proxy hop | Storm size = instances × pool; DB drowns in connection setup |
+| Proxy/pooler layer | Bounds backend connections; absorbs reconnect surge | Extra hop and component to run highly available itself |
+| Jittered backoff + breakers | Desynchronises retries; fails fast when hopeless | Brief error visibility; tuning per client library |
+| Warm standby + pre-connected proxy | New primary starts hot; minimal fragile window | Standby cost; warmth must be verified, not assumed |
+
+## Failure modes & traps
+
+- Pool sizes chosen per instance with no global budget, so total connections exceed database capacity by an order of magnitude.
+- Synchronised retry timers across instances creating periodic thundering herds against the recovering primary.
+- Blind retry of non-idempotent writes whose commit outcome is unknown, duplicating orders or payments.
+- Promoting a replica with cold caches to full production load instantly, with no slow-start or read shedding.
+- Health-check flapping during promotion causing repeated failover/failback cycles.
+- Failover tested only in staging with ten clients, never at production connection scale.
+
+## Interview follow-ups
+
+**Q1. Why do connection storms happen?** All pools die simultaneously, timers align, and every instance reconnects and replays queued work at once against a cold new primary.
+
+**Q2. What does a proxy actually buy?** Connection multiplexing and pacing: thousands of client connections become a bounded backend pool, and reconnect surge is absorbed in the proxy queue.
+
+**Q3. How should clients retry during failover?** Exponential backoff with full jitter, bounded attempts, circuit breaker, and idempotency for writes with unknown outcomes.
+
+**Q4. How do you size pools?** From database capacity divided across instances with headroom, not from per-instance convenience; total connections are a global budget.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Database failover and connection storms in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Storm size = instances × pool size; budget connections globally.
+- Proxy/pooler absorbs reconnect surge; bound backend connections.
+- Backoff with full jitter; breakers fail fast; writes need idempotency.
+- Warm standby caches and pre-connected pools shrink the fragile window.
+- Drill failover at production connection scale, not staging scale.

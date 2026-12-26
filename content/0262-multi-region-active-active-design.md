@@ -5,63 +5,63 @@ order: 262
 ---
 # Multi-region active-active design
 
-> 13.2 Tenancy, regions & platforms · Priority P0
+## Definition
+Multi-region active-active design runs the same service in two or more regions simultaneously, all serving production traffic, with data replicated between them and traffic routed by latency, geography, or load. It buys low latency for global users, survival of a full region loss without failover delay, and capacity headroom — at the price of the hardest data problems in distributed systems: write conflicts, replication lag, consistency trade-offs, and split-brain risk. It is justified when latency, availability, or residency requirements genuinely demand it, not as a default badge of sophistication.
 
-## Why this matters
+## Intuition
+Active-passive waits for disaster, then promotes. Active-active has no promotion moment — every region is already live — but every write must reconcile with concurrent writes elsewhere, across links with 50–150 ms latency that physics will not negotiate. The design centre is therefore data: which data can be eventually consistent, which needs a home region, and what conflict resolution the business can tolerate.
 
-Multi-region active-active design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Region A: writes] <--async replication + conflict rules--> [Region B]
+   route users to nearest; each region <=50% peak to absorb the other
+```
 
-Conflict resolution, latency-based routing, data gravity, regulatory pinning.
+## How it works / Formal theory
+**Traffic routing.** GeoDNS/anycast/global load balancer sends users to the nearest healthy region; health-based withdrawal removes a failing region in DNS-TTL or anycast-convergence time. Session/data affinity may pin users to a home region for consistency while still serving reads globally.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**Data replication patterns.** (1) Single-writer per entity with home region: writes route to the entity's home, reads served locally from replicas — avoids conflicts, adds write latency for far users, home-region loss blocks writes for its entities. (2) Multi-writer with conflict resolution: last-writer-wins (simple, silently loses updates — acceptable for profile fields, dangerous for money), CRDTs (counters, sets, LWW registers with vector clocks), or application-level merge. (3) Globally consistent databases (Spanner-style TrueTime/consensus across regions): strong consistency with write latency bounded by inter-region RTT to quorum — pay latency on every write for correctness. (4) Partition by tenant/geography: each tenant's data lives primarily in one region (data residency bonus), cross-region access is the exception.
 
-## Deep dive
+**Consistency budget.** Replication lag is typically sub-second to seconds; read-your-writes across regions is not free — route a user's reads to their write region briefly, or use session consistency tokens. CAP in practice: during inter-region partition, active-active chooses availability with divergence (then reconciliation) or consistency with regional write refusal — decide per data type in advance.
 
-- **Conflict resolution** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Latency-based routing** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Data gravity, regulatory pinning** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Operational costs.** Schema/config/flag changes roll across regions with compatibility windows; capacity must absorb a region loss (N regions each running at ≤(N−1)/N utilisation for critical tiers — two regions means ≤50% each if either must absorb all traffic); testing includes region-kill game days, because untested active-active is a hypothesis. Cross-region data transfer costs and replication bandwidth are line items, not rounding errors.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: a collaboration product serves users in North America, Europe, and Asia; single-region p95 latency for Asian users is 280 ms against a 150 ms target, and a region outage last year cost 4 hours. Design: three active regions, documents homed to creator's region (single-writer per document, operational-transform/CRDT for concurrent editing within the home region), reads served from local replicas with lag typically under 1 s, user/profile data multi-writer LWW with vector-clock tie-breaking, billing single-writer in one region with async replication (correctness over latency). Capacity: each region provisioned for 60% of global peak so losing one region leaves two at 90% — tight but survivable with load shedding of non-critical features. Game day: region evacuated quarterly by shifting routing weights, verifying lag, error budgets, and runbooks. Modelled benefit: p95 latency under 120 ms in all regions, region loss becomes a capacity event instead of an outage.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Multi-region active-active design into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
+| Data pattern | Write latency | Conflicts | Consistency | Fits |
+|---|---|---|---|---|
+| Home-region single-writer | RTT to home for far users | None | Strong at home, lagging reads elsewhere | Documents, tenants, accounts |
+| Multi-writer LWW | Local | Silent loss | Eventual | Profile, preferences, presence |
+| CRDTs | Local | Merged by design | Eventual, convergent | Counters, sets, collaborative state |
+| Global consensus (Spanner-style) | Inter-region quorum RTT | None | Strong/external | Money, inventory invariants |
+| Partition by tenant/geo | Local for most | Rare cross-partition | Strong within partition | Residency, B2B tenancy |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+- **Multi-writer everything with LWW**, silently losing financial updates to clock skew.
+- **Capacity at 90% per region**, so region loss cascades into overload of survivors.
+- **Untested region evacuation** — routing, lag, and quota surprises during the real event.
+- **Read-your-writes violations** confusing users whose writes vanish on cross-region reads.
+- **Split-brain without fencing** during partitions: both sides accepting writes that cannot merge.
+- **Ignoring transfer costs** of replication and cross-region chatter in unit economics.
+- **Active-active for a regional user base**, paying global complexity for no latency/availability need.
 
-Suppose a team must apply Multi-region active-active design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: When is active-active worth it?** A: Global latency targets, region-loss survival without failover, or residency forcing regional processing — with data that tolerates eventual consistency or home-region writes. Otherwise active-passive is cheaper and safer.
 
-## Follow-up questions to expect
+**Q: How do you avoid write conflicts?** A: Prefer single-writer per entity/tenant (home region) or partition data geographically. Reserve multi-writer for data with safe merge semantics (CRDTs, LWW on non-critical fields).
 
-- How would you measure whether Multi-region active-active design is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: Capacity planning for region loss?** A: Survivors must absorb peak: with N regions, run each at ≤(N−1)/N of capacity for critical tiers, plus load-shedding plans. Two regions at 80% each cannot survive losing one.
 
-## Common traps
+**Q: Read-your-writes across regions?** A: Pin session reads to the write region for a window, use consistency tokens/version checks, or accept and design UX for lag. Free global read-your-writes does not exist.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: Partition between regions — what happens?** A: Pre-decided per data type: continue available with divergence and reconciliation, or refuse writes to preserve consistency. The worst outcome is deciding during the incident.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Multi-region active-active design in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- All regions live; routing by geo/health; the hard problem is data, not traffic.
+- Single-writer home region per entity/tenant avoids conflicts; CRDT/LWW only where merge is safe.
+- Global consensus buys strong consistency at inter-region RTT per write.
+- Capacity: each region ≤(N−1)/N utilisation or region loss cascades.
+- Quarterly region-evacuation game days; pre-decide partition behaviour per data type.

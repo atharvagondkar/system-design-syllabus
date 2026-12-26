@@ -6,61 +6,82 @@ order: 87
 # MVCC and snapshot isolation
 
 > 5.1 Relational internals · Priority P1
+## Definition
 
-## Why this matters
+Multi-version concurrency control (MVCC) keeps multiple versions of each row so that readers can see a consistent snapshot as of a point in time without blocking writers, and writers do not block readers. Snapshot isolation is the transaction semantics MVCC commonly implements: each transaction reads from the snapshot of data committed before it started (or before its first statement), and write-write conflicts are detected at write/commit time. Postgres, MySQL InnoDB, and Oracle all use MVCC variants, differing in where old versions live and how they are cleaned up.
 
-MVCC and snapshot isolation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Instead of editing the one copy of a document while others are reading it, MVCC photocopies: a writer creates a new version, readers keep reading the version that was current when they started, and old photocopies are shredded once nobody needs them. That is why a long analytical query and a stream of updates coexist without locking each other out — they are literally looking at different versions. The costs move elsewhere: storage for version chains, bookkeeping to decide which version each transaction may see, and garbage collection of versions no snapshot can still need.
 
-Version chains, snapshot reads without blocking writers, vacuum/GC of old versions. How Postgres/MySQL InnoDB really work.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Row versions: v1 (xmin=10) -> v2 (xmin=25) -> v3 (xmin=40)
+Reader snapshot at txn 30 sees v2; writer creates v3, no read lock.
+Old versions reclaimed by vacuum/GC once no snapshot needs them.
+Long-running txn pins old versions: bloat grows.
+```
 
-## Deep dive
+## How it works
 
-- **Version chains** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Snapshot reads without blocking writers, vacuum/GC of old versions. How Postgres/MySQL InnoDB really work** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Version chains and visibility.** Each row version carries transaction IDs: Postgres stores `xmin` (creating transaction) and `xmax` (deleting/updating transaction) in the tuple header; InnoDB stores a roll pointer to undo-log records reconstructing older versions. A transaction with snapshot timestamp/ID S sees the newest version whose creator committed before S and whose deleter had not committed before S. Visibility checks consult the commit-status log (Postgres `pg_xact` / clog, in-memory transaction status) to decide whether a given transaction ID committed, aborted, or is still running.
 
-## How to reason about it in an interview
+```
+version chain for row 42:
+  v3: balance=70   xmin=tx900 (committed)   xmax=-
+  v2: balance=100  xmin=tx850 (committed)   xmax=tx900
+  v1: balance=150  xmin=tx800 (committed)   xmax=tx850
+snapshot at tx880 sees v2; snapshot at tx950 sees v3
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break MVCC and snapshot isolation into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Write conflicts.** If two concurrent transactions update the same row, the second typically waits (Postgres read committed re-evaluates the newest version after the first commits; repeatable read aborts with a serialization error — first-committer-wins / first-updater-wins). Readers never wait for writers, which removes the classic reader-writer deadlock class, though writer-writer deadlocks remain possible.
+
+**Garbage collection.** Old versions must be reclaimed once no active snapshot can see them. Postgres vacuum scans tables, removes dead tuples, updates visibility maps and free-space maps; autovacuum triggers based on dead-tuple thresholds. InnoDB purge removes undo records no longer needed by any read view. The failure mode is a long-running transaction pinning an old snapshot: vacuum cannot remove versions newer transactions have superseded, tables and indexes bloat, and in Postgres, transaction-ID wraparound protection eventually forces aggressive vacuuming or, in the extreme, read-only shutdown to prevent data loss.
+
+**Update mechanics differ.** Postgres updates create a whole new tuple version (HOT — heap-only tuple — optimisation avoids index updates when indexed columns are unchanged and space exists on the page). InnoDB updates in place in the clustered index and writes the before-image to undo. Both pay write amplification under update-heavy loads; Postgres additionally pays index-entry churn for non-HOT updates.
+
+**Snapshot isolation semantics.** A transaction's reads are repeatable and free of dirty/non-repeatable/phantom anomalies as observed through its snapshot. What snapshot isolation does not prevent is write skew, because disjoint writes never conflict. Serializable Snapshot Isolation (SSI) layers dependency tracking on top to detect dangerous structures and abort one participant.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply MVCC and snapshot isolation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a reporting query aggregates 50 million orders over 3 minutes while the application commits 2,000 order updates/sec. Under locking-based read committed with shared locks, either the report blocks writers or sees a shifting, inconsistent mixture. Under MVCC, the report's snapshot is fixed at start; updates create new versions alongside; the report reads a coherent as-of view and writers proceed unimpeded. The bill: 3 minutes x 2,000 updates/sec = 360,000 superseded row versions that vacuum cannot reclaim until the report finishes, plus index entries pointing at them. If reports like this run continuously, bloat grows and vacuum must work harder; mitigations include running analytics on a replica, shortening report transactions, and tuning autovacuum aggressiveness for hot tables. That trade — reader/writer non-blocking in exchange for version storage and GC — is MVCC in one paragraph.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether MVCC and snapshot isolation is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Dimension | MVCC | Lock-based (2PL) |
+|---|---|---|
+| Readers vs writers | Never block each other | Shared/exclusive lock conflicts |
+| Read consistency | Snapshot as of start | Depends on lock duration/level |
+| Storage | Version chains, bloat risk | Single version + undo |
+| Cleanup | Vacuum/purge, wraparound care | Lock release only |
+| Deadlocks | Writer-writer only | Reader-writer too |
+| Long transactions | Pin versions, bloat | Hold locks, block others |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- **Long-running transactions** (idle-in-transaction sessions, forgotten analytics) pinning snapshots and causing table/index bloat.
+- **Autovacuum falling behind** on update-heavy tables: dead tuples accumulate, scans slow, disk fills; tune per-table thresholds.
+- **Transaction ID wraparound** in Postgres when vacuum is neglected — an availability cliff, not a gradual degradation.
+- **Assuming MVCC equals serializable:** snapshot isolation permits write skew; correctness-critical invariants need SSI, locking, or constraints.
+- **Update-heavy wide rows:** every update versions the whole tuple in Postgres; narrow hot tables or HOT-friendly layouts help.
+- **Replica snapshot conflicts:** queries on a hot-standby replica can be cancelled when replay needs to remove versions they are reading.
+
+## Interview follow-ups
+
+**Q: How does MVCC let readers and writers not block?** A: Writers create new versions; readers follow version chains to the version visible in their snapshot, so neither waits for the other's locks.
+
+**Q: What decides version visibility?** A: Creator/deleter transaction IDs compared against the reader's snapshot and the commit-status of those transactions.
+
+**Q: What is vacuum/purge for, and what blocks it?** A: Reclaiming versions no snapshot can see; the oldest active transaction sets the horizon, so long transactions block reclamation and cause bloat.
+
+**Q: Two transactions update the same row — what happens?** A: One wins; the other waits and re-evaluates (read committed) or aborts (repeatable read/snapshot), never silently overwriting.
+
+**Q: MVCC vs locking — when prefer locking?** A: When invariants span rows and must be enforced by serialising access (or use SSI); MVCC alone gives snapshot reads, not serializability.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain MVCC and snapshot isolation in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Versions + snapshots: readers see as-of state, writers create new versions.
+- Visibility from xmin/xmax (or undo chain) vs snapshot + commit status.
+- GC (vacuum/purge) bounded by oldest active snapshot; long txns = bloat.
+- Snapshot isolation ≠ serializable: write skew remains.

@@ -5,62 +5,67 @@ order: 175
 ---
 # Distributed file systems (HDFS/GFS model)
 
-> 8.2 Backup, DR & data platforms · Priority P2
+## Definition
+A distributed file system presents one filesystem namespace over data striped across many machines, with a metadata service tracking file-to-block mappings and data nodes storing replicated blocks. The GFS/HDFS model: a single master (NameNode) holds all metadata in memory, files are split into large blocks (64–256 MB), each block replicated (default 3×) across data nodes, optimised for large sequential reads/writes and append-mostly workloads rather than random small writes.
 
-## Why this matters
+## Intuition
+GFS was designed for Google's reality in 2003: huge files, sequential scans, commodity hardware failing constantly, and applications that could tolerate relaxed consistency. Rather than fight those constraints with POSIX perfection, it embraced them — big blocks to amortise metadata, replication for fault tolerance, a single master for simplicity, and leases to coordinate appends. HDFS copied the model for Hadoop. Object storage has since taken much of this territory, but the model explains a generation of big-data systems.
 
-Distributed file systems (HDFS/GFS model) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Client] --> [NameNode: file -> block locations]   (metadata in RAM)
+    |                                                   
+    +-- pipeline --> [DataNode1] --> [DataNode2] --> [DataNode3]  (3x)
+```
 
-NameNode/metadata bottleneck, block replication, rack awareness. Historical but still probed.
+## How it works / Formal theory
+Write path: client asks NameNode to create file, receives block locations; data pipelines through replica nodes (client → DN1 → DN2 → DN3) so the client uploads once. Read path: client fetches block locations from NameNode, reads directly from the nearest replica. The NameNode's memory bounds scale: each block/file/inode costs roughly 150–300 bytes of heap, so 100 million blocks need tens of GB of NameNode RAM — the famous small-files problem. High availability pairs an active/standby NameNode with a quorum journal (QJM) sharing edit logs. Consistency: writes are not immediately visible to all readers until close; record append (GFS) guarantees atomic append of a record but may duplicate or pad on retry, pushing dedupe to applications. Rack-aware placement puts replicas across racks to survive rack failure while keeping one replica local for bandwidth.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+metadata memory ≈ (files + blocks) x ~200 bytes
+throughput: sequential, parallel across blocks/nodes; random small IO is poor
+replication 3x: tolerates 2 node losses per block; re-replication on failure
+```
 
-## Deep dive
+Erasure coding in HDFS 3.x (RS(6,3) etc.) cuts overhead for cold data. Federation splits namespace across multiple NameNodes. Modern lakehouse architectures often replace HDFS with object storage plus a table format, keeping compute stateless.
 
-- **NameNode/metadata bottleneck** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Block replication, rack awareness. Historical but still probed** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: a cluster stores 5 PB of logs as 256 MB blocks: about 20 million blocks. At 3× replication, raw capacity is 15 PB. NameNode metadata: 20M blocks + file inodes; if files average 1 GB (4 blocks), 5M files, total objects 25M × 200 bytes ≈ 5 GB heap — comfortable. If instead files average 1 MB (small-files anti-pattern), 5 billion files/blocks need ~1 TB of NameNode heap: impossible. Hence ingestion compacts small files into large ones. A data node with 200 TB fails; re-replication copies 200 TB from surviving replicas across the cluster, throttled to protect foreground scans, taking hours — during which blocks on that node run at 2 replicas.
 
-## How to reason about it in an interview
+Data locality was the original performance argument: schedule compute on nodes already holding the blocks, moving computation instead of terabytes. In cloud environments with fast networks and object storage, locality matters less than elasticity, which is why the balance shifted. On-premises clusters with constrained networking still feel the locality benefit, and understanding it explains many Hadoop-era design choices that look strange today.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Distributed file systems (HDFS/GFS model) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Security and multi-tenancy were retrofitted: Kerberos authentication, HDFS ACLs, and encryption zones arrived after the core design. That history is a general lesson — systems designed for a trusted single-tenant cluster acquire painful complexity when shared, and new designs should price authentication, authorisation, and isolation in from the start rather than bolting them on.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
 
-Suppose a team must apply Distributed file systems (HDFS/GFS model) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+| Aspect | HDFS/GFS model | Object storage | POSIX distributed FS (CephFS/Lustre) |
+|---|---|---|---|
+| Namespace | Single master metadata | Flat keys, partitioned metadata | Distributed metadata servers |
+| File size sweet spot | Large (100 MB+) | Any, whole-object | Any, POSIX semantics |
+| Writes | Append/sequential | Replace whole object | Random in-place |
+| Consistency | Relaxed until close | Strong read-after-write (modern) | Strong-ish, locking costs |
+| Scale limit | NameNode memory | Effectively unbounded | Metadata servers |
+| Fits | Batch analytics on-prem | Cloud lakes, media | HPC, shared POSIX |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Small files exhausting NameNode memory long before disk capacity.
+- Single NameNode as availability bottleneck without HA journal quorum.
+- Re-replication storms after rack failure saturating network and slowing jobs.
+- Treating HDFS like POSIX: random writes, renames at scale, and low-latency small reads disappoint.
+- Replication factor 3 assumed durable across correlated failures (rack/power) without rack-aware placement.
+- Keeping HDFS for new cloud workloads where object storage + lakehouse is cheaper and simpler.
 
-- How would you measure whether Distributed file systems (HDFS/GFS model) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: Why large blocks?** Amortise per-block metadata and seek costs, enable sequential throughput; the trade is poor small-file efficiency.
+**Q2: How does HDFS survive NameNode failure?** Active/standby with quorum journal edit logs and automatic failover; metadata is checkpointed (fsimage) plus edit replay.
+**Q3: HDFS vs S3 for a data lake today?** S3: decoupled compute/storage, no NameNode limit, cheaper ops. HDFS: data locality with on-prem compute, append semantics. Cloud default is object storage.
+**Q4: What breaks first at 10× scale?** NameNode memory/ops from file+block count, then re-replication bandwidth.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Distributed file systems (HDFS/GFS model) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- NameNode holds all metadata in RAM; blocks 64–256 MB, replicated 3×.
+- Client reads/writes data nodes directly; master only for metadata.
+- Small files are the classic killer: ~200 bytes metadata per file/block.
+- Rack-aware replica placement; re-replication after node loss.
+- Relaxed consistency, append-mostly; not POSIX.
+- Object storage + lakehouse has largely superseded it in cloud.

@@ -5,62 +5,66 @@ order: 249
 ---
 # Error tracking and crash reporting pipelines
 
-> 12.2 Profiling, cost & experimentation · Priority P2
+## Definition
+Error tracking pipelines capture application exceptions and client crashes, group them into issues by fingerprint, enrich with context (release, user impact, breadcrumbs, stack traces with source maps/symbolication), and route them to owners with alerting on new/regressed/high-impact issues. Systems like Sentry, Crashlytics, and Bugsnag exemplify the category. The design problems are volume (a bad deploy can generate millions of identical events), grouping quality (same bug, many stack shapes; different bugs, same top frame), privacy (stack locals and request data leak PII), and signal discipline (alerting on issue deltas, not raw error counts).
 
-## Why this matters
+## Intuition
+Raw error logs answer 'something failed'; error tracking answers 'this bug, introduced in release 482, affects 3,200 users, is getting worse, and belongs to the checkout team'. Grouping is the core transformation: a million events become one issue with a count, a first-seen, and a trend. Without it, error visibility scales with log-reading stamina, which is to say it does not scale.
 
-Error tracking and crash reporting pipelines is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[App crash] --> [SDK: stack + breadcrumbs] --> [Ingest: sample/group]
+                                                    |
+                                                    v
+                              [Issue tracker: release health, alerts]
+```
 
-Grouping/deduping errors, sampling under error storms, release health.
+## How it works / Formal theory
+**Capture and transport.** SDKs in browser/mobile/backend capture unhandled exceptions, handled errors reported explicitly, breadcrumbs (preceding actions, network calls, navigation), and context (release, environment, device, user ID hash). Events are queued and sent asynchronously with client-side sampling/rate limiting so an error storm cannot take down the app or the pipeline; offline mobile crashes upload on next launch. Server-side ingestion validates, scrubs PII (field denylists, pattern scrubbing for tokens/cards), symbolicates minified JS via source maps and native crashes via dSYM/proguard mappings uploaded per release, then fingerprints.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**Fingerprinting/grouping.** Default grouping hashes exception type + normalised stack frames (in-app frames weighted, line numbers and memory addresses stripped). Custom fingerprints override for known patterns (e.g. group all 'payment declined: insufficient_funds' as one issue, or split by error code). Grouping quality is a precision/recall trade: over-merge hides distinct bugs inside one issue; under-merge floods the inbox with duplicates. Regression detection: an issue resolved in release X reappearing in X+2 is a regression and alerts differently from a brand-new issue.
 
-## Deep dive
+**Volume and cost control.** Ingest quotas per project, spike protection (drop/sample beyond thresholds while preserving counts), deduplication, and retention tiers. A single crash loop on a popular app version can produce orders of magnitude more events than baseline; the pipeline must degrade by sampling, never by collapsing — and counts must remain approximately truthful for impact assessment.
 
-- **Grouping/deduping errors** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Sampling under error storms, release health** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Workflow integration.** Issues assigned by code ownership (CODEOWNERS/stack path rules), linked to tickets, alert rules on new issue in production, regression, or user-impact threshold (e.g. >100 users/hour), release health dashboards (crash-free sessions/users rate per version — the mobile standard, target often 99.5%+), and deploy markers so 'introduced in' is computed, not guessed. Privacy and compliance: scrubbing rules tested with synthetic PII, data residency, retention limits, and access control — error payloads are a classic accidental PII store.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: a mobile release ships a crash on app startup for one Android OEM's devices. Crash-free users drops from 99.7% to 98.9% within 3 hours; the pipeline groups 480,000 crash events into one issue (same fingerprint), identifies release 7.4.0 as first-seen, device model concentration 92% one OEM, and alerts the owning team via regression/new-issue rule with user impact attached. Symbolication maps the native stack to a null dereference in the new image-loader initialisation. Rollout halted at 15% via staged release; fix shipped next day. Without grouping, the same signal is half a million log lines; without release health, the team debates severity instead of reading it off the dashboard. Sampling under spike kept ingestion cost bounded while preserving counts within a few percent.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Error tracking and crash reporting pipelines into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
+| Pipeline stage | Job | Failure if weak |
+|---|---|---|
+| SDK capture | Exceptions, breadcrumbs, context, offline queue | Missing crashes, app overhead |
+| Scrubbing | Remove PII/secrets before storage | Breach via error payloads |
+| Symbolication | Source maps, dSYM, mappings per release | Unreadable minified/native stacks |
+| Fingerprinting | Group events into issues | Flood of duplicates or hidden distinct bugs |
+| Spike/quota control | Sample under storms, keep counts | Pipeline collapse or cost explosion |
+| Alerting/workflow | New/regression/impact alerts, ownership routing | Inbox nobody reads |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+- **Alerting on raw error count** instead of new/regressed/high-impact issues; storms page repeatedly for one bug.
+- **PII in breadcrumbs/locals/request bodies** stored for months; scrub by default, allowlist fields.
+- **Missing source maps/symbols for a release**, making its crashes unreadable exactly when they spike.
+- **Over-merged grouping** hiding a new bug inside a known noisy issue; review top issues' stack diversity.
+- **No release tagging**, so 'introduced in' and regression detection are guesswork.
+- **Error reporting that blocks or crashes the app** when the network or pipeline is down; async, bounded, fail-silent.
+- **Treating crash-free rate as vanity** instead of a release gate with halt thresholds.
 
-Suppose a team must apply Error tracking and crash reporting pipelines under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: How does fingerprinting group errors?** A: Hash of exception type plus normalised in-app stack frames, stripping line numbers/addresses. Custom fingerprints split or merge known patterns. Quality is precision/recall: over-merge hides bugs, under-merge floods.
 
-## Follow-up questions to expect
+**Q: Error storm from a bad deploy — pipeline response?** A: Client and server rate limits, spike sampling that preserves approximate counts and user impact, one grouped issue alerting once, and staged-rollout halt based on crash-free rate.
 
-- How would you measure whether Error tracking and crash reporting pipelines is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: Crash-free users vs crash count?** A: User/session-based rates measure impact and gate releases; raw counts are dominated by crash loops from few devices. Report both, gate on crash-free rate.
 
-## Common traps
+**Q: How do you keep PII out?** A: SDK-side field filtering, server-side scrubbing rules with tests, no request bodies by default, hashed user IDs, retention limits, and access control on the error store.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: Regression detection mechanics?** A: Issue resolved at release X, events reappear in later release → regression alert to the resolver/owner with the reintroducing release identified from first-seen-in-version data.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Error tracking and crash reporting pipelines in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Group by fingerprint (type + normalised in-app frames); one issue, count, trend, user impact.
+- Symbolicate per release (source maps/dSYM); tag every event with release/environment.
+- Alert on new, regressed, high-impact issues — not raw counts; route by code ownership.
+- Spike sampling preserves counts; SDK async and fail-silent; scrub PII by default.
+- Crash-free sessions/users per release as the rollout gate.

@@ -3,66 +3,95 @@ title: L4 vs L7 load balancing
 group: 3 · Load balancing & traffic
 order: 43
 ---
+
 # L4 vs L7 load balancing
 
-> 3.1 Load balancers & routing · Priority P0
+## Definition
 
-## Why this matters
+A Layer 4 load balancer forwards traffic based on transport-layer information — IP addresses and TCP/UDP ports — without inspecting the application payload; it typically passes connections through (often with NAT or direct server return) so TLS terminates at the backend. A Layer 7 load balancer terminates the connection, parses HTTP/gRPC, and routes on host, path, headers, cookies, or method, enabling content-based routing, header manipulation, retries, and per-request load balancing. The OSI layer number is really a statement about how much the balancer understands and therefore what it can decide.
 
-L4 vs L7 load balancing is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+L4 is a mail sorting office that reads only the postcode: extremely fast, protocol-agnostic, and blind to contents. L7 opens the envelope, reads the letter, and can send invoices to accounts and complaints to support — but opening every letter costs CPU, adds a hop where TLS is terminated and re-established, and makes the balancer part of the application's failure and security surface. Many production stacks use both: L4 at the edge for raw scale and anycast, L7 behind it for HTTP intelligence.
 
-Transport vs application-layer routing: TLS termination, path/host routing, connection handling, cost. A staple comparison question.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+L4: Client --TCP/UDP packets--> NLB/IPVS --> Backend (TLS passthrough)
+    sees IP:port only; any protocol; connection pinned to one backend
+L7: Client --HTTP/gRPC--> ALB/Envoy --> route by path/header/method
+    terminates TLS; WAF, canary, per-key limits; more CPU per request
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Transport vs application-layer routing** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **TLS termination** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Path/host routing** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Connection handling, cost. A staple comparison question** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Performance and connection behaviour differ sharply. An L4 balancer (AWS NLB, IPVS, Maglev) forwards packets or splices connections with minimal per-byte cost, preserves the client source IP more easily, and handles any TCP/UDP protocol including databases and game traffic; a single connection, however, is pinned to one backend, so long-lived connections (WebSockets, gRPC streams, HTTP/2 multiplexing) can badly imbalance load. An L7 balancer (ALB, Envoy, NGINX, HAProxy in HTTP mode) terminates client connections and maintains its own backend pool, so each request can go to a different backend, slow backends can be avoided per-request, and health can be judged from HTTP status codes rather than mere TCP acceptance.
 
-## How to reason about it in an interview
+Capacity maths: TLS termination dominates L7 cost. A hypothetical edge handling 50,000 new TLS connections/s with full handshakes spends most CPU on asymmetric crypto unless session resumption/TLS 1.3 0-RTT and hardware acceleration are used; the same traffic through L4 passthrough costs little more than packet forwarding, pushing TLS cost to backends that may already have certificates and capacity. Conversely, L7 connection pooling reduces backend connection count: 100,000 client connections can map to a few hundred pooled backend connections, protecting backends from connection storms and file-descriptor exhaustion.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break L4 vs L7 load balancing into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Feature placement follows from visibility. Only L7 can do path-based routing to microservices, canary by header, WAF inspection, rate limiting per API key, or gRPC method routing. Only L4 (or L7 with passthrough modes) cleanly handles non-HTTP protocols, client-certificate authentication end-to-end (mTLS where the backend must see the client cert), and protocols that embed IP addresses. Health checking, draining, and observability also differ: L7 sees status codes and latency per route; L4 sees bytes and connection counts, which is less signal but also less that can break.
 
-## Worked example (hypothetical)
+```text
+composite path: client -> L4 (anycast, passthrough) -> L7 (HTTP routing) -> backends
+L7 backend connections ≈ pooled, independent of client connection count
+L4 imbalance risk ∝ connection lifetime x per-connection load variance
+```
 
-Suppose a team must apply L4 vs L7 load balancing under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+Client ──▶ L4 (NLB/IPVS, anycast) ──▶ L7 fleet (Envoy/ALB) ──▶ service A / B / C by path+header
+                                      └── TLS terminated here; per-request balancing
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether L4 vs L7 load balancing is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a gRPC service runs 20 backends behind an L4 balancer. Clients hold long-lived HTTP/2 connections, each multiplexing many RPCs. After a deploy, new connections land evenly but old connections stay pinned; three backends that received early heavy clients run at 90% CPU while others idle at 30%, and p99 latency triples despite average utilisation of 50%. Moving balancing to L7 (or client-side load balancing with per-RPC picks, as gRPC supports) lets each RPC choose the least-loaded backend; the same fleet then holds p99 flat through deploys. The cost is TLS termination and HTTP/2 parsing at the proxy tier — roughly one proxy core per few thousand RPC/s in this hypothetical — which is cheap insurance against imbalance.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Dimension | L4 | L7 |
+|---|---|---|
+| Decision inputs | IP/port, connection | Host, path, headers, cookies, method |
+| TLS | Passthrough to backend | Terminated (usually re-encrypted) |
+| Balancing unit | Connection | Request/RPC |
+| Protocols | Any TCP/UDP | HTTP/gRPC/WebSocket aware |
+| Cost per byte | Minimal | Parsing + crypto + copying |
+| Client IP | Preserved or PROXY protocol | X-Forwarded-For / PROXY protocol |
+| Typical products | NLB, IPVS, Maglev | ALB, Envoy, NGINX, HAProxy |
+
+## Failure modes & traps
+
+- Balancing long-lived HTTP/2 or WebSocket connections at L4 only, then wondering why backends are unevenly loaded.
+- Terminating TLS at L7 without re-encrypting to backends, silently downgrading the security posture compliance assumed.
+- Trusting X-Forwarded-For from the internet: clients can spoof it unless the edge strips and rewrites the header.
+- Forgetting that L7 retries can duplicate non-idempotent requests; retry only idempotent methods or with idempotency keys.
+- Health-checking at TCP level for an HTTP service that accepts connections but returns 500s — L4 sees healthy, users see errors.
+
+## Interview follow-ups
+
+**Q: When is L4 alone the right answer?**
+
+Non-HTTP protocols, end-to-end mTLS, extreme connection rates, or when backends must see client IPs natively — databases, MQTT, game servers, and the anycast edge tier in front of L7 fleets.
+
+**Q: Why do large systems stack L4 in front of L7?**
+
+L4 gives anycast reachability, DDoS absorption, and cheap packet forwarding at global scale; L7 behind it gives HTTP routing and policy. Each tier does what it is cheapest at.
+
+**Q: How does HTTP/2 change load balancing?**
+
+Multiplexing means one connection carries many requests, so connection-level balancing no longer spreads load. You need per-request balancing at L7 or client-side balancing with backend load signals.
+
+**Q: What breaks when TLS terminates at the balancer?**
+
+Client-certificate identity, end-to-end encryption guarantees, and sometimes SNI-based routing assumptions. Mitigate with re-encryption, forwarding verified identity headers, and treating the balancer as a trusted security boundary.
+
+**Q: L7 balancer latency overhead — how much?**
+
+Typically sub-millisecond to a few milliseconds added when pooled connections are reused; dominated by TLS handshake if backend connections churn. Measure it, and keep pools warm with enough idle connections.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain L4 vs L7 load balancing in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- L4: IP/port forwarding, any protocol, connection-pinned, TLS passthrough.
+- L7: HTTP-aware, per-request routing, TLS termination, richer health signals.
+- Long-lived multiplexed connections demand L7 or client-side per-request balancing.
+- Common stack: anycast L4 edge → L7 fleet → services.
+- Watch X-Forwarded-For spoofing, retry duplication, and unencrypted backend hops.

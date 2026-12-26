@@ -5,62 +5,74 @@ order: 202
 ---
 # Chaos engineering and game days
 
-> 10.1 SLOs & failure handling · Priority P1
+## Definition
 
-## Why this matters
+Chaos engineering is the disciplined practice of injecting controlled failures — killing instances, adding latency, partitioning networks, filling disks — into a system to verify it behaves as designed under stress. Game days are its scheduled, team-based form: a planned exercise with a hypothesis, blast-radius limits, observers, and a rollback plan, often rehearsing incident response as much as technology. The point is not breaking things for sport; it is converting unknown failure behaviour into known, tested behaviour before an unplanned outage runs the experiment at the worst possible time.
 
-Chaos engineering and game days is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Every redundancy claim is a hypothesis until exercised: the standby promotes, the breaker opens, the queue absorbs the spike. Chaos practice is fire drills for distributed systems — you would rather learn the alarm is broken during a drill than during a fire. The discipline is in the controls: steady-state hypothesis first, smallest blast radius that tests it, automatic abort conditions, and a fix-it follow-through, otherwise it is just vandalism with a dashboard.
 
-Fault injection discipline, blast-radius control, validating failover claims empirically.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Hypothesis: SLI holds] --> [Inject fault: kill/latency/partition]
+        ^                            | blast radius + abort trigger
+        +---- observe SLI, fix gaps -+
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Fault injection discipline** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Blast-radius control, validating failover claims empirically** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+A well-formed experiment states steady state in user terms (checkout success rate, p99 latency), a hypothesis ('losing one AZ keeps success ≥99.9% with p99 < 800 ms'), the fault injected, blast radius (one instance, one AZ, 1% of traffic), duration, and abort triggers tied to SLO burn. Tooling ranges from Netflix's Chaos Monkey lineage (random instance termination) and fault-injection proxies adding latency/errors, to cloud-native services (AWS Fault Injection Service, Azure Chaos Studio, GCP equivalents) and Kubernetes chaos operators. Experiments graduate: staging first, then production during business hours with the team watching, then automated continuous chaos for mature systems.
 
-## How to reason about it in an interview
+```
+experiment = hypothesis + fault + blast_radius + abort_condition + observation
+steady state: SLI before ≈ SLI during (within agreed tolerance)
+abort if: error-budget burn > threshold or core SLI breaches floor
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Chaos engineering and game days into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Game days add the human system: paging paths, runbooks, dashboards, comms templates, and decision-making under ambiguity, often with a facilitator injecting twists. Findings become engineering work with owners and deadlines; an experiment that reveals a broken failover and produces no fix has only documented the next outage. Metrics to track: experiments run, hypotheses falsified, time-to-detect and time-to-mitigate during exercises, and repeat findings.
 
-## Worked example (hypothetical)
+Safety rules are non-negotiable: never experiment on a system already degraded, exclude known-fragile paths until fixed, keep a human kill switch, and communicate to support and stakeholders. Start where failure is cheap and confidence is high; earn the right to bigger blasts.
 
-Suppose a team must apply Chaos engineering and game days under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a team hypothesises that losing its primary cache cluster degrades p99 from 200 ms to under 600 ms with no error-rate change, because the database can absorb read load briefly. The game day drains the cache in one region at 11:00 on a Tuesday with abort set at 1% errors. Result: p99 hits 2.4 s and database CPU saturates — the hypothesis is falsified, revealing that cache-aside stampedes multiply database reads. Fixes follow: request coalescing, stale-while-revalidate, and a load-shedding tier for non-essential reads. Re-running the experiment a month later passes. That falsification, bought cheaply on a Tuesday, is the entire return on investment.
 
-- How would you measure whether Chaos engineering and game days is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Experiment selection should follow incident history and architectural change: the failure modes that recently hurt, the new dependency just added, and the redundancy claim nobody has verified are the highest-value targets. Track hypothesis falsification rate as a health signal — a programme whose experiments always pass is either testing trivia or defining steady state too loosely to learn anything. Mature teams also chaos-test the observability stack itself, confirming that alerts fire, dashboards show the fault, and paging reaches a human within the detection budget the SLO assumes.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Chaos Monkey-style random termination | Continuous proof instances are disposable; no ceremony | Only tests instance loss; surprises teams without guardrails |
+| Planned game days | Tests humans + tech; safe, observable, teachable | Infrequent; participants behave better than at 3 a.m. |
+| Fault injection in staging | Safe, repeatable, good for CI gates | Staging rarely matches production scale, data, or config drift |
+| Continuous automated chaos in prod | Highest confidence; regression-proof | Requires mature SLOs, abort automation, and organisational trust |
+
+## Failure modes & traps
+
+- Injecting faults with no hypothesis or steady-state metric, producing breakage but no knowledge.
+- Blast radius too large too early — first experiment takes down a region and the programme loses organisational permission permanently.
+- No abort condition or kill switch, so a learning exercise becomes a real incident with customers.
+- Running chaos on an already-degraded system or during peak events, confounding results and risking real harm.
+- Findings documented but never fixed, so the same falsified hypothesis recurs every quarter.
+- Only killing instances, never testing latency, partitions, clock skew, dependency slowness, or bad deploys — the failures that actually hurt.
+
+## Interview follow-ups
+
+**Q1. Why experiment in production at all?** Staging diverges in scale, data, config, and traffic shape; production is the only environment whose failure behaviour you actually need to know.
+
+**Q2. What makes an experiment safe?** Small blast radius, steady-state hypothesis, SLO-based abort triggers, human kill switch, business-hours execution, and stakeholder communication.
+
+**Q3. Chaos engineering vs load testing?** Load tests ask how much traffic the system handles; chaos asks how it behaves when components fail at normal traffic. Both are needed.
+
+**Q4. What is the deliverable of a game day?** Falsified or confirmed hypotheses plus owned, dated fixes — and rehearsed incident roles, not just technical findings.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Chaos engineering and game days in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Experiment = hypothesis + fault + blast radius + abort + observation.
+- Steady state defined by SLIs; abort on error-budget burn.
+- Graduate: staging → prod game days → continuous automated chaos.
+- Test latency/partitions/dependency failure, not only instance death.
+- Findings without owners and deadlines are just documented future outages.

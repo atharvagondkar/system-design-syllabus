@@ -7,59 +7,79 @@ order: 137
 
 > 6.2 Consensus & coordination · Priority P2
 
-## Why this matters
+## Definition
 
-Distributed transactions across shards (Percolator/Spanner) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Distributed transactions across shards provide ACID semantics for data partitioned over many machines. Two landmark designs: **Percolator** (Google, 2010), built on Bigtable, uses snapshot isolation with a timestamp oracle, lock columns and lazy cleanup, powering incremental indexing. **Spanner** (Google, 2012) shards data into Paxos groups, runs two-phase commit across groups with consensus-replicated coordinators, and uses TrueTime — GPS/atomic-clock-backed time with bounded uncertainty — to assign commit timestamps guaranteeing external consistency (strict serializability) globally.
 
-## Core intuition
+## Intuition
 
-Timestamp-oracle and lock-based protocols for cross-shard atomicity. Depth topic for staff-level loops.
+Single-shard transactions are easy; the difficulty is atomicity and ordering across shards without a global lock. Percolator's answer: multi-version data plus a central timestamp service, letting transactions read a consistent snapshot and detect write conflicts at commit, accepting that crashed transactions leave locks others must clean up. Spanner's answer: make every shard consensus-replicated so coordinators never truly die, and make clocks trustworthy enough — with quantified uncertainty — that timestamp order can stand in for real-time order.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Txn spans shards: coordinator + 2PC across Paxos/Raft groups
+  Percolator: snapshot isolation, timestamp oracle, lock columns
+  Spanner: strict serializability, TrueTime commit-wait, wound-wait
+  CockroachDB: serializable, HLC + uncertainty windows, Raft ranges
+Cost: cross-shard latency, aborts under contention; keep txns short.
+```
 
-- **Timestamp-oracle and lock-based protocols for cross-shard atomicity. Depth topic for staff-level loops** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Percolator: each row has data, lock and write columns with timestamps. A transaction gets start timestamp from the oracle, reads snapshot as of that time, buffers writes, then prewrites: locks rows and writes data at start timestamp. It commits by writing the primary lock row's commit record at a commit timestamp; secondaries are committed lazily by readers or cleanup. Conflicts abort. Snapshot isolation, not serializability — write skew possible.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Distributed transactions across shards (Percolator/Spanner) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Spanner: data in Paxos groups (shards); read-write transactions use wound-wait locking within groups and 2PC across groups, coordinator group replicated by Paxos. Commit timestamp chosen after TrueTime uncertainty interval passes (commit-wait, typically a few ms), ensuring any later transaction gets a higher timestamp: external consistency. Read-only transactions read at a timestamp from any replica without locking.
+
+```
+Percolator: snapshot isolation, timestamp oracle, primary-row commit, lazy cleanup
+Spanner:    strict serializability, Paxos per shard + 2PC across shards,
+            TrueTime uncertainty epsilon ~1-7 ms, commit-wait ~2*epsilon
+Cost: cross-shard write latency = Paxos round trips + 2PC phases + commit-wait
+      (tens of ms cross-region); single-shard transactions much cheaper
+```
+
+CockroachDB (hybrid logical clocks instead of TrueTime) and FoundationDB (centralised sequencing, deterministic commit) are the other reference designs.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Distributed transactions across shards (Percolator/Spanner) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a global inventory system, shards per region, transfers between regions must be atomic. Single-region transactions (95% of traffic) commit within one Paxos group in ~5–10 ms. Cross-region transfers (5%) run 2PC across two groups: prepare both, commit both, plus commit-wait — 80–150 ms, and they hold locks on both shards for that duration, so hot SKUs contend. Design response: shard by warehouse so most transfers are intra-shard, batch cross-region rebalancing asynchronously via sagas where atomicity is not strictly needed, and reserve distributed transactions for the genuinely atomic minority. The lesson generalises: distributed transactions are a scarce resource to spend deliberately, with data placement doing most of the work.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Distributed transactions across shards (Percolator/Spanner) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| System | Isolation | Time mechanism | Coordinator failure | Notes |
+| --- | --- | --- | --- | --- |
+| Percolator | Snapshot isolation | Timestamp oracle | Lazy lock cleanup by others | On Bigtable; incremental processing |
+| Spanner | Strict serializability | TrueTime + commit-wait | Paxos-replicated, failover | Global SQL, external consistency |
+| CockroachDB | Serializable (timestamp-based) | Hybrid logical clocks | Raft-replicated ranges | No special hardware; uncertainty windows |
+| FoundationDB | Strict serializability | Central sequencer/grv proxies | Replicated control plane | Deterministic simulation testing |
+| Saga | None (compensations) | N/A | Orchestrator state | Cross-service, visible intermediates |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Assuming distributed transactions scale like single-shard ones; cross-shard latency and lock hold time dominate.
+- Hot rows/shards serialising through lock contention and wound-wait aborts.
+- Percolator-style lock cleanup delays when transaction owners crash, stalling readers.
+- Clock uncertainty underestimated: TrueTime/HLC guarantees depend on disciplined time infrastructure.
+- Using distributed transactions where shard-local design or sagas would suffice.
+
+## Interview follow-ups
+
+**Q: Percolator vs Spanner isolation?** A: Snapshot isolation versus strict serializability; Spanner additionally guarantees external consistency via TrueTime commit-wait.
+
+**Q: Why does Spanner wait before committing?** A: Commit-wait ensures the commit timestamp is definitely in the past despite clock uncertainty, so later transactions order after it.
+
+**Q: How avoid distributed transactions?** A: Shard so transactions are single-shard (entity-group design), denormalise, or use sagas for cross-boundary flows.
+
+**Q: What replaces TrueTime in CockroachDB?** A: Hybrid logical clocks with uncertainty intervals; reads may restart if they encounter values in the uncertainty window.
+
+**Q: When are cross-shard transactions worth it?** A: Financial/inventory invariants spanning shards at moderate rates, where compensation-based sagas cannot express the invariant.
+
+The operational profile of distributed transactions also shapes capacity planning: lock hold times multiply with cross-shard latency, so throughput on contended keys collapses long before CPU saturates, and abort rates rise nonlinearly under contention. Systems therefore expose transaction statistics — abort reasons, lock wait time, cross-shard fraction — as first-class metrics. Schema and key design reviews should ask what fraction of transactions will cross shards at projected scale, because a design that is 5% cross-shard at launch can become 50% as data grows and access patterns shift, quietly converting a fast system into a lock-bound one.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Distributed transactions across shards (Percolator/Spanner) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Percolator: snapshot isolation, timestamp oracle, lock columns, lazy cleanup.
+- Spanner: Paxos shards + 2PC + TrueTime commit-wait = strict serializability.
+- Cross-shard transactions cost latency and lock time; design placement to minimise them.
+- Alternatives: entity-group sharding, sagas, HLC-based designs (CockroachDB).

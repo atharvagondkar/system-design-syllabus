@@ -7,60 +7,82 @@ order: 148
 
 > 7.1 Queues & pub-sub · Priority P1
 
-## Why this matters
+## Definition
 
-Webhooks: delivery, retries, signing, ordering is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Webhooks are HTTP callbacks: a provider POSTs event notifications to a consumer-registered URL when something happens (payment succeeded, order shipped). A production webhook system provides at-least-once delivery with retries and backoff, payload signing for authenticity, event IDs for idempotent handling, and ordering guarantees that are usually weak (per-resource at best). Consumers must acknowledge quickly (2xx), process asynchronously, verify signatures, and tolerate duplicates and out-of-order delivery.
 
-## Core intuition
+## Intuition
 
-At-least-once webhook delivery, HMAC signatures, consumer dedupe, backoff schedules.
+Webhooks invert polling: instead of consumers asking "anything new?" every minute, providers push events as they occur. The catch is that the provider now depends on consumer availability and correctness: endpoints go down, respond slowly, or reject payloads. Delivery infrastructure — queues, retry schedules, signing secrets, replay tooling — is what separates a webhook feature from a webhook liability. Stripe, GitHub and Shopify webhook designs are the reference implementations.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Event --> Webhook sender --POST + HMAC signature--> Receiver endpoint
+             | 2xx: done    | timeout/5xx: retry w/ backoff + jitter
+             v              v
+        delivery log     DLQ / disable endpoint after repeated failure
+Receiver: verify signature, dedupe by event id, ack fast, process async.
+```
 
-- **At-least-once webhook delivery, HMAC signatures** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Consumer dedupe, backoff schedules** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Provider side: event generated → persisted in delivery queue → POST with headers (event ID, timestamp, signature) → 2xx marks delivered; failure retries with exponential backoff over hours/days (Stripe retries up to 3 days), then marks failed and may disable the endpoint after sustained failure. Signing: HMAC-SHA256 over `timestamp.payload` with a per-endpoint secret; consumer recomputes and compares in constant time, rejecting stale timestamps to prevent replay.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Webhooks: delivery, retries, signing, ordering into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+Signature: HMAC_SHA256(secret, timestamp + "." + raw_body)
+Consumer checks: signature valid, |now - timestamp| < 5 min, event_id not seen before
+Delivery: at-least-once; duplicates expected; ordering not guaranteed globally
+Consumer ack: return 2xx fast (< few seconds), enqueue for async processing
+Retry schedule example: immediate, 5 min, 30 min, 2 h, 6 h, ... up to days
+```
+
+Ordering: providers may sequence per resource or include version/sequence numbers; consumers reconcile by fetching current state from the API when events arrive out of order ("thin" webhooks carrying only IDs force this pattern).
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Webhooks: delivery, retries, signing, ordering under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a payments provider sends 1M webhooks/day to 20,000 merchant endpoints. 2% of endpoints are down at any time, so ~20,000 deliveries enter retry queues daily; backoff spreads retries to avoid hammering recovering endpoints. A merchant endpoint that takes 30 seconds to respond ties up delivery workers; provider timeout at 10 seconds plus per-endpoint concurrency limits isolate slow consumers. A merchant reports a missing payment event: support replays from the delivery log by event ID — possible only because deliveries are persisted with payloads and attempt history. Duplicate delivery after a merchant timeout (they processed but responded late) is absorbed by merchant-side idempotency on event ID, which provider documentation mandates and sandbox tooling tests.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Webhooks: delivery, retries, signing, ordering is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Aspect | Webhooks | Polling API | Streaming (WebSocket/Kafka) |
+| --- | --- | --- | --- |
+| Latency | Seconds | Poll interval | Sub-second |
+| Consumer requirement | Public HTTPS endpoint | Any client | Persistent connection |
+| Delivery guarantee | At-least-once with retries | Consumer-controlled | Offset-based replay |
+| Ordering | Weak/per-resource | Query-defined | Per partition |
+| Operational burden | Provider retry infra; consumer idempotency | Consumer load on API | Connection management |
+| Fits | B2B event notification | Simple integrations, reconciliation | Real-time internal/first-party |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Consumer processing synchronously before acking, causing provider timeouts and duplicate deliveries.
+- No signature verification, accepting forged events from anyone who finds the URL.
+- Assuming exactly-once or ordered delivery; duplicates and reordering are normal.
+- Provider retrying aggressively without backoff, DDoSing a recovering consumer.
+- No delivery log/replay tooling, making missing-event reports undebuggable.
+
+## Interview follow-ups
+
+**Q: Secure a webhook endpoint.** A: HMAC signature verification with timestamp tolerance, HTTPS, constant-time comparison, secret rotation support.
+
+**Q: Handle out-of-order events.** A: Version/sequence checks per resource, or fetch current state from API on receipt (thin payloads).
+
+**Q: Consumer down for a day — design?** A: Persisted delivery queue, backoff retries over days, endpoint disablement policy, replay API for recovery.
+
+**Q: Why ack fast and process async?** A: Provider timeouts trigger retries and duplicates; quick 2xx plus internal queue decouples processing latency.
+
+**Q: Webhooks vs polling for reconciliation?** A: Webhooks for timeliness, periodic polling/reconciliation as the safety net for missed events.
+
+Provider-side maturity shows in the developer experience around failure: endpoint health dashboards, delivery attempt logs with response codes, manual replay, secret rotation without downtime, and sandbox events for testing consumer handling of duplicates and signature failures. Consumer-side maturity shows in reconciliation: a periodic job comparing provider state (via API) with local state catches whatever webhooks missed, converting webhook loss from a correctness risk into a latency risk. Designs that treat webhooks as the sole source of truth, with no reconciliation path, eventually diverge silently.
+
+Secret rotation deserves a designed path: support two active secrets during rotation, sign with the new one, verify against either, then retire the old. Forcing flag-day secret changes across thousands of consumer endpoints guarantees breakage and support load.
+
+Webhook versioning should follow API versioning discipline: additive payload changes by default, new event versions for breaking changes, and long overlap periods where both versions deliver. Consumers pin versions per endpoint so provider-side payload evolution never breaks integrations silently.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Webhooks: delivery, retries, signing, ordering in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- At-least-once, unordered, duplicates normal: consumers idempotent on event ID.
+- HMAC signing with timestamp; verify before processing; ack fast, process async.
+- Provider: persisted deliveries, exponential backoff retries, replay tooling.
+- Thin payloads plus API fetch solve ordering/staleness.

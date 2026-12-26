@@ -5,62 +5,72 @@ order: 197
 ---
 # SLI/SLO/error budgets
 
-> 10.1 SLOs & failure handling · Priority P0
+## Definition
 
-## Why this matters
+An SLI (service level indicator) is a measured ratio of good events to total events, such as successful requests over all requests or requests faster than a threshold over all requests. An SLO (service level objective) is the target for that ratio over a window, for example 99.9% of requests succeed over 30 days. The error budget is the allowed failure implied by the SLO — the remaining 0.1% — treated as a spendable resource that governs release velocity, reliability work, and alerting. Together they convert 'is the service reliable enough?' from an argument into arithmetic.
 
-SLI/SLO/error budgets is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Perfection is not a target, it is a budget of zero, and a zero budget means never shipping anything. Error budgets make the trade explicit: if users cannot distinguish 99.95% from 100%, the gap is permission to move fast, and when the budget is spent, reliability work outranks features until it refills. The budget is shared between the team that ships changes and the team that gets paged, which is precisely why it settles arguments that opinions cannot.
 
-Choosing user-facing indicators, budget-based release policy, burn-rate alerting. The reliability vocabulary of senior interviews.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Good events / total events] = SLI  vs  SLO target (e.g. 99.9%/30d)
+Error budget = 1 - SLO  -->  burn rate  -->  alert / freeze / ship
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Choosing user-facing indicators** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Budget-based release policy, burn-rate alerting. The reliability vocabulary of senior interviews** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Choose SLIs from the user's seat: availability (non-5xx responses), latency (fraction under, say, 300 ms), correctness or freshness where relevant. Ratios of events beat averages because they compose and because a mean latency hides the tail users actually feel. Windows are typically rolling 30 days; budgets refill as old failures age out.
 
-## How to reason about it in an interview
+```
+error_budget = 1 − SLO            99.9% → 0.1% of events may fail
+budget_remaining = allowed_bad − observed_bad (in window)
+burn_rate = observed_error_rate / budgeted_error_rate
+time_to_exhaustion = budget_remaining / current_burn (events or hours)
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break SLI/SLO/error budgets into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Burn-rate alerting pages on speed of budget consumption, not on raw error counts: a common scheme pages when 2% of the 30-day budget burns in one hour (burn rate ~14.4× sustained) and tickets at slower burns, catching both outages and slow leaks while ignoring noise that cannot threaten the SLO. Multi-window alerts require both a long and short window to agree, reducing false pages from brief blips.
 
-## Worked example (hypothetical)
+Policy attaches consequences: budget healthy means normal releases; budget low means freeze risky launches and prioritise reliability; budget exhausted means feature freeze until recovery, with exceptions requiring explicit sign-off. SLOs also cap dependency ambitions — a service cannot promise 99.99% on top of a dependency offering 99.9% without redundancy or graceful degradation. Internal SLOs are usually stricter than external SLAs, leaving margin before contractual penalties.
 
-Suppose a team must apply SLI/SLO/error budgets under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: an API serves 100 million requests per 30 days with a 99.9% availability SLO, so the error budget is 100,000 failed requests. A bad deploy causes 5% errors for 20 minutes at 2,000 requests/second: 0.05 × 2,000 × 1,200 = 120,000 failures — the entire month's budget in one incident, triggering a feature freeze. Contrast a slow leak at 0.05% errors: half the budget rate, invisible to threshold alerts on error count, but burn-rate alerting at 0.5× still tickets it because sustained for the window it consumes half the budget. The same arithmetic tells product exactly how much risk a launch can spend.
 
-- How would you measure whether SLI/SLO/error budgets is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| 99.9% SLO | ~43 min downtime/month equivalent; achievable by a well-run single-region service | Users notice failures; budget spent by one bad deploy |
+| 99.95% SLO | ~22 min/month; forces automation and careful rollouts | Dependency SLOs start to bind; on-call load rises |
+| 99.99% SLO | ~4.3 min/month; multi-AZ/region, redundancy everywhere | Cost and complexity climb steeply; change velocity constrained |
+| No SLO, uptime vibes | Zero measurement overhead | Every reliability argument is opinion; alerts fire on noise or not at all |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- Measuring SLI at the server instead of the user edge, excluding load-balancer and network failures users definitely experienced.
+- Averaging latency instead of counting requests under a threshold, hiding a miserable tail behind a healthy mean.
+- Setting SLOs at 100% or copying a competitor's nines without checking whether dependencies and architecture can support them.
+- Alerting on any error-rate spike regardless of budget impact, paging humans for blips that cannot threaten the objective.
+- Having an error budget with no policy attached, so exhaustion changes nothing and the budget becomes a dashboard decoration.
+- Excluding 'planned maintenance' and bad deploys from the SLI until the number flatters the team and misleads the business.
+
+## Interview follow-ups
+
+**Q1. How do you pick the SLO target?** From user expectations, dependency capabilities, and cost curve: strict enough that meeting it means users are happy, loose enough that the budget funds normal change.
+
+**Q2. What is burn rate and why alert on it?** Observed error rate divided by budgeted rate; it pages proportionally to how fast the budget dies, catching outages fast and slow leaks eventually, without noise pages.
+
+**Q3. What happens when the budget is exhausted?** Pre-agreed policy: feature freeze or heightened launch review, reliability work prioritised, until rolling-window recovery restores budget.
+
+**Q4. SLI vs SLO vs SLA?** SLI is the measurement, SLO the internal target, SLA the contractual promise with penalties — set SLO stricter than SLA for margin.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain SLI/SLO/error budgets in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- SLI = good events / total events, measured at the user edge.
+- SLO 99.9% over 30 days → budget 0.1% of events (~43 min downtime equivalent).
+- burn_rate = observed / budgeted error rate; page on fast burn, ticket on slow.
+- Budget policy must bite: low budget slows launches, exhausted budget freezes features.
+- Your SLO cannot exceed dependency SLOs without redundancy or degradation.

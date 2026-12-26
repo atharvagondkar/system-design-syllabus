@@ -5,61 +5,66 @@ order: 186
 ---
 # Live counters and approximate counting
 
-> 9.1 Real-time systems · Priority P1
+## Definition
+Live counters track rapidly changing counts — views, likes, concurrent viewers, votes — displayed in near real time. Exact counting increments a durable counter per event; approximate counting uses probabilistic structures (HyperLogLog for distinct counts, Count-Min Sketch for frequencies, sampling, or batched aggregation) to trade small, bounded error for large savings in memory, write load, and cost.
 
-## Why this matters
+## Intuition
+A video view counter does not need to be exact to the unit while millions watch; "1.2M watching" with 1% error is fine, but a bank balance or inventory count must be exact. The design question is what the number is for: display, ranking, billing, or enforcement. Each use has an error budget, and spending exactness where approximation suffices wastes write capacity on the hottest rows in the system.
 
-Live counters and approximate counting is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Events] --> [Sharded counters] --> [Rollup] --> [Displayed count]
+         \-> [HyperLogLog sketch] ------------> [Approx distinct count]
+```
 
-HyperLogLog, sharded counters, write coalescing for view/like counts.
+## How it works / Formal theory
+Exact counters at scale avoid a single hot row by sharding: split the counter into N shards, increment a random shard, sum on read (or periodically roll up). Write load spreads; reads pay N-way aggregation, cached. Approximate distinct counting uses HyperLogLog: hash each ID, track leading-zero maxima in m registers; estimate cardinality with relative error about 1.04/√m — with m=16,384 registers (Redis PFADD/PFCOUNT, ~12 KB) error is ~0.81%. Count-Min Sketch estimates item frequencies in fixed memory with one-sided (over) estimates. Sampling counts 1-in-k events and multiplies, with variance growing for small counts. Batched aggregation buffers increments in memory/queue and flushes periodically, accepting staleness and loss-on-crash bounds.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+HLL error ≈ 1.04 / sqrt(m)      m=16384 -> ~0.81%, memory ~12 KB
+sharded counter: write O(1) to random shard, read O(N) sum (cache rollup)
+sampling estimate = sampled_count x k, relative std ≈ sqrt(k / true_count)
+```
 
-## Deep dive
+Display counters often combine: exact-ish batched counts for totals, HLL for unique viewers, and smoothing so numbers do not jitter backwards — monotonic display is a product requirement even if estimates wobble.
 
-- **Sharded counters, write coalescing for view/like counts** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: a live stream shows concurrent viewers and total unique viewers. Heartbeats from 2 million viewers every 30 seconds are 67k events/sec. Exact distinct counting stores every viewer ID in a set: 2M IDs, feasible but churn-heavy. HLL per stream uses 12 KB and gives unique viewers within ~1%. Concurrent viewers estimated from heartbeat sampling: count heartbeats in 10-second buckets with a sliding window, or maintain sharded counters incremented on join/decremented on leave with TTL cleanup for crashed clients. Likes on a viral post: 50k increments/sec against one row would serialise; buffer in Redis (INCR is fast, single-key still a hot spot) or shard into 100 counters and roll up every second for display, persisting totals to the database in batches. Billing-grade counts (ad impressions) use exact event logs with deduplication, reconciled offline — approximation is for display, not invoices.
 
-## How to reason about it in an interview
+Counter displays also need abuse resistance: view counts inflated by bots undermine trust and advertiser value. Deduplication windows, signed playback tokens, and anomaly detection on increment rates protect approximate counters just as they protect exact ones; approximation is about precision, not about accepting fabricated events.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Live counters and approximate counting into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Rollups for analytics follow a different path from display counters: raw events land in the warehouse for exact historical analysis, while display paths use the approximate structures. Keeping both avoids forcing one mechanism to serve real-time display and audited reporting, whose accuracy and latency requirements pull in opposite directions.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
 
-Suppose a team must apply Live counters and approximate counting under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+| Method | Accuracy | Memory/write cost | Fits |
+|---|---|---|---|
+| Single exact counter | Exact | Hot row bottleneck | Low rate, must-be-exact |
+| Sharded counter | Exact | Spread writes, sum reads | High-rate exact totals |
+| Batched aggregation | Exact-ish, stale | Low write load | Display totals |
+| HyperLogLog | ~1% distinct count | ~12 KB per counter | Unique viewers/visitors |
+| Count-Min Sketch | Overestimates frequencies | Fixed small memory | Heavy hitters, trending |
+| Sampling | Error grows for small counts | Very low | Huge streams, estimates |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- One hot counter row serialising writes for a viral entity.
+- Approximate counts used for billing, quotas, or enforcement where error has legal/financial cost.
+- Displayed numbers going backwards as estimates fluctuate; enforce monotonic display.
+- HLL merge/intersection assumptions: HLLs merge for union, but intersection estimates are poor.
+- Counter decrements for presence without TTL cleanup, drifting upward as clients crash.
+- Sampling bias: sampling by time or client type skews estimates.
 
-- How would you measure whether Live counters and approximate counting is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: Count unique viewers of a livestream with 10M viewers.** HyperLogLog per stream (12 KB, ~1% error) fed by join events; exact set only if per-user records are needed anyway.
+**Q2: Like button at 100k clicks/sec on one post.** Sharded/batched counters, display rollup cached, persist asynchronously; dedupe per user in a separate structure if one-like-per-user matters.
+**Q3: When must counting be exact?** Money, inventory, quotas, votes with legal weight — use transactional counters/event logs and reconcile.
+**Q4: Concurrent viewers vs total views — different mechanisms?** Concurrency needs join/leave or heartbeat windows with expiry; totals are cumulative counters/HLL.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Live counters and approximate counting in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Match accuracy to purpose: display approximates, billing exacts.
+- HLL: ~12 KB, ~0.81% error for distinct counts; merges for union.
+- Shard hot counters; roll up for reads.
+- Batch increments; accept bounded staleness for display.
+- Enforce monotonic displayed numbers.
+- Presence counters need TTL cleanup or they drift.

@@ -5,63 +5,65 @@ order: 153
 ---
 # Partition key choice and ordering/skew
 
-> 7.2 Kafka & stream processing · Priority P0
+## Definition
+A partition key is the field whose hash (or range) decides which partition of a topic, table, or shard receives a record. In Kafka, all records with the same key go to the same partition (while partition count is fixed), so ordering is guaranteed only within that key's partition, never across the whole topic. The same choice in DynamoDB, Cassandra, or a sharded database also decides load distribution: a key with few distinct values, or one very popular value, creates a hot partition while others idle.
 
-## Why this matters
+## Intuition
+Think of checkout lanes where everyone with the same surname must use the same lane so their receipts stay in sequence. If surnames are evenly spread, lanes balance. If half the customers share one surname, that lane queues while others are empty, and adding lanes does not help that surname. Partitioning therefore trades two things against each other: the ordering and locality you get by co-locating related records, and the parallelism you lose when related records are concentrated.
 
-Partition key choice and ordering/skew is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
+Record key --hash--> partition (Kafka: murmur2 mod partition count)
+  Same key: same partition, ordered. Null key: sticky batching.
+Skewed key (one celebrity/tenant): hot partition, consumer lag
+Fix: composite key, key salting + merge, more partitions (ordering cost).
+```
 
-Key cardinality, hot partitions, null-key round-robin, ordering only within a partition.
+## How it works / Formal theory
+Kafka's default partitioner hashes the key with murmur2 and takes it modulo the partition count; a null key uses a sticky round-robin strategy that fills batches before rotating. Ordering per key holds only if the producer does not reorder retries — set `max.in.flight.requests.per.connection` appropriately (Kafka's idempotent producer preserves order with up to 5 in flight) and `enable.idempotence=true`. Consumer parallelism is capped by partition count: extra consumers in a group sit idle.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+Skew is quantified by comparing the busiest partition to the mean:
 
-## Deep dive
+```
+mean_load = total_rate / partitions
+skew_ratio = max_partition_rate / mean_load
+usable_parallelism <= total_rate / max_partition_rate   # the hot partition is the ceiling
+```
 
-- **Key cardinality** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Hot partitions** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Null-key round-robin, ordering only within a partition** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+A skew ratio near 1.0 is healthy; above roughly 2, tail latency and consumer lag concentrate on one partition. Cardinality matters too: with K distinct keys and P partitions, if K < P some partitions can never receive data under pure key hashing. Remedies include choosing a higher-cardinality key (user_id instead of country), salting a hot key (`key#0`..`key#15`) and merging on read, splitting a celebrity key onto a dedicated topic, or using a composite key such as `(tenant_id, user_id)` when ordering is only needed per user within a tenant. Increasing partition count later breaks key-to-partition mapping for existing keys, so ordering across the change is lost unless you migrate to a new topic.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: an orders topic receives 120,000 events/sec across 60 partitions, so mean load is 2,000/sec per partition. Keying by `merchant_id` looks natural for per-merchant ordering, but the largest merchant generates 30% of traffic: 36,000/sec lands on one partition, a skew ratio of 18. A single consumer task processing 5,000/sec falls behind by 31,000/sec, accumulating about 111 million messages of lag per hour on that partition while 59 partitions are nearly empty. Re-keying by `order_id` balances load but loses per-merchant order. Keying by `(merchant_id, order_id)` also balances, and per-order ordering — the actual requirement, since an order's created/paid/shipped events must stay sequenced — is preserved. If per-merchant aggregates are needed, a stream processor re-partitions by merchant after a pre-aggregation step that cuts volume 50:1, so the hot key becomes 720/sec and fits.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Partition key choice and ordering/skew into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
 
-## Worked example (hypothetical)
+| Key choice | Ordering kept | Balance | Cost |
+|---|---|---|---|
+| Entity id (order_id, user_id) | Per entity | Usually good if many entities | Cross-entity order lost |
+| Tenant/merchant id | Per tenant | Poor with big tenants | Hot partition, lag |
+| Null / round-robin | None | Best | Consumers must tolerate any order |
+| Salted hot key | Per salt bucket only | Good | Read-side merge, dedupe complexity |
+| Composite (tenant, entity) | Per entity in tenant | Good | Tenant-level scans scatter |
 
-Suppose a team must apply Partition key choice and ordering/skew under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+- Assuming topic-wide ordering: Kafka never provides it; a global sequence needs one partition and caps throughput at one consumer.
+- Low-cardinality keys such as `status` or `country` with 200 partitions: most partitions stay empty forever.
+- Celebrity keys: one viral post, one giant tenant, one test account sending synthetic load.
+- Adding partitions to fix skew: the hot key still hashes to one partition; you only spread the other keys thinner.
+- Keying by a field that changes, like email, splitting one entity's history across partitions.
+- Forgetting that partition count also caps consumer parallelism and multiplies file handles, replication traffic, and leader-election time.
 
-## Follow-up questions to expect
-
-- How would you measure whether Partition key choice and ordering/skew is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: Your topic has 100 partitions but lag grows on one. First checks?** Compare per-partition rates and key distribution; a skew ratio well above 2 points to a hot key, not undersized consumers. Adding consumers cannot split one partition.
+**Q2: How do you keep per-user ordering and still scale past one user's volume?** If one user truly exceeds a partition, ordering and parallelism conflict; salt the key and resequence with per-user sequence numbers at the consumer, accepting buffering.
+**Q3: What breaks when partition count increases?** The hash modulo changes, so a key moves partition; consumers may see newer events before older ones still in the old partition. Migrate via a new topic or accept a bounded disorder window.
+**Q4: When is a null key correct?** When events are independent (metrics, clicks for aggregate counting) and balance matters more than sequence.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Partition key choice and ordering/skew in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Ordering scope = one partition = one key value; never topic-wide.
+- Skew ratio = max partition rate / mean rate; investigate above ~2.
+- Consumer parallelism ≤ partition count.
+- High cardinality + even popularity is the ideal key; check both.
+- Salting spreads a hot key but pushes merge/resequencing to readers.
+- Partition-count increases remap keys and break per-key ordering across the change.

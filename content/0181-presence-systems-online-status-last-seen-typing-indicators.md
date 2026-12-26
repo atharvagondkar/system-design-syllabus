@@ -5,62 +5,64 @@ order: 181
 ---
 # Presence systems: online status, last-seen, typing indicators
 
-> 9.1 Real-time systems · Priority P0
+## Definition
+A presence system tracks whether users are online, away, or offline, when they were last seen, and ephemeral signals like typing indicators, and distributes those updates to interested parties (friends, chat participants) in near real time. Presence is soft state: derived from connection heartbeats, tolerant of brief inaccuracy, and expensive if implemented naively because every status change fans out to every watcher.
 
-## Why this matters
+## Intuition
+Presence feels trivial — a green dot — until scale arrives: a user with 1,000 friends toggling online creates 1,000 updates, and mobile networks flap connections constantly, generating storms of online/offline churn that mean nothing. Good presence design dampens flapping, batches updates, and accepts that "online" really means "a device was connected recently".
 
-Presence systems: online status, last-seen, typing indicators is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Device heartbeat] --> [Presence service: TTL state] --> [Watchers]
+[Typing event] ------> [Ephemeral pub/sub, 3-5s TTL] --> [Chat members]
+```
 
-Heartbeat TTLs in Redis, fan-out cost of presence updates, approximation at scale.
+## How it works / Formal theory
+Clients hold a WebSocket/long-poll connection to a gateway; gateways write presence to a fast store (Redis) keyed by user with a TTL refreshed by heartbeats:
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+SET presence:user123 {status: online, device: phone, ts} EX 60
+heartbeat every 20-30s refreshes TTL; expiry => offline, last_seen = expiry - TTL
+```
 
-## Deep dive
+Multi-device: presence aggregates per-device states (online if any device active; typing scoped to a conversation and device). Distribution: watchers subscribe to presence of their contacts/chat members; updates publish via pub/sub to gateways holding watchers. Fan-out cost is the core constraint: total updates = status changes × watchers per user. Mitigations: only distribute to users currently viewing relevant screens (subscribe on demand), coalesce rapid toggles (debounce offline by 10–30 seconds to absorb reconnects), batch updates per watcher, and cap watcher lists. Typing indicators are pure ephemeral pub/sub with short TTL (3–5 seconds, refreshed while typing, never persisted). Last-seen is persisted on disconnect/expiry, with privacy controls (hide last-seen, show only to contacts) enforced at read/distribution time. Approximate presence for huge audiences (a celebrity's followers) is sampled or omitted entirely.
 
-- **Heartbeat TTLs in Redis** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Fan-out cost of presence updates, approximation at scale** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: 10 million concurrent users, average 150 friends, each user toggles status (including flaps) 20 times/day. Naive fan-out: 10M × 20 × 150 = 30 billion updates/day, about 350k/sec average and far higher at peak — most delivered to watchers who are not looking. With on-demand subscription (watchers subscribe only for chats/contacts on screen, averaging 8 active subscriptions per online user) and 20-second offline debounce cutting flap toggles by 70%, updates fall to roughly 10M × 6 × 8 = 480M/day (~5.6k/sec). Typing indicators: 1 million concurrent conversations, typing events throttled to one per 3 seconds per typer, pub/sub only to conversation members — about 300k small messages/sec at peak, never touching a database.
 
-## How to reason about it in an interview
+Presence also interacts with battery and data usage: aggressive heartbeats keep radios awake on mobile devices. Platforms therefore piggyback presence on the existing push/long-lived connection where possible, lengthen heartbeat intervals when the app is backgrounded, and accept coarser presence (active in last 15 minutes) for background states. The product decision is how precise the green dot must be; engineering cost rises steeply as precision approaches real time for every contact. Aggregating presence at the gateway — one heartbeat refreshing user, device, and conversation subscriptions together — avoids multiplying traffic per feature.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Presence systems: online status, last-seen, typing indicators into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Sharding presence by user ID spreads heartbeat writes, but watcher subscriptions concentrate on popular users; caching hot presence values at gateways for a few seconds absorbs read spikes when many watchers open the same profile. Presence reads should also degrade gracefully: if the presence store is unavailable, showing no dot is better than failing the chat screen.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
 
-Suppose a team must apply Presence systems: online status, last-seen, typing indicators under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+| Mechanism | Freshness | Cost | Notes |
+|---|---|---|---|
+| Heartbeat + TTL in Redis | TTL granularity | Writes per heartbeat | Simple, robust to crashes |
+| Connection registry as presence | Immediate on connect/disconnect | Registry churn | Flapping without debounce |
+| Polling presence API | Poll interval | Request load | For low-scale or fallback |
+| On-demand subscription | Immediate for viewers | Low fan-out | Subscription management |
+| Broadcast to all friends | Immediate | Huge fan-out | Only small scale |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Flapping: mobile reconnects spamming online/offline to all watchers; debounce and coalesce.
+- Presence store as a single hot Redis; shard by user and keep values tiny.
+- Typing indicators persisted or sent through durable queues; they are ephemeral by definition.
+- Privacy leaks: last-seen/online visible to blocked users or non-contacts despite settings.
+- Multi-device conflicts: phone offline, desktop online, status flickers; aggregate per user.
+- Clock-based last-seen from client timestamps instead of server receipt time.
 
-- How would you measure whether Presence systems: online status, last-seen, typing indicators is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: How do you detect offline when a client crashes without disconnecting?** Heartbeat TTL expiry in the presence store; last-seen derived from last heartbeat.
+**Q2: A celebrity with 50M followers comes online. Fan-out?** Do not broadcast; presence for high-follower accounts is pull-based or omitted, and watchers fetch on view.
+**Q3: Typing indicator design?** Ephemeral pub/sub to conversation members, client throttles to one event per few seconds, receivers expire after ~5 seconds, nothing persisted.
+**Q4: Presence accuracy vs cost trade-off?** Debounce offline, subscribe on demand, batch; accept seconds of staleness for orders-of-magnitude less fan-out.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Presence systems: online status, last-seen, typing indicators in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Presence = heartbeat + TTL soft state; expiry means offline.
+- Fan-out = changes × watchers; subscribe on demand and debounce flaps.
+- Typing: ephemeral pub/sub, 3–5s TTL, never stored.
+- Aggregate multi-device state per user.
+- Enforce privacy (last-seen visibility) at distribution time.
+- High-follower accounts: pull-based presence, never broadcast.

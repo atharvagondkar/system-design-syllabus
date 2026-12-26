@@ -3,65 +3,93 @@ title: Cache invalidation strategies
 group: 4 · Caching
 order: 70
 ---
+
 # Cache invalidation strategies
 
-> 4.1 Cache placement & policies · Priority P0
+## Definition
 
-## Why this matters
+Cache invalidation is removing or updating cached copies when source data changes, so readers stop seeing stale values. Strategies include TTL expiry (passive), explicit delete/update on write, versioned keys (change the key instead of the value), tag-based purging (invalidate groups), and event-driven invalidation via change streams or pub/sub. The famous difficulty is not the mechanism but completeness: every write path, every cache layer, and every replica must be covered, or some reader somewhere sees the old value.
 
-Cache invalidation strategies is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Updating a phone number is easy; ensuring every printed directory, sticky note, and contact list reflects it is the hard part. Caches are sticky notes at scale. TTLs are agreeing sticky notes expire weekly. Explicit invalidation is phoning everyone who has a note. Versioned keys are issuing a new directory edition and telling people to use it. Each strategy trades freshness, complexity, and failure modes differently, and real systems layer several.
 
-Delete-on-write vs update-on-write, versioned keys, pub/sub invalidation, and the races each leaves open. Famously one of the hard problems.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Write --> DB updated --> invalidate: delete key / purge tag / bump version
+Readers: next read repopulates (cache-aside) or sees new versioned key
+Layers to cover: local, Redis, CDN, search index, derived aggregates
+TTL is the safety net when an invalidation is missed.
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Delete-on-write vs update-on-write** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Versioned keys** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Pub/sub invalidation, and the races each leaves open. Famously one of the hard problems** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Delete-on-write with cache-aside is the baseline: update DB, delete cache key, next read repopulates. Its gaps: other layers (CDN, local caches) need their own invalidation or short TTLs; derived/aggregated entries (lists containing the entity, search results, counts) must also be invalidated, which requires knowing dependencies — tag-based invalidation (surrogate keys in CDNs, tag sets in Redis) exists precisely for this: entries carry tags like product:123, and purging the tag evicts all entries containing it. The cost is tag-index memory and purge fan-out for popular tags.
 
-## How to reason about it in an interview
+Versioned keys avoid invalidation races: key includes a version (product:123:v42) bumped on write, or content hash for immutable assets; old versions age out via TTL/eviction. This is how static assets and CDN objects achieve perfect freshness without purge propagation delays, at the cost of storing versions and updating pointers. Event-driven invalidation via CDC (Debezium streaming DB changes) or transactional outbox events decouples writers from cache topology: any write, from any path, emits a change event that invalidates all layers — the most complete approach, with eventual consistency bounded by stream lag (usually sub-second to seconds).
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Cache invalidation strategies into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Race conditions deserve respect: the cache-aside repopulation race can resurrect stale values after delete; delayed double-delete, versioned values with compare-and-set, or short TTL backstops bound it. Invalidation storms are the dual risk: a bulk update invalidating millions of keys causes a miss storm on origin; mitigate with rate-limited purges, SWR serving during repopulation, and warming. Measure invalidation lag and stale-read rate as product metrics, not just cache hit ratio.
 
-## Worked example (hypothetical)
+```text
+delete-on-write: UPDATE db; DEL key (next read repopulates)
+versioned keys: key:vN, bump N on write; old versions expire by TTL
+tag purge: entries tagged product:123 evicted together; cost = tag fan-out
+```
 
-Suppose a team must apply Cache invalidation strategies under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+Write ─▶ DB commit ─▶ outbox/CDC event ─▶ invalidate Redis + CDN tags + local pub/sub
+Fallback: TTL bounds staleness if any invalidation path fails
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Cache invalidation strategies is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a marketplace updates a product's price. The price appears in Redis product entry, CDN product page, category listing pages, search index, and app-local fragments. Delete-on-write handles the Redis entry; CDN tag purge (tag product:123) clears product and listing pages; search index updates via CDC stream with about 2 s lag; local fragments expire within 5 s TTL. Worst-case stale price display is about 5 s, and checkout revalidates synchronously so no order is placed at a stale price. A bulk price update touching 500,000 products is rate-limited to purge 5,000 tags/s with SWR enabled, avoiding a self-inflicted origin stampede while still converging in 100 s.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Strategy | Freshness | Completeness | Cost/complexity | Fits |
+|---|---|---|---|---|
+| TTL only | Bounded by TTL | Automatic | Minimal | Display data, safety net |
+| Delete-on-write | Immediate (one layer) | Write paths must all comply | Low | Cache-aside CRUD |
+| Versioned keys | Immediate via pointer | Pointer must update | Storage of old versions | Assets, config, documents |
+| Tag purge | Seconds (propagation) | Groups/derived entries | Tag index, fan-out | CDN, listings, aggregates |
+| CDC/outbox events | Stream lag | All write paths covered | Pipeline to operate | Multi-layer, many writers |
+
+## Failure modes & traps
+
+- Invalidating the entity key but not derived entries — lists, counts, search results — that embed it.
+- Write paths that bypass the application (scripts, batch jobs, other services) skipping invalidation entirely.
+- Assuming CDN purge is instant and global; propagation takes seconds and must fit the freshness budget.
+- Bulk invalidation without rate limiting or SWR, stampeding origin with simultaneous misses.
+- No TTL backstop, so one missed invalidation serves stale data forever.
+
+## Interview follow-ups
+
+**Q: Delete or update the cached value on write?**
+
+Delete, to avoid concurrent-writer races leaving older values cached. Update-in-place needs versioning/CAS and is rarely worth it outside write-through stores.
+
+**Q: How do you invalidate derived data like listings?**
+
+Tag entries with constituent entity IDs and purge by tag, or version listing keys by a generation counter bumped on relevant writes. Dependency tracking is the core design work.
+
+**Q: When is CDC-based invalidation worth it?**
+
+When many writers/layers exist and completeness matters more than sub-second freshness. It covers bypassing write paths that application-level invalidation misses.
+
+**Q: How do versioned keys help CDNs?**
+
+New content gets a new URL/key, so no purge propagation is needed and old copies are harmless. Requires pointer updates (HTML referencing new asset URLs) and storage for old versions.
+
+**Q: What freshness can you honestly promise?**
+
+Worst case = max over layers of (invalidation lag or TTL). State it as a budget, measure stale-read rate, and revalidate synchronously where correctness demands it.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Cache invalidation strategies in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Layer strategies: TTL backstop + delete-on-write + tags/versioning + CDC events.
+- Derived entries need dependency tags; entity-only invalidation is incomplete.
+- Versioned keys sidestep purge propagation; old versions expire naturally.
+- Rate-limit bulk purges and serve stale during repopulation.
+- Promise a staleness budget; revalidate synchronously for correctness.

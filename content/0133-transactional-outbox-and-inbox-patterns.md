@@ -7,59 +7,78 @@ order: 133
 
 > 6.2 Consensus & coordination · Priority P0
 
-## Why this matters
+## Definition
 
-Transactional outbox and inbox patterns is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+The **transactional outbox** pattern solves dual-write inconsistency: instead of writing to a database and publishing an event as two separate operations (one can succeed without the other), the service writes business data and an outbox row describing the event in the *same* local transaction. A relay then publishes outbox rows to the broker and marks them sent. The **inbox** pattern is the consumer-side mirror: record processed message IDs in the same transaction as the handling logic, so redeliveries are detected and skipped. Together they deliver at-least-once publication with effectively-once processing.
 
-## Core intuition
+## Intuition
 
-Atomic DB-write-plus-event publishing, relay polling/CDC, dedupe on the consumer side. The reliable-events answer.
+The dual-write bug is silent and common: commit the order, crash before publishing OrderCreated, and downstream services never learn the order exists; or publish first, crash before commit, and downstream acts on an order that does not exist. No retry logic fixes the atomicity gap between two systems. The outbox moves the event into the one system that already gives atomicity — the local database transaction — and turns publication into a recoverable, repeatable relay step. Duplicates become possible; loss becomes impossible.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Service txn: [write order + write outbox row] --atomic commit--> DB
+Relay (poll or CDC) --> publish event --> Kafka/queue --> consumers
+Inbox: consumer records message id in same txn as its effect (dedupe)
+Kills dual-write inconsistency; delivery is at-least-once.
+```
 
-- **Atomic DB-write-plus-event publishing, relay polling/CDC, dedupe on the consumer side. The reliable-events answer** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Relay options: polling publisher (SELECT unpublished rows every 100 ms–1 s, publish, mark sent) — simple, adds latency and DB load; change data capture (Debezium reading the WAL) — low latency, no polling, more infrastructure. Ordering: publish in outbox insertion order per aggregate to preserve per-key ordering; use a monotonically increasing sequence. Cleanup: delete/archive published rows to keep the table small, with indexes on unpublished rows.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Transactional outbox and inbox patterns into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+BEGIN;
+  INSERT INTO orders (...);
+  INSERT INTO outbox (aggregate_id, event_type, payload) VALUES (...);
+COMMIT;
+Relay: publish outbox rows in order -> broker ack -> mark published
+Consumer inbox: BEGIN; INSERT INTO inbox(message_id) -- PK violation = duplicate, skip
+                ... apply effects ...; COMMIT;
+```
+
+The inbox makes consumer processing idempotent at the transaction level: either the message ID and its effects commit together, or neither does, so a crash mid-processing safely replays. Combined guarantee: at-least-once delivery + idempotent consumption = effectively-once effects, without distributed transactions.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Transactional outbox and inbox patterns under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: an orders service, 2,000 orders/sec, publishing to Kafka. Polling relay every 200 ms batches ~400 rows, publishes, marks sent; added event latency averages 100 ms, acceptable for downstream fulfilment. The relay crashes after publishing 300 of 400 rows but before marking them: on restart it republishes those 300 — duplicates downstream. Consumers with inbox tables keyed by event ID skip the duplicates in the same transaction as applying effects, so inventory decrements exactly once. Outbox growth: 2,000 rows/sec = 172M rows/day if never cleaned; a cleanup job deleting published rows older than an hour keeps the table near 7M rows worst-case, and a partial index on unpublished rows keeps polling fast. CDC relay would cut latency to tens of ms at the cost of operating Debezium/Kafka Connect.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Transactional outbox and inbox patterns is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Approach | Atomicity | Latency | Complexity | Risk |
+| --- | --- | --- | --- | --- |
+| Dual write (DB + publish) | None | Lowest | Low | Lost/phantom events |
+| Outbox + polling relay | Local transaction | +100 ms–1 s | Low–medium | Duplicates (handled by inbox) |
+| Outbox + CDC relay | Local transaction | Tens of ms | Medium–high | CDC pipeline operations |
+| Distributed transaction (XA) | Full | High | High | Blocking, coupling |
+| Listen-to-yourself (consume own events) | Via broker | Medium | Medium | Ordering/state rebuild care |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Relay publishing out of order across aggregates when consumers assume per-aggregate order; sequence per aggregate key.
+- Outbox table growing unbounded and polling queries slowing; index unpublished rows and clean up.
+- Consumers without idempotency/inbox, so relay duplicates become double effects.
+- Payload schema drift: outbox events are a public contract needing versioning like any API.
+- Marking rows published before broker acknowledgement, reintroducing loss.
+
+## Interview follow-ups
+
+**Q: Why not publish then commit, with retries?** A: The crash window between the two systems cannot be closed by retries; either order can produce phantom or lost events.
+
+**Q: Polling vs CDC relay?** A: Polling is simpler and usually enough; CDC gives lower latency and less DB load but adds pipeline operations.
+
+**Q: Does outbox give exactly-once?** A: It gives at-least-once publication; exactly-once effects need idempotent/inbox consumers.
+
+**Q: How preserve ordering?** A: Single relay publishing in insertion order, partition broker by aggregate ID, consumers process per key sequentially.
+
+**Q: Inbox table growth?** A: Prune IDs older than the broker's redelivery horizon; the dedupe window only needs to cover possible duplicates.
+
+Schema management for outbox events mirrors API versioning: additive changes are safe, removals and semantic changes need new event types or version fields, and consumers must tolerate unknown fields. Because outbox rows may sit unpublished during relay outages, deploy order matters — consumers that understand the new schema should ship before producers emit it. Retention of published rows also has a debugging benefit: keeping a day of outbox history lets operators replay events to a rebuilt consumer without returning to the source tables. Treat the outbox as an event log with a retention policy, not merely a transient queue.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Transactional outbox and inbox patterns in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Write data + outbox row in one local transaction; relay publishes at-least-once.
+- Inbox: message ID + effects in one transaction; duplicates skipped.
+- Polling relay simple (+~100 ms); CDC relay faster, more moving parts.
+- Clean published rows; index unpublished; order per aggregate.

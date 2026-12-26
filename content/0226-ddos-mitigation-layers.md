@@ -5,62 +5,73 @@ order: 226
 ---
 # DDoS mitigation layers
 
-> 11.2 Data protection & abuse · Priority P1
+## Definition
 
-## Why this matters
+Distributed denial-of-service mitigation defends availability against floods of traffic or requests intended to exhaust bandwidth, connection capacity, or application resources. Attacks layer by type: volumetric floods saturate links (UDP amplification, botnets), protocol attacks exhaust connection state (SYN floods), and application-layer attacks mimic legitimate requests against expensive endpoints. Defence is correspondingly layered — anycast absorption and scrubbing at the edge, CDN caching, rate limiting, WAF rules, and origin shielding — because no single control survives every attack shape, and the origin must never be directly reachable around the defences.
 
-DDoS mitigation layers is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+DDoS is an economics contest: attackers rent botnet capacity cheaply, defenders must absorb or discard it cheaper still. The winning moves happen far from your servers — traffic scrubbed at a global edge with terabits of capacity never reaches your link — and in making legitimate work cheap to serve from cache while expensive work requires authentication. A defence that only engages at the origin has already lost the bandwidth battle on the way there.
 
-Anycast absorption, L3/L4 vs L7 attacks, rate limiting, origin hiding.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Attack traffic] --> [Anycast edge / scrubbing] --> [CDN cache]
+                          --> [WAF + rate limits] --> [Shielded origin]
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Anycast absorption, L3/L4 vs L7 attacks** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Rate limiting, origin hiding** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Volumetric defence relies on scale: anycast networks spread attack traffic across global points of presence, scrubbing centres filter malicious patterns, and upstream providers null-route or rate-limit attack prefixes. Cloud shield services (AWS Shield, Cloudflare, Akamai, GCP Cloud Armor) productise this. Protocol defences include SYN cookies, connection rate limits, and state-table sizing. Application-layer defence is the subtle layer: requests look legitimate, so controls use behaviour — rate limits per IP/account, bot fingerprinting, CAPTCHA challenges, WAF rules on attack signatures, and caching so repeated requests never reach origin compute.
 
-## How to reason about it in an interview
+```
+attack classes: volumetric (bps) · protocol (pps/state) · application (rps on costly endpoints)
+defence order: anycast/scrubbing → CDN cache → WAF/rate-limit → origin (shielded, allowlisted)
+origin protection: only CDN/edge IPs may connect; origin IP never public
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break DDoS mitigation layers into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Origin shielding is the discipline that makes edge defence real: if attackers learn the origin IP — from DNS history, certificate logs, or error messages — they bypass the CDN entirely, so origin firewalls allowlist edge ranges and the origin hostname stays unguessable and unpublished. Autoscaling helps application-layer surges but is a cost-amplification risk under attack; scaling caps and budget alarms prevent the defence from becoming the bill. Graceful degradation tiers shed expensive features during attacks, preserving core journeys.
 
-## Worked example (hypothetical)
+Preparation is procedural: runbooks with provider escalation contacts, pre-agreed traffic-shedding priorities, attack dashboards distinguishing attack from legitimate viral load, and post-attack review of what the filters missed. Ransom DDoS and extortion add law-enforcement and communications dimensions beyond engineering.
 
-Suppose a team must apply DDoS mitigation layers under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a retailer faces a 400 Gbps UDP amplification flood during a sale — far beyond its 10 Gbps origin links, so any origin-side defence is irrelevant. Anycast edge absorption spreads the flood across global PoPs, scrubbing drops amplification patterns, and legitimate shoppers see only slight latency. Simultaneously, an application-layer attack hammers the search endpoint at 50,000 rps from residential proxies; CDN caching of popular searches, per-IP rate limits, and a WAF rule challenge suspicious fingerprints, while origin shielding ensures direct-to-origin attempts are refused. The sale proceeds; the attack's cost was absorbed by edge scale bought in advance, which is the entire strategy.
 
-- How would you measure whether DDoS mitigation layers is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Attack economics should inform where money goes: always-on edge protection for public surfaces, on-demand scrubbing for less exposed assets, and insurance-like capacity contracts sized to plausible attack volumes rather than record-breaking headlines. Legitimate-traffic protection during mitigation — allowlisting known partner ranges, prioritising authenticated users, shedding anonymous expensive work first — keeps revenue flowing while filters converge. Post-attack, filter rules that were improvised under fire need review, because emergency blocks left in place become next quarter's mysterious customer complaints.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Anycast + scrubbing edge | Absorbs volumetric floods at global scale before your links | Cost; dependence on provider; traffic hairpins through edge |
+| CDN caching + origin shielding | Legitimate load served from cache; origin unreachable directly | Cache-busting attacks need WAF/rate-limit layers behind it |
+| WAF + rate limiting + bot defence | Handles application-layer mimicry behaviourally | False positives hurt real users; rules need tuning under fire |
+| Autoscaling alone | Absorbs modest surges without new vendors | Cost amplification under attack; volumetric floods saturate links first |
+
+## Failure modes & traps
+
+- Origin IP publicly discoverable, letting attackers bypass every edge defence and hit servers directly.
+- Defence sized at the origin for volumetric attacks that saturate upstream links before reaching it.
+- Autoscaling without caps during an attack, converting a DDoS into a self-funded denial of wallet.
+- Rate limits that punish legitimate flash crowds identically to attacks, with no challenge-based differentiation.
+- No runbook or provider escalation path, improvising contacts and priorities mid-attack.
+- Expensive unauthenticated endpoints (search, export, report generation) exposed without caching or limits.
+
+## Interview follow-ups
+
+**Q1. Why must volumetric defence live at the edge?** The flood saturates your links before reaching origin servers; only anycast-scale absorption and scrubbing upstream can discard it.
+
+**Q2. What is origin shielding?** Origin accepts connections only from CDN/edge ranges and its address stays unpublished, so attackers cannot bypass edge defences.
+
+**Q3. How do you fight application-layer attacks?** Behavioural controls: caching, rate limits, bot fingerprinting, challenges, WAF rules — requests mimic users, so volume alone does not identify them.
+
+**Q4. Why cap autoscaling during attacks?** Unbounded scaling lets attackers spend your money; caps plus degradation tiers bound cost while protecting core journeys.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain DDoS mitigation layers in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Layers: anycast/scrubbing → CDN cache → WAF/rate-limit → shielded origin.
+- Volumetric (bps), protocol (state), application (costly rps) need different controls.
+- Origin allowlists edge IPs only; origin address never public.
+- Cache aggressively; expensive endpoints need auth, limits, challenges.
+- Cap autoscaling spend; pre-plan shedding priorities and escalation.

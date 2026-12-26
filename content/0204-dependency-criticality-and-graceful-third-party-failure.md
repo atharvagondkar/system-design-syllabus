@@ -5,62 +5,74 @@ order: 204
 ---
 # Dependency criticality and graceful third-party failure
 
-> 10.1 SLOs & failure handling · Priority P1
+## Definition
 
-## Why this matters
+Dependency criticality analysis classifies every external system a service relies on — databases, payment providers, auth, maps, email, third-party APIs — by what happens to user journeys when it fails, slows, or returns wrong data. Graceful third-party failure means designing so a dependency's outage degrades the product proportionally rather than totally: core journeys survive on fallbacks, queues, or cached data while dependent features pause. The premise is that dependencies fail on their schedule, not yours, and their SLO is a ceiling on yours unless the architecture decouples you from it.
 
-Dependency criticality and graceful third-party failure is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Your availability is the product of your dependencies' availabilities along any synchronous path: five 99.9% dependencies in series give roughly 99.5%, before your own code fails at all. The design question for each dependency is therefore not 'is it reliable?' but 'what do users experience during its worst hour?' If the honest answer is 'our homepage errors because the recommendations vendor is down', the vendor has been promoted, accidentally, to a core system.
 
-Hard vs soft dependencies, timeouts and fallbacks for external APIs, vendor outage playbooks.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Your service] --sync call--> [Third-party dependency]
+      |  timeout budget, cache, fallback, alternate provider
+      +-- composite availability = product of dependencies
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Hard vs soft dependencies** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Timeouts and fallbacks for external APIs, vendor outage playbooks** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Map dependencies per user journey and tier them: critical (checkout cannot complete without payments), important (search works without personalisation), optional (social sharing widgets). For each, define failure behaviour: timeout budget, circuit breaker, fallback (cache, static, queued retry, alternate provider), and user-visible messaging. Synchronous calls are the risk multiplier; converting to asynchronous patterns — accept the order, queue the email, reconcile the payment webhook later — removes dependencies from the user's critical path entirely.
 
-## How to reason about it in an interview
+```
+composite_availability = Π dependency_availability (series path)
+5 × 99.9% ≈ 99.5%  →  ~3.6 h/month down from dependencies alone
+timeout budget: Σ dependency timeouts < user-facing deadline
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Dependency criticality and graceful third-party failure into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Third-party specifics compound the risk: rate limits and quotas that throttle you during your peak, API version deprecations, regional outages, credential expiry, and their retry guidance conflicting with yours. Contracts and status pages help but are not architecture. Multi-provider strategies (two payment processors, two SMS vendors) buy independence at integration and reconciliation cost, and only help if failover between them is tested — an untested alternate is a second dependency, not redundancy.
 
-## Worked example (hypothetical)
+Observability must attribute failure: dashboards and alerts per dependency showing latency, error rate, and breaker state, so an incident's first question — us or them? — is answered in seconds. Error budgets should be partitioned mentally by dependency so a vendor's bad month visibly spends your budget and informs renewal or replacement decisions.
 
-Suppose a team must apply Dependency criticality and graceful third-party failure under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a booking platform calls payments (99.95%), maps (99.9%), email (99.9%), and a reviews widget (99.5%) synchronously while rendering confirmation. Series availability is about 99.25% — over five hours of monthly failure sourced outside the platform. Redesign: payment stays synchronous with a second processor as tested fallback; maps fall back to a static image and address text; email moves to a queue with retry; reviews load asynchronously and vanish silently on failure. Confirmation-page availability now tracks the payment path alone, near 99.95%, and a reviews-vendor outage becomes invisible. Nothing about the vendors improved; the architecture stopped amplifying them.
 
-- How would you measure whether Dependency criticality and graceful third-party failure is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Vendor management is part of the architecture: contractual SLOs with credits, status-page and incident-notification commitments, data-export and exit provisions, and periodic reviews of measured dependency performance against promises. Concentration risk deserves explicit mapping — five 'independent' dependencies may share one cloud region or one identity provider, so their failures correlate exactly when independence was the plan. Game days should include dependency failure injection, because fallback paths that have never carried production load are conjectures, however elegant the diagram looks.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Synchronous call, no fallback | Simplest integration; fresh data | Dependency outage = your outage; latency adds in series |
+| Cache/static fallback | Survives vendor outage; fast | Staleness; cache must be warmed and invalidated sanely |
+| Async queue + retry | Removes dependency from user path; absorbs outages | Eventual consistency; users need 'pending' states; dedupe required |
+| Multi-provider failover | Independence from single vendor failure | Double integration/reconciliation; failover must be drilled |
+
+## Failure modes & traps
+
+- Optional widgets and analytics beacons on the critical rendering path, able to hang or error the core page.
+- No timeout on a third-party call, so their slowness exhausts your thread pools — their incident becomes your cascade.
+- Assuming a vendor's 99.99% marketing number applies to your region, tier, and usage pattern without measuring it yourself.
+- Alternate provider integrated but never failed over to, discovered broken during the primary's outage.
+- Retries against a rate-limited vendor without backoff, converting throttling into a ban or a bigger bill.
+- Credentials, certificates, or quotas for a dependency expiring unmonitored, causing a self-inflicted 'third-party' outage.
+
+## Interview follow-ups
+
+**Q1. How do you tier dependencies?** By user-journey impact when they fail: critical blocks the journey, important degrades it, optional should be invisible when gone.
+
+**Q2. Why does series availability matter?** Availabilities multiply along synchronous paths, so several good dependencies compose into a mediocre system unless fallbacks or async patterns break the chain.
+
+**Q3. When is multi-provider worth it?** For critical dependencies where outage cost exceeds duplicate integration and reconciliation, and only with tested failover.
+
+**Q4. What do you monitor per dependency?** Latency percentiles, error rate, timeout and breaker state, quota headroom, and credential/cert expiry.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Dependency criticality and graceful third-party failure in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Series availability multiplies: 5 × 99.9% ≈ 99.5%.
+- Tier dependencies per journey: critical / important / optional.
+- Timeout + breaker + fallback for every synchronous third-party call.
+- Async queues remove dependencies from the user critical path.
+- Untested alternate provider is a second dependency, not redundancy.

@@ -2,7 +2,7 @@
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-Live site (once GitHub Pages is enabled): https://atharvagondkar.github.io/system-design-syllabus/
+Live site: https://atharvagondkar.github.io/system-design-syllabus/
 
 ## Build locally
 
@@ -15,5 +15,10 @@ No dependencies. Content lives in `content/*.md` (front matter: title, group, or
 
 ## Publishing
 
-`.github/workflows/pages.yml` builds and deploys on push to `main`.
-One-time setup: **Settings → Pages → Source: GitHub Actions**, then re-run the workflow.
+GitHub Pages deploys from branch `main`, folder `/docs` (free branch deploy).
+After editing `content/*.md`, rebuild and sync the static output before pushing:
+
+```bash
+python3 build_site.py --clean
+rsync -a --delete _site/ docs/
+```

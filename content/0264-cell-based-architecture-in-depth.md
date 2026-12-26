@@ -5,62 +5,61 @@ order: 264
 ---
 # Cell-based architecture in depth
 
-> 13.2 Tenancy, regions & platforms · Priority P1
+## Definition
+Cell-based architecture partitions a system into multiple independent cells, each a complete stack slice (compute, data, queues) serving a subset of tenants/users/requests, with a thin routing layer directing each request to its cell. A failure, bad deploy, or poison tenant inside one cell affects only that cell's share of traffic — blast radius is bounded by design rather than by hope. Cells generalise sharding from data to the whole system, and are the pattern behind large-scale systems at AWS (cellular architecture), Slack, and others needing predictable failure isolation at scale.
 
-## Why this matters
+## Intuition
+In a single global fleet, every deploy, config push, and pathological tenant is a global event. Cells convert global events into local ones: deploy to one cell, watch, proceed cell by cell; a cell failure degrades 1/N of users while the rest never notice. The price is duplicated capacity, a routing/placement layer, and the discipline that cells share as little as possible — shared dependencies reintroduce global blast radius through the back door.
 
-Cell-based architecture in depth is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Tenant] --> [Cell router] --> [Cell: app + DB + queue] x N
+   deploy/fail one cell = 1/N blast radius; no shared request-path deps
+```
 
-Cell sizing, routing layer, cell evacuation, shuffle sharding for tenant isolation.
+## How it works / Formal theory
+**Design elements.** (1) Routing layer: stateless, highly available, maps tenant/user/request key → cell via placement directory; must be simpler and more reliable than cells themselves (anycast/DNS/global LB plus lookup service). (2) Cell independence: own database/shards, queues, caches, config, deploy pipeline stages; shared services (identity, billing) are either replicated per cell or treated as global dependencies with explicit failure analysis. (3) Placement: tenants assigned to cells balancing load/size; migration tooling moves tenants between cells (rebalancing, evacuating a cell, graduating large tenants to dedicated cells). (4) Cell size: small enough to bound blast radius, large enough for efficiency — hypothetical: 20 cells → one cell failure affects 5% of tenants; deploy risk per step likewise. Capacity: cells absorb their own peaks; N+1 thinking per cell or spare cell capacity for evacuation.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**Operations.** Deploys roll cell by cell with bake time and automatic halt — a bad release burns one cell's error budget, not the fleet's. Incident response gains a lever: evacuate/shed a cell, shift its tenants. Observability per cell with fleet rollups; alerting distinguishes one-cell (local) from all-cell (global dependency) failures. Data: cross-cell queries/analytics via aggregation pipelines, not live joins; global features (search across tenants) designed as fan-out with partial results or central indexes fed by events.
 
-## Deep dive
+**Costs and limits.** Duplicated baseline capacity and per-cell overhead (minimum viable stack × N), placement/migration engineering, and feature consistency during staggered rollouts. Cells do not fix global dependencies (identity provider, DNS, a shared control plane) — those need their own isolation or acceptance as global risks. Start cells when blast-radius incidents or deploy fear justify them; premature cellularisation taxes a small system.
 
-- **Routing layer** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Cell evacuation, shuffle sharding for tenant isolation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: a collaboration SaaS with 40,000 tenants suffers two global incidents in a quarter: a bad config push and one tenant's import job saturating shared queues. Redesign into 10 cells, ~4,000 tenants each, placement by tenant ID hash with directory overrides for large tenants (top 5 get dedicated cells). Deploys roll one cell per 30 minutes with error-budget gates. Six months later: a bad deploy is halted after cell 1 (10% of tenants, 18 minutes) instead of global rollback; a poison tenant saturates its cell's queues while other cells' p99 is unchanged; one AZ event evacuates a cell's tenants to spare capacity in two neighbouring cells within the hour. Cost: ~15% infrastructure overhead from duplicated baselines and spare capacity, bought back in incident reduction and deploy confidence. Numbers illustrative; bounded blast radius is the measurable return.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
+| Dimension | Single global fleet | Cell-based |
+|---|---|---|
+| Bad deploy blast radius | 100% of users | 1/N per rollout step |
+| Poison tenant impact | Global queues/DB | Contained to its cell |
+| Capacity efficiency | Highest (shared peaks) | Duplicated baselines, spare capacity |
+| Operations | One pipeline, global pushes | Per-cell rollout, placement tooling |
+| Cross-tenant features | Easy live queries | Aggregation/fan-out design |
+| Global dependencies | Implicit everywhere | Must be explicitly minimised |
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Cell-based architecture in depth into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Failure modes & traps
+- **Shared database/control plane across cells**, reintroducing global blast radius while paying cell overhead.
+- **Routing layer as SPOF** or as complex as the cells it routes to.
+- **No tenant migration tooling**, so cells unbalance and evacuation is impossible.
+- **Cells too large** (2 cells = 50% blast radius) or too small (overhead dominates).
+- **Global config pushes** bypassing per-cell rollout discipline.
+- **Cross-cell live joins** in the request path coupling cells back together.
 
-## Worked example (hypothetical)
+## Interview follow-ups
+**Q: Cells versus sharding?** A: Sharding partitions data; cells partition the entire stack — compute, data, queues, config, deploys — per tenant subset. Cells bound failure and change blast radius, not just data scale.
 
-Suppose a team must apply Cell-based architecture in depth under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Q: How many cells?** A: Enough that one cell's failure/deploy is tolerable (often 5–10% of traffic) without overhead dominating. Size by blast-radius target, tenant distribution, and minimum viable stack cost.
 
-## Follow-up questions to expect
+**Q: What must never be shared between cells?** A: Databases, queues, and config pushes in the request path. Truly global services (identity) need replication or explicit acceptance as global dependencies with their own resilience design.
 
-- How would you measure whether Cell-based architecture in depth is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: How do deploys work with cells?** A: Cell-by-cell rollout with bake time and error-budget gates, automatic halt on regression. A bad release is contained to early cells and rolled back there.
 
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: Tenant migration between cells?** A: Placement directory plus data migration tooling (dual-write/CDC, verification, cutover) — required for rebalancing, evacuation, and graduating large tenants to dedicated cells.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Cell-based architecture in depth in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Independent stack slices per tenant subset; thin routing layer maps tenant → cell.
+- Blast radius = 1/N for failures, deploys, poison tenants; roll deploys cell by cell with gates.
+- Share nothing in the request path; global dependencies explicit and separately hardened.
+- Placement + migration tooling mandatory; spare capacity for cell evacuation.
+- Pay duplicated-baseline overhead (~10–20%) for bounded failure — when incidents justify it.

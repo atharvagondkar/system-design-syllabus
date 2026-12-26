@@ -6,62 +6,84 @@ order: 101
 # Wide-column stores (Cassandra/DynamoDB model)
 
 > 5.3 Database types & specialised stores · Priority P0
+## Definition
 
-## Why this matters
+Wide-column stores organise data by partition key and clustering keys: all rows sharing a partition key are stored together, sorted by clustering columns, and each row can carry a sparse, varying set of columns. Cassandra and DynamoDB are the exemplars, with different surfaces — Cassandra exposes CQL tables with partition/clustering keys and tunable consistency; DynamoDB exposes items under partition/sort keys with provisioned/on-demand capacity and global secondary indexes. Both are built for massive, predictable access patterns: queries must be designed first, and tables shaped to serve exactly those queries.
 
-Wide-column stores (Cassandra/DynamoDB model) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+A relational table is a spreadsheet you can interrogate any way you like, paying join/scan costs at query time. A wide-column table is a set of pre-sorted filing drawers: the partition key chooses the drawer, clustering keys order the folders inside, and a query is fast precisely because it opens one drawer and reads folders in order. Ask a question the drawers were not organised for — find all folders mentioning a word — and you are opening every drawer. Query-first design is not a slogan; it is the physical reality of the storage layout.
 
-Partition + clustering keys, query-first table design, tunable consistency. Core to feeds, messaging, time-series at scale.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Partition key --> rows stored together, sorted by clustering keys
+  (user_id, ts DESC): one partition = one user's timeline, range scan
+Cassandra: RF=3, per-query consistency (ONE/QUORUM/LOCAL_QUORUM)
+DynamoDB: partition+sort key; per-partition-key throughput ceilings
+```
 
-## Deep dive
+## How it works
 
-- **Partition + clustering keys** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Query-first table design, tunable consistency. Core to feeds** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Messaging, time-series at scale** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Data model.** Primary key = partition key + clustering columns. The partition key is hashed to determine node placement (Cassandra token ring; DynamoDB internal partitioning); rows within a partition are stored sorted by clustering keys, enabling efficient range scans inside a partition (`WHERE user_id = ? AND ts BETWEEN ...`). Columns beyond the key are sparse — rows need not share the same set — and updates are upserts at cell level with timestamps. Storage engines are LSM-based, so writes are sequential and compaction reclaims overwritten cells and tombstones.
 
-## How to reason about it in an interview
+**Query-first table design.** Enumerate access patterns, then create one table (Cassandra) or index (DynamoDB GSI) per pattern, duplicating data across tables as needed. Denormalisation is the norm: a messages-by-conversation table and a conversations-by-user table hold overlapping data written by the application or streams. Joins do not exist; if a screen needs data from two patterns, it makes two queries or the data was pre-joined at write time.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Wide-column stores (Cassandra/DynamoDB model) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+-- Cassandra: messages in a conversation, newest first
+CREATE TABLE messages_by_conversation (
+  conversation_id uuid, ts timestamp, message_id uuid,
+  sender_id uuid, body text,
+  PRIMARY KEY (conversation_id, ts, message_id)
+) WITH CLUSTERING ORDER BY (ts DESC);
+-- query: WHERE conversation_id = ? AND ts < ? LIMIT 50  (one partition)
+```
+
+**Consistency tuning.** Cassandra: per-query consistency levels (ONE, QUORUM, ALL, LOCAL_QUORUM) over replication factor, typically RF=3 with LOCAL_QUORUM reads/writes. DynamoDB: eventually consistent reads by default, strongly consistent reads per request, transactions for limited multi-item atomicity. Both resolve concurrent cell writes by last-write-wins timestamps (Cassandra) or item-level semantics (DynamoDB), so application design must tolerate or avoid concurrent writes to the same cell/item.
+
+**Capacity and partition limits.** A partition has practical size/throughput ceilings — exceeding about 1,000 write units / 3,000 read units per second for a single DynamoDB partition key value can throttle regardless of table capacity ([AWS partition-key guidance](https://aws.amazon.com/blogs/database/choosing-the-right-dynamodb-partition-key)); very large Cassandra partitions (order of 100 MB+ or millions of rows, workload-dependent) degrade repair and reads. Hot partitions and unbounded partitions (one user accumulating years of events in one partition) are the twin design failures; bucket by time (`(user_id, month)`) to bound partition size.
+
+**Secondary indexes** exist but are local/global with caveats: Cassandra secondary indexes scatter-gather and suit low-cardinality columns on small clusters; DynamoDB GSIs are separate replicated structures with their own capacity and eventual consistency. Prefer designing base tables for primary patterns and treating indexes as supplements.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Wide-column stores (Cassandra/DynamoDB model) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a chat system, 100 million messages/day (~1,200/sec average, 6,000 peak), history queries fetch latest 50 messages per conversation, inbox queries list a user's conversations by recency. Table 1: `messages_by_conversation` partitioned by conversation_id, clustered by ts DESC — history is one partition read. Table 2: `inbox_by_user` partitioned by user_id, clustered by last_activity DESC, storing conversation metadata and unread counts — inbox is one partition read. Sending a message writes Table 1 plus updates Table 2 rows for participants (fan-out on write, bounded by group size; mega-groups switch to fan-out on read). A celebrity conversation with 10,000 messages/sec would hotspot one partition: bucket by `(conversation_id, hour)` and merge recent buckets on read. Retention via TTL on message rows creates tombstones; compaction strategy and TTL alignment (time-window compaction) keep that manageable.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Wide-column stores (Cassandra/DynamoDB model) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Dimension | Wide-column | Relational | Document |
+|---|---|---|---|
+| Access model | Partition + clustering order | Any query, joins | Document fields, indexes |
+| Design method | Query-first, table per pattern | Normalise, query later | Aggregate-first |
+| Write scaling | Horizontal, LSM appends | Single-node ceiling | Sharding |
+| Consistency | Tunable/eventual, LWW cells | Strong ACID | Replica-set majority |
+| Ad-hoc queries | Poor; new table needed | Excellent | Moderate (pipeline) |
+| Best fit | Feeds, messaging, time-series at scale | Invariants, reporting | Variable-shape aggregates |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- **Modelling entities instead of queries,** then discovering primary access patterns scatter-gather or need filtering scans.
+- **Unbounded partitions** (all events for a user forever) degrading reads, repair, and compaction.
+- **Hot partitions** from celebrity keys or monotonic partition keys.
+- **ALLOW FILTERING / full scans** in Cassandra papering over wrong table design until production load arrives.
+- **Tombstone accumulation** from TTLs and deletes without compaction strategy to match (time-window compaction for TTL data).
+- **LWW surprises:** concurrent updates to the same cell silently discarding one writer's change.
+
+## Interview follow-ups
+
+**Q: Partition key vs clustering key?** A: Partition key decides node placement and which rows co-locate; clustering keys sort rows within the partition and enable range scans there.
+
+**Q: Why one table per query?** A: No joins and no efficient ad-hoc access; each table's key layout physically pre-sorts data for one access pattern, duplicating data across patterns.
+
+**Q: How do you bound partition size?** A: Add a bucket component (time window) to the partition key and merge buckets on read when needed.
+
+**Q: Consistency choices?** A: RF=3 with quorum reads/writes for balance; ONE for latency/availability with staleness; understand LWW cell resolution either way.
+
+**Q: When is wide-column wrong?** A: Ad-hoc queries, joins, strong multi-row transactions, or modest scale where relational simplicity wins.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Wide-column stores (Cassandra/DynamoDB model) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Query-first: partition key = drawer, clustering keys = order inside.
+- One table/index per access pattern; denormalise deliberately.
+- Bound partitions by bucketing; watch hot partitions and tombstones.
+- Tunable consistency + LWW: design writes to avoid same-cell races.

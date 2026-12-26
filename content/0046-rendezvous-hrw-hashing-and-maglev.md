@@ -3,63 +3,92 @@ title: Rendezvous (HRW) hashing and Maglev
 group: 3 · Load balancing & traffic
 order: 46
 ---
+
 # Rendezvous (HRW) hashing and Maglev
 
-> 3.1 Load balancers & routing · Priority P2
+## Definition
 
-## Why this matters
+Rendezvous hashing, also called highest random weight (HRW), assigns a key by computing a hash of (key, node) for every candidate node and choosing the node with the highest score; adding or removing a node only remaps keys for which that node was, or becomes, the winner — about 1/n of keys. Maglev is Google's load-balancing design that precomputes a large permutation table per backend and fills a lookup table of prime size (65,537 entries in the original paper) so that each backend gets an even share, lookups are O(1), and backend changes disrupt only a minimal fraction of flows.
 
-Rendezvous (HRW) hashing and Maglev is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+HRW is an election: every node draws a random number seeded by the key, and the highest draw wins the key. A new candidate only wins the keys where its draw beats all incumbents, which is exactly the minimal-disruption property, with no ring to maintain. Maglev is the precomputed seating chart version of the same idea: instead of holding an election per connection, it fills a big table once so that picking a seat by hashing the flow is instant and the chart changes as little as possible when a backend leaves.
 
-Alternative consistent-routing schemes and when they beat ring hashing. Depth signal for infra-leaning interviews.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+HRW: score = hash(key, node) for every node -> highest score wins
+     add node: only keys it wins (~1/n) remap; lookup O(n)
+Maglev: flow hash mod 65,537 -> table [A B C B A D ...] -> backend
+     O(1) lookup; table rebuilt on membership change, minimal disruption
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Alternative consistent-routing schemes and when they beat ring hashing. Depth signal for infra-leaning interviews** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+HRW's costs and benefits are duals. Lookup is O(n) hash computations per key, trivial for tens of backends, painful for thousands of shards at high request rates — optimisations include weighted HRW (score = −ln(u)/weight for capacity weighting), caching assignments, and two-level schemes. In return, HRW needs no vnode tuning, gives near-perfect balance in expectation, supports arbitrary weights naturally, and makes replica selection easy: take the top-R scoring nodes. It is used in Ceph's CRUSH-adjacent designs, some cache routers, and service-discovery based balancers where backend counts are modest.
 
-## How to reason about it in an interview
+Maglev's table construction is the interesting algorithm: each backend generates a pseudo-random permutation of table slots from its name hash; backends take turns claiming their next unclaimed slot (round-robin over permutations) until the table fills. This yields near-equal shares and, crucially, when a backend is removed and the table rebuilt, most entries keep their backend — the paper reports disruption close to the theoretical minimum, preserving connection affinity for stateful flows through a fleet of Maglev balancers that all compute identical tables from the same backend list. Table size being prime (65,537) avoids pathological patterns with the permutation strides. Health is handled by removing unhealthy backends from the set and recomputing, with all balancers converging on the same table deterministically.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Rendezvous (HRW) hashing and Maglev into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Choosing between ring, HRW, and Maglev is about scale and update patterns. Rings need vnode management but O(log n) lookup; HRW is simplest and weight-friendly but O(n); Maglev gives O(1) lookup and minimal disruption for connection balancing at the cost of table rebuilds and memory per balancer. All three share the core promise: membership changes move only about 1/n of assignments.
 
-## Worked example (hypothetical)
+```text
+HRW: owner(key) = argmax over nodes of hash(key, node)
+weighted HRW score = -ln(uniform_hash) / weight   (pick minimum)
+Maglev: table size M = 65,537 (prime); share per backend ≈ M / n entries
+```
 
-Suppose a team must apply Rendezvous (HRW) hashing and Maglev under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+key k: score(A)=0.31  score(B)=0.87  score(C)=0.55  ──▶ owner B, replicas B then C
+Maglev table: [A B C B A D C ...]  flow hash mod 65537 ──▶ backend
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Rendezvous (HRW) hashing and Maglev is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a session-affinity tier has 40 backends and 2 million active flows. A backend is drained for deployment. Under HRW or Maglev, about 1/40 = 2.5% of flows — 50,000 — remap, and only those belonging to the drained node need re-establishment; the other 97.5% keep their backend and their TCP connections through the balancer fleet. Under naive mod-n hashing, roughly 97.5% would remap instead, causing a reconnect storm. HRW lookup cost here is 40 hashes per new flow; at 20,000 new flows/s that is 800,000 hashes/s, negligible. If the tier grew to 2,000 backends at the same flow rate, HRW would need 40 million hashes/s per balancer and Maglev's precomputed table or a ring would be the better engineering choice.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Scheme | Lookup | Balance | Weights | Disruption on change | Best fit |
+|---|---|---|---|---|---|
+| Consistent hashing ring | O(log n) | Vnode-dependent | Via vnode count | ~1/n | Storage, large shard counts |
+| Rendezvous (HRW) | O(n) | Excellent | Native (weighted HRW) | ~1/n | Tens of backends, replica choice |
+| Maglev | O(1) table | Excellent | Via table share | Near-minimal | Connection LB at Google scale |
+| Mod-n | O(1) | Good | Awkward | ~all keys | Fixed fleets that never resize |
+
+## Failure modes & traps
+
+- Using HRW with thousands of nodes on a hot path without caching, then discovering hash computation dominates CPU.
+- Hashing (node, key) with a weak combiner so scores correlate across keys and balance collapses; use a proper hash of the pair.
+- Forgetting that Maglev balancers must share identical backend lists and health views, or the same flow lands on different backends via different balancers.
+- Treating minimal disruption as zero disruption: flows on a removed backend still die and clients must reconnect gracefully.
+- Ignoring weights when backends differ in capacity, overloading small nodes under any of these schemes.
+
+## Interview follow-ups
+
+**Q: HRW vs consistent hashing — when each?**
+
+HRW when node counts are modest (tens to low hundreds), weights matter, and simplicity wins. Ring when node/shard counts are large and O(log n) lookup or range streaming matters.
+
+**Q: How does weighted HRW work?**
+
+Transform each node's uniform hash u into −ln(u)/weight and pick the minimum; higher-weight nodes win proportionally more keys. This is the exponential-race trick and preserves minimal disruption.
+
+**Q: Why is Maglev's table size prime?**
+
+Permutation generation uses offset and skip derived from hashing the backend name; a prime table size guarantees the skip sequence cycles through all slots and avoids clustering patterns.
+
+**Q: How do replicas work under HRW?**
+
+Rank all nodes by score for the key and take the top R distinct nodes (respecting rack/AZ anti-affinity by filtering or two-level selection). Removal of one replica promotes the next-ranked node.
+
+**Q: What consistency do Maglev balancers need?**
+
+The same backend set and health state, so tables are identical; Google disseminates this via a controller. Transient disagreement causes some flows to remap, which TCP tolerates by reconnecting.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Rendezvous (HRW) hashing and Maglev in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- HRW: argmax hash(key,node); O(n) lookup, native weights, ~1/n remapping.
+- Weighted HRW: score = −ln(u)/weight, pick minimum.
+- Maglev: precomputed prime-size table (65,537), O(1) lookup, minimal disruption.
+- All three beat mod-n on membership change; choose by node count and lookup rate.
+- Identical inputs on every balancer/client are required for consistent assignment.

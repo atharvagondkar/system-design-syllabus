@@ -5,61 +5,63 @@ order: 165
 ---
 # Object storage internals: metadata, multipart upload
 
-> 8.1 Storage types & object storage · Priority P0
+## Definition
+Object storage separates data from metadata: object bytes live on storage nodes (usually erasure-coded), while a metadata service maps each key to its location, size, checksum, version, storage class, and user metadata. Multipart upload splits a large object into parts uploaded independently and in parallel, then assembled by a completion call that atomically makes the whole object visible. S3, GCS (compose/resumable uploads), and Azure Blob (block blobs with Put Block / Put Block List) all implement variants.
 
-## Why this matters
+## Intuition
+Uploading a 4 GB video over a mobile connection as one request means one dropped connection restarts everything. Multipart upload turns it into, say, 400 independent 10 MB parts: failures retry one part, parts upload in parallel to fill bandwidth, and the object appears only when every part is present. Internally, the metadata index is the real database of the system; the bytes are comparatively dumb.
 
-Object storage internals: metadata, multipart upload is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Client] --presigned URLs--> [Object storage: parts 1..N]
+   |                               |
+   +-- create/complete --> [App + metadata DB] --> [Object: key->parts]
+```
 
-Multipart chunked uploads, presigned URLs, eventual/strong consistency of S3 today, lifecycle tiers.
+## How it works / Formal theory
+S3 multipart: `CreateMultipartUpload` returns an upload ID; `UploadPart` (5 MB minimum part size except the last, up to 10,000 parts, so part size must grow for very large objects) returns an ETag per part; `CompleteMultipartUpload` lists parts and the service concatenates them logically — often without copying bytes, by recording a part manifest in metadata. `AbortMultipartUpload` discards parts; lifecycle rules should auto-abort incomplete uploads after N days or orphaned parts bill forever. The object's ETag for multipart uploads is an MD5 of part MD5s with a `-N` suffix, not a content MD5 — a classic integration bug. Metadata operations are the scaling constraint: the index is partitioned by key hash or prefix range, and request rates per prefix (S3 historically 3,500 PUT / 5,500 GET per second per prefix, now auto-scaling) mean key design with entropy in early characters still helps some systems. Versioning keeps prior object versions under the same key; delete markers hide rather than erase. Strong read-after-write consistency requires the metadata service to linearise writes, which modern S3/GCS do.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+max object = parts(<=10,000) x part_size   -> 5 TB needs >=512 MB parts
+upload time ≈ object_size / min(client_bw, parallelism x per-stream_bw)
+retry cost   = one part, not the whole object
+```
 
-## Deep dive
+Presigned URLs delegate upload directly from client to storage with time-limited signatures, keeping application servers out of the data path; the app records intent in its database and confirms completion via callback or polling `HeadObject`.
 
-- **Multipart chunked uploads, presigned URLs, eventual/strong consistency of S3 today, lifecycle tiers** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: a 2 GB file uploads from a client with 50 Mbps effective bandwidth. Single-stream at 20 Mbps per connection takes about 800 seconds and any failure restarts it. Multipart with 16 MB parts gives 128 parts; 8 parallel streams saturate 50 Mbps, finishing in roughly 320 seconds, and a failed part retries 16 MB (~2.6 seconds). The service issues presigned URLs for each part, the client uploads directly to storage, then calls the app to complete. The app verifies part ETags and total size before completing, and a lifecycle rule aborts uploads incomplete after 24 hours. Storage cost of abandoned parts is otherwise invisible: 10,000 abandoned 2 GB uploads are 20 TB billed until someone notices.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Object storage internals: metadata, multipart upload into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+| Upload method | Parallelism | Resume | Max size | Notes |
+|---|---|---|---|---|
+| Single PUT | None | No | 5 GB (S3) | Simple, small objects |
+| Multipart | Yes, per part | Per part | 5 TB | ETag is not content MD5 |
+| Resumable (GCS) | Limited | Byte-range resume | 5 TB | Session URI based |
+| Block blob (Azure) | Yes, per block | Per block | ~190 TB | Commit block list defines object |
+| Presigned single PUT | None | No | 5 GB | Client-direct, app out of path |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+- Incomplete multipart uploads billing indefinitely without lifecycle abort rules.
+- Comparing multipart ETag to a locally computed MD5 and concluding corruption.
+- Part size too small for the object: 10,000-part ceiling hit mid-upload of a huge file.
+- Completing an upload with missing/duplicated parts, or completing twice from racing clients.
+- Sequential keys (timestamps, incrementing IDs) creating hot metadata partitions in systems that partition by prefix.
+- Trusting client-reported completion without verifying size/checksum server-side before marking the file available.
+- Presigned URLs with excessive expiry or overly broad permissions leaked in logs.
 
-Suppose a team must apply Object storage internals: metadata, multipart upload under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
-
-## Follow-up questions to expect
-
-- How would you measure whether Object storage internals: metadata, multipart upload is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: Design resumable upload for a 10 GB file on flaky mobile.** Multipart with presigned part URLs, client persists upload ID and completed parts, resumes missing parts, server verifies and completes; abort lifecycle for abandonment.
+**Q2: Why is the metadata service the hard part?** It must linearise writes, serve list/get at huge request rates, and stay consistent while bytes are spread across nodes; data placement is comparatively easy.
+**Q3: Object appears partially uploaded to readers — possible?** No: multipart completion is atomic; readers see the old object or the new one. Single PUT is likewise atomic.
+**Q4: How do you verify upload integrity?** Per-part checksums (CRC32C/SHA256) validated by the service, plus whole-object checksum where supported; do not rely on multipart ETag.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Object storage internals: metadata, multipart upload in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Multipart: create → upload parts (≥5 MB, ≤10,000) → complete (atomic) or abort.
+- Part size must scale: 5 TB object needs ≥512 MB parts.
+- Multipart ETag = MD5 of part MD5s + `-N`; not a content hash.
+- Lifecycle-abort incomplete uploads or pay for orphaned parts.
+- Presigned URLs keep app servers out of the data path; verify server-side before publishing.
+- Metadata index partitioning makes key entropy matter.

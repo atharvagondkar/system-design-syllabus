@@ -7,61 +7,77 @@ order: 124
 
 > 6.2 Consensus & coordination · Priority P0
 
-## Why this matters
+## Definition
 
-Raft: leader election, log replication, safety is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Raft is a consensus algorithm for replicating a log across servers so they behave as one reliable state machine despite crashes. It decomposes consensus into leader election, log replication and safety rules. At any time each server is leader, follower or candidate; time is divided into terms, each with at most one leader. Clients send commands to the leader, which appends them to its log, replicates to followers, and marks entries committed once a majority stores them; committed entries are applied to the state machine in order on every server.
 
-## Core intuition
+## Intuition
 
-Terms, randomised election timeouts, log matching, commit index. Explicitly expected micro-topic; be able to whiteboard it.
+Raft's insight is understandability through a strong leader: instead of peers negotiating every decision, one leader sequences everything and followers passively copy. If the leader dies, followers notice missing heartbeats, elect a replacement from among the most up-to-date logs, and continue. Majority quorums are the safety net: any two majorities overlap, so a new leader necessarily contains every committed entry, and two leaders in the same term are impossible.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Followers --election timeout, no heartbeat--> Candidate (term+1)
+Candidate --RequestVote--> majority grants --> Leader
+Leader --AppendEntries (log)--> Followers; commit when majority stored
+Safety: one leader per term; committed entries never lost/overwritten.
+```
 
-- **Randomised election timeouts** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Log matching, commit index. Explicitly expected micro-topic** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Be able to whiteboard it** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Election: followers that hear nothing for a randomised election timeout (typically 150–300 ms in the paper) become candidates, increment term, vote for themselves and request votes. A candidate wins with a majority, provided its log is at least as up-to-date as voters' (compare last log term, then length). Randomised timeouts make split votes rare and self-resolving.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Raft: leader election, log replication, safety into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Replication: the leader appends entries, sends AppendEntries RPCs (also heartbeats), and advances the commit index when a majority has stored an entry from its current term. Followers delete conflicting suffixes to match the leader's log. Safety rests on: election restriction (only up-to-date logs can lead), leader completeness (committed entries appear in every future leader), and state-machine safety (same index + term ⇒ same command everywhere). Membership changes use joint consensus or single-server changes; snapshots compact the log.
+
+```
+Cluster 3: tolerates 1 failure. Cluster 5: tolerates 2. Cluster 4: tolerates 1 (worse value).
+Commit rule: entry committed when stored on majority AND from leader's current term.
+Election timeout >> heartbeat interval (e.g. 150-300 ms vs 50 ms) to avoid false elections.
+```
+
+Linearizable reads need care: a deposed leader may not know it was replaced, so reads use leader leases, ReadIndex (confirm leadership with a heartbeat round), or go through the log.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Raft: leader election, log replication, safety under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a 5-node Raft group for configuration data, heartbeat 50 ms, election timeout 150–300 ms randomised. The leader crashes. Followers miss heartbeats; the first timeout fires after ~170 ms, that follower becomes candidate for term 42, collects votes from 2 others (majority of 5 = 3 including itself), and leads within roughly 200–300 ms of the crash. Writes pause during election but none committed are lost: any entry stored on 3 of 5 nodes intersects the 3 voters, and the election restriction ensures the winner holds it. Uncommitted entries on the old leader may be overwritten — clients must handle ambiguous outcomes with idempotency keys or session tracking. Throughput is leader-bound: batching and pipelining let production Raft (etcd, CockroachDB ranges) sustain tens of thousands of writes/sec per group.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Raft: leader election, log replication, safety is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Aspect | Raft | Multi-Paxos | Leaderless quorum |
+| --- | --- | --- | --- |
+| Ordering | Single leader sequences log | Leader sequences after prepare phase | No total order; siblings possible |
+| Failover | Election, ~hundreds of ms | Leader re-election similar | No failover; any node serves |
+| Availability | Majority required | Majority required | Sloppy quorum can exceed majority availability |
+| Read consistency | Lease/ReadIndex for linearizable | Similar techniques | R+W>N plus reconciliation |
+| Understandability | Designed for it | Notoriously subtle | Simple ops, hard conflict semantics |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Even cluster sizes: 4 nodes tolerate 1 failure like 3, with more cost and slower elections. Use 3 or 5.
+- Serving linearizable reads from a possibly-deposed leader without lease/ReadIndex checks.
+- Election timeouts too tight versus GC pauses or network jitter, causing flapping leadership.
+- One giant Raft group for all data: leader throughput and snapshot size become the ceiling; shard into many groups (multi-Raft).
+- Assuming committed means applied everywhere; followers apply asynchronously, so follower reads lag.
+
+## Interview follow-ups
+
+**Q: Why randomised election timeouts?** A: To desynchronise candidates so one usually wins before others start competing elections; fixed timeouts cause repeated split votes.
+
+**Q: What prevents two leaders in one term?** A: Each server votes once per term and winning needs a majority; two majorities intersect, so both cannot win.
+
+**Q: Why can a leader only commit current-term entries by counting replicas?** A: An old-term entry stored on a majority might still be overwritten by a future leader; committing a current-term entry commits the prefix safely (the paper's Figure 8 scenario).
+
+**Q: How scale Raft beyond one leader?** A: Multi-Raft: shard data into ranges, each with its own group and leader, balancing leaders across nodes (CockroachDB, TiKV).
+
+**Q: Raft vs Paxos in one line?** A: Same guarantees; Raft trades some generality for a strong-leader structure that is easier to implement correctly.
+
+Operationally, Raft groups need disk-fsync discipline (a vote or log entry acknowledged before fsync can be lost and break safety), snapshot transfer for lagging followers, and membership-change care during node replacement. Monitoring should cover leader changes per hour, commit latency, follower lag in entries, and snapshot size. Frequent elections are a symptom — of overloaded leaders, tight timeouts, or network trouble — and treating them as normal hides the underlying fault until a partition makes it decisive.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Raft: leader election, log replication, safety in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Terms, one leader per term, majority quorums intersect.
+- Election restriction + commit rule ⇒ leader completeness, no committed loss.
+- 3 nodes tolerate 1 failure, 5 tolerate 2; avoid even sizes.
+- Election timeout randomised, ≫ heartbeat interval.
+- Linearizable reads need lease or ReadIndex; follower reads may lag.

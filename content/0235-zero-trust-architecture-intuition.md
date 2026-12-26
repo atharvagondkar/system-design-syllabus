@@ -5,62 +5,59 @@ order: 235
 ---
 # Zero-trust architecture intuition
 
-> 11.2 Data protection & abuse · Priority P2
+## Definition
+Zero-trust architecture is a security model that grants no implicit trust based on network location: every request — user to application, service to service, device to resource — is authenticated, authorised, and encrypted as if it originated on an open network. NIST SP 800-207 frames it around identity, device posture, and policy evaluated per request, replacing the castle-and-moat model where being inside the corporate LAN or VPN conferred broad access. 'Never trust, always verify' is the slogan; the engineering content is identity-aware proxies, mutual TLS between services, short-lived credentials, and least-privilege authorisation enforced close to each resource.
 
-## Why this matters
+## Intuition
+The old model assumed attackers were outside and employees inside, so one phished VPN credential or one compromised laptop became lateral movement across a flat network. Zero trust assumes breach: the network is hostile everywhere, so each hop must prove who it is and what it may do. Google's BeyondCorp is the reference deployment — employees access internal apps from any network through an identity-aware proxy checking user, device certificate, and context, with no privileged LAN at all.
 
-Zero-trust architecture intuition is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[User/device] --> [Identity-aware proxy: verify every request]
+[Service] <==mTLS + short-lived creds==> [Service]  (no trusted network)
+```
 
-Identity-aware proxies, per-request verification, micro-segmentation.
+## How it works / Formal theory
+**Building blocks.** (1) Strong identity: phishing-resistant MFA/passkeys for humans; workload identity (SPIFFE/SPIRE, cloud IAM roles, Kubernetes service accounts projected as short-lived tokens) for services — no shared static API keys. (2) Device posture: managed-device certificates, disk encryption, OS patch level, EDR presence, evaluated at access time. (3) Policy engine and enforcement points: an identity-aware proxy / API gateway / service-mesh sidecar intercepts each request, checks policy (who, what device, what resource, what context — time, geography, risk score), and only then forwards. Policy as code (OPA/Rego, Cedar) keeps decisions versioned and testable. (4) Micro-segmentation: services accept connections only from authorised identities via mTLS, so a compromised frontend cannot talk directly to the payments database. (5) Short-lived, narrowly scoped credentials: tokens living minutes to an hour, scoped to audience and action, so theft has a small window. (6) Continuous verification: session risk re-evaluated on sensitive actions (step-up authentication for exporting data or changing payout details), not only at login.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**Decision maths.** Traditional VPN: one authentication grants reachability to potentially thousands of internal hosts — blast radius ≈ network size. Zero trust: each request is authorised for one resource, so a stolen session token's value is bounded by its scope and TTL. If tokens live 15 minutes instead of 12 hours, the exploitation window shrinks 48x; audience-scoping means a token for the wiki cannot be replayed against the billing API at all.
 
-## Deep dive
+**Migration path.** Inventory applications and data flows; put identity-aware access in front of the highest-value apps first; issue workload identities and enable mTLS in permissive (log-only) mode, then enforce; segment databases behind service identities; retire VPN paths application by application. It is a multi-quarter programme, not a product purchase — vendors sell components, the architecture is yours.
 
-- **Identity-aware proxies** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Per-request verification, micro-segmentation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: a 2,000-employee company replaces VPN access to 60 internal apps. Phase 1: SSO with passkeys and device certificates; identity-aware proxy in front of all 60 apps; policy allows finance apps only from managed devices with current OS, read-only from unmanaged. Phase 2: service-to-service mTLS via mesh sidecars, SPIFFE identities per workload, database security groups accept only the owning service's identity. Phase 3: VPN decommissioned except break-glass. Expected effect, stated as a model not a promise: a phished password alone now yields nothing (passkey + device cert required); a compromised web server can reach only the APIs its identity is authorised for — say 3 downstream services instead of a /16 network of 65,000 addresses. Costs: proxy latency adds single-digit milliseconds in-region; policy authoring and device enrolment are the real project, roughly two quarters for a small platform team.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
+| Model | Trust basis | Lateral movement | User friction | Operational cost |
+|---|---|---|---|---|
+| Perimeter/VPN | Network location | Easy once inside | VPN connect, split-tunnel pain | Low initially, breach-prone |
+| Zero trust (identity-aware proxy) | User + device + context per request | Bounded by policy per app | SSO, mostly invisible | Policy/device management |
+| mTLS service mesh | Workload identity per hop | Bounded by service authorisation | None for users | Cert lifecycle, sidecar overhead |
+| Full zero trust (both + micro-segmentation) | Identity everywhere | Minimal; assume-breach contained | Step-up only for sensitive actions | Highest; platform team required |
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Zero-trust architecture intuition into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Failure modes & traps
+- **Buying a 'zero trust product'** and declaring victory while service-to-service traffic remains unauthenticated on a flat network.
+- **Trusting IP allowlists as identity** — cloud NATs and shared egress make IPs weak, spoofable context at best.
+- **Long-lived tokens** (30-day sessions, static API keys) recreating the VPN credential problem in a new shape.
+- **Policy in the proxy only**, with direct-to-origin paths still open; enforcement must be unavoidable, origins accept only proxy/mesh identities.
+- **Ignoring break-glass**: identity provider outage must not lock out incident response; design audited emergency access.
+- **Device posture as a one-time check** at enrolment rather than per-access evaluation.
 
-## Worked example (hypothetical)
+## Interview follow-ups
+**Q: Is zero trust just removing the VPN?** A: No. Removing VPN without per-request identity, device, and policy checks just exposes apps. The substance is authenticated, authorised, encrypted access to each resource, plus workload identity east-west; VPN removal is a consequence.
 
-Suppose a team must apply Zero-trust architecture intuition under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+**Q: How do services authenticate without shared secrets?** A: Workload identity: the platform attests the workload (SPIFFE/SPIRE, cloud metadata, projected service-account tokens) and issues short-lived certificates/tokens; mTLS then authenticates both ends of every hop.
 
-## Follow-up questions to expect
+**Q: What happens when the identity provider is down?** A: Cached policy and existing short-lived tokens keep current sessions working briefly; new access fails closed for sensitive apps. Break-glass accounts with hardware keys and heavy auditing cover incident response.
 
-- How would you measure whether Zero-trust architecture intuition is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: Where does authorisation live — proxy or service?** A: Both: coarse policy (who/device/context) at the proxy or mesh, fine-grained object-level authorisation in the service that owns the data. The proxy cannot know whether user A owns invoice 123.
 
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: How do you start without boiling the ocean?** A: Inventory flows, front the highest-value apps with identity-aware access, issue workload identities in log-only mode, enforce mTLS service by service, and retire network paths as coverage grows.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Zero-trust architecture intuition in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- No trust from network location; authenticate + authorise + encrypt every request (NIST SP 800-207).
+- Humans: passkeys/MFA + device certs/posture; workloads: SPIFFE/cloud identity, mTLS, no static keys.
+- Policy engine + enforcement at proxy/mesh; origins accept only those identities.
+- Short-lived, audience-scoped tokens; step-up auth for sensitive actions.
+- BeyondCorp is the reference; migration is phased, break-glass access is mandatory.

@@ -7,60 +7,77 @@ order: 135
 
 > 6.2 Consensus & coordination · Priority P0
 
-## Why this matters
+## Definition
 
-Ordering guarantees: per-key, causal, total order is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Ordering guarantees specify the sequence in which operations or messages are observed. **Total order**: all observers see all operations in one identical sequence. **Per-key (partition) order**: operations on the same key are ordered; different keys interleave arbitrarily. **Causal order**: if operation A causally precedes B (B's author had seen A), everyone observes A before B; concurrent operations may order differently per observer. **FIFO order**: messages from one sender arrive in send order. Stronger ordering costs throughput and availability; the design task is choosing the weakest order the product actually needs.
 
-## Core intuition
+## Intuition
 
-Partition-key ordering, sequence numbers, when global order is unaffordable. Chat/feed/payment designs hinge on this.
+Most systems do not need a global sequence of everything; they need the sequence that protects their invariants. A bank needs order per account, not between unrelated accounts. A chat room needs a shared order per room so everyone reads the same conversation, but rooms are independent. Forcing total order across all keys creates a single sequencing bottleneck — one leader, one partition — whose throughput caps the system and whose failure halts everything.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Per-key order:   key K events --> one partition --> in order
+Causal order:    reply after parent, across keys (vector/HLC stamps)
+Total order:     single sequence for all (one partition/leader, bottleneck)
+No order:        max parallelism, consumer must tolerate any sequence
+```
 
-- **Partition-key ordering** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Sequence numbers, when global order is unaffordable. Chat/feed/payment designs hinge on this** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Mechanisms: single leader/sequencer assigning sequence numbers (total order, bottleneck); partitioning by key with order within partition (Kafka partitions, Kinesis shards — per-key order, parallel across keys); vector clocks/dependency tracking for causal order without coordination; consensus log for total order with fault tolerance (Raft/Paxos). Ordering interacts with retries: a retried message can arrive after its successor unless producers are idempotent and consumers dedupe by sequence.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Ordering guarantees: per-key, causal, total order into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+Total order throughput ceiling: sequencer rate, e.g. 50k-200k ops/sec per leader
+Per-key order: throughput scales with partitions; hot key = single-partition ceiling
+Causal order: no sequencer; metadata (vectors/dependencies) instead of coordination
+Kafka: order guaranteed within a partition only; key choice defines the ordering scope
+```
+
+Sequence numbers per key also enable gap detection: a consumer seeing seq 1, 2, 4 knows 3 is missing and can wait, fetch, or proceed with a stated policy.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Ordering guarantees: per-key, causal, total order under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: an order-events pipeline, 100,000 events/sec, events per order must apply in sequence (created → paid → shipped). Total order through one partition caps at, say, 20,000/sec — 5x short. Partition by order ID across 50 partitions: each order's events stay ordered, aggregate throughput reaches 100,000/sec with headroom, and consumers process partitions in parallel. The failure mode shifts to hot keys: one celebrity order generating 5,000 events/sec still fits one partition, but a single key at 50,000/sec would saturate it; mitigation is sub-keying where semantics allow, or accepting the cap for that key. Causal order would suffice for a social feed (replies after parents) without any partitioning constraint, at the cost of dependency metadata per event.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Ordering guarantees: per-key, causal, total order is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Guarantee | Scope | Mechanism | Throughput | Fits |
+| --- | --- | --- | --- | --- |
+| Total order | All operations | Leader/consensus log | Sequencer-bound | Ledgers, config, locks |
+| Per-key order | Same key | Partitioning by key | Scales with partitions | Orders, accounts, chat rooms |
+| Causal order | Cause before effect | Vectors/dependencies | High, no coordination | Feeds, comments, collaboration |
+| FIFO per sender | One producer | Single connection/queue | Per-sender bound | Command streams |
+| No order | None | Any | Highest | Metrics, likes, logs |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Assuming broker-wide ordering when the guarantee is per-partition; key choice silently defines scope.
+- Retries reordering messages: producer retries without idempotence can deliver successors first.
+- Parallel consumers processing one key concurrently, breaking per-key order at the application layer.
+- Hot-key saturation mistaken for a broker problem; ordering scope makes one partition the ceiling.
+- Paying total-order latency/availability costs for data needing only causal or per-key order.
+
+## Interview follow-ups
+
+**Q: How does Kafka ordering work precisely?** A: Order is preserved within a partition; producers key messages so related events share a partition; consumers must not parallelise within a partition carelessly.
+
+**Q: When is total order genuinely required?** A: Single shared state machine semantics: consensus logs, global ledgers, leader election, configuration versions.
+
+**Q: Causal vs per-key order?** A: Per-key orders everything about one entity; causal orders only cause-effect pairs across entities, allowing more concurrency.
+
+**Q: How detect missing messages?** A: Per-key sequence numbers; gaps trigger wait/fetch/alert policies depending on latency budget.
+
+**Q: Ordering and exactly-once interaction?** A: Idempotent producers preserve order across retries within Kafka; consumers still need dedupe for effectively-once effects.
+
+Ordering decisions should be recorded per data flow, because defaults differ by platform and are easy to misremember: SQS standard queues offer best-effort ordering while FIFO queues order per message group; Kafka orders per partition; RabbitMQ orders per queue with single-consumer caveats. A design that assumes ordering the platform does not provide fails intermittently under retries and scaling events — the hardest class of bug to reproduce. Where ordering matters, add sequence numbers and consumer-side gap handling so violations are detected loudly rather than absorbed silently into corrupted state.
+
+Ordering also interacts with schema and versioning: consumers applying events out of order may encounter newer schema versions before older ones, so tolerant readers and explicit event versions are part of ordering design. Documenting the ordering scope on each topic or queue — total, per-key with the key named, causal, or none — prevents consumers from silently assuming stronger guarantees than producers provide.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Ordering guarantees: per-key, causal, total order in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Total > per-key > causal/FIFO > none, in strength and in cost.
+- Partitioning by key is the standard per-key ordering mechanism; hot keys cap out.
+- Causal order needs metadata, not coordination.
+- Retries and parallel consumers are where ordering quietly breaks.

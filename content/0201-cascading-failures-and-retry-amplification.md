@@ -5,62 +5,72 @@ order: 201
 ---
 # Cascading failures and retry amplification
 
-> 10.1 SLOs & failure handling · Priority P0
+## Definition
 
-## Why this matters
+A cascading failure is a fault that propagates and amplifies through a system: one component slows or fails, its callers queue, retry, and time out, consuming their own resources until they fail their callers in turn. Retry amplification is the sharpest mechanism — each layer retrying a failing dependency multiplies request volume geometrically, so a struggling service receives many times its normal load precisely when it can least handle it. Cascades turn a single-instance or single-dependency problem into a system-wide outage, and most large outages are cascades rather than initial faults.
 
-Cascading failures and retry amplification is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Traffic jams are the everyday model: one stalled car makes drivers brake, brake lights make the next drivers brake harder, and the jam outlives the stall. Retries are drivers honking and swerving into side streets, flooding them too. The system-level lesson is that local recovery behaviour — retry, queue, wait — is globally destructive when everyone does it at once against a shared bottleneck. Stability requires deliberately giving up: fail fast, shed load, and cap total retry work.
 
-How retries, queues and thread exhaustion propagate failure; metastable failures that persist after trigger removal.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Client] -retry-> [Service A] -retry-> [Service B] -retry-> [DB]
+  attempts multiply: (1+r)^layers; slow dependency -> queue pile-up
+  defences: timeouts, backoff+jitter, retry budget, circuit breaker
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Queues and thread exhaustion propagate failure** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Metastable failures that persist after trigger removal** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+The arithmetic is unforgiving. If a client retries 3 times, its gateway retries 3 times, and the service retries its database call 3 times, one user request can become 27 backend attempts. With timeouts misaligned — caller waits 2 s, callee needs 5 s under load — every attempt is abandoned yet still consumes server work, so useful throughput collapses while offered load explodes. Queueing makes it worse: by Little's law, as latency rises, in-flight requests accumulate, exhausting thread and connection pools, which raises latency further. This positive feedback is metastable failure: even after the trigger clears, retry and queue load keeps the system down.
 
-## How to reason about it in an interview
+```
+attempts = Π (1 + retries_at_each_layer)     3 layers × 3 retries → up to 64×
+in_flight = arrival_rate × latency           (Little's law)
+retry budget: retries ≤ 10–20% of original requests in a window
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Cascading failures and retry amplification into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Defences compose: exponential backoff with full jitter spreads retries in time; retry budgets cap total retry volume per client; circuit breakers stop calls to a failing dependency entirely for a cooldown; bulkheads isolate thread/connection pools per dependency so one slow callee cannot starve others; load shedding and admission control reject excess work early with fast 503s; deadlines propagate so downstream work stops when the caller has already given up. Only idempotent operations retry safely, and retries should be owned by one layer — usually the client closest to the user with the full deadline picture — not every layer independently.
 
-## Worked example (hypothetical)
+Capacity headroom is the quiet defence: a fleet at 95% utilisation has no slack to absorb a peer's failure, so one AZ loss cascades. Utilisation targets, autoscaling speed, and graceful degradation tiers determine whether a fault stays local.
 
-Suppose a team must apply Cascading failures and retry amplification under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a database slows from 5 ms to 500 ms per query during a failover. An API tier with 200 threads per instance now holds each request 100× longer, so effective capacity collapses; load balancer health checks fail, instances are removed, and remaining instances take more load — classic cascade. Clients retry twice, the gateway retries twice, tripling then tripling again: the database, mid-failover, receives roughly nine times normal query volume from retries of requests whose callers already timed out. With a retry budget of 10%, circuit breakers opening within seconds, and deadline propagation cancelling abandoned queries, the same failover is a 40-second blip instead of a 40-minute outage.
 
-- How would you measure whether Cascading failures and retry amplification is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Unbounded retries everywhere | Masks transient blips in quiet times | Geometric amplification against a failing dependency; metastable collapse |
+| Backoff + jitter + retry budget | Retries help without flooding; bounded extra load | Slightly higher visible error rate during real outages — by design |
+| Circuit breakers + bulkheads | Isolates failure domain; fast fail preserves callers | Threshold tuning; half-open probes must be gentle |
+| Load shedding / admission control | Protects core traffic; rejects excess cheaply at edge | Some users get 503s who might have succeeded; needs priority classes |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- Retries at every layer multiplying attempts geometrically against the one component that is already failing.
+- Caller timeout shorter than callee latency under load, generating abandoned work that consumes capacity and serves nobody.
+- Shared thread/connection pools letting one slow dependency starve calls to healthy dependencies.
+- Health checks that remove slow-but-alive instances, concentrating load on survivors until they fall too.
+- No deadline propagation, so downstream services keep computing answers nobody is waiting for.
+- Running fleets at 95% utilisation, leaving no headroom to absorb a peer or AZ failure without cascading.
+
+## Interview follow-ups
+
+**Q1. What is metastable failure?** A state where retry/queue load sustains the outage after the original trigger clears; recovery requires shedding load below the tipping point, not just fixing the trigger.
+
+**Q2. Who should own retries?** One layer, ideally the edge client with the deadline; inner layers fail fast so attempts do not multiply across hops.
+
+**Q3. How do retry budgets work?** Cap retries as a fraction (e.g. 10–20%) of recent original requests; when the budget empties, fail fast instead of retrying.
+
+**Q4. Why do health checks worsen cascades?** Removing slow instances concentrates load on fewer survivors, pushing them over the edge in sequence.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Cascading failures and retry amplification in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- attempts multiply across retrying layers: 3 retries at 3 layers = (1+3)^3 = up to 64× load.
+- Backoff with full jitter + retry budget ≤10–20% of originals.
+- Circuit breakers, bulkheads, load shedding, deadline propagation compose.
+- Little's law: latency ↑ → in-flight ↑ → pools exhaust → latency ↑ (positive feedback).
+- Headroom is a cascade defence; 95% utilisation cannot absorb a peer loss.

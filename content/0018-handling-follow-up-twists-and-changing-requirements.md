@@ -7,60 +7,119 @@ order: 18
 
 > 1.3 Architecture narration & deep dives · Priority P1
 
-## Why this matters
+## Definition
 
-Handling follow-up twists and changing requirements is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+A follow-up twist is a mid-interview requirement change — add search, go multi-region, support 100x traffic, make it exactly-once, handle a celebrity user — that tests whether the design extends gracefully or collapses. Handling it means identifying which assumption broke, tracing the impact through components, and modifying the smallest sufficient part rather than restarting.
 
-## Core intuition
+## Intuition
 
-Absorb mid-interview requirement changes (add search, go multi-region) by extending, not restarting, the design. Shows adaptability under pressure.
+Real systems evolve under changing requirements; the twist simulates that evolution in miniature. Interviewers are rarely testing the new feature itself — they are testing composure, impact analysis, and whether your earlier choices (partition key, event stream, ownership boundaries) were made with change in mind. A design built on an event log absorbs "add analytics/search/notifications" as a new consumer; a design with point-to-point coupling absorbs it as surgery.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Agreed design (v1)
+      |
+      v
+Twist: "now add X / 10x scale / new region"
+      |
+      +--> Which assumption broke? --> Resize affected tier
+      +--> Which NFR changed?     --> Revisit trade-off
+      +--> What stays valid?      --> Keep, say so explicitly
+      |
+      v
+Design v2 = v1 + delta, not a restart
+```
 
-- **Absorb mid-interview requirement changes (add search, go multi-region) by extending** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Not restarting, the design. Shows adaptability under pressure** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+A repeatable response protocol:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Handling follow-up twists and changing requirements into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```text
+1. Restate + quantify the twist: "Search over all posts, freshness <60s,
+   5k QPS — correct?"
+2. Locate impact: which assumption/ledger entry changed; which components
+   are untouched (say so explicitly).
+3. Extend, don't restart: add a component/consumer/index; modify the
+   minimum existing piece.
+4. Re-check NFRs: new latency, consistency, cost, failure modes.
+5. Update diagram + ledger visibly.
+```
+
+Common twists and their canonical extensions:
+
+```text
+add search        -> async indexer consuming the write event stream;
+                     inverted index; freshness = pipeline lag
+go multi-region   -> regional cells, async replication, conflict policy,
+                     latency/consistency re-negotiation
+100x traffic      -> bottleneck hunt: partition, cache, approximate
+exactly-once      -> idempotency keys + dedup store / ledger; at-least-once
+                     delivery with idempotent consumers
+celebrity/hot key -> hybrid fan-out, key splitting, dedicated cache
+offline clients   -> local queue, sync protocol, conflict resolution (LWW/CRDT)
+real-time updates -> WebSocket/SSE tier, pub/sub fan-out, presence
+delete/GDPR       -> tombstones, crypto-shredding, index/cache purge paths
+```
+
+Design choices that buy twist-resilience in advance: an append-only event stream of core writes, clean service ownership, partition keys aligned with likely scaling axes, and idempotent APIs. Mentioning these as deliberate extensibility points — without over-building — earns credit before any twist arrives.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Handling follow-up twists and changing requirements under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Base design (hypothetical): photo app, uploads to object storage, metadata in partitioned DB, feed from cache. Twist at minute 35: "Add keyword search over captions and hashtags, results within a minute of posting."
 
-## Follow-up questions to expect
+Impact trace: write path gains an async consumer; read path gains a search service; feed, storage and metadata untouched. Extension: metadata service already publishes `photo_created` events (stated earlier for notifications); add indexer consuming the stream, building an inverted index (term → photo IDs, ranked by recency/engagement), sharded by term hash. Freshness = queue+index lag, target <60 s, monitored as a pipeline SLO. Query path: `GET /search?q=` → search service → index shards scatter-gather top-k merge, p99 budget 300 ms. New failure mode: indexer lag or poison event — dead-letter queue, replay from event log, index rebuild procedure. Cost: index size ≈ captions text only, small beside media storage.
 
-- How would you measure whether Handling follow-up twists and changing requirements is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+```text
+existing: upload -> metadata DB -> event stream -> notifications
+twist adds:                         event stream -> indexer -> ((search index))
+search: client -> search svc -> index shards -> photo IDs -> metadata/cache
+```
 
-## Common traps
+The answer demonstrates extension because the event stream was a deliberate seam.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Response style | Signal |
+|---|---|
+| Panic / restart diagram | Fragile design, poor composure |
+| Bolt on without impact trace | Unchecked NFR damage |
+| Restate, locate impact, extend minimally | Senior evolution skill |
+| Refuse scope ("out of scope") | Only valid if twist breaks agreed contract; usually loses marks |
+
+## Failure modes & traps
+
+- **Restarting from scratch**: discards forty minutes of agreed design; almost never necessary.
+- **Ignoring the quantified change**: "add search" without QPS/freshness cannot be designed; ask or assume aloud.
+- **Breaking existing NFRs silently**: synchronous indexing on the write path to satisfy search freshness, wrecking upload latency.
+- **No failure story for the new part**: indexer lag, duplicate events, rebuild path omitted.
+- **Defensiveness**: arguing the twist is unrealistic instead of designing for it.
+
+## Interview follow-ups
+
+**Q: Twist contradicts an earlier NFR (strong consistency + multi-region + low latency)?**
+A: Surface the impossibility with RTT numbers and negotiate which constraint yields, per operation.
+
+**Q: How do you prepare for twists without over-building?**
+A: Seams, not features: event stream, ownership boundaries, idempotent APIs, sensible partition keys.
+
+**Q: Twist arrives with 5 minutes left?**
+A: Give the impact trace and extension sketch at HLD level, name the deep-dive you would do, and summarise.
+
+**Q: Multiple twists in sequence?**
+A: Update the ledger each time; watch cumulative complexity and say when a re-architecture beats another extension.
+
+**Q: What if the twist is the real crux in disguise?**
+A: Recognise it, reallocate remaining time to it, and say you are doing so.
+
+## Deeper mechanics
+
+Twists also arrive disguised as innocent questions: "how would you add admin tooling?", "what about users in another country?", "can it work during a provider outage?" Each is a scope or NFR change in miniature, and the same protocol applies — quantify, locate impact, extend minimally. Preparing a mental catalogue of extension patterns speeds this up: search implies an indexer over the event stream; multi-country implies residency and latency analysis; provider outage implies queueing, fallback or dual-vendor design; audit requirements imply an append-only log; personalisation implies a feature store and ranking path with freshness budgets. Equally important is recognising when a twist invalidates a foundational choice — for example a partition key that cannot support a newly required global query. Admitting that, estimating the migration (dual-write, backfill, cutover), and explaining how the original choice was reasonable under the original requirements demonstrates more seniority than pretending the design absorbs everything unchanged.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Handling follow-up twists and changing requirements in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Protocol: restate+quantify, locate impact, extend minimally, re-check NFRs, update board.
+- Event stream seam absorbs search/analytics/notifications as new consumers.
+- Say what is untouched — impact analysis includes non-impact.
+- Never restart; never silently break an existing NFR.
+- Prepare seams (events, ownership, idempotency), not speculative features.

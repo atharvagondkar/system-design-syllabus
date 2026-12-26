@@ -3,64 +3,95 @@ title: TTL strategy and staleness budgets
 group: 4 · Caching
 order: 69
 ---
+
 # TTL strategy and staleness budgets
 
-> 4.1 Cache placement & policies · Priority P0
+## Definition
 
-## Why this matters
+A TTL (time to live) strategy assigns each cached entry a lifetime after which it is considered stale and must be refreshed or revalidated; a staleness budget is the product-level statement of how old data may be when served, from which TTLs at each cache layer are derived. TTLs are the safety net under every invalidation scheme: even if explicit invalidation fails, staleness is bounded. Choosing TTLs balances origin load and hit ratio against freshness, per data type, rather than one global default.
 
-TTL strategy and staleness budgets is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+TTL is the expiry date on milk: it does not guarantee the milk is fresh before that date if it was left in the sun, but it bounds how wrong things can get and forces regular replacement. A staleness budget is deciding, per food, what risk you accept — minutes for sushi, months for rice. Systems get in trouble when one expiry rule is applied to everything, or when nobody can state the budget a TTL was derived from.
 
-Choosing TTLs from freshness requirements, jitter to desynchronise expiry, negative caching for missing keys.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Staleness budget (e.g. 120s) split across layers:
+  Browser TTL 30s + CDN TTL 60s/SWR + Redis TTL 30s <= budget
+Short TTL: fresher, more origin load (keys/TTL = refresh rate).
+Long TTL: cheaper, staler; jitter TTLs to avoid synchronised expiry.
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Choosing TTLs from freshness requirements** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Jitter to desynchronise expiry, negative caching for missing keys** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+The load maths: for a key read at rate r with TTL T and coalescing, origin fetches are about 1/T per key regardless of r, so lengthening TTL from 60 s to 600 s cuts refresh load 10× while multiplying worst-case staleness 10×. Across many keys, aggregate origin refresh load ≈ number_of_cached_keys / average_TTL. Hit ratio for a key read as a Poisson process at rate r is roughly 1 − 1/(rT) for rT >> 1: keys read less often than their TTL mostly miss, so caching cold keys with short TTLs wastes memory. This drives per-class TTLs: hot reference data minutes–hours, catalogue data tens of seconds–minutes, personalised data seconds or none, negative entries seconds–a minute.
 
-## How to reason about it in an interview
+Layer composition: staleness budgets must be allocated across browser, CDN, local, and distributed layers, since worst-case age adds. Techniques to soften TTL cliffs: stale-while-revalidate (serve stale briefly while refreshing), stale-if-error (availability during origin failure), TTL jitter (±10–20%) to desynchronise mass expiry, and refresh-ahead for hot keys. Validation-based freshness (ETag/If-Modified-Since) lets long TTLs coexist with correctness for HTTP caches: revalidation is a cheap 304 instead of a full refetch, though it still costs a round-trip.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break TTL strategy and staleness budgets into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Setting TTLs by data type requires product input: prices and inventory (seconds, or revalidate at checkout), profile/display data (minutes), feature flags (seconds, with push for kill switches), static assets (immutable, hashed URLs, a year), search results (tens of seconds), permissions (near-zero — security data should not be stale-cached; if cached, seconds with explicit invalidation on change). Document the budget next to the TTL in code/config so future engineers know what promise they are keeping.
 
-## Worked example (hypothetical)
+```text
+origin_refresh_load ≈ cached_keys / avg_TTL   (with coalescing)
+hit_ratio(key) ≈ 1 - 1/(read_rate x TTL) for read_rate x TTL >> 1
+worst_staleness = sum of layer TTLs (+ SWR windows)
+```
 
-Suppose a team must apply TTL strategy and staleness budgets under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+Staleness budget 120s ─▶ CDN TTL 60 + SWR 30, Redis TTL 30 ─▶ worst ≈ 120s
+TTL jitter: T x (1 ± 0.15) prevents synchronised expiry
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether TTL strategy and staleness budgets is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: an e-commerce catalogue caches 2 million product entries in Redis. At TTL 60 s, refresh load is about 33,000 origin fetches/s if all keys stay warm — more than the product DB can serve — but in practice only 200,000 keys are read within any minute, so effective refresh load is ~3,300/s. Raising TTL to 600 s for long-tail products and keeping 60 s for the top 10,000 sellers cuts refresh load roughly 5× while keeping price staleness for important products within a minute; checkout always revalidates price and stock synchronously, so catalogue staleness is a display issue, not a correctness one. The tiered TTL policy comes directly from the budget conversation: display staleness 10 minutes acceptable, transactional staleness zero.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Data type | Typical TTL | Rationale | Extra mechanism |
+|---|---|---|---|
+| Immutable static assets | 1 year | Hashed URL versions content | Cache-busting filenames |
+| Catalogue/display content | 60–600 s | Display staleness acceptable | SWR, tag purge on change |
+| Prices/inventory display | 10–60 s | Near-real-time expectation | Revalidate at checkout |
+| Sessions | Minutes–hours sliding | Activity-based expiry | Explicit logout invalidation |
+| Feature flags/config | 5–60 s | Fast propagation | Pub/sub push for kill switches |
+| Permissions/security | 0–few s | Revocation must bite | Explicit invalidation, no shared cache |
+| Negative entries | 5–60 s | Stop penetration, allow creation | Invalidate on create |
+
+## Failure modes & traps
+
+- One global TTL for all data, simultaneously too stale for prices and too short for reference data.
+- TTL without jitter after bulk warming, causing synchronised expiry and origin stampedes.
+- Forgetting layer composition: 60 s at CDN plus 60 s at Redis plus 60 s local is a 3-minute budget nobody approved.
+- Caching permissions or balances with comfortable TTLs and discovering revocation takes minutes.
+- Short TTLs on cold keys that are read less often than TTL, wasting cache memory for near-zero hit ratio.
+
+## Interview follow-ups
+
+**Q: How do you pick a TTL from a staleness budget?**
+
+Allocate the budget across layers, subtract SWR windows, and set TTLs so worst-case age fits. Then check origin refresh load (keys/TTL) is sustainable; if not, add layers, coalescing, or renegotiate the budget.
+
+**Q: Long TTL with purge, or short TTL?**
+
+Long TTL + reliable purge gives best hit ratio and freshness when changes are known events. Short TTL is the safety net when purge paths are unreliable. Mature systems use both.
+
+**Q: Why jitter TTLs?**
+
+Keys written together (deploys, warming, bulk imports) otherwise expire together, creating stampedes. ±10–20% jitter spreads refresh load at negligible staleness cost.
+
+**Q: What TTL for negative caching?**
+
+Long enough to stop penetration storms (tens of seconds), short enough that newly created entities appear quickly — or invalidate the negative entry on creation and use minutes.
+
+**Q: How do sliding vs absolute expiry differ for sessions?**
+
+Sliding extends on activity (user convenience, unbounded session if active); absolute caps total lifetime (security). Combine: sliding idle timeout plus absolute maximum.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain TTL strategy and staleness budgets in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- TTL bounds staleness even when invalidation fails; derive from product budget.
+- Refresh load ≈ keys/TTL; hit ratio needs read_rate × TTL >> 1.
+- Allocate budget across layers; worst staleness adds up.
+- Jitter TTLs, add SWR/stale-if-error to soften cliffs.
+- Security/transactional data: near-zero TTL or synchronous revalidation.

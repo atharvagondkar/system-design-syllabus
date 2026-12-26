@@ -6,60 +6,85 @@ order: 79
 # Cache sizing and hit-ratio estimation
 
 > 4.2 Cache failure modes & Redis · Priority P1
+## Definition
 
-## Why this matters
+Cache sizing is estimating how much memory a cache needs to hold the working set — the subset of data actually being re-read within a relevant time window — and hit-ratio estimation is predicting what fraction of reads that memory will serve without touching the database. Together they answer the two questions that decide whether a cache helps: how big must it be, and how much load will it actually remove? A cache far smaller than the working set thrashes; one far larger wastes money. The hit ratio, not the cache's raw size, determines database load.
 
-Cache sizing and hit-ratio estimation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Real access patterns are skewed: a small fraction of keys attracts most reads, roughly following a Zipf-like distribution where the k-th most popular item gets traffic proportional to 1/k^alpha. That skew is why caching works at all — you do not need to store everything, only the popular head of the distribution. But the curve has diminishing returns: the first gigabyte captures the hottest keys, the next gigabytes chase an ever-flatter tail. Sizing is finding the knee of that curve for your data, and being honest that doubling memory might move hit ratio from 92% to 95%, not to 99%.
 
-Working-set estimation, Zipf distributions, and how hit ratio translates to DB load reduction.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Access log/sample --> key frequency curve (Zipf-like)
+  top keys = working set; size cache to cover hot set + overhead
+Hit ratio vs size: steep early gains, long flat tail
+DB load = read QPS x (1 - hit ratio); check miss cost, not just ratio
+```
 
-## Deep dive
+## How it works
 
-- **Working-set estimation, Zipf distributions, and how hit ratio translates to DB load reduction** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Working-set estimation.** Measure, do not guess: log key accesses (or sample them) over a representative window — peak hour, not daily average — and count distinct keys and their frequencies. The working set for a target hit ratio is the smallest set of hottest keys covering that share of reads. Multiply by average entry size including overhead (key + value + metadata; for Redis, budget roughly 50–100 bytes overhead per key beyond payload, more for small values).
 
-## How to reason about it in an interview
+**Hit ratio to database load.** The arithmetic that matters:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Cache sizing and hit-ratio estimation into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+DB_reads_per_sec = total_reads_per_sec x (1 - hit_ratio)
+hit_ratio 90%  -> DB sees 10% of reads
+hit_ratio 99%  -> DB sees 1%   (10x less than 90%)
+hit_ratio 99.9% -> DB sees 0.1%
+```
+
+Each extra nine cuts database load tenfold, which is why small hit-ratio improvements near the top are valuable and why a drop from 99% to 95% during an incident quintuples database traffic — often the real outage mechanism.
+
+**Latency effect.** Average read latency is the weighted mix: `E[T] = h*T_cache + (1-h)*T_db`. With T_cache = 1 ms and T_db = 20 ms, h = 0.95 gives ~1.95 ms average, but the p95 sits at the database latency — tail latency is governed by misses until hit ratio exceeds the percentile you care about.
+
+**TTL interaction.** Effective working set depends on TTL: entries expire, so a key read once per hour with a 5-minute TTL never hits. Sizing must consider re-read interval versus TTL; long TTLs raise hit ratio but serve staler data. Write rate matters too — frequently updated keys are invalidated often, shrinking their cache benefit.
+
+**Eviction policy.** Under memory pressure, policy decides which keys survive. LRU suits recency-skewed workloads; LFU (or TinyLFU admission) resists one-hit wonders and scans polluting the cache; random eviction is surprisingly decent when the working set fits. Measure evictions/sec: sustained evictions of soon-to-be-reread keys mean the cache is undersized for its working set.
+
+**Estimation shortcut.** If you cannot measure yet, assume Zipf alpha ≈ 0.8–1.0 for user-generated content popularity, model cumulative hit share of the top M of N keys, and present the result as a range with the assumption labelled. Interviewers reward the labelled assumption plus a plan to validate with access logs.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Cache sizing and hit-ratio estimation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a catalogue service serves 50,000 reads/sec over 20 million products, average cached entry 2 KB including overhead. Access logs (assumed) show the top 200,000 products (1% of catalogue) take 80% of reads, top 1 million take 92%, top 4 million take 98%. Sizing: 1 million entries x 2 KB = 2 GB for 92% hit ratio, leaving 4,000 reads/sec to the database. Going to 4 million entries costs 8 GB and leaves 1,000 reads/sec. If the database comfortably handles 5,000 reads/sec, the 2 GB cache suffices with headroom; spend the difference on replication instead. But check the failure case: if the cache flushes and hit ratio collapses to near zero, the database faces 50,000 reads/sec — so you also need request coalescing, a warmed standby, or load shedding. Sizing for steady state and sizing for the bad day are both part of the answer.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Cache sizing and hit-ratio estimation is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Lever | Raises hit ratio by | Cost / risk |
+|---|---|---|
+| More memory | Capturing more of the tail | Diminishing returns, infra cost |
+| Longer TTL | Fewer expiry misses | Staler data |
+| Better eviction (LFU/TinyLFU) | Keeping truly hot keys | Complexity, tuning |
+| Admission policy | Rejecting one-hit wonders | May reject keys about to get hot |
+| Pre-warming | No cold-start misses | Warm-up traffic, stale preloads |
+| Smaller values (compression/fields) | More entries per GB | CPU, partial-update complexity |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- **Sizing on total dataset size** instead of working set — either wildly over-provisioned or, worse, assuming it all fits when only the head matters.
+- **Ignoring overhead:** payload-only maths can badly underestimate Redis memory for small values (overhead-dominated); measure real keys.
+- **Average instead of peak:** working set at peak hour, during a sale, or after a viral event is what the cache must hold.
+- **Hit ratio vanity:** 95% sounds great until you compute that the 5% misses are 2,500 qps against a database sized for 1,000.
+- **Scan pollution:** a batch job reading every key once evicts the hot set under pure LRU; LFU admission or a separate cache pool fixes it.
+- **No cold-cache plan:** deploys, failovers, and flushes reset hit ratio to zero; the database must survive the refill or traffic must be throttled.
+
+## Interview follow-ups
+
+**Q: How do you estimate cache size in an interview?** A: Estimate distinct hot keys from the access pattern (Zipf assumption if unmeasured), multiply by entry size plus overhead, then sanity-check the resulting hit ratio against database capacity for the miss stream.
+
+**Q: Hit ratio dropped from 99% to 94% — why is the database melting?** A: Misses went from 1% to 6% of reads, a 6x increase in database load; near the top of the curve, small hit-ratio losses multiply miss traffic.
+
+**Q: LRU or LFU?** A: LRU for recency-driven access, LFU/TinyLFU when popularity is stable and scans or one-hit wonders would pollute; many production caches combine admission filtering with LRU eviction.
+
+**Q: How does TTL affect sizing?** A: Short TTLs shrink the effective working set to keys re-read within the TTL; sizing and TTL must be chosen together against the re-read interval distribution.
+
+**Q: What hit ratio should you target?** A: Whatever leaves miss traffic comfortably within database capacity with headroom for a partial cache loss — often 90–99% depending on read volume; the target comes from the miss budget, not a universal number.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Cache sizing and hit-ratio estimation in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- DB load = reads x (1 − hit ratio); each extra nine = 10x less DB traffic.
+- Size for the working set (hot head of a Zipf-like distribution), at peak, including per-key overhead.
+- p95 latency is miss latency until hit ratio > 95%.
+- Watch evictions/sec and hit ratio together; plan for cold-cache refill.

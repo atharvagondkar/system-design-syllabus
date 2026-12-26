@@ -5,61 +5,74 @@ order: 211
 ---
 # Deployment strategies: canary, blue-green, feature flags
 
-> 10.2 Capacity & scaling operations · Priority P1
+## Definition
 
-## Why this matters
+Deployment strategies control how new code reaches production and how quickly it can be withdrawn. Canary releases expose a small fraction of traffic or users to the new version and expand on healthy signals; blue-green keeps two full environments and switches traffic atomically; feature flags decouple deployment from release, toggling behaviour at runtime for chosen cohorts. All three exist because the riskiest moment in a system's life is change itself, and the goal is to make change small, observable, and reversible rather than rare and terrifying.
 
-Deployment strategies: canary, blue-green, feature flags is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Deploying to everyone at once is betting the company on your test suite; canarying is placing a small bet, watching the result, then sizing up. The deeper shift is separating three events that older processes fused: code arriving on servers, users seeing new behaviour, and old code being removed. Feature flags and progressive rollout let each happen on its own schedule, so a bad feature is switched off in seconds without a redeploy, and a good deploy can sit dark until product is ready.
 
-Progressive rollout, automated rollback on SLO burn, flag hygiene.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Release] --> [Canary 1% -> 5% -> 25% -> 100%] --metric gates--> [Promote]
+                    | regression                    [Blue-green: swap]
+                    +--> [Auto-rollback]            [Flags: runtime dial]
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Progressive rollout, automated rollback on SLO burn, flag hygiene** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Canary analysis compares canary vs baseline on error rate, latency percentiles, and business metrics over a bake period, with automated rollback on regression. Traffic fraction steps (1% → 5% → 25% → 100%) balance detection speed against exposure; cell or AZ-based canaries align blast radius with architecture. Blue-green suits stateful or hard-to-canary systems: green is provisioned, smoke-tested, traffic switches via load balancer or DNS, blue remains as instant rollback — at double environment cost and with database schema compatibility as the hard constraint, since both versions may touch shared data.
 
-## How to reason about it in an interview
+```
+canary: 1% → 5% → 25% → 100%, bake + metric gates at each step
+rollback triggers: error rate, p99, saturation, business KPI deltas
+schema rule: expand → migrate → contract (old and new code coexist)
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Deployment strategies: canary, blue-green, feature flags into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Feature flags add runtime control: percentage rollouts, cohort targeting, kill switches for risky features, and experimentation. Flag debt is the tax — stale flags multiply code paths and test matrices — so flags need owners, expiry dates, and cleanup automation. Database changes follow expand-contract: add new columns/tables compatibly, backfill, switch reads, then remove old structures in a later release, ensuring any rollback still finds a schema it understands.
 
-## Worked example (hypothetical)
+Progressive delivery unifies these: automated pipelines promoting through stages gated by SLO burn and synthetic checks, with human approval only where judgement adds value. Deploy frequency then becomes a safety feature — small changes, often, each cheap to reverse.
 
-Suppose a team must apply Deployment strategies: canary, blue-green, feature flags under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a pricing-service change passes tests but doubles database queries per request under production data shapes. Canaried at 1% of traffic, its p99 rises from 180 ms to 420 ms and database CPU on its shard climbs; automated analysis halts promotion and rolls back within 8 minutes, affecting a sliver of requests with slower responses and no errors. The same change deployed fleet-wide would have saturated the database at peak and cascaded. A feature flag around the new pricing path would have allowed an even faster kill — seconds, no redeploy — which is why the team pairs canaries for code with flags for behaviour.
 
-- How would you measure whether Deployment strategies: canary, blue-green, feature flags is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Rollback speed deserves the same engineering as rollout speed: one-command or automated reversal, database compatibility verified, and feature-flag kill switches tested in game days rather than assumed. Deployment metrics — frequency, lead time, change failure rate, time to restore — the DORA set, tell whether progressive delivery is actually reducing risk or merely adding ceremony. A rising change failure rate with canaries in place usually indicts metric gates or canary representativeness, not the concept, and should trigger gate tuning before process abandonment.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Canary release | Small blast radius, real-traffic validation, automated rollback | Needs metric gates and traffic splitting; slow full rollout |
+| Blue-green | Atomic switch, instant rollback, pre-tested environment | Double environment cost; schema compatibility still required |
+| Feature flags | Runtime kill switch, cohort targeting, decouple deploy/release | Flag debt, code-path multiplication, config-service dependency |
+| Big-bang deploy | Simple, fast, one version everywhere | Full blast radius; rollback under pressure; change becomes feared |
+
+## Failure modes & traps
+
+- Canary without automated metric gates, relying on someone watching a dashboard at the right moment.
+- Schema migration that breaks the old version, making rollback impossible exactly when it is needed.
+- Feature flags never cleaned up, until behaviour depends on an archaeology of toggles nobody dares remove.
+- Canary cohort unrepresentative — internal users or one region — missing the data shape that triggers the bug.
+- Blue-green switch with connection draining ignored, dropping in-flight requests and long-lived connections.
+- Flag service as a hard dependency with no cached fallback, so its outage changes product behaviour globally.
+
+## Interview follow-ups
+
+**Q1. Canary or blue-green?** Canary for stateless services with good metrics and traffic splitting; blue-green when atomic switch or pre-warming matters and double cost is acceptable.
+
+**Q2. Why decouple deploy from release?** Code can ship dark, be validated in production, and be exposed by cohort with a seconds-fast kill switch independent of redeploys.
+
+**Q3. How do database changes stay rollback-safe?** Expand-contract: backward-compatible schema first, backfill, switch, contract later; old and new code must both run at every step.
+
+**Q4. What gates promotion automatically?** Error rate, latency percentiles, saturation, and business KPIs versus baseline, with bake time at each step.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Deployment strategies: canary, blue-green, feature flags in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Canary steps 1→5→25→100% with metric gates and auto-rollback.
+- Blue-green: atomic switch, instant rollback, double cost, schema still shared.
+- Flags decouple deploy from release; own them, expire them, clean them.
+- Expand → migrate → contract for every schema change.
+- Small frequent changes are safer than rare large ones.

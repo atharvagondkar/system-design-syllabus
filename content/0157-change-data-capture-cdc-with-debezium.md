@@ -5,62 +5,63 @@ order: 157
 ---
 # Change data capture (CDC) with Debezium
 
-> 7.2 Kafka & stream processing · Priority P1
+## Definition
+Change data capture streams row-level inserts, updates, and deletes from a database's transaction log into an event system, so downstream consumers learn about changes without polling or dual-writing from application code. Debezium is the common open-source implementation: connectors read PostgreSQL's logical replication slot (WAL), MySQL's binlog, or MongoDB change streams, and publish change events, usually to Kafka, each carrying before/after row images, operation type, and source position (LSN or binlog offset).
 
-## Why this matters
+## Intuition
+The database already writes an ordered journal of every change for its own recovery. CDC taps that journal instead of asking applications to announce changes twice — once to the database, once to Kafka — where a crash between the two writes leaves them disagreeing. The log is the single source of truth, so the event stream inherits the database's commit order and atomicity.
 
-Change data capture (CDC) with Debezium is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
+DB WAL/binlog --> Debezium connector --> Kafka topic (change events)
+  snapshot first, then stream from LSN; op: c/u/d/r per row change
+Consumers: search index, cache invalidation, warehouse, outbox relay
+Watch: replication slot retains WAL if connector stalls (disk fills).
+```
 
-Log-based capture, snapshot + streaming, ordering and schema-change handling. Feeds search indexes and caches.
+## How it works / Formal theory
+For PostgreSQL, Debezium uses logical decoding (`wal_level=logical`) with a replication slot that retains WAL until the connector acknowledges it. An initial snapshot copies existing tables (with a consistent snapshot isolation level), then streaming takes over from the snapshot's LSN so no change is missed or duplicated beyond at-least-once redelivery. Each event looks like:
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+{ "op": "u", "before": {...}, "after": {...},
+  "source": { "lsn": 12345678, "txId": 991, "table": "orders" },
+  "ts_ms": 1735689600000 }
+```
 
-## Deep dive
+`op` is `c` create, `u` update, `d` delete, `r` snapshot read. Deletes need `REPLICA IDENTITY FULL` (or at least the primary key) to know which row vanished; otherwise only the key is available. Ordering is per-table commit order as published to a topic, typically keyed by primary key so per-row order survives partitioning. Schema changes propagate as schema-change events or via the schema registry; adding a column mid-stream must not crash consumers. The outbox pattern pairs with CDC: the application writes an event row in the same local transaction as the business change, and Debezium streams that table, giving atomic publish without distributed transactions. Throughput is bounded by single-threaded log decoding per connector in many setups, and large transactions emit their changes in a burst at commit.
 
-- **Log-based capture, snapshot + streaming** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Ordering and schema-change handling. Feeds search indexes and caches** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: an orders table takes 8,000 writes/sec. Polling `WHERE updated_at > ?` every 5 seconds would scan and miss hard deletes, and rows updated twice between polls collapse into one. With Debezium, each change becomes a ~700-byte Kafka event: 8,000 × 700 B ≈ 5.6 MB/sec into a topic keyed by order_id. A search indexer consumes it and keeps an index within ~1 second of the database. The replication slot is monitored: if the connector stalls for an hour, retained WAL grows at the database's write rate — say 40 MB/sec of WAL — reaching 144 GB and threatening the primary's disk. Alerting on slot lag bytes, with a cap that drops the slot (forcing a re-snapshot) before disk exhaustion, is the safety valve.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Change data capture (CDC) with Debezium into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+| Approach | Deletes seen | Ordering | Load on DB | Consistency |
+|---|---|---|---|---|
+| Log-based CDC (Debezium) | Yes | Commit order | WAL retention risk | Matches DB transactions |
+| Polling updated_at | No (soft-delete only) | Approximate | Repeated scans | Misses intermediate states |
+| Dual-write from app | Yes | App-defined | None | Crash window diverges |
+| Triggers into audit table | Yes | Commit order | Write amplification | Good, but schema upkeep |
+| Outbox + CDC | Yes, domain events | Commit order | Extra table writes | Atomic with business change |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+- Replication slot left behind by a dead connector fills the primary's disk with retained WAL — the classic CDC outage.
+- Snapshot of a huge table without throttling saturates I/O and replicas lag.
+- Consumers assuming exactly-once: connector restarts redeliver events, so sinks must upsert by primary key and handle deletes idempotently.
+- `REPLICA IDENTITY` left at default, so delete events lack the columns consumers need to clean up secondary indexes.
+- DDL changes (column type change, rename) breaking decoding or downstream schemas if not coordinated.
+- Publishing raw table changes as the public API, coupling every consumer to internal schema; prefer outbox domain events at boundaries.
 
-Suppose a team must apply Change data capture (CDC) with Debezium under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
-
-## Follow-up questions to expect
-
-- How would you measure whether Change data capture (CDC) with Debezium is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: Why not dual-write to DB and Kafka from the service?** No atomicity across the two systems; a crash between writes loses or invents events. CDC or outbox makes the database transaction the atomic unit.
+**Q2: How do you bootstrap a new consumer needing full state plus changes?** Snapshot-then-stream: Debezium's initial snapshot reads existing rows, then continues from the snapshot LSN; or the consumer reads a compacted topic / table dump and then applies the change stream from a known position.
+**Q3: What is the biggest operational risk?** Slot WAL retention during connector downtime. Monitor lag bytes, alert early, and decide in advance when to drop the slot and re-snapshot.
+**Q4: CDC events vs domain events — which to publish?** CDC for internal replication, indexing, and cache invalidation; curated domain events (often via outbox) for cross-team contracts.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Change data capture (CDC) with Debezium in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Debezium reads WAL/binlog/change streams; events carry op (c/u/d/r), before/after, LSN.
+- Snapshot first, then stream from snapshot position — no gap.
+- Key topics by primary key for per-row ordering; delivery is at-least-once, sinks upsert.
+- Deletes need REPLICA IDENTITY FULL or key-only handling.
+- Monitor replication-slot lag; retained WAL can fill the primary disk.
+- Outbox + CDC = atomic domain-event publishing without 2PC.

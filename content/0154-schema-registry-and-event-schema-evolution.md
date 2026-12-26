@@ -5,61 +5,62 @@ order: 154
 ---
 # Schema registry and event schema evolution
 
-> 7.2 Kafka & stream processing · Priority P1
+## Definition
+A schema registry is a versioned store of event schemas (Avro, Protobuf, or JSON Schema) that producers and consumers consult so a payload can be validated and decoded without embedding the full schema in every message. Each registered version gets an ID; the producer writes that ID (Confluent's wire format uses a magic byte plus a 4-byte schema ID) ahead of the serialized bytes. Compatibility rules in the registry reject schema changes that would break existing readers or writers.
 
-## Why this matters
+## Intuition
+Events outlive the code that produced them: a message written today may be replayed by a consumer deployed next year, and old consumers keep running while new producers deploy. A registry is the contract desk between teams that deploy independently. Without it, a renamed field silently becomes nulls downstream; with it, the incompatible change fails at registration time, in CI, instead of at 3 a.m. in a consumer.
 
-Schema registry and event schema evolution is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
+Producer --register schema--> Schema registry (compatibility check)
+Producer --message + schema id--> Topic --> Consumer --fetch schema-->
+  decode with writer/reader resolution (Avro defaults, Protobuf numbers)
+Breaking change rejected at registration, not discovered by consumers.
+```
 
-Avro/Protobuf compatibility modes, backward/forward evolution rules for events.
+## How it works / Formal theory
+Compatibility modes define which direction of change is safe. BACKWARD: new schema can read old data (add a field with a default; delete a field). FORWARD: old schema can read new data (delete a field with a default in the old schema; add a field old readers ignore). FULL: both. Transitive variants check against all previous versions, not just the latest — important when consumers lag several versions behind.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+BACKWARD safe:  add field WITH default, remove any field
+FORWARD safe:   remove field that HAD default, add any field
+Unsafe always:  rename field, change type incompatibly (string -> int),
+                add required field without default (breaks BACKWARD)
+```
 
-## Deep dive
+Avro resolution matches fields by name, fills missing fields from reader defaults, and promotes numeric types (int→long→float→double). Protobuf matches by field number, so numbers must never be reused and removed fields should be `reserved`. JSON Schema is weakest here: no binary compactness and compatibility checking is comparatively shallow. Subjects in Confluent Schema Registry are usually named `<topic>-key` and `<topic>-value`; subject naming strategies (topic, record, topic-record) decide whether one topic can carry multiple event types. The registry itself is a small replicated service (backed by a Kafka topic `_schemas` in Confluent's design) and clients cache schemas, so a brief registry outage does not stop already-running producers, but new schema registrations and cold-start consumers fail.
 
-- **Avro/Protobuf compatibility modes, backward/forward evolution rules for events** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: `order-placed` v1 has fields `order_id` (string), `total_cents` (int), `currency` (string). A team wants `discount_cents` and to rename `total_cents` to `gross_cents`. Under BACKWARD_TRANSITIVE, adding `discount_cents` with default 0 passes; the rename fails because old data has no `gross_cents` and no default is declared. The safe path is two steps: v2 adds `gross_cents` with default 0 and keeps `total_cents`, producers dual-write; after consumers migrate, v3 drops `total_cents`. Payload overhead is 5 bytes of header per message; at a hypothetical 50,000 messages/sec that is 250 KB/sec — trivial against embedding a 600-byte JSON schema per message, which would cost 30 MB/sec.
 
-## How to reason about it in an interview
+## Comparisons & trade-offs
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Schema registry and event schema evolution into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+| Format | Wire size | Evolution strength | Notes |
+|---|---|---|---|
+| Avro | Compact binary | Strong, name-based, defaults | Needs registry for reader schema |
+| Protobuf | Compact binary | Strong, number-based | Schema often in code, registry optional |
+| JSON Schema | Large, text | Weak-moderate | Human-readable, easy debugging |
+| Plain JSON, no registry | Large | None enforced | Breakage discovered by consumers |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+- Renaming or retyping a field in place; both are breaking in Avro unless aliases/defaults are used carefully.
+- Adding a required field without a default, then wondering why replaying last month's topic crashes new consumers.
+- Checking compatibility only against the latest version while a slow consumer is five versions behind — use transitive modes.
+- Reusing a Protobuf field number for a different meaning; old payloads decode into nonsense silently.
+- Treating the registry as optional at runtime: producers that skip registration (`auto.register.schemas=false` misconfigured) emit unregistered IDs consumers cannot resolve.
+- One giant shared schema for unrelated event types, coupling every team's releases.
 
-Suppose a team must apply Schema registry and event schema evolution under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
-
-## Follow-up questions to expect
-
-- How would you measure whether Schema registry and event schema evolution is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: BACKWARD vs FORWARD — which do you pick for a topic with long retention?** BACKWARD (ideally transitive): new consumers must read old retained data during replay. FORWARD matters when old consumers must read new producers' data during a slow rollout; FULL covers both at the cost of slower change.
+**Q2: How do you rename a field safely?** Add the new field with a default, dual-write, migrate readers, then drop the old field in a later version.
+**Q3: What happens if the registry is down?** Cached schemas keep running producers/consumers working; new versions cannot register and cold consumers cannot fetch schemas, so treat it as a tier-1 dependency with replication.
+**Q4: Why not just use JSON and be careful?** Care does not scale across teams and years of retention; the registry turns a social convention into a deploy-time check and shrinks payloads.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Schema registry and event schema evolution in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Header: magic byte + 4-byte schema ID (Confluent wire format).
+- BACKWARD = new reader, old data; FORWARD = old reader, new data; FULL = both; transitive = check all versions.
+- Safe: add field with default; remove field (BACKWARD). Unsafe: rename, incompatible retype, required field without default.
+- Protobuf: never reuse field numbers; `reserved` removed ones.
+- Clients cache; registry outage blocks registration and cold starts, not steady-state traffic.

@@ -5,61 +5,75 @@ order: 220
 ---
 # RBAC vs ABAC and permission modelling
 
-> 11.1 Auth & access control · Priority P1
+## Definition
 
-## Why this matters
+Permission modelling defines how a system decides who may do what. RBAC (role-based access control) assigns permissions to roles and roles to users — admin, editor, viewer. ABAC (attribute-based) evaluates policies over attributes of user, resource, action, and context — department, ownership, time, device posture, data classification. Relationship-based models (ReBAC, as in Google Zanzibar) derive permission from graph relationships: owner of a document, member of a group that can edit a folder. Real systems layer them: roles for coarse capability, attributes and relationships for the fine grain where data actually lives.
 
-RBAC vs ABAC and permission modelling is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Roles answer 'what kind of person is this?' while most real questions are 'what is this person's relationship to this specific thing, right now?' A manager may approve expenses, but not their own; a doctor may view records, but only their patients'. Pure RBAC forces those distinctions into ever more roles — the role-explosion smell — while pure ABAC can become an unreadable policy soup. Modelling well means matching the mechanism to the shape of each rule instead of forcing one mechanism everywhere.
 
-Roles, attributes, policy engines, permission checks at scale (Google Zanzibar model).
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+RBAC: [User] -> [Roles] -> [Permissions] -> [Allow/deny]
+ABAC: [Policy(user attrs, resource attrs, context)] -> [Allow/deny]
+      deny by default; log every decision
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Policy engines, permission checks at scale (Google Zanzibar model)** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+RBAC design: define permissions as verb-resource pairs (invoice:approve), bundle into roles aligned with job functions, support role hierarchy sparingly, and review assignments regularly. Its strengths are auditability — 'who can approve invoices?' is a role lookup — and administrative simplicity. It breaks when permission depends on the object: ownership, tenancy, sharing, and segregation-of-duties rules all strain role-only models.
 
-## How to reason about it in an interview
+ABAC policies evaluate attributes at decision time, enabling context rules: allow if user.department == resource.department and device is managed and data classification ≤ user clearance. Policy engines (OPA/Rego, Cedar) make policies testable code with decision logs. ReBAC stores relationship tuples (user, relation, object) and checks reachability — viewer via group membership via folder parent — scaling to billions of tuples in Zanzibar-style systems with consistency tokens for read-after-write permission checks.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break RBAC vs ABAC and permission modelling into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+RBAC: user → roles → permissions            (coarse, auditable)
+ABAC: policy(user_attrs, resource_attrs, context) → allow/deny
+ReBAC: check(user, viewer, doc) via relationship graph traversal
+deny by default; explicit deny overrides; log every decision
+```
 
-## Worked example (hypothetical)
+Multi-tenancy adds a hard boundary: tenant isolation checks precede all finer logic, and cross-tenant access must be structurally impossible, not policy-dependent. Permission changes need propagation semantics — revoking access should take effect in seconds, with caches invalidated — and audit trails answering who granted what, when, and who exercised it.
 
-Suppose a team must apply RBAC vs ABAC and permission modelling under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a finance platform starts with roles — clerk, manager, admin — then requirements arrive: managers approve only their team's invoices, never their own, above $10,000 needs a second approver, and auditors read everything but modify nothing. RBAC alone spawns roles per team per threshold. The layered model keeps roles for coarse capability (invoice:approve), ABAC attributes for team match, amount threshold, and segregation of duties, and relationship checks for invoice ownership. An access review can still answer 'who can approve?' from roles, while policy tests cover the contextual rules. Each mechanism carries the rules shaped like it.
 
-- How would you measure whether RBAC vs ABAC and permission modelling is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Access reviews close the governance loop: managers periodically re-certify team members' roles, dormant permissions expire automatically, and break-glass elevation is just-in-time with approval and expiry rather than standing admin rights. Permission analytics — who actually exercised which permission recently — identifies over-provisioning that reviews miss, since unused access is pure risk. Modelling decisions should be revisited as the product grows: the role set that fit a startup becomes the audit finding of a regulated enterprise if nobody redesigns it deliberately.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| RBAC | Auditable, simple administration, matches org charts | Role explosion when permission depends on object/context |
+| ABAC | Context-aware: ownership, department, device, classification | Policy complexity; harder to answer 'who can do X?' |
+| ReBAC (Zanzibar-style) | Sharing/ownership graphs modelled naturally; scales hugely | Graph infrastructure; consistency semantics to design |
+| Hard-coded checks in app code | Fast to start, no new components | Scattered, unauditable, inconsistent; gaps breed IDORs |
+
+## Failure modes & traps
+
+- Role explosion — hundreds of near-duplicate roles encoding team, region, and threshold combinations.
+- Permissions checked in UI only, with APIs trusting any authenticated caller.
+- Tenant boundary treated as just another policy rule instead of a structural isolation check first.
+- Revocation cached for hours, so removed access keeps working long after offboarding.
+- No decision logging, making access reviews and breach scoping impossible.
+- Admin role granted broadly for convenience, collapsing least privilege into a single master key.
+
+## Interview follow-ups
+
+**Q1. RBAC or ABAC for a new system?** Start RBAC for coarse capability; add ABAC/ReBAC where rules depend on ownership, context, or sharing — most mature systems layer all three.
+
+**Q2. What signals role explosion?** Roles multiplying by team/region/threshold permutations; those dimensions belong in attributes or relationships.
+
+**Q3. How fast must revocation propagate?** Seconds for sensitive access; design cache invalidation and token lifetimes around that requirement.
+
+**Q4. Why centralise policy?** Consistent enforcement, testable rules, decision logs, and one place to audit — scattered checks are where gaps hide.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain RBAC vs ABAC and permission modelling in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- RBAC: user→roles→permissions, coarse and auditable.
+- ABAC: policy over user/resource/context attributes; ReBAC: relationship graph.
+- Layer them; match mechanism to rule shape; deny by default.
+- Tenant isolation is structural and checked first.
+- Log decisions; revocation propagates in seconds; review access regularly.

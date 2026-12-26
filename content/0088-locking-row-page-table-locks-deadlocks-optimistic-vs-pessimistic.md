@@ -6,61 +6,83 @@ order: 88
 # Locking: row/page/table locks, deadlocks, optimistic vs pessimistic
 
 > 5.1 Relational internals · Priority P1
+## Definition
 
-## Why this matters
+Locking is the concurrency-control mechanism that grants transactions exclusive or shared access to data items — rows, pages, or whole tables — for a duration, so conflicting operations serialise instead of corrupting each other. Pessimistic concurrency assumes conflicts are likely and locks before acting; optimistic concurrency assumes conflicts are rare, proceeds without locks, and validates at commit (typically with a version column), aborting or retrying if the data changed underneath. Deadlocks — cycles of transactions each waiting for a lock another holds — are the characteristic failure of locking and must be detected and broken by aborting a victim.
 
-Locking: row/page/table locks, deadlocks, optimistic vs pessimistic is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Pessimistic locking is reserving the meeting room before preparing your presentation: guaranteed access, but the room sits idle if you are slow, and two people reserving rooms in opposite orders can block each other forever. Optimistic concurrency is preparing without reserving and checking at the door whether someone took the room; usually fine, occasionally you redo your work. The right choice depends on contention: when many transactions fight over the same hot row (the last concert seat), optimistic retries thrash and pessimistic queuing wins; when conflicts are rare (editing different user profiles), pessimistic locks are pure overhead and risk.
 
-Two-phase locking, deadlock detection, version-column optimistic concurrency. Matters for booking/inventory designs.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Txn A locks row 1, wants row 2     Txn B locks row 2, wants row 1
+              \________ deadlock ________/
+              detector aborts one; app retries
+Optimistic: version check at write, abort on conflict (low contention).
+Pessimistic: lock first (high contention, hot rows).
+```
 
-## Deep dive
+## How it works
 
-- **Two-phase locking** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Deadlock detection, version-column optimistic concurrency. Matters for booking/inventory designs** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Lock granularity and modes.** Row locks maximise concurrency but cost memory/bookkeeping per lock; page locks (some engines) lock neighbours unintentionally; table locks suit DDL and bulk operations but serialise everything. Modes form a compatibility matrix: shared (S) locks coexist with each other but conflict with exclusive (X); update (U) locks signal intent to write and prevent the classic two-readers-both-upgrade deadlock; intention locks (IS/IX) at table level advertise row locks below so table-level operations know to wait. Two-phase locking (2PL) — acquire locks in a growing phase, release in a shrinking phase, strict 2PL holding write locks to commit — guarantees serializability but at contention cost.
 
-## How to reason about it in an interview
+**Deadlock handling.** Engines build a wait-for graph and periodically check for cycles (or use timeouts); on detecting one, they abort a chosen victim (often the transaction that has done least work) with a deadlock error, releasing its locks so others proceed. Applications must retry deadlock victims — the transaction is safe to re-run if it had no external side effects. Prevention beats detection: acquire locks in a consistent global order (e.g. ascending account ID), keep transactions short, and touch hot rows late or in a fixed sequence.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Locking: row/page/table locks, deadlocks, optimistic vs pessimistic into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Optimistic concurrency control.** Each row carries a version (integer or timestamp). Update becomes compare-and-swap:
+
+```
+UPDATE inventory SET qty = qty - 1, version = version + 1
+WHERE sku = ? AND version = ?   -- version read earlier
+-- rowcount 0 => someone else won; re-read and retry (bounded)
+```
+
+No locks are held during think time, which suits web workflows where a user edits a form for minutes. The cost is wasted work and retry storms under high contention on the same row — exactly where pessimistic locking or atomic conditional updates shine.
+
+**Advisory and application locks.** Postgres advisory locks, Redis-based distributed locks (with fencing-token caveats), and `SELECT ... FOR UPDATE SKIP LOCKED` for job queues are locking used as a coordination tool: SKIP LOCKED lets many workers pull distinct queue rows without blocking each other, a pattern worth naming in interviews.
+
+**Lock waits and timeouts.** Every lock acquisition should have a timeout (`lock_timeout`, `innodb_lock_wait_timeout`) so a stuck transaction degrades into errors rather than an ever-growing queue of waiters consuming connections. Monitor lock wait queues; a single hot row can serialise an entire service (throughput = 1 / lock hold time).
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Locking: row/page/table locks, deadlocks, optimistic vs pessimistic under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: flash sale, 500 units of a product, 20,000 buyers in the first minute. Optimistic version-check updates on the single inventory row: nearly every attempt conflicts, retries multiply load, and most buyers churn through repeated failures — throughput collapses despite abundant CPU. Pessimistic `SELECT ... FOR UPDATE` on the inventory row serialises buyers through the lock: if the transaction holds it for 5 ms, throughput caps at 200/sec, so 500 units sell in 2.5 seconds of lock time but 20,000 waiters queue, timing out and exhausting connections. Better designs reduce contention itself: atomic conditional decrement (`UPDATE ... SET qty = qty - 1 WHERE qty > 0`) with minimal transaction scope, sharded inventory counters summed across N rows, or a queue/token admission system that only lets 500 buyers reach checkout. The interview point: locking strategy matters, but removing the hot spot beats tuning how you queue for it.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Locking: row/page/table locks, deadlocks, optimistic vs pessimistic is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Dimension | Pessimistic locking | Optimistic (version check) |
+|---|---|---|
+| Conflict assumption | Likely | Rare |
+| Locks held | During transaction/think time | None until commit |
+| Failure mode | Deadlocks, lock queues | Aborts, retry storms |
+| Hot-row throughput | Serialised but steady | Collapses under contention |
+| Long think time | Dangerous | Natural fit |
+| Typical use | Inventory, bookings, transfers | Profile edits, CMS, forms |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- **Inconsistent lock ordering** across code paths — the reliable recipe for production deadlocks.
+- **Holding locks across network calls or user think time:** lock hold time directly caps throughput on contended rows.
+- **No retry on deadlock/serialization errors:** the engine did its job; the application must re-run the transaction.
+- **Optimistic retries without backoff or bounds** turning contention into a self-inflicted DDoS.
+- **Gap/next-key lock surprises** (InnoDB repeatable read) where locking reads block inserts into ranges, not just existing rows.
+- **Distributed locks without fencing:** a paused lock holder can wake after expiry and write anyway; fencing tokens checked by the resource are the real protection.
+
+## Interview follow-ups
+
+**Q: How do deadlocks happen and get resolved?** A: Cyclic lock waits; the engine detects the cycle in the wait-for graph and aborts a victim, whose transaction the application retries. Consistent lock ordering prevents most.
+
+**Q: Optimistic vs pessimistic — decision rule?** A: Estimate conflict probability and think time: rare conflicts or long think time → optimistic; hot rows and short transactions → pessimistic or atomic updates.
+
+**Q: Why does lock hold time cap throughput?** A: Contenders serialise through the lock, so max throughput on that row is 1/hold-time regardless of fleet size.
+
+**Q: What is SKIP LOCKED for?** A: Queue-style row claiming: workers lock the next available row, skipping rows others hold, avoiding contention without a separate broker.
+
+**Q: Row vs table locks?** A: Row locks maximise concurrency at bookkeeping cost; table locks suit DDL/bulk ops but serialise all access — granularity is a concurrency/overhead trade.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Locking: row/page/table locks, deadlocks, optimistic vs pessimistic in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Pessimistic = lock first (hot rows); optimistic = version-check at commit (rare conflicts).
+- Deadlocks: consistent ordering to prevent, victim abort + app retry to cure.
+- Hot-row throughput = 1 / lock hold time; shrink transactions, remove hot spots.
+- Always set lock timeouts; SKIP LOCKED for DB-backed queues.

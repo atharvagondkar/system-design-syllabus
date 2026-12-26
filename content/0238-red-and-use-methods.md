@@ -5,62 +5,66 @@ order: 238
 ---
 # RED and USE methods
 
-> 12.1 Logs, metrics, traces · Priority P1
+## Definition
+RED and USE are checklists for choosing metrics. RED, for request-driven services, tracks Rate (requests per second), Errors (failed requests per second or ratio), and Duration (latency distribution). USE, for resources, tracks Utilisation (fraction of time the resource is busy), Saturation (queued/waiting work), and Errors (resource-level error events). Together they prevent the two classic blind spots: a service dashboard with no user-facing health signal, and a host dashboard that shows CPU but not the queue forming behind it. They complement Google's four golden signals (latency, traffic, errors, saturation), which RED+USE essentially operationalise per service and per resource.
 
-## Why this matters
+## Intuition
+RED asks 'is the service doing its job for callers?' USE asks 'is the underlying resource about to become the reason it cannot?' A checkout API can show healthy CPU (USE fine) while error rate climbs from a bad deploy (RED catches it); conversely p99 latency can degrade (RED symptom) because disk saturation queues I/O (USE cause). Instrumenting both layers turns incident triage from guesswork into reading two short lists.
 
-RED and USE methods is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+RED (services):  Rate, Errors, Duration
+USE (resources): Utilisation, Saturation, Errors
+[Dashboard] --> RED row on top, USE below for cause
+```
 
-Rate/errors/duration for services; utilisation/saturation/errors for resources. Dashboard design shorthand.
+## How it works / Formal theory
+**RED in detail.** Rate: requests/s per endpoint/operation, split by caller class if useful — the denominator for everything. Errors: count and ratio of failed requests, distinguishing server errors (5xx, timeouts) from client errors (4xx) which may still signal abuse or a broken client release. Duration: histogram of latency, reported as p50/p95/p99, and ideally split success vs error (fast failures can mask slow successes in a blended percentile). RED per service and per dependency call: your service's RED shows user impact; client-side RED per downstream shows which dependency is hurting you.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**USE in detail.** For each resource — CPU, memory, disk, network, connection pools, thread pools, file descriptors, GPU: Utilisation = busy time / elapsed time; Saturation = queue length or wait time (run-queue length, pool waiters, disk await); Errors = drops, retransmits, OOM kills, ECC errors. Saturation is the leading indicator: utilisation at 70% with a growing queue is already hurting latency, because queueing delay grows non-linearly as utilisation approaches 100% (for an M/M/1 queue, mean wait scales as ρ/(1−ρ): at ρ=0.5 wait ≈ service time, at ρ=0.9 it is 9x service time, at ρ=0.99, 99x).
 
-## Deep dive
+```
+mean response time ≈ service time / (1 - utilisation)   [M/M/1 intuition]
+```
 
-- **Rate/errors/duration for services** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Utilisation/saturation/errors for resources. Dashboard design shorthand** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Applying them.** Every service dashboard: RED row on top. Every resource panel: USE triple. Alerts primarily on RED symptoms (error ratio, p99 vs SLO) with USE as diagnostic context and capacity warnings. Cardinality discipline applies: RED by endpoint template (`/users/{id}`), never by raw URL or user ID.
 
-## How to reason about it in an interview
+**Limits.** RED says nothing about correctness of successful responses (200 OK with wrong data), business KPIs, or batch/async work — queues need depth/age-of-oldest-message metrics, pipelines need freshness. USE needs resource inventory; in serverless/managed services many resources are invisible, so saturation proxies (throttles, concurrency limits, queue age) substitute.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break RED and USE methods into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Worked example
+Hypothetical: an API's p99 rises from 250 ms to 900 ms during a sale; rate is 3x normal, error ratio flat at 0.1%. RED localises to `POST /orders` only. USE panels: app CPU 55%, memory fine, but database connection pool utilisation 100% with 140 waiters queued and pool wait time p95 600 ms. Diagnosis: pool size 50, each order holds a connection 80 ms average → max throughput 50/0.08 = 625 orders/s, but arrival rate is 900/s, so the queue grows unboundedly during the peak. Fixes in order: raise pool size cautiously (checking DB max connections and CPU), shorten transaction hold time (move a fraud API call out of the transaction, cutting hold to 25 ms → capacity 2,000/s), and add pool-wait saturation alerting at p95 > 50 ms. The numbers are illustrative; the method — RED symptom, USE cause, queueing arithmetic — is the reusable part.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
+| Framework | Applies to | Signals | Question answered | Blind spot |
+|---|---|---|---|---|
+| RED | Services/requests | Rate, Errors, Duration | Are callers being served well? | Resource cause; correctness |
+| USE | Resources | Utilisation, Saturation, Errors | Which resource constrains us? | User impact |
+| Golden signals | Services | Latency, Traffic, Errors, Saturation | Overall service health | Per-resource detail |
+| Queue metrics | Async/batch | Depth, age of oldest, throughput | Is work keeping up? | Per-request latency |
 
-Suppose a team must apply RED and USE methods under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+- **Averaging duration** instead of histograms/percentiles; the tail is where users churn.
+- **Blending success and error latency**, letting fast 500s hide slow 200s.
+- **Utilisation without saturation**: 80% CPU sounds safe while run-queue latency already hurts.
+- **RED only at the edge**, not per dependency, so the failing downstream is invisible.
+- **Alerting on USE causes** (CPU > 80%) paging humans for non-problems while RED symptoms go unalerted.
+- **High-cardinality RED labels** (raw paths, user IDs) exploding metrics cost.
 
-## Follow-up questions to expect
+## Interview follow-ups
+**Q: RED or golden signals — which to implement?** A: They overlap: golden signals are latency/traffic/errors/saturation; RED is rate/errors/duration per service with USE covering saturation per resource. Pick one vocabulary team-wide; completeness matters more than the acronym.
 
-- How would you measure whether RED and USE methods is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: Why is saturation more urgent than utilisation?** A: Queueing delay explodes as utilisation nears 100% — wait scales roughly as ρ/(1−ρ). Saturation (queue/wait) measures the user-visible consequence directly and leads utilisation as a warning.
 
-## Common traps
+**Q: How does RED apply to a Kafka consumer?** A: Adapt: rate = messages consumed/s, errors = processing failures/DLQ rate, duration = processing time plus consumer lag/age-of-oldest as the saturation analogue. The spirit — throughput, failure, latency — transfers.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: What do you alert on?** A: RED symptoms tied to SLOs (error ratio, p99 latency burn) page humans; USE thresholds create capacity tickets or context. Paging on CPU alone trains people to ignore pages.
+
+**Q: Client-side or server-side RED for dependencies?** A: Both. Server-side shows the dependency's health; client-side shows what your service actually experiences including network and pool waits — discrepancies between them are diagnostic gold.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain RED and USE methods in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- RED per service/dependency: Rate, Errors (ratio), Duration (p50/p95/p99 histogram, split by outcome).
+- USE per resource: Utilisation, Saturation (queue/wait), Errors — saturation is the leading indicator.
+- Queueing intuition: response ≈ service/(1−ρ); ρ=0.9 → 10x, ρ=0.99 → 100x.
+- Alert on RED symptoms/SLO burn; use USE for diagnosis and capacity.
+- Async work: depth + age-of-oldest-message replaces request duration.

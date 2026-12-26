@@ -6,61 +6,88 @@ order: 113
 # Schema migrations at scale (expand–contract)
 
 > 5.3 Database types & specialised stores · Priority P1
+## Definition
 
-## Why this matters
+Schema migration at scale is evolving a live database's structure — adding columns, renaming, changing types, splitting tables — without downtime, while old and new application versions run simultaneously. The expand–contract pattern (parallel change) sequences this safely: expand the schema to support both old and new shapes, migrate data and code gradually, then contract by removing the old shape once nothing uses it. It replaces the single breaking DDL statement with a multi-deploy choreography designed around lock behaviour, backfill load, and rollback at every step.
 
-Schema migrations at scale (expand–contract) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Renovating a bridge while traffic flows: you do not close the bridge, demolish, and rebuild; you add a temporary lane (expand), shift traffic gradually, verify the new structure carries load, then remove the old lane (contract). A naive `ALTER TABLE ... RENAME COLUMN` is closing the bridge: every running application instance referencing the old name breaks instantly, and on a huge table the DDL may lock writes for minutes. Expand–contract accepts more steps and temporary duplication in exchange for never breaking running code and always having a way back.
 
-Backward-compatible changes, dual-read/write, backfills without downtime. Operability signal.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Expand: add nullable column / new table (metadata-only, fast)
+Backfill: batched, throttled, resumable; dual-write new code
+Contract: switch reads, drop old column in later release
+Index: CREATE INDEX CONCURRENTLY; constraints NOT VALID then validate.
+```
 
-## Deep dive
+## How it works
 
-- **Backward-compatible changes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Dual-read/write, backfills without downtime. Operability signal** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**The pattern, concretely** — renaming `users.name` to `users.full_name`:
 
-## How to reason about it in an interview
+1. **Expand:** add nullable `full_name` column (fast, metadata-only in modern Postgres for nullable/no-default or constant-default adds). Deploy code that writes both columns, reads old.
+2. **Backfill:** copy `name` → `full_name` for existing rows in small batches (throttled, resumable), while dual writes keep new rows correct. Triggers or CDC can maintain sync instead of application dual writes.
+3. **Switch reads:** deploy code reading `full_name`, still writing both. Verify consistency (counts, checksums, sampled diffs).
+4. **Contract:** deploy code writing only `full_name`; later, drop `name` in a separate, final migration once rollback to old code is no longer needed.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Schema migrations at scale (expand–contract) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Each step is backward and forward compatible with adjacent code versions, so rolling deploys and rollbacks stay safe.
+
+**Lock behaviour.** Postgres DDL takes ACCESS EXCLUSIVE locks, but many operations are fast metadata changes if done right: adding a nullable column, adding a column with constant default (PG11+), creating indexes `CONCURRENTLY`, adding constraints as `NOT VALID` then validating separately. Dangerous operations: adding a column with volatile default (table rewrite), changing column type (rewrite + lock), adding a validated foreign key/check constraint directly (scan under lock), non-concurrent index builds on hot tables. Set `lock_timeout` on migrations so DDL queues fail fast instead of blocking all traffic behind them — a queued ACCESS EXCLUSIVE lock blocks every subsequent query on the table.
+
+```
+safe:    ADD COLUMN nullable / constant default; CREATE INDEX CONCURRENTLY;
+         ADD CONSTRAINT ... NOT VALID; then VALIDATE CONSTRAINT
+danger:  ALTER TYPE (rewrite); volatile DEFAULT; direct FK validation;
+         RENAME/DROP while old code runs
+backfill: UPDATE ... WHERE id BETWEEN ? AND ?  (batches, throttled, resumable)
+```
+
+**Backfill discipline.** Batch by primary-key ranges, commit per batch, throttle by replication lag and database load, make it idempotent and resumable, and watch WAL volume — backfilling 500M rows generates enormous WAL and replica lag if unthrottled. For very large tables, tools like pgroll, gh-ost (MySQL), or pt-online-schema-change manage shadow-table copy plus change streaming.
+
+**Application compatibility window.** During migration, old and new code coexist (rolling deploys, mobile clients on old API versions, background jobs). Schema must serve all of them; API/versioning discipline and feature flags coordinate the switch. Contract step waits until metrics prove old shape usage is zero.
+
+**Rollback thinking.** Expand steps are trivially reversible; contract steps (dropping columns/tables) are the point of no return and deserve a bake period, backups, and explicit sign-off. Data migrations that transform values irreversibly need the original preserved until verified.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Schema migrations at scale (expand–contract) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: splitting `orders.customer_address` (free text) into structured columns on a 300M-row table, zero downtime. Expand: add nullable `addr_city`, `addr_pin`, etc.; deploy dual-write parsing new addresses into both forms. Backfill: batch 10,000 rows per transaction by ID range, throttled to keep replica lag under 2 seconds; 300M rows at an effective 50,000 rows/sec takes ~100 minutes, run off-peak with progress checkpointing. Verify: row counts, null rates, sampled parse comparisons; rows failing parse go to a quarantine table for manual handling, not silent nulls. Switch reads behind a feature flag, monitor error rates, then contract: stop writing free text, wait a week, drop the column with lock_timeout set. Total elapsed days, user-visible downtime zero, rollback possible until the final drop.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Schema migrations at scale (expand–contract) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Approach | Downtime | Risk | Effort | Best fit |
+|---|---|---|---|---|
+| Direct breaking DDL | Lock duration | Breaks running code | Low | Small tables, maintenance windows |
+| Expand–contract | None | Low per step | High, multi-deploy | Production at scale |
+| Shadow table + CDC (gh-ost/pgroll) | None (cutover blip) | Medium, tool-managed | Medium | Huge tables, complex changes |
+| Dual-write in app | None | Divergence if buggy | Medium | When triggers/CDC unavailable |
+| Trigger-based sync | None | Hidden logic, perf cost | Medium | Keeping copies in sync during backfill |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- **DDL lock queue pile-up:** migration waiting for ACCESS EXCLUSIVE blocks all queries behind it; always set lock_timeout.
+- **Table-rewrite operations** (type change, volatile default) on huge tables under lock.
+- **Unthrottled backfill** saturating I/O, WAL, and replicas — the migration causes the outage.
+- **Contracting too early:** dropping old columns while old code/jobs/clients still use them.
+- **Dual-write divergence** from code paths that forget one side; prefer triggers/CDC or verify continuously.
+- **Non-concurrent index creation** on hot tables blocking writes for the build duration.
+
+## Interview follow-ups
+
+**Q: What is expand–contract?** A: Add new shape alongside old, dual-write/backfill, switch reads, then remove old shape — each step compatible with running code, no downtime, rollback until contract.
+
+**Q: Which Postgres DDL is safe online?** A: Nullable/constant-default column adds, concurrent index builds, NOT VALID constraints validated later; rewrites and direct validation under lock are the dangers.
+
+**Q: How do you backfill 300M rows safely?** A: Small PK-range batches, throttled by replica lag/load, resumable and idempotent, with verification and quarantine for bad rows.
+
+**Q: Why set lock_timeout on migrations?** A: A queued exclusive lock blocks all traffic behind it; failing fast and retrying beats a self-inflicted outage.
+
+**Q: When do you contract?** A: After metrics prove old-shape usage is zero and a bake period passes; dropping is the irreversible step deserving explicit care.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Schema migrations at scale (expand–contract) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Expand → dual-write/backfill → switch reads → verify → contract.
+- Concurrent indexes, NOT VALID constraints, lock_timeout on all DDL.
+- Backfills batched, throttled, resumable; watch replica lag and WAL.
+- Contract last, after bake period; it is the point of no return.

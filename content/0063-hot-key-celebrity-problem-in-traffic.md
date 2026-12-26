@@ -3,65 +3,94 @@ title: Hot key / celebrity problem in traffic
 group: 3 · Load balancing & traffic
 order: 63
 ---
+
 # Hot key / celebrity problem in traffic
 
-> 3.3 Traffic protection patterns · Priority P0
+## Definition
 
-## Why this matters
+The hot key or celebrity problem is extreme popularity skew: a tiny fraction of keys — a celebrity's profile, a viral post, a flash-sale product — receives orders of magnitude more traffic than the median key, overwhelming whichever single shard, cache node, or database partition owns that key while the rest of the fleet idles. It is a load-balancing failure caused by data popularity, not total volume, and it recurs at every layer: traffic routing, caches, databases, and queues.
 
-Hot key / celebrity problem in traffic is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+One checkout lane has a celebrity signing autographs while twenty lanes sit empty; adding more lanes does not help because everyone queues for the same person. Sharding by key normally spreads load, but a single key cannot be spread by hashing — it lands on exactly one node by design. The fixes all break that singularity somehow: replicate the hot key widely, split it into sub-keys, serve it from layers closer to users, or stop needing the key on every request.
 
-Skewed popularity breaking even distribution: key splitting, local caching, read replicas for hot entities.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Normal keys: spread across cache nodes/partitions evenly
+Celebrity key: 500k reads/s --> one node/partition --> saturation
+Fixes: local cache per instance, CDN, replicate key with suffixes,
+       request coalescing, split counter into shards and sum.
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Skewed popularity breaking even distribution** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Key splitting** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Local caching, read replicas for hot entities** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Detection comes first: per-key request metrics, cache node CPU/throughput skew, partition-level throughput alarms (DynamoDB contributor insights, Redis hot-key sampling via --hotkeys or MONITOR sampling). A single Redis node sustains on the order of 100k simple ops/s in favourable benchmarks (hardware, value size and command mix move this a lot); a celebrity key at 500k reads/s saturates its node and adds queueing latency to every other key sharing it. Writes are worse: a hot counter or a celebrity's follower list updated by millions cannot be replicated read-only style and needs write splitting or asynchronous aggregation.
 
-## How to reason about it in an interview
+Read-side mitigations, in escalating order: cache the hot object at CDN/edge and in-process local caches with short TTLs so most reads never reach the shared tier; replicate the key to many cache nodes under suffixed keys (key#1..key#N) and read a random replica, spreading load N ways; request coalescing for miss storms; and precomputation/fan-out-on-write for feeds so reads are cheap lookups. Write-side: split counters into shards summed on read, batch/aggregate updates (count likes in streams, flush periodically), queue writes for serialised processing, or use CRDT counters that merge without coordination. Admission control per key protects neighbours when all else fails.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Hot key / celebrity problem in traffic into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Design-time prevention: choose partition keys with high cardinality and even popularity where possible, avoid monotonic or celebrity-prone keys (single global counter row, one partition per celebrity), and set per-partition throughput alarms rather than fleet averages. Adaptive systems (DynamoDB adaptive capacity, Cassandra load balancing) rebalance some skew automatically, but a single key's ceiling is architectural, not operational.
 
-## Worked example (hypothetical)
+```text
+hot_key_load >> node_capacity while fleet average is low (skew, not volume)
+replica spreading: per-node load ≈ hot_key_rate / N replicas
+write splitting: counter shards S, read = sum(S), write contention / S
+```
 
-Suppose a team must apply Hot key / celebrity problem in traffic under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+Celebrity key ─▶ one cache shard (saturated) vs fleet idle
+Fix: edge + local cache ─▶ key#1..key#20 replicas, random read ─▶ load / 20
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Hot key / celebrity problem in traffic is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a social app's celebrity profile is read 800,000 times/s during a live event, against a Redis cluster where each node handles about 120,000 ops/s. The owning node saturates, its p99 latency rises from 1 ms to 80 ms, and unrelated keys on that node time out — a partial outage caused by one key at under 5% of fleet-average load. Mitigation in layers: CDN caches the public profile JSON for 5 s (absorbing ~95% of reads), app instances keep a 1 s in-process copy, and the Redis key is replicated to 16 suffixed copies with random selection for the remainder. Redis load for the key falls below 5,000 ops/s per node. The follower-count write path is separated: increments go to a stream and are aggregated every second, so the hot row is written once per second instead of thousands of times.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Mitigation | Layer | Load reduction | Cost/risk |
+|---|---|---|---|
+| CDN/edge caching | Traffic | 90%+ for public objects | Staleness seconds; purge needs |
+| In-process local cache | App | Per-instance absorption | Coherence across instances |
+| Key replication with suffixes | Cache | Linear in replica count | Update fan-out, stale replicas |
+| Request coalescing | Cache/origin | Miss storms to ~1 | Waiter latency management |
+| Write splitting/aggregation | Database | Contention divided/batched | Read-time summation, delay |
+| Per-key admission control | All | Protects neighbours | Hot key itself degraded |
+
+## Failure modes & traps
+
+- Monitoring fleet-average utilisation while one shard melts; skew is invisible in averages.
+- Scaling the cluster horizontally for a hot key that hashing pins to one node regardless of fleet size.
+- Replicating a hot key for reads but forgetting update propagation, serving stale celebrity data indefinitely.
+- A single global counter row/partition for likes or inventory that serialises all writes.
+- Local caching without TTL discipline, so different instances serve wildly different versions during an event.
+
+## Interview follow-ups
+
+**Q: How do you detect hot keys in production?**
+
+Per-key sampling metrics, shard-level throughput/CPU skew alarms, and cache tooling (Redis --hotkeys, keyspace notifications sampled). Alert on max/mean shard load ratio, not just averages.
+
+**Q: Read-hot vs write-hot — different fixes?**
+
+Read-hot: replicate and cache closer to users. Write-hot: split, batch, aggregate asynchronously, or use mergeable structures (CRDT counters). Replication does not fix write contention.
+
+**Q: How many replicas for a hot key?**
+
+Enough that per-replica rate is comfortably below node capacity with headroom for spikes: replicas ≥ hot rate / safe per-node rate. Automate detection and replica creation for recurring celebrities.
+
+**Q: Can consistent hashing solve celebrity keys?**
+
+No — hashing assigns one key to one node deterministically. Bounded-load variants spill some traffic but break affinity; explicit replication/splitting is the real fix.
+
+**Q: What about hot partitions in queues/streams?**
+
+A celebrity partition key serialises consumer throughput. Split the key with salting where ordering allows, or accept per-key ordering only where the product truly needs it.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Hot key / celebrity problem in traffic in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Skew, not volume: one key saturates its node while fleet idles.
+- Reads: edge + local cache + suffixed key replicas with random pick.
+- Writes: split counters, aggregate asynchronously, CRDTs.
+- Monitor max/mean shard load and per-key rates; averages hide hot keys.
+- Partition-key choice at design time prevents most celebrity partitions.

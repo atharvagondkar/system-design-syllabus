@@ -5,63 +5,72 @@ order: 198
 ---
 # Redundancy patterns: active-active vs active-passive
 
-> 10.1 SLOs & failure handling · Priority P0
+## Definition
 
-## Why this matters
+Redundancy patterns describe how duplicate capacity is arranged so a failure does not become an outage. In active-passive, one instance or region serves traffic while a standby waits to take over; in active-active, multiple instances or regions serve traffic simultaneously, each able to absorb the others' load. The choice governs failover time, data-consistency difficulty, cost, and how often the failover path is exercised. Redundancy is not a binary virtue: idle standby capacity is wasted money until the day it is the only thing between users and downtime.
 
-Redundancy patterns: active-active vs active-passive is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Active-passive is a spare tyre: cheap, simple, and you discover whether it holds air only when you need it at midnight. Active-active is driving on two engines: failure is a non-event because the surviving side already carries real traffic every day, but now both engines must agree on state, and split-brain replaces failover as the nightmare. The deeper truth is that untested redundancy is a hypothesis, and active-active's real advantage is that it tests itself continuously.
 
-Failover time, split-brain risk, data divergence; cost of each posture per tier.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+Active-passive: [Region A: serving] --replicate--> [Region B: standby]
+Active-active:  [Region A: serving] <--sync/async--> [Region B: serving]
+                each <=50% peak if one must absorb all traffic
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Failover time** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Split-brain risk, data divergence** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Cost of each posture per tier** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Active-passive variants differ by standby warmth: cold (provision on failure, minutes to hours), warm (running but not serving, data replicated, minutes), hot (fully synced, seconds). Failover requires detection, promotion, and traffic redirection via DNS, load balancer, or client retry, each adding latency and failure modes. Data replication to the standby is usually asynchronous, so promotion risks losing the last seconds of writes unless synchronous replication's latency cost is paid on every write.
 
-## How to reason about it in an interview
+Active-active requires every site to accept writes or to partition writes by key/region so conflicts are rare, plus conflict resolution (last-writer-wins, CRDTs, or single-writer-per-entity routing) when the same data changes in two places. Capacity planning must hold headroom: if two regions each run at 70% and one dies, the survivor faces 140% load and joins it. N+1 or per-region utilisation caps (for two regions, ≤50% each at peak if full absorption is required) are the honest maths.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Redundancy patterns: active-active vs active-passive into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+survivor_load = total_load / (regions − 1)   must stay < safe utilisation
+RTO = detection + promotion + traffic shift
+RPO = replication lag at failure (async) or 0 (sync, at latency cost)
+```
 
-## Worked example (hypothetical)
+Stateless tiers go active-active trivially behind a load balancer; state is where the pattern earns its difficulty. Many real systems are hybrids: active-active for reads and stateless services, active-passive for the primary database, per-region active-active with data residency pinning users to a home region.
 
-Suppose a team must apply Redundancy patterns: active-active vs active-passive under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a payments API runs active-passive across two regions with a warm standby and 5-second asynchronous replication lag. A region failure gives RTO of about 3 minutes (detection 30 s, promotion 60 s, DNS shift 90 s) and RPO up to 5 seconds of transactions, which must be reconciled against payment records. Moving to active-active removes the promotion step and cuts RTO to the traffic-shift time, but each region must now run at ≤50% peak utilisation to absorb the other, roughly doubling provisioned capacity, and concurrent writes to the same account from both regions need a conflict rule. The bill and the consistency model, not the diagram, decide.
 
-- How would you measure whether Redundancy patterns: active-active vs active-passive is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Active-passive (warm standby) | Simple consistency, one writer, cheaper than full duplication | Failover path rarely exercised; RTO minutes; standby capacity idle |
+| Active-active multi-region | Failure is a traffic shift, not a promotion; capacity used daily | Write conflicts, split-brain risk, headroom doubles cost |
+| Active-active single region, multi-AZ | Protects against AZ/instance failure with low latency | Region failure still an outage; correlated regional events unhandled |
+| Cold standby / pilot light | Cheapest insurance; minimal idle spend | RTO tens of minutes to hours; restore path must be rehearsed |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- Standby that has never taken production traffic, failing on stale config, missing secrets, or undersized capacity during its first real failover.
+- Active-active capacity planned at high utilisation in every region, so losing one overloads and cascades into the survivors.
+- Asynchronous replication lag ignored in the RPO promise, discovering after promotion that the last seconds of writes are simply gone.
+- Split-brain: a network partition makes both sides believe they are primary and accept conflicting writes that must later be merged by hand.
+- DNS-based failover with long TTLs, so clients keep resolving to the dead region long after promotion succeeded.
+- Redundant instances sharing one dependency — same database, same config service, same deploy pipeline — so the redundancy is theatrical.
+
+## Interview follow-ups
+
+**Q1. When is active-passive the right choice?** When single-writer consistency matters, RTO of minutes is acceptable, and cost forbids idle headroom — provided failover is drilled regularly.
+
+**Q2. What does active-active really cost?** Headroom to absorb a peer's load, conflict resolution for concurrent writes, and operational maturity to run split-brain-safe coordination.
+
+**Q3. How do you keep a standby honest?** Scheduled failover drills in production or game days, synthetic traffic through the standby path, and config/data parity checks with alerts on drift.
+
+**Q4. Stateless tier: which pattern?** Active-active almost always; without state there is no conflict problem, only load balancing and health checking.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Redundancy patterns: active-active vs active-passive in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Active-passive: one writer, failover = detect + promote + shift; RPO = replication lag.
+- Active-active: no promotion, but write conflicts and split-brain must be designed for.
+- Two-region active-active needs ≤50% peak utilisation per region for full absorption.
+- Warm/hot/cold standby trades idle cost against RTO (seconds/minutes/hours).
+- Untested failover is a hypothesis; drill it or run active-active.

@@ -3,64 +3,95 @@ title: Redis persistence: RDB vs AOF and eviction config
 group: 4 · Caching
 order: 75
 ---
+
 # Redis persistence: RDB vs AOF and eviction config
 
-> 4.2 Cache failure modes & Redis · Priority P1
+## Definition
 
-## Why this matters
+Redis persistence determines what survives a restart. RDB snapshots fork the process and write a compact point-in-time dump of the dataset, at configured intervals or on demand. AOF (append-only file) logs every write command, replayed on restart, with fsync policies trading durability against performance; modern Redis uses multi-part AOF with a base RDB plus incremental AOF. Eviction configuration (maxmemory and policy) decides what happens when memory fills: evict by LRU/LFU/TTL/random among all keys or only volatile keys, or reject writes with noeviction.
 
-Redis persistence: RDB vs AOF and eviction config is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+RDB is a photograph taken every few minutes: compact and fast to restore, but everything since the last photo is lost if the camera breaks. AOF is a diary of every change: replaying it reconstructs the present almost exactly, but the diary grows and replay takes longer. Running both — photo plus diary since the photo — is the modern default. Eviction policy is the separate question of what to throw away when the desk is full, and it must match whether Redis is a cache (throw away freely) or a store (throw away nothing, error instead).
 
-Durability windows, maxmemory policies, and when Redis can be a primary store vs pure cache.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Redis memory --RDB snapshot (fork, periodic)--> dump.rdb
+             --AOF append every write--------> appendonly.aof
+Restart: load RDB (fast, loses since snapshot) and/or replay AOF
+appendfsync everysec (default): lose at most ~1s; always: slower, safer
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Durability windows** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Maxmemory policies, and when Redis can be a primary store vs pure cache** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+RDB mechanics: BGSAVE forks; the child writes the dataset copy-on-write while the parent serves traffic. Fork cost scales with memory size and page-table copying — a 50 GB instance can pause noticeably at fork and memory usage spikes as writes dirty pages during snapshot. Snapshot frequency (save 900 1, save 300 10, save 60 10000 style rules) bounds data loss to the interval. Restore is fast (binary load). RDB files suit backups, cloning, and disaster recovery copies shipped to object storage.
 
-## How to reason about it in an interview
+AOF mechanics: writes append to the AOF buffer, flushed per appendfsync policy: always (fsync per write, safest, slowest — throughput bounded by disk fsync rate), everysec (default; about a second of writes at risk in normal operation, minimal performance cost), no (OS decides; loss window can be tens of seconds). AOF rewrite compacts the log into a minimal command sequence (multi-part AOF: base RDB + incremental files), forked similarly to RDB. Combined persistence (RDB base + AOF increments) gives fast restarts and small loss windows and is the recommended production setup when Redis holds data that matters. Replication adds availability but replicas can lose acknowledged writes on failover without WAIT-based synchronous acknowledgement — persistence and replication solve different problems.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Redis persistence: RDB vs AOF and eviction config into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Eviction configuration: maxmemory sets the cap (leave headroom for fork copy-on-write and fragmentation; setting maxmemory to 100% of RAM invites OOM during BGSAVE). Policies: allkeys-lru/lfu/random (cache behaviour), volatile-lru/lfu/ttl/random (only keys with TTLs evictable — dangerous if most keys lack TTLs, effectively noeviction), noeviction (writes error when full — correct for store-like use, where silent eviction is data loss). LFU policies need lfu-decay-time tuning; approximated LRU/LFU sampling (maxmemory-samples) trades accuracy for CPU. Fragmentation ratio monitoring and activedefrag matter for long-lived instances with churn.
 
-## Worked example (hypothetical)
+```text
+RDB loss window = snapshot interval; AOF loss window = fsync policy (always~0, everysec~1s)
+fork memory spike ∝ write rate x snapshot duration (copy-on-write dirty pages)
+maxmemory < RAM - headroom for fork + fragmentation
+```
 
-Suppose a team must apply Redis persistence: RDB vs AOF and eviction config under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+Writes ─▶ AOF append (fsync everysec) + periodic RDB snapshot ─▶ restart: load base + replay AOF
+Memory full ─▶ eviction policy: allkeys-lfu (cache) vs noeviction (store)
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Redis persistence: RDB vs AOF and eviction config is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a session store holds 20 GB in Redis; losing sessions logs users out, so durability matters but 1 s of loss is acceptable. Configuration: AOF everysec plus RDB snapshots every 15 minutes, maxmemory 24 GB on a 32 GB host leaving fork headroom, noeviction policy so memory pressure errors writes visibly instead of silently evicting sessions, with alerts at 75% memory. Restart recovery loads the RDB base and replays minutes of AOF in about 40 s. Contrast a pure cache deployment of the same size: persistence disabled or RDB-only for warm restart, allkeys-lfu eviction, maxmemory near RAM limit — losing everything on restart is a performance event, not data loss, provided origin protection exists.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Setting | Options | Durability | Performance cost | Fits |
+|---|---|---|---|---|
+| RDB snapshots | save rules / BGSAVE | Loss = interval | Fork spikes | Backups, warm restart |
+| AOF always | fsync per write | ~Zero loss | High, disk-bound | Small critical datasets |
+| AOF everysec | fsync 1/s | ~1 s loss | Low | Default for store-like use |
+| RDB+AOF combined | Base + increments | ~1 s loss, fast restart | Moderate | Production default |
+| No persistence | — | Total loss on restart | None | Pure cache with origin protection |
+| Eviction: allkeys-lfu/lru | Evict any key | Cache semantics | Sampling CPU | Cache deployments |
+| Eviction: noeviction | Error writes | Store semantics | None | Sessions, queues, counters |
+
+## Failure modes & traps
+
+- Store-like data (sessions, queues) on allkeys-lru, silently evicting live data under memory pressure.
+- maxmemory set to full RAM, so BGSAVE fork copy-on-write OOMs the instance it was protecting.
+- Volatile-* eviction when few keys have TTLs, behaving as noeviction while operators believe eviction is on.
+- AOF everysec assumed zero-loss in design docs; the 1 s window must be acceptable to the product.
+- Persistence enabled but never tested: restore drills are the only proof backups work.
+
+## Interview follow-ups
+
+**Q: RDB, AOF, or both for production?**
+
+Both (multi-part AOF with RDB base) when data matters: fast restart plus ~1 s loss window. RDB-only or none for pure caches where loss is a performance event.
+
+**Q: How much memory headroom for fork?**
+
+Depends on write rate during snapshot; leave 25–50% headroom on write-heavy instances or use replicas for snapshots/backups to move fork cost off the primary.
+
+**Q: Which eviction policy for a cache?**
+
+allkeys-lfu for skewed popularity, allkeys-lru as the general default. Volatile policies only when TTL discipline is guaranteed.
+
+**Q: Does replication replace persistence?**
+
+No: replication gives availability, persistence gives restart durability and backups. Failover can still lose acknowledged writes without WAIT; design loss tolerance explicitly.
+
+**Q: How do you test recovery?**
+
+Restore drills from RDB/AOF into a scratch instance, timed, on a schedule. Untested persistence is a hypothesis.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Redis persistence: RDB vs AOF and eviction config in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- RDB = snapshots (loss = interval); AOF = write log (loss = fsync policy).
+- Combined RDB+AOF everysec is the store-like production default.
+- Fork copy-on-write needs memory headroom; maxmemory < RAM.
+- Cache → allkeys-lfu/lru; store → noeviction. Volatile policies are a trap.
+- Test restores; replication is availability, not durability.

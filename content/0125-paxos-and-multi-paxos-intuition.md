@@ -7,59 +7,77 @@ order: 125
 
 > 6.2 Consensus & coordination · Priority P1
 
-## Why this matters
+## Definition
 
-Paxos and Multi-Paxos intuition is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Paxos is a family of consensus protocols (Lamport, 1989/1998) by which a set of acceptors agrees on a single value — or, in Multi-Paxos, a sequence of values forming a replicated log — despite crash failures and asynchronous message delays. Roles: proposers suggest values, acceptors vote, learners learn the chosen value. Safety (never choosing two different values) holds under any timing; liveness (eventually choosing) requires partial synchrony and a stable leader in practice.
 
-## Core intuition
+## Intuition
 
-Proposers/acceptors/learners, why Paxos is hard to implement, how Multi-Paxos becomes a replicated log.
+Paxos works by ballot numbers: before proposing, a proposer asks a majority of acceptors to promise not to accept older ballots, and learns any value they may already have accepted. If some acceptor already accepted a value, the proposer must re-propose the most recent such value — this single rule is what prevents two different values both winning. Once a majority accepts a value at some ballot, every future proposer will discover it in its prepare phase and be forced to carry it forward.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Proposer --prepare(ballot n)--> Acceptors (majority promise)
+Proposer --accept(value)------> Acceptors store if ballot still highest
+Learner reads majority: chosen value is the one majority accepted
+Multi-Paxos: stable leader skips prepare; log = sequence of instances.
+```
 
-- **Proposers/acceptors/learners, why Paxos is hard to implement, how Multi-Paxos becomes a replicated log** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Phase 1 (Prepare): proposer picks ballot number n (unique, increasing), sends Prepare(n) to acceptors. An acceptor that has not promised a higher ballot replies Promise(n) plus the highest-ballot value it has accepted, if any. Phase 2 (Accept): with promises from a majority, the proposer sends Accept(n, v), where v is the highest-ballot accepted value reported, or its own value if none. Acceptors accept unless they have promised a higher ballot. A value accepted by a majority is chosen.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Paxos and Multi-Paxos intuition into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+Safety core: any two majorities intersect
+  => a later prepare quorum sees any previously chosen value
+  => proposer forced to re-propose it => only one value can be chosen
+Multi-Paxos: stable leader runs Phase 1 once, then Phase 2 per log slot
+  => 1 round trip per entry in steady state
+```
+
+Competing proposers can livelock, each preparing higher ballots that invalidate the other's accepts — the duelling-proposers problem — solved practically by electing a single leader (which is where Multi-Paxos converges toward Raft's shape). Fast Paxos, EPaxos and Flexible Paxos relax quorum sizes (e.g. phase-1 and phase-2 quorums need only intersect each other, not both be majorities).
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Paxos and Multi-Paxos intuition under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: five acceptors choosing a leader's identity for term-like slot 100. Proposer A prepares ballot 7, gets promises from 3 acceptors, none has accepted a value, proposes "A", and 3 accept: "A" is chosen. Proposer B, unaware, prepares ballot 9 and contacts acceptors 3, 4, 5; acceptor 3 accepted "A" at ballot 7 and reports it. B must now propose "A", not "B", despite winning the prepare phase. If instead A's accept had reached only 2 acceptors before crashing, B's prepare quorum might include one of them and still be forced to carry "A" forward, or miss both and freely propose "B" — either outcome is safe because "A" was never chosen. Steady-state Multi-Paxos cost: one round trip per decision, e.g. ~1 ms intra-datacentre, so a leader can pipeline thousands of decisions per second.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Paxos and Multi-Paxos intuition is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Aspect | Single-decree Paxos | Multi-Paxos | Raft |
+| --- | --- | --- | --- |
+| Decides | One value | Log sequence | Log sequence |
+| Round trips | 2 phases per value | Phase 1 amortised, 1 per entry | 1 per entry (AppendEntries) |
+| Leadership | Any proposer | Stable leader assumed | Explicit, term-based |
+| Log gaps/conflicts | N/A | Slots may be filled out of order | Leader log is authoritative, no gaps |
+| Implementation difficulty | Moderate | High (membership, recovery) | Lower, by design |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Believing Paxos needs a leader for safety: safety holds with competing proposers; only progress needs leadership.
+- Forgetting acceptors must persist promises/accepted values to disk before replying, or a crash-restart can vote twice and break safety.
+- Ballot numbers must be unique and monotonic per proposer; reuse breaks the promise logic.
+- Treating "accepted by one acceptor" as chosen; chosen means accepted by a majority.
+- Ignoring the engineering around the protocol: membership changes, log compaction, learner catch-up are where production Paxos gets hard (Chubby, Spanner papers).
+
+## Interview follow-ups
+
+**Q: Why must a proposer adopt a previously accepted value?** A: That value may already be chosen by a majority the proposer cannot see; adopting it guarantees only one value is ever chosen.
+
+**Q: Paxos vs 2PC?** A: 2PC blocks if the coordinator crashes mid-commit; Paxos acceptors can elect a new proposer and finish the decision without the original.
+
+**Q: What does Flexible Paxos relax?** A: Phase-1 and phase-2 quorums need only intersect each other; e.g. smaller phase-2 quorums for latency if phase-1 quorums are larger.
+
+**Q: Why is Paxos called hard to implement?** A: The core algorithm is small, but membership, persistence, log management and liveness engineering dominate real systems.
+
+**Q: Where is Paxos used?** A: Google Chubby/Spanner, and Paxos variants underpin many coordination and storage systems; etcd/ZooKeeper use Raft/ZAB relatives instead.
+
+The Paxos literature rewards one careful reading of Lamport's Paxos Made Simple, then the engineering papers: Chubby for coarse-grained locking, Spanner for Paxos groups plus TrueTime, and Flexible Paxos for quorum trade-offs. In interviews, the goal is rarely to reproduce the full protocol; it is to explain majority intersection, the adopt-previous-value rule, and why leadership is a liveness mechanism rather than a safety requirement. Candidates who can also contrast Paxos with two-phase commit's blocking behaviour usually satisfy the depth being probed.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Paxos and Multi-Paxos intuition in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Prepare (promise + report accepted) then Accept; majority intersection gives safety.
+- Proposer must re-propose highest-ballot accepted value if any exists.
+- Chosen = accepted by a majority. Persist acceptor state before replying.
+- Multi-Paxos: stable leader amortises Phase 1, one round trip per entry.
+- Safety always; liveness needs partial synchrony and a leader.

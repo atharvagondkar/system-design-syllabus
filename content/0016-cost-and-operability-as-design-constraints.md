@@ -7,60 +7,113 @@ order: 16
 
 > 1.3 Architecture narration & deep dives · Priority P1
 
-## Why this matters
+## Definition
 
-Cost and operability as design constraints is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Cost is the infrastructure spend per unit of work — per 1,000 requests, per DAU per month, per GB stored or egressed. Operability is the human cost of running the system: number of moving parts, failure modes, upgrade and backfill procedures, on-call burden, and how safely a tired engineer can change it at 3 a.m. Both are design constraints with the same status as latency: a correct design that bankrupts the product or cannot be operated is a failed design.
 
-## Core intuition
+## Intuition
 
-Rough infra cost drivers, operational burden of each component, and build-vs-buy. Real systems are judged on cost per request, not just correctness.
+At small scale, engineering time dominates and managed services win. At large scale, unit economics dominate: egress fees, storage replication and idle headroom become line items that decide viability. Interviewers raise cost to test whether candidates design for the business or for the diagram — and operability to test whether the design survives contact with deploys, migrations and incidents.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Design option
+   |        |           |              |
+   v        v           v              v
+ Compute  Storage    Egress      Ops burden
+ $/1k req $/GB-mo    $/GB out    on-call, deploys, backups
+   |        |           |              |
+   +--------+-----+-----+--------------+
+                  v
+      Total cost per unit of work vs budget ceiling
+```
 
-- **Rough infra cost drivers** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Operational burden of each component, and build-vs-buy. Real systems are judged on cost per request, not just correctness** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Build a rough unit-cost model from the estimation numbers:
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Cost and operability as design constraints into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```text
+monthly cost = compute (instances x $/hr x 730)
+             + storage (GB x $/GB-month x replication)
+             + egress (GB out x $/GB)          <- often the surprise
+             + requests/ops fees (managed services, CDN)
+             + redundancy headroom (multi-AZ/region multiplier)
+unit cost    = monthly cost / (DAU x 30)   or per 1,000 requests
+```
+
+Order-of-magnitude anchors (hypothetical, vary by provider): object storage ~$0.02/GB-month, egress to internet ~$0.05–0.09/GB, a mid-size VM ~$50–200/month, CDN egress cheaper than origin egress. The exact prices matter less than identifying the dominant term: for media, egress; for data-heavy analytics, storage+scan; for request-heavy APIs, compute.
+
+Operability checklist per component added:
+
+```text
+- Who owns it? What pages at night, and what is the runbook?
+- How are schema changes, backfills and rebalancing done online?
+- What is the blast radius of a bad config/deploy? Canary? Rollback?
+- Observability: metrics, logs, traces, per-tenant breakdown?
+- Build vs buy: managed service premium vs staffing a datastore team
+```
+
+Complexity budget: each new stateful system (queue, cache, search index, second database) adds failure modes and upgrade work. Prefer boring, well-understood components; spend novelty only at the crux.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Cost and operability as design constraints under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical video service: 10M DAU, each watches 20 minutes/day at 2 Mbps average bitrate.
 
-## Follow-up questions to expect
+```text
+egress/user/day = 20 min x 60 s x 2 Mbps / 8 = 300 MB/day
+total egress    = 10M x 300 MB = 3 PB/day = 90 PB/month
+at $0.05/GB     = 90M GB x $0.05 = $4.5M/month egress alone
+via CDN at $0.02/GB effective (hypothetical negotiated) = $1.8M/month
+```
 
-- How would you measure whether Cost and operability as design constraints is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Design consequences stated aloud: CDN with high hit ratio is a cost feature, not just latency; adaptive bitrate caps and efficient codecs (30–50% bitrate saving) beat server optimisation; storing multiple renditions trades cheap storage (~$0.02/GB-month) against expensive egress. Operability: transcoding fleet is stateless and autoscaled (easy), catalogue DB is small (easy), the hard operational surface is CDN cache invalidation and origin shielding during viral spikes.
 
-## Common traps
+Contrast a hypothetical internal tool at 500 users: the same architecture would be absurd; one managed database and a monolith minimise the dominant cost — engineer time.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Choice | Cost effect | Operability effect |
+|---|---|---|
+| Managed DB/queue | Premium per unit | Far less on-call, upgrades handled |
+| Self-hosted at scale | Cheaper per unit | Dedicated team, incident ownership |
+| Multi-region active-active | ~2x+ infra | Conflict handling, complex failover |
+| Extra cache tier | Saves DB/egress cost | Invalidation bugs, another failure mode |
+| Microservices split | More instances, network | Independent deploys; distributed debugging |
+
+## Failure modes & traps
+
+- **Egress blindness**: designing media delivery without pricing bytes out.
+- **Idle headroom everywhere**: 3x over-provisioning in every tier compounds to an unaffordable bill; autoscale and right-size.
+- **Resume-driven components**: adding Kafka, service mesh and three databases for 100 QPS.
+- **No migration story**: schema change or backfill requiring downtime the NFRs forbid.
+- **Observability as afterthought**: no per-endpoint latency/error metrics means incidents are undiagnosable.
+
+## Interview follow-ups
+
+**Q: How do you estimate cost quickly?**
+A: Dominant term first: egress GB, storage GB-months, instance count from QPS; multiply by anchor prices, state assumptions.
+
+**Q: Build vs buy for a queue?**
+A: Buy/managed until scale or special requirements (ordering, retention) justify operating one; operating stateful infra is a staffing decision.
+
+**Q: Cost must halve — levers?**
+A: Cache hit ratio up, colder storage tiers, smaller instances/autoscaling, codec/bitrate, reserved capacity, drop multi-region to multi-AZ.
+
+**Q: What makes a system operable?**
+A: Few stateful parts, automated failover/rollback, dashboards per SLO, runbooks, safe backfill tooling, boring technology.
+
+**Q: When is over-engineering justified?**
+A: When the crux demands it or growth makes retrofit far costlier than building now — with numbers.
+
+## Deeper mechanics
+
+FinOps habits translate cost awareness into routine practice: tag resources by service and team so unit costs are attributable, alert on cost anomalies the way you alert on errors, and review the largest line items monthly because architectures drift. Reserved or committed-use discounts can cut compute cost 30–60% for steady baseload, while spot/preemptible capacity suits stateless and batch work that tolerates interruption. Data-transfer pricing deserves special suspicion: cross-AZ and cross-region traffic fees quietly punish chatty architectures, which is another argument for co-locating tightly coupled services and caching aggressively at edges. Operability has an analogous routine: error budgets governing release pace, blameless postmortems converting incidents into design changes, and toil measurement so manual work gets automated before it consumes the team. In an interview, one sentence connecting these — "we would track cost per thousand requests and error budget together, since both are budgets the design spends" — signals production maturity economically and operationally at once.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Cost and operability as design constraints in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Unit cost = monthly spend ÷ DAU-months or per 1,000 requests.
+- Find the dominant term: egress, storage, or compute; optimise that.
+- Anchors: storage ~$0.02/GB-mo, egress ~$0.05–0.09/GB (hypothetical).
+- Each stateful component adds on-call surface; spend complexity at the crux.
+- Managed services trade money for engineer time — often correctly.

@@ -5,61 +5,64 @@ order: 244
 ---
 # Continuous profiling and flame graphs
 
-> 12.2 Profiling, cost & experimentation · Priority P2
+## Definition
+Continuous profiling is always-on, low-overhead sampling of where running programs spend CPU time (and increasingly memory allocations, locks, and I/O wait), aggregated into flame graphs and diff views per service and version. A flame graph visualises sampled stack traces: width is proportion of samples, depth is call stack, so the widest plateaus are the hottest code paths. Unlike ad-hoc profiling on a laptop, continuous profiling captures production behaviour — real traffic, real data shapes, the pathological tenant — and keeps history, so 'what changed in the deploy that doubled CPU?' becomes a diff, not a guess.
 
-## Why this matters
+## Intuition
+Traces tell you a request took 800 ms in the pricing service; profiling tells you 600 ms of it was JSON serialisation of an oversized object, or a regex, or GC. It is the missing zoom level between span and source line. Because sampling overhead is typically 1–5%, it can run everywhere always, turning performance from folklore ('the DB is slow') into attributed percentages per function.
 
-Continuous profiling and flame graphs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Fleet: sampling profiler 10-100 Hz] --> [Aggregated stacks]
+                                              |
+                                              v
+                                    [Flame graph: width = CPU share]
+```
 
-CPU/memory profiling in production, finding hot paths without repro.
+## How it works / Formal theory
+**How sampling works.** A profiler interrupts threads at a fixed frequency (commonly 10–100 Hz; eBPF-based agents like Parca/Pyroscope/Grafana Alloy sample without code changes, language agents like async-profiler for JVM or pprof for Go give richer stacks) and records stack traces. Aggregated over minutes and thousands of instances, sample counts estimate time share: a function in 30% of samples consumes ~30% of CPU. Statistical error shrinks with samples: at 100 Hz across 100 instances for 60 s you have 600,000 samples, so a 1% function is measured to roughly ±0.04 percentage points — plenty for optimisation decisions. Wall-clock vs CPU profiling matters: CPU profiles miss lock/IO waiting; wall-clock or off-CPU profiling captures blocked time, complementing traces.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**Flame graph reading.** X-axis is not time; it is alphabetical/merged stack width. Look for wide, flat plateaus (hot leaf functions), deep towers (recursion/layering), and compare diff flame graphs (red = grew, green = shrank) between versions or before/after an incident. Icicle graphs invert the orientation; the information is identical.
 
-## Deep dive
+**Uses.** (1) Cost: find the top CPU consumers fleet-wide; a 10% saving on a 5,000-core fleet is 500 cores. (2) Regressions: diff profiles per deploy in CI/CD gates — block or flag releases whose hot path grows beyond a threshold. (3) Incidents: CPU saturation with flat traffic usually has a profile signature (retry loop, pathological input, GC thrash). (4) Memory: allocation profiling finds leak and churn sources; heap profiles complement. (5) Right-sizing: services whose profiles show idle spinning or oversized thread pools.
 
-- **CPU/memory profiling in production, finding hot paths without repro** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Caveats.** Sampling misses very short-lived functions (fine — they are not the cost), inlining and JIT can blur attribution, native/interpreted stacks need symbolisation pipelines, and profiles can leak sensitive function/tenant names — treat profile storage as internal data with access control. Overhead must be measured per runtime; interpreted languages with agent-based profiling cost more than eBPF sampling.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: a search service runs 800 cores at peak; finance asks for 20% cost reduction. Continuous profiles show 34% of CPU in JSON serialisation, 18% in a stemming function, 12% GC. The team switches serialisation to a streaming encoder with field filtering (34% → 15%), caches stemming for repeated terms (18% → 9%), and tunes heap/GC (12% → 8%). Modelled saving ≈ 32% of CPU, verified by diff flame graph after rollout; fleet shrinks to ~550 cores at the same p99, saving roughly 250 cores continuously. Without profiles, the same effort might have optimised the query planner (4% of CPU) for a month. Numbers illustrative; the discipline — optimise by measured share, verify by diff — is the point.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Continuous profiling and flame graphs into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
+| Technique | Captures | Overhead | Best for | Limits |
+|---|---|---|---|---|
+| eBPF sampling (Parca/Pyroscope) | CPU stacks, all languages | ~1–2% | Fleet-wide always-on | Symbolisation, interpreted frames |
+| Language agents (pprof, async-profiler) | CPU, alloc, locks, wall | 1–5% | Deep per-service analysis | Per-language rollout |
+| Ad-hoc profiler (laptop/staging) | Controlled experiments | N/A | Reproducible bugs | Not production data/traffic |
+| Tracing | Cross-service latency | Sampling-dependent | Where time goes between services | Not within-process CPU |
+| APM method timing | Instrumented methods | Medium | Business transaction view | Blind to uninstrumented code |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+- **Optimising by intuition** the function that feels slow instead of the widest plateau in the profile.
+- **Reading flame graph width as time order**; x-axis is merged samples, not a timeline.
+- **CPU-only profiling** for a latency problem dominated by lock/IO waiting — use wall/off-CPU views.
+- **Profiling only in staging**, where data shapes and traffic mix never reproduce the production hotspot.
+- **Ignoring GC/allocator frames** as 'runtime noise' when they are 15% of fleet cost.
+- **No version tagging** on profiles, making deploy diffs impossible.
 
-Suppose a team must apply Continuous profiling and flame graphs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: How much overhead is acceptable?** A: Typically 1–5% CPU for sampling profilers; eBPF at the low end. Measure per runtime, cap sampling frequency, and treat overhead as the price for fleet-wide cost visibility — it usually pays for itself in one optimisation.
 
-## Follow-up questions to expect
+**Q: Flame graph versus trace waterfall?** A: Waterfall is one request across services over time; flame graph is aggregated stack samples across many requests/processes. Traces localise to a service/span, profiles localise to functions inside it.
 
-- How would you measure whether Continuous profiling and flame graphs is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: How do diff flame graphs help deploys?** A: Comparing profile share before/after a release shows exactly which functions grew or shrank, catching performance regressions that latency dashboards only hint at, and verifying optimisations actually landed.
 
-## Common traps
+**Q: Sampling frequency trade-off?** A: Higher frequency resolves smaller functions faster but costs overhead and storage. Fleet aggregation compensates: many instances × minutes of samples give statistical precision even at 10–20 Hz.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: What besides CPU?** A: Allocation/heap profiling for memory churn and leaks, lock contention, and off-CPU/wall-clock for blocking — chosen by whether the symptom is cost, OOM, or latency.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Continuous profiling and flame graphs in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Sampling stacks at 10–100 Hz; width in flame graph = share of samples ≈ share of CPU.
+- eBPF agents for fleet-wide always-on; pprof/async-profiler for language depth.
+- Diff profiles per deploy to catch regressions and verify optimisations.
+- CPU vs wall/off-CPU: cost problems vs latency/blocking problems.
+- Optimise the widest plateau; 30% function halved beats 3% function eliminated.

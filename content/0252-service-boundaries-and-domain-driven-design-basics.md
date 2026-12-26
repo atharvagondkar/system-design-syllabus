@@ -5,62 +5,62 @@ order: 252
 ---
 # Service boundaries and domain-driven design basics
 
-> 13.1 Service architecture · Priority P1
+## Definition
+Service boundaries define what each service owns — data, logic, and invariants — and domain-driven design (DDD) provides the vocabulary for finding them: bounded contexts (a model and its language, consistent within a boundary), aggregates (clusters of objects with one consistency boundary and a root entity), domain events, and context mapping between models. The core principle: boundaries follow business capabilities and consistency needs, not technical layers or table shapes. A good boundary means most changes and most transactions stay inside one service; a bad one means every feature edits five services and every invariant needs a distributed transaction.
 
-## Why this matters
+## Intuition
+The same word means different things in different parts of a business: 'customer' to sales is a prospect, to billing a payer with a tax ID, to support a ticket history. DDD says stop forcing one universal model; each bounded context owns its model and language, and contexts integrate explicitly. Service boundaries drawn on these seams age well because they mirror how the business actually changes.
 
-Service boundaries and domain-driven design basics is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Domain] --> [Bounded contexts] --> [Services: one owner per entity]
+   invariants define aggregates; integrate via APIs/events, no shared tables
+```
 
-Bounded contexts, data ownership per service, avoiding distributed monoliths.
+## How it works / Formal theory
+**Finding boundaries.** Event storming / domain storytelling with domain experts surfaces commands, events, and policies; clusters of events around one aggregate suggest a context. Heuristics: (1) Consistency: invariants that must hold transactionally (order total = sum of lines; account balance never negative) define aggregate and usually service boundaries. (2) Change coupling: concepts that change together belong together; if two teams always edit both sides, the boundary is wrong. (3) Data ownership: each entity has exactly one owning service; others hold references (IDs) and read via APIs/events, never shared tables. (4) Capability: organise by business capability (pricing, fulfilment, identity) not CRUD entity — a 'customer service' doing everything customer-shaped becomes a god service.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**Aggregates and transactions.** An aggregate root enforces invariants for its cluster; external references point to the root ID only; one transaction modifies one aggregate (rule of thumb). Cross-aggregate/service consistency is eventual via domain events + outbox, with sagas for multi-step processes. Aggregate size trades contention (huge aggregates serialise writers) against consistency scope.
 
-## Deep dive
+**Context mapping.** Relationships between contexts: published language/open-host service (stable public API), anti-corruption layer (translate a legacy/partner model into yours at the boundary), conformist (adopt upstream model), shared kernel (small shared model, deliberate coupling), customer-supplier. Naming the relationship prevents accidental coupling.
 
-- **Bounded contexts** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Data ownership per service, avoiding distributed monoliths** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Sizing.** No magic lines-of-code; a service should be ownable by one team (two-pizza heuristic), deployable independently, and large enough to contain a coherent capability. Too small (nanoservices) multiplies network/ops cost; too large recreates monolith contention. Boundaries are hypotheses: measure change coupling and cross-service transaction frequency, and redraw when evidence demands — inside a modular monolith first if unsure.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: an e-commerce platform decomposes into Catalogue, Pricing, Orders, Payments, Inventory, Fulfilment, Identity. Orders aggregate contains order lines and enforces total/status invariants transactionally; Inventory owns stock counts with reservation events; Payments owns authorisation/capture and never shares its tables. Checkout flow: Orders creates order (pending), requests payment authorisation (Payments), reserves stock (Inventory) via saga with compensations (void authorisation, release reservation) on failure. 'Product' in Catalogue (descriptions, media) differs from 'sellable item' in Pricing (price, tax class) and 'stock item' in Inventory (SKU, warehouse bins) — three models, integrated by IDs and events, each evolving independently. A pricing-rule change touches Pricing only; a warehouse-process change touches Fulfilment only. That change-locality, measured over quarters, is the return on boundary design.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Service boundaries and domain-driven design basics into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
+| Boundary style | Example | Coupling | Verdict |
+|---|---|---|---|
+| Business capability / bounded context | Pricing, Fulfilment | Low; events/APIs | Preferred |
+| Technical layer | API svc, logic svc, DB svc | Total; every change spans all | Avoid |
+| CRUD entity | Customer svc, Product svc (god services) | High; shared by all features | Avoid as primary split |
+| Shared database tables | All services read orders table | Schema coupling, no ownership | Distributed monolith |
+| Aggregate-aligned module | Orders module in monolith | In-process, refactorable | Good starting point |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+- **One universal data model** forced across contexts, so every team's change risks every other team's semantics.
+- **Shared tables between services** — ownership fiction; schema changes become multi-team negotiations.
+- **Aggregates spanning services**, requiring distributed transactions for basic invariants.
+- **Boundaries by org chart accidents** or by table, rather than capability and consistency.
+- **Chatty fine-grained services** where one user action fans out to 15 synchronous calls.
+- **No anti-corruption layer** against legacy/partner models, importing their concepts and quirks everywhere.
 
-Suppose a team must apply Service boundaries and domain-driven design basics under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: How do you find bounded contexts in practice?** A: Event storming with domain experts: map commands/events/policies, find where language shifts meaning and where invariants cluster. Validate with change-coupling data from the codebase and ticket history.
 
-## Follow-up questions to expect
+**Q: What makes a good aggregate?** A: A cluster whose invariants must hold transactionally, accessed via one root, sized to avoid writer contention. One transaction modifies one aggregate; cross-aggregate consistency is eventual via events.
 
-- How would you measure whether Service boundaries and domain-driven design basics is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: Two services need the same data. Options?** A: One owns it; the other reads via API for freshness or subscribes to events and keeps a local read model. Shared tables are the option to reject.
 
-## Common traps
+**Q: When is a shared kernel acceptable?** A: Small, stable, truly common concepts (money, IDs) with joint ownership and versioning discipline. It is deliberate coupling, kept tiny.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: Boundary turns out wrong. Now what?** A: Measure the pain (change coupling, cross-service transactions), then merge or split services incrementally — strangler-style — rather than big-bang redesign. Modular monolith boundaries are cheaper to redraw, hence starting there.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Service boundaries and domain-driven design basics in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Bounded contexts: one model/language per boundary; 'customer' differs by context legitimately.
+- Aggregates = transactional consistency boundary; one transaction, one aggregate; events between.
+- One owner per entity; others reference by ID, integrate via APIs/events, never shared tables.
+- Context mapping: open-host, anti-corruption layer, conformist, shared kernel (tiny).
+- Judge boundaries by change locality and cross-service transaction frequency.

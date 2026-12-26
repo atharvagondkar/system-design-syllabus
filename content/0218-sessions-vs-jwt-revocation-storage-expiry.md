@@ -5,63 +5,74 @@ order: 218
 ---
 # Sessions vs JWT: revocation, storage, expiry
 
-> 11.1 Auth & access control · Priority P0
+## Definition
 
-## Why this matters
+Server-side sessions store authentication state on the server, identified by an opaque random session ID in a cookie; JWTs (JSON Web Tokens) carry signed claims in the token itself, verified statelessly by any service holding the key. The trade-off is revocation and control versus statelessness and scale: sessions can be killed instantly and keep data server-side, while JWTs avoid a lookup per request and travel well across services and domains, but a stolen or stale JWT remains valid until expiry unless extra revocation machinery reintroduces the state it avoided.
 
-Sessions vs JWT: revocation, storage, expiry is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+A session ID is a coat-check ticket: worthless alone, and the venue can refuse it any time. A JWT is a stamped wristband: any door can verify the stamp without phoning the office, but once issued it works until it expires, even if the wearer is ejected. Most real systems blend them — short-lived access tokens for stateless verification, refresh tokens or server sessions for control — because the pure forms each surrender something important.
 
-Stateless token trade-offs, refresh rotation, revocation lists, cookie flags. A near-certain follow-up.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+Session: [Browser cookie: opaque ID] --> [Server session store]
+JWT:     [Browser: signed token] -----> [Verify signature, no lookup]
+         revocation: sessions instant; JWT needs denylist/short expiry
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Stateless token trade-offs** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Refresh rotation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Revocation lists, cookie flags. A near-certain follow-up** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Session mechanics: on login, generate a high-entropy ID (≥128 bits), store session data server-side (Redis, database) with idle and absolute expiry, set an HttpOnly, Secure, SameSite cookie. Revocation is deletion; concurrent-session limits, device lists, and instant logout fall out naturally. Cost is a store lookup per request, mitigated by in-memory caches and the fact that the lookup is small and fast.
 
-## How to reason about it in an interview
+JWT mechanics: header.payload.signature, signed with HMAC (shared secret) or asymmetric keys (RS256/ES256, verifiable via published JWKS). Claims include subject, issuer, audience, expiry, and scopes. Verification checks signature, expiry, issuer, and audience — skipping audience or accepting alg=none are classic vulnerabilities. Payload is base64, not encrypted: never put secrets in it.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Sessions vs JWT: revocation, storage, expiry into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+access token lifetime: 5–15 min typical; refresh token: days, rotating, revocable
+session idle timeout 30 min; absolute cap hours–days by risk
+revocation options for JWT: denylist (state returns), short expiry, token version claim
+```
 
-## Worked example (hypothetical)
+Storage location shapes XSS/CSRF exposure: HttpOnly cookies resist token theft via XSS but need CSRF defences (SameSite, tokens); localStorage tokens are XSS-readable but CSRF-immune. Refresh-token rotation with reuse detection catches theft: if an old refresh token reappears, revoke the family. For APIs and service-to-service, short-lived JWTs with scopes are standard; for browser apps, server sessions or BFF-pattern token handling usually give the best control-to-complexity ratio.
 
-Suppose a team must apply Sessions vs JWT: revocation, storage, expiry under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a fintech app issues 15-minute JWT access tokens plus rotating 30-day refresh tokens stored server-side. When a user reports a stolen phone, support revokes the refresh family: the thief's access token works for at most 15 more minutes, then refresh fails and the session dies — acceptable for browsing, but payout actions additionally require step-up MFA, closing the window that matters. Contrast 24-hour JWTs with no revocation: the stolen token is a day-long master key. Contrast pure sessions: instant kill, but every microservice must consult the session store, adding a shared dependency the team avoided by blending.
 
-- How would you measure whether Sessions vs JWT: revocation, storage, expiry is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Token and session lifetimes should follow risk, not convenience: banking sessions idle out in minutes, consumer media sessions persist for weeks, and the difference is a product-security negotiation informed by fraud data. Device binding — tying refresh tokens to a device key or fingerprint — raises the cost of token export, while concurrent-session visibility lets users revoke devices they no longer recognise. Metrics on session age at sensitive actions help tune step-up thresholds so friction lands where account-takeover risk actually concentrates.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Server sessions | Instant revocation, server-side data, mature browser pattern | Store lookup per request; shared dependency across services |
+| Long-lived JWT only | Fully stateless, simple verification anywhere | No revocation; stolen token valid till expiry; stale claims |
+| Short JWT + rotating refresh | Stateless hot path, revocable at refresh, theft detection | More moving parts; refresh endpoint is critical infrastructure |
+| BFF pattern (tokens server-side) | Browser holds only session cookie; tokens never exposed | Extra backend component per client type |
+
+## Failure modes & traps
+
+- Putting sensitive data in JWT payloads, forgetting base64 is encoding, not encryption.
+- Accepting alg=none or confusing HMAC/RSA keys, letting attackers forge tokens with the public key as HMAC secret.
+- Skipping audience/issuer validation, accepting tokens minted for another service or environment.
+- Storing tokens in localStorage on an XSS-prone app, handing session theft to any injected script.
+- Long-lived access tokens chosen to avoid refresh logic, converting theft into durable access.
+- No rotation or reuse detection on refresh tokens, so a stolen one works silently for its full lifetime.
+
+## Interview follow-ups
+
+**Q1. When are server sessions better?** Browser apps needing instant revocation, device management, and server-side state, where a fast store lookup per request is cheap.
+
+**Q2. How do you revoke a JWT?** You mostly wait for short expiry; denylists or token-version checks reintroduce state, which is why access tokens stay minutes-lived.
+
+**Q3. Where should browser tokens live?** HttpOnly Secure SameSite cookies, or behind a BFF; localStorage exposes tokens to any XSS.
+
+**Q4. Why rotate refresh tokens?** Each use issues a new token and invalidates the old; reuse of an old one signals theft and triggers family revocation.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Sessions vs JWT: revocation, storage, expiry in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Session = opaque ID + server state: revocable, lookup per request.
+- JWT = signed claims: stateless verify, payload readable, expiry is revocation.
+- Access tokens 5–15 min; refresh rotating + reuse detection + revocable.
+- Validate signature, exp, iss, aud; pin algorithms; publish JWKS for asymmetric.
+- HttpOnly/Secure/SameSite cookies; step-up MFA for sensitive actions.

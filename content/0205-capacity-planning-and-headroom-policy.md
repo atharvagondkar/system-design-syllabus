@@ -5,62 +5,75 @@ order: 205
 ---
 # Capacity planning and headroom policy
 
-> 10.2 Capacity & scaling operations · Priority P1
+## Definition
 
-## Why this matters
+Capacity planning forecasts the compute, storage, bandwidth, and dependency quota a system needs for expected demand, including peaks and growth, and provisions it with deliberate headroom. Headroom policy states how much spare capacity to hold above forecast peak — to absorb spikes, instance or AZ loss, deploys, and forecast error — and what utilisation targets trigger scaling or procurement. It balances two failure modes: too little capacity turns success into an outage, while too much quietly burns money that could fund reliability work elsewhere.
 
-Capacity planning and headroom policy is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Capacity is insurance priced per month, and headroom is the deductible decision. A fleet running at 95% utilisation is efficient right up until one AZ fails or a marketing campaign works, at which point it is a cascade waiting for a trigger. The planning question is never 'what is average load?' but 'what is the worst credible hour, what breaks first, and how long does it take to get more?' Lead time converts forecasting from arithmetic into risk management.
 
-Peak provisioning, N+1/N+2 redundancy maths, seasonal and launch spikes.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Forecast peak] --> [Instances = peak / per-instance-at-SLO]
+                          |  + headroom: survive AZ loss (<=67% util)
+                          v
+                    [Quota + lead-time check] --> [Provision]
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Peak provisioning, N+1/N+2 redundancy maths** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Seasonal and launch spikes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Forecast from demand drivers, not just trend lines: users, requests per user, seasonality, launches, marketing events, and growth rate, modelled per resource because bottlenecks differ — CPU, memory, IOPS, network, connection counts, third-party quotas. Load testing establishes per-instance capacity at the latency SLO (the knee of the curve where queueing explodes), giving units to plan in.
 
-## How to reason about it in an interview
+```
+instances_needed = peak_rps / rps_per_instance_at_SLO × (1 + headroom)
+survive AZ loss: capacity with 1 of 3 AZs gone ≥ peak → run ≤ 67% normally
+utilisation target often 50–70% at peak for latency-sensitive tiers
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Capacity planning and headroom policy into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Headroom policy tiers by criticality: payment paths hold N+2 or AZ-loss headroom year-round; batch tiers run hot and queue. Autoscaling covers diurnal shape but has lag and account limits, so planned capacity must cover the base and pre-scale for known events. Quotas — cloud service limits, API rate limits, IP addresses, database connections — are capacity too and fail just as hard; they need inventory and advance increases.
 
-## Worked example (hypothetical)
+Review cadence closes the loop: compare forecast to actual monthly, track saturation signals (utilisation, queue depth, throttling events), and tie procurement or reservation purchases to confidence. Cost optimisation (reserved instances, spot, rightsizing) applies to the predictable base, never to the headroom that exists for the worst hour.
 
-Suppose a team must apply Capacity planning and headroom policy under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: an API peaks at 30,000 rps; load tests show one instance sustains 500 rps within p99 SLO, so raw need is 60 instances. Policy requires surviving one of three AZs failing at peak: capacity in two AZs must cover 30,000 rps, meaning 90 instances provisioned, running at ~67% at peak. A campaign expected to add 40% traffic needs 126 instances or pre-scaling plus a quota check — the cloud account limit is 100 instances, discovered in planning rather than during the campaign. The headroom looks like waste on a utilisation dashboard and is, in fact, the reason an AZ event during the campaign is a non-story.
 
-- How would you measure whether Capacity planning and headroom policy is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Forecasting should present ranges with confidence, not single numbers: base, expected, and surge scenarios tied to explicit assumptions about growth and events, so leadership sees what each capacity purchase insures against. Unit economics belong in the same review — cost per thousand requests, per active user, per transaction — because capacity planning that ignores unit cost drifts into gold-plating, while cost cutting that ignores saturation signals drifts into outages. The monthly forecast-versus-actual comparison is where both errors get caught early.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Run hot (~90% utilisation) | Lowest unit cost; dashboards look efficient | No absorption for spikes/AZ loss; queueing latency explodes near saturation |
+| N+1 / AZ-loss headroom | Survives common failures at peak without degradation | ~33–50% spare capacity cost depending on topology |
+| Autoscale-only, minimal base | Pays for shape of demand; less idle capacity | Scaling lag, quota limits, cold starts during sudden spikes |
+| Pre-provisioned peak + reservations | Predictable cost and capacity for known events | Over-provisioning risk if forecast is wrong; commitment lock-in |
+
+## Failure modes & traps
+
+- Planning to average load instead of peak, guaranteeing saturation every day at the same hour.
+- Forgetting quotas and limits — instance caps, API rate limits, connection ceilings — which fail as hard as missing servers.
+- Per-instance capacity guessed from CPU percentages instead of load-tested rps at the latency SLO.
+- Headroom consumed by cost optimisation drives that treat spare capacity as waste rather than insurance.
+- Autoscaling assumed instant, so a step-change spike saturates the fleet during the minutes scaling takes.
+- Single-resource planning: plenty of CPU while database connections, IOPS, or egress bandwidth is the actual ceiling.
+
+## Interview follow-ups
+
+**Q1. How much headroom is right?** Enough to survive the failure you claim to tolerate at peak — AZ loss in a 3-AZ design implies ≤67% peak utilisation — tiered by journey criticality.
+
+**Q2. How do you find per-instance capacity?** Load test to the latency SLO knee; plan in rps-per-instance at SLO, not CPU percent.
+
+**Q3. What besides servers counts as capacity?** Database connections and IOPS, network egress, third-party quotas, cloud account limits, IP space, and on-call attention.
+
+**Q4. When do reservations make sense?** For the predictable base load with high forecast confidence; keep headroom and burst capacity flexible.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Capacity planning and headroom policy in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- instances = peak_rps / rps_per_instance_at_SLO × (1 + headroom).
+- 3-AZ survival at peak ⇒ run ≤67% utilisation normally.
+- Plan to worst credible hour + lead time, never to average.
+- Quotas and limits are capacity; inventory them before events.
+- Optimise cost on the base, not on the headroom.

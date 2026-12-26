@@ -5,61 +5,70 @@ order: 185
 ---
 # Offline sync and conflict resolution for mobile
 
-> 9.1 Real-time systems · Priority P1
+## Definition
+Offline sync lets a mobile app read and write local data without connectivity, then reconcile with the server when connection returns: uploading local changes, downloading remote changes, and resolving conflicts where both sides modified the same data. Mechanisms include change logs with versions/vector clocks, last-writer-wins (LWW), operational transformation, CRDTs, and server-authoritative merge rules per data type.
 
-## Why this matters
+## Intuition
+Mobile connectivity is intermittent by default: tunnels, flights, dead zones. An app that blocks on the network feels broken; an app that works offline must answer "what if the server version changed while I edited?" The honest answer depends on data type: a note's text can merge, a bank balance cannot be merged by timestamp, and a shopping cart can union. Sync design is choosing, per entity, who wins and what the user sees.
 
-Offline sync and conflict resolution for mobile is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Mobile app: local DB + outbox] --push ops (client IDs)--> [Server]
+        ^                                                    |
+        +--------- pull changes since version <--------------+
+        conflict: base-version check -> merge / copy / CRDT
+```
 
-Delta sync, version vectors/CRDTs, last-write-wins limits. Offline-first design pattern.
+## How it works / Formal theory
+A robust pattern: local database as source of truth for UI; every mutation writes data plus an outbox entry in one local transaction; a sync engine pushes outbox changes with client-generated IDs and base versions, pulls server changes since a sync token/cursor, and applies them. Server assigns monotonic versions per entity (or a global sequence per user) so clients can request deltas:
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+push: POST /sync {changes: [{id, entity, base_version, patch}]}
+server: if base_version == current: apply, version++
+        else: conflict -> merge rule / return server version for client merge
+pull: GET /sync?since=cursor -> changes + new cursor (paginated)
+```
 
-## Deep dive
+Conflict strategies: LWW by timestamp (simple, loses data, clock-skew sensitive — use server receipt or hybrid logical clocks); field-level merge (different fields edited merge cleanly); CRDTs for counters/sets/text (converge without coordination, metadata overhead); operational transformation for collaborative text; manual resolution UI for rare high-value conflicts (documents). Deletes need tombstones retained long enough for all clients to sync, else deleted items resurrect. Attachments sync separately as blobs with their own resumable upload, referenced by metadata once complete.
 
-- **Delta sync, version vectors/CRDTs, last-write-wins limits. Offline-first design pattern** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: a notes app, user edits a note offline on phone while also editing on tablet online. Each edit carries base_version 12. Tablet syncs first: server applies, version 13. Phone reconnects and pushes base_version 12: conflict detected. Field-level merge sees phone changed title, tablet changed body — merged automatically as version 14, both clients converge. If both changed the same paragraph, the app keeps server version as canonical and saves the phone version as a conflict copy, notifying the user — data loss avoided, confusion bounded. Sync efficiency: delta pull since cursor transfers only changed notes; a user returning after a month with 40 changed notes downloads kilobytes, not the whole library. Tombstones for deleted notes are kept 90 days; a device offline longer than that does a full resync.
 
-## How to reason about it in an interview
+Sync scheduling respects battery and data plans: batch pushes with debounce, prefer unmetered connections for large attachments, and use platform background-sync APIs rather than polling. A sync engine that drains battery gets uninstalled, however correct its merge logic is; efficiency is part of correctness on mobile.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Offline sync and conflict resolution for mobile into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Testing sync requires adversarial conditions: airplane-mode edits on two devices, clock skew, killed app mid-sync, server errors mid-push, and very old clients syncing against new schemas. Property-based tests that generate random edit sequences and assert convergence catch merge bugs that example-based tests miss, because conflict bugs hide in interleavings nobody thought to enumerate.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
 
-Suppose a team must apply Offline sync and conflict resolution for mobile under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+| Strategy | Data loss risk | Complexity | Fits |
+|---|---|---|---|
+| Last-writer-wins | Silent loss | Low | Settings, presence, low-value fields |
+| Field-level merge | Low | Medium | Forms, profiles, structured docs |
+| CRDTs | None (convergent) | High, metadata | Counters, sets, collaborative data |
+| OT | None | High, central server | Real-time text editing |
+| Server-wins + conflict copy | None, user resolves | Medium | Documents, notes |
+| Manual resolution UI | None | UX cost | Rare, high-value conflicts |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Trusting device clocks for LWW; skewed clocks make stale edits win. Use server versions/HLCs.
+- Sync cursor advanced before changes are durably applied locally; crash loses updates permanently.
+- Tombstones purged too early: long-offline devices resurrect deleted data.
+- Whole-entity overwrite instead of patches, clobbering concurrent field edits.
+- Outbox not transactional with local writes: change visible in UI but never synced.
+- Attachments referenced before upload completes, syncing broken links to other devices.
+- No idempotency on push: retried sync duplicates creates.
 
-- How would you measure whether Offline sync and conflict resolution for mobile is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: Design offline sync for a to-do app.** Local DB + outbox, delta sync with cursor, per-item versions, LWW or field merge for titles, CRDT/union semantics for completion state, tombstones for deletes.
+**Q2: Two devices edit the same document offline. Resolution?** Detect via base version; merge if disjoint, else conflict copy or CRDT/OT for text; never silent loss for user content.
+**Q3: How do you sync efficiently after long offline periods?** Cursor-based deltas with pagination; if cursor too old (tombstones expired), full snapshot resync.
+**Q4: What must be idempotent in sync?** Push operations (client IDs), pull application (versions), and attachment uploads; retries are guaranteed.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Offline sync and conflict resolution for mobile in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Local DB + transactional outbox; sync engine pushes/pulls deltas by cursor.
+- Base versions detect conflicts; merge rule chosen per data type.
+- LWW loses data and trusts clocks — use server versions/HLCs.
+- Tombstones retained longer than max offline period.
+- Attachments sync as blobs, referenced when complete.
+- Idempotent push/pull; cursor advances only after durable apply.

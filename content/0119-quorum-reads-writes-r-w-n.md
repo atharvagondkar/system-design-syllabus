@@ -7,60 +7,78 @@ order: 119
 
 > 6.1 Consistency & CAP · Priority P0
 
-## Why this matters
+## Definition
 
-Quorum reads/writes: R + W > N is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Quorum replication stores each item on **N** replicas; writes need acknowledgement from **W**, reads consult **R**. If **R + W > N**, every read quorum intersects every write quorum in at least one replica, so the latest completed write is always present in the read set — the arithmetic behind Dynamo-style tunable consistency. If R + W ≤ N, a read may miss the newest write entirely.
 
-## Core intuition
+## Intuition
 
-Tuning R/W for latency vs consistency, sloppy quorums, hinted handoff. The maths behind Dynamo-style stores.
+N=3, W=2, R=2: any two replicas you read share a member with any two that stored the last write, and that member carries the new version for version comparison to select. Drop to R=1 and your one replica may be exactly the one that missed the write. Quorums make consistency a dial: shift work to reads (high R, low W), to writes (low R, high W), or balance — while tolerating N − max(R, W) unavailable replicas.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+N replicas; write acked by W, read from R
+  R + W > N  => read quorum intersects write quorum (sees latest)
+  e.g. N=3, W=2, R=2 (QUORUM/QUORUM); W=3,R=1 fast reads, fragile writes
+Quorum intersection needs version comparison + read repair to converge.
+```
 
-- **Tuning R/W for latency vs consistency** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Sloppy quorums, hinted handoff. The maths behind Dynamo-style stores** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+```
+Intersection size >= R + W - N          (pigeonhole)
+Strong quorum consistency:  R + W > N
+Failures tolerated:         N - max(R, W)
+N=3: W=2,R=2 balanced | W=3,R=1 fast reads | W=1,R=3 fast writes | W=2,R=1 eventual reads
+N=5: W=3,R=3 tolerates 2 failures
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Quorum reads/writes: R + W > N into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Precision caveats: intersection guarantees the newest version is *present*, but the reader must compare versions and read-repair stale replicas. Concurrent writes landing on different overlapping quorums create sibling versions needing reconciliation, so quorum arithmetic alone is not linearizability. Sloppy quorums with hinted handoff deliberately break intersection for availability. Latency is set by the slowest response actually awaited — the R-th fastest of N — so quorums trim tail latency versus waiting for all replicas.
+
+Quorums also interact with data placement. In multi-datacentre deployments, N is often per-datacentre replication factor with consistency levels such as LOCAL_QUORUM and EACH_QUORUM in Cassandra: LOCAL_QUORUM intersects within one datacentre for low latency while remote datacentres converge asynchronously, whereas EACH_QUORUM requires a quorum everywhere and couples write availability to every region's health. The arithmetic is unchanged, but the failure domains the arithmetic assumes become explicit. A quorum spanning three racks in one building tolerates node failure, not building failure, whatever R and W say.
+
+Read repair and anti-entropy determine how quickly the system returns to full redundancy after failures. A write acknowledged by W=2 of 3 leaves one replica stale; reads that encounter it repair it, and background anti-entropy (Merkle-tree comparison) catches replicas nobody reads. Until repair completes, a second failure can still lose the write or force reads to the stale copy, so repair speed is part of the real durability story, not an operational afterthought.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Quorum reads/writes: R + W > N under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: N=3 across three zones, each replica independently down 1% of the time. W=2, R=2: writes fail only if at least 2 are down, probability ≈ 3 × 0.01² × 0.99 + 0.01³ ≈ 0.03%, so ~99.97% availability for both reads and writes. W=3, R=1: reads fail only if all three are down (~10⁻⁶) but writes fail if any one is down (~2.97%) — right for a rarely-changing catalogue. Latency: with replica p99 of 20 ms, R=2 waits for the second-fastest of three, landing read p99 nearer 8–12 ms in practice. Correlated zone failures dominate real calculations; independence is the labelled simplification.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Quorum reads/writes: R + W > N is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Config (N=3) | R+W>N | Tolerates down | Read cost | Write cost | Use |
+| --- | --- | --- | --- | --- | --- |
+| W=2,R=2 | Yes | 1 | 2 | 2 | Balanced default |
+| W=3,R=1 | Yes | 0 (writes) | 1 | 3 | Read-heavy, rare writes |
+| W=1,R=3 | Yes | 0 (reads) | 3 | 1 | Write-heavy ingest |
+| W=2,R=1 | No | 1 write / 2 read | 1 | 2 | Eventual reads, low latency |
+| W=1,R=1 | No | 2 | 1 | 1 | Max availability, conflicts |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Claiming R+W>N alone yields linearizability; concurrent writes and sloppy quorums break it.
+- Taking the first read response instead of comparing versions and repairing.
+- Even N with majority quorums (N=4, W=R=3) pays more to tolerate the same one failure as N=3.
+- W=1 buys availability with durability: one crash can erase acknowledged writes.
+- Assuming independent failures across replicas sharing a zone or deploy pipeline.
+
+## Interview follow-ups
+
+**Q: N=5, tolerate 2 failures, strong reads?** A: W=3, R=3. W=4, R=2 also intersects but writes tolerate only one failure.
+
+**Q: Why do quorums help tail latency?** A: You wait for the R-th fastest response and discard stragglers; hedged requests exploit the same effect.
+
+**Q: What breaks first with W=1?** A: Durability and freshness — R must be N to guarantee seeing the write, and a single crash can lose it.
+
+**Q: Cassandra mapping?** A: ONE/QUORUM/ALL set R or W per operation; QUORUM = ⌊N/2⌋+1, so QUORUM+QUORUM > N for odd N.
+
+**Q: Quorum vs Raft?** A: Raft adds leader and log order for linearizable operations and clean failover; leaderless quorums accept sibling conflicts for availability and no leader bottleneck.
+
+Operationally, monitor quorum health directly: how often reads or writes fall back to fewer replicas than configured, repair backlog, and per-replica lag. A system configured W=2, R=2 that routinely acknowledges writes on one replica because of timeouts and retries is not delivering quorum consistency, whatever the configuration file says. Dashboards should show achieved consistency, sampled by comparing versions across replicas, alongside configured consistency. The gap between the two is where silent data-loss and stale-read incidents live.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Quorum reads/writes: R + W > N in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- R + W > N ⇒ quorums intersect; pick highest version, read-repair.
+- Failures tolerated = N − max(R, W); prefer odd N.
+- W=2,R=2,N=3 balanced; skew R/W with the read/write ratio.
+- Intersection ≠ linearizability under concurrent writes or sloppy quorums.

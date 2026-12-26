@@ -5,61 +5,69 @@ order: 176
 ---
 # Erasure-coded cold storage and archival retrieval latency
 
-> 8.2 Backup, DR & data platforms · Priority P2
+## Definition
+Cold/archival storage tiers (S3 Glacier Flexible Retrieval and Deep Archive, Azure Archive, GCS Archive) store data at a fraction of hot-tier price using high-ratio erasure coding, dense media, and sometimes offline/nearline systems, in exchange for retrieval latency of minutes to 48 hours, per-GB retrieval fees, and minimum storage durations of 90–180 days. Data must be restored to a hot tier (or a temporary copy) before it can be read.
 
-## Why this matters
+## Intuition
+Archive pricing is possible because the provider assumes you will almost never read the data: it can pack fragments densely, power down media, and schedule retrieval work in batches. You are trading time for money at an extreme ratio. The design question is therefore not technical but contractual: which data can wait hours to return, and what event would make you pay retrieval fees on petabytes at once?
 
-Erasure-coded cold storage and archival retrieval latency is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Hot tier] --lifecycle--> [Archive: erasure-coded, dense media]
+                               |  restore request (minutes-hours)
+                               v
+                         [Temporary hot copy] --> [Reader]
+```
 
-Glacier-style retrieval tiers and their UX implications.
+## How it works / Formal theory
+Under the hood these tiers use erasure coding with wide stripes (high k, modest m) across many devices/facilities to reach overheads near 1.1–1.3× while keeping durability at 11 nines; some providers historically used tape or optical libraries for the coldest tier. Retrieval is a job, not a read: you issue a restore request specifying tier (expedited: minutes, standard: hours, bulk: up to 48 hours for Deep Archive) and retention days for the temporary restored copy, then read it like a normal object while it lasts. Costs stack:
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+archive_total = capacity x archive_price
+              + restored_GB x retrieval_price
+              + requests x per_request_price
+              + early_deletion_charge if deleted before minimum duration
+break-even: months_saved x (hot_price - archive_price) > retrieval_cost
+```
 
-## Deep dive
+Minimum billable object size (128 KB in Glacier tiers) makes archiving tiny objects wasteful; pack small files into tar/zip archives before tiering. Lifecycle policies transition objects by age; restoring does not move the archival copy — the restored copy is temporary and billed at standard rates while it exists. Legal hold/compliance retention (Object Lock) commonly pairs with archive tiers.
 
-- **Glacier-style retrieval tiers and their UX implications** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: 5 PB of compliance backups retained 7 years, read only during audits touching ~1% yearly. Hot storage at $0.023/GB-month costs about $115,000/month. Deep Archive at a hypothetical $0.00099/GB-month costs about $4,950/month — a 23× reduction, saving roughly $1.3M/year. An audit restoring 50 TB at a hypothetical $0.02/GB bulk retrieval costs $1,000 plus temporary hot storage for the restore window. Even a full 5 PB emergency restore at $0.02/GB is $100,000 and up to 48 hours — the scenario to pre-agree with stakeholders, because if the business actually needs that data in 1 hour, archive was the wrong tier regardless of savings. Packing: backups are already large files, so minimum-object-size overhead is negligible.
 
-## How to reason about it in an interview
+Retrieval throughput deserves explicit planning: restoring petabytes is bounded by provider restore rates, network bandwidth into the consuming system, and the temporary hot capacity needed to hold restored copies. A restore plan that assumes infinite parallelism will miss its deadline; staging restores in priority order — most critical datasets first — converts an all-or-nothing wait into progressive recovery.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Erasure-coded cold storage and archival retrieval latency into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Lifecycle automation should be gradual and observable: transition a small prefix first, watch retrieval requests and error rates, then widen. A policy mistake that archives an active dataset is recoverable but slow and billed per GB, so guardrails such as minimum age, access-based exclusions, and approval for broad transitions are worth the friction.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
 
-Suppose a team must apply Erasure-coded cold storage and archival retrieval latency under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+| Tier (S3 example) | Price shape | Retrieval | Min duration | Fits |
+|---|---|---|---|---|
+| Standard | 1× | Milliseconds | None | Active data |
+| Infrequent Access | ~0.55× | Milliseconds | 30 days | Backups, older media |
+| Glacier Instant | ~0.17× | Milliseconds | 90 days | Rarely read, must be instant |
+| Glacier Flexible | ~0.16× | Minutes–12 h | 90 days | DR, compliance |
+| Deep Archive | ~0.04× | 12–48 h | 180 days | Long retention, rare access |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Archiving data that a product feature or incident process needs within the hour.
+- Bill shock from mass retrieval: per-GB fees on petabytes during an unplanned restore.
+- Tiny objects archived individually, paying minimum-size and per-request overheads.
+- Deleting before minimum duration and paying the remaining months anyway.
+- Restore expiry: temporary copy lapses mid-investigation and must be re-restored.
+- No tested restore procedure; first archive retrieval happens during a real disaster with unknown throughput limits.
 
-- How would you measure whether Erasure-coded cold storage and archival retrieval latency is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: What data belongs in Deep Archive?** Compliance archives, long-retention backups, raw data kept for legal/audit — anything whose retrieval deadline is measured in days.
+**Q2: How do you estimate worst-case retrieval cost/time?** Volume × per-GB retrieval price for the chosen speed tier; time from provider SLA for that tier; validate with a partial restore drill.
+**Q3: Glacier Instant vs Flexible?** Instant keeps millisecond access at archive-ish prices with retrieval fees; Flexible is cheaper per GB but hours of latency. Choose by access deadline, not price alone.
+**Q4: Why pack small files before archiving?** Minimum billable size and per-request fees dominate for tiny objects; archives of many files amortise both.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Erasure-coded cold storage and archival retrieval latency in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Archive = high-ratio EC + dense/offline media; price ~4–17% of hot.
+- Retrieval is a restore job: minutes to 48 h, billed per GB.
+- Minimum durations 90–180 days; early deletion still billed.
+- Minimum billable object ~128 KB; pack small files first.
+- Restored copy is temporary and billed at hot rates.
+- Drill restores; pre-agree worst-case cost and time with stakeholders.

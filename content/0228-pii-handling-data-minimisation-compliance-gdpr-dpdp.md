@@ -5,62 +5,74 @@ order: 228
 ---
 # PII handling, data minimisation, compliance (GDPR/DPDP)
 
-> 11.2 Data protection & abuse · Priority P1
+## Definition
 
-## Why this matters
+PII handling governs how personally identifiable information — names, contact details, identifiers, location, financial and health data — is collected, stored, used, shared, retained, and deleted under privacy law such as the GDPR in Europe and India's DPDP Act. Data minimisation is the core engineering principle: collect only what a defined purpose requires, keep it only as long as that purpose lasts, and restrict access to those who need it. Compliance is an architecture property — data inventories, purpose binding, consent records, deletion pipelines — not a policy document beside an unchanged system.
 
-PII handling, data minimisation, compliance (GDPR/DPDP) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Every PII field stored is liability held on behalf of users: breach exposure, regulatory duty, and deletion obligation, compounding across copies in backups, logs, warehouses, and vendor systems. Minimisation is therefore risk reduction with a business case, not bureaucratic restraint. The design question for each field is brutal and simple: what breaks if we never collect this, or delete it after thirty days? Surprisingly often, nothing — and that nothing is the safest data to hold.
 
-Purpose limitation, retention, right to erasure across stores, regional residency.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Collect minimum PII] --> [Purpose + retention] --> [Delete on schedule]
+        |  rights: access, correction, erasure (GDPR / DPDP)
+        +--> [Pseudonymise analytics copies]
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Purpose limitation** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Right to erasure across stores, regional residency** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Start with a data inventory: what PII exists, where it flows, which purpose justifies it, retention period, and which processors touch it — records of processing under GDPR Article 30, mirrored in DPDP accountability duties. Lawful basis per purpose (consent, contract, legitimate interests) binds usage: data collected for delivery cannot silently train models or feed marketing without a basis. Consent, where relied on, must be specific, informed, and withdrawable as easily as given, with records proving it.
 
-## How to reason about it in an interview
+Engineering controls implement the principles: pseudonymisation and tokenisation separating identifiers from behavioural data, encryption with per-tenant or per-user keys enabling crypto-shredding, access control with purpose-based permissions and audit logs, and retention automation that deletes or anonymises on schedule rather than by memory. Data subject rights — access, correction, erasure, portability — need pipelines that find a person's data across primary stores, warehouses, search indexes, and backups, within statutory clocks (GDPR: one month; DPDP: prescribed timelines with breach notification duties).
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break PII handling, data minimisation, compliance (GDPR/DPDP) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+minimisation test per field: purpose? retention? who accesses? what if absent?
+erasure: delete/tokenise across primary + warehouse + index + backups (crypto-shred)
+breach duties: GDPR notify authority ≤72 h; DPDP notify board + affected users
+```
 
-## Worked example (hypothetical)
+Privacy by design embeds this in development: DPIAs for high-risk processing, default-private settings, synthetic or masked data in non-production, and vendor contracts (DPAs) bounding subprocessors. Cross-border transfer rules constrain region choices, linking privacy architecture to multi-region design. Penalties scale with global turnover under GDPR and per-breach schedules under DPDP, which concentrates executive attention wonderfully.
 
-Suppose a team must apply PII handling, data minimisation, compliance (GDPR/DPDP) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a consumer app audits its data and finds precise location retained indefinitely 'for analytics', phone numbers copied into a warehouse without retention, and support tickets containing ID documents in a shared drive. Remediation: location coarsened to city level after 30 days and precise points deleted, warehouse PII tokenised with 13-month retention, ID documents moved to access-controlled storage with 90-day deletion, and an erasure pipeline built that propagates across all three plus backups via per-user key deletion. A subsequent data-subject erasure request completes in four days with an audit trail. The breach that later hits the analytics warehouse exposes tokens, not people — minimisation paid out exactly as designed.
 
-- How would you measure whether PII handling, data minimisation, compliance (GDPR/DPDP) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Privacy engineering metrics make the programme manageable: percentage of data stores inventoried and classified, retention policies automated versus manual, erasure request completion time, consent-record coverage, and vendor subprocessor reviews current. Data-protection impact assessments should trigger on new purposes and technologies — ML training on user data, precise location features, biometric anything — early enough to change design. Training engineers on handling PII in logs, tickets, and screenshots prevents the casual copies that audits and breaches so often find.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Data minimisation + retention automation | Less liability held; breach impact shrinks; rights easier | Product teams must justify fields; analytics loses hoarded data |
+| Pseudonymisation/tokenisation | Behavioural analysis without direct identifiers | Re-identification risk if keys/tokens mishandled; join complexity |
+| Per-user encryption + crypto-shredding | Erasure across backups by key deletion | Key management at user scale; search limitations |
+| Collect everything, govern by policy | Maximum future optionality for data use | Maximum breach/regulatory exposure; erasure nearly impossible |
+
+## Failure modes & traps
+
+- PII copied into logs, warehouses, and support tools outside the inventory, invisible to retention and erasure pipelines.
+- Consent bundled and irrevocable in practice, failing GDPR/DPDP validity and user trust together.
+- Production PII in development and test environments with weaker access control.
+- Erasure implemented in the primary database only, leaving warehouse, index, and backup copies intact.
+- Purpose creep: service data silently reused for marketing or model training without lawful basis.
+- No breach notification runbook, missing the 72-hour GDPR clock while debating internally.
+
+## Interview follow-ups
+
+**Q1. What is data minimisation in practice?** Per-field justification by purpose, shortest viable retention, restricted access, and deletion automation — collecting and keeping less by design.
+
+**Q2. How does erasure reach backups?** Crypto-shredding via per-user/tenant key deletion, or documented restore-time suppression lists; pretending backups do not count fails audits.
+
+**Q3. GDPR vs DPDP headline differences?** GDPR: lawful bases, DPIAs, 72-hour breach notice, turnover-based fines. DPDP: consent-centric, data fiduciary duties, board notification, scheduled penalties — architecture largely overlaps.
+
+**Q4. Why tokenise analytics data?** Analysis proceeds on pseudonymous data while direct identifiers stay in a controlled vault, shrinking breach and access scope.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain PII handling, data minimisation, compliance (GDPR/DPDP) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Inventory first: what PII, where, purpose, retention, processors.
+- Minimise per field; automate retention deletion; default private.
+- Tokenise/pseudonymise analytics; per-user keys enable crypto-shredding.
+- Rights pipelines (access/erasure/portability) span warehouse/index/backups.
+- GDPR breach notice ≤72 h; DPDP notify board + users; rehearse the runbook.

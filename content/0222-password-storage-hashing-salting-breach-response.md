@@ -5,62 +5,73 @@ order: 222
 ---
 # Password storage: hashing, salting, breach response
 
-> 11.1 Auth & access control · Priority P1
+## Definition
 
-## Why this matters
+Password storage must assume the credential database will eventually leak and make offline cracking as expensive as possible: passwords are hashed with a slow, memory-hard, salted function — Argon2id preferred, bcrypt or scrypt acceptable — never encrypted reversibly and never hashed with fast functions like SHA-256. Salts are unique per password, defeating rainbow tables and cross-user precomputation. Breach response then combines forced resets, session revocation, user notification, and monitoring for credential stuffing, because leaked passwords are tried against every other service where users reused them.
 
-Password storage: hashing, salting, breach response is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Storing passwords is storing the keys to your users' other accounts, since reuse is rampant. The design goal is that a stolen database is a pile of expensive puzzles: each guess costs the attacker serious time and memory, each password must be attacked individually, and by the time any fall, resets have rendered them useless. Fast hashes fail this completely — a GPU tries billions of SHA-256 guesses per second — which is why deliberate slowness is the feature.
 
-bcrypt/argon2 parameters, credential stuffing defence, forced-reset flows.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Password] --> [Argon2id: salt + slow hash] --> [Stored: params+salt+hash]
+[Login] -----> [Recompute + compare]     never plaintext / fast hash
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Bcrypt/argon2 parameters** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Credential stuffing defence, forced-reset flows** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Argon2id with parameters tuned to roughly 250–500 ms and tens of MB of memory per verification (OWASP suggests at least 19 MiB memory, 2 iterations, parallelism 1 as a floor) balances login latency against cracking cost; bcrypt at cost 12+ is the legacy alternative, capped at 72-byte inputs. Salts of 16+ random bytes per password are stored alongside the hash with algorithm and parameters encoded, enabling parameter upgrades at next login via rehashing. A server-side pepper — a secret in an HSM/KMS mixed into hashing — adds defence if only the database leaks.
 
-## How to reason about it in an interview
+```
+store: algorithm + params + salt + hash   (never plaintext, never reversible)
+verify cost target ~250–500 ms; tune params to hardware, upgrade on login
+online defence: rate limiting, breached-password screening, MFA
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Password storage: hashing, salting, breach response into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Online attacks complement offline ones: credential stuffing with billions of leaked pairs, password spraying against many accounts, and brute force. Defences include per-account and per-IP rate limiting with progressive delays, screening new passwords against known-breach corpora (k-anonymity APIs such as Have I Been Pwned), MFA/passkeys reducing password centrality, and anomaly detection on login patterns. Passkeys (WebAuthn) eliminate shared secrets entirely and are the strategic direction where client support allows.
 
-## Worked example (hypothetical)
+Breach response is rehearsed, not improvised: confirm scope, force password resets for affected accounts, revoke sessions and tokens, notify users with clear guidance (especially about reuse elsewhere), preserve forensic evidence, and meet regulatory notification duties. Communication speed and honesty determine reputational damage more than the breach itself.
 
-Suppose a team must apply Password storage: hashing, salting, breach response under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a retailer's user database leaks with SHA-256 unsalted password hashes. Attackers crack the majority within days — common passwords in minutes — and credential-stuffing waves hit the retailer and unrelated services. Contrast Argon2id at 300 ms and 64 MiB per guess: a single GPU rig manages perhaps hundreds of guesses per second instead of billions, so cracking even a modest password space becomes economically absurd, and only the weakest passwords fall before forced resets complete. The hashing choice, made years earlier in an afternoon, decides whether a leak is an embarrassment or a catastrophe.
 
-- How would you measure whether Password storage: hashing, salting, breach response is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Password policy should follow modern guidance: length over composition rules, screening against breached corpora, no forced periodic rotation absent compromise, and generous maximum lengths so passphrases and password managers work. Login UX is security infrastructure — managers and passkeys succeed when flows support them, and fail when sites block pasting or impose arbitrary character bans. Hash-parameter upgrades, pepper rotation, and algorithm migration paths should be rehearsed before an incident forces them under pressure with the whole user base watching.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Argon2id (tuned) | Memory-hard, modern, OWASP-preferred; resists GPU/ASIC cracking | Parameter tuning needed; memory cost per login to capacity-plan |
+| bcrypt cost 12+ | Battle-tested, widely available | 72-byte input cap; less memory-hard than Argon2 |
+| Fast hash (SHA-256/MD5) | Trivial to implement | Billions of guesses/second offline; indefensible for passwords |
+| Passkeys/WebAuthn | No shared secret to leak; phishing-resistant | Client/platform support variance; recovery flows need design |
+
+## Failure modes & traps
+
+- Encrypting passwords reversibly, so one key compromise exposes every credential in plaintext.
+- Unsalted or globally salted hashes enabling rainbow tables and batch cracking across users.
+- Hash parameters set once and never upgraded as hardware improves, silently weakening over years.
+- No breached-password screening, letting users choose passwords already in every stuffing list.
+- Breach response that resets passwords but leaves sessions and refresh tokens valid.
+- Login rate limiting per IP only, defeated by distributed credential stuffing across botnets.
+
+## Interview follow-ups
+
+**Q1. Why slow hashing on purpose?** To make offline guessing expensive per attempt; verification cost of ~300 ms is invisible at login and ruinous at cracking scale.
+
+**Q2. What does the salt actually prevent?** Precomputation and cross-user batch attacks; each password must be cracked individually even if two users chose the same one.
+
+**Q3. What is a pepper?** A server-side secret from HSM/KMS mixed into hashing, so a database-only leak is insufficient to begin cracking.
+
+**Q4. First moves after a credential breach?** Confirm scope, force resets, revoke sessions/tokens, notify users about reuse risk, preserve evidence, meet regulatory duties.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Password storage: hashing, salting, breach response in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Argon2id tuned ~250–500 ms, unique salt per password, params stored with hash.
+- Never plaintext, reversible encryption, or fast hashes for passwords.
+- Rehash on login to upgrade parameters over time; consider KMS pepper.
+- Online: rate limits, breached-password screening, MFA/passkeys.
+- Breach: reset + revoke sessions + notify + forensics, rehearsed in advance.

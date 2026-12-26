@@ -7,59 +7,80 @@ order: 150
 
 > 7.2 Kafka & stream processing · Priority P0
 
-## Why this matters
+## Definition
 
-Kafka producer acks, ISR and durability is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Kafka producer acknowledgements (**acks**) control when a produce request is considered successful: `acks=0` never waits, `acks=1` waits for the partition leader to append, `acks=all` (or -1) waits until all in-sync replicas (ISR) have appended. The **ISR** is the set of replicas caught up with the leader within `replica.lag.time.max.ms`. Combined with `min.insync.replicas`, acks=all defines the durability guarantee: a write acknowledged under acks=all with min.insync.replicas=2 survives loss of any one replica without data loss.
 
-## Core intuition
+## Intuition
 
-acks=0/1/all, in-sync replicas, min.insync.replicas, unclean leader election. Explicitly expected micro-topic.
+Every ack level trades latency and availability against durability. acks=0 is fire-and-forget: fastest, silent loss possible. acks=1 survives producer-side uncertainty but not leader death before replication — the classic acknowledged-but-lost write. acks=all waits for the ISR, so acknowledged writes exist on multiple brokers; its availability depends on ISR size staying at or above min.insync.replicas, meaning the system refuses writes rather than acknowledge them unsafely. That refusal is the feature: durability guarantees require saying no when replicas are insufficient.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Producer --acks=all--> Partition leader --replicate--> ISR followers
+                          | ack after all ISR append (min.insync=2, RF=3)
+acks=0: fire-and-forget   acks=1: leader only (loss if leader dies)
+Idempotent producer: broker dedupes retries by producer id + sequence.
+```
 
-- **In-sync replicas, min.insync.replicas, unclean leader election. Explicitly expected micro-topic** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Leader appends records, followers fetch and append; leader advances the high watermark (HW) to the minimum offset across ISR; consumers only see records up to HW. With acks=all, the leader responds after all ISR members append (bounded by request timeout). If ISR shrinks below min.insync.replicas, produce requests with acks=all fail with NotEnoughReplicasException. Unclean leader election (`unclean.leader.election.enable=true`) allows an out-of-sync replica to become leader after ISR loss, restoring availability at the cost of losing acknowledged writes — disabled by default in modern Kafka for good reason.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Kafka producer acks, ISR and durability into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+acks=0:   no response; loss invisible to producer
+acks=1:   leader append ack; leader crash before replication -> acknowledged loss
+acks=all + min.insync.replicas=2, RF=3:
+          survives 1 broker loss with zero acknowledged loss;
+          writes rejected when ISR < 2 (availability sacrificed for durability)
+Idempotent producer (enable.idempotence=true): producer ID + sequence per partition,
+  broker dedupes retries -> no duplicates, ordering preserved across retries
+```
+
+Idempotence is enabled by default in modern clients and should stay on; it requires acks=all and bounded in-flight requests internally.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Kafka producer acks, ISR and durability under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a payments event topic, RF=3, min.insync.replicas=2, acks=all, idempotent producers. Steady state produce latency p99 ~15 ms intra-region (leader append plus follower replication). One broker dies: ISR shrinks to 2, writes continue, durability intact. A second broker dies: ISR=1 < min.insync.replicas, producers receive errors and must retry/queue — payments pause rather than risk loss. Contrast a metrics topic with acks=1, min.insync.replicas=1: writes continue through double failures at lower latency, accepting possible loss of seconds of metrics. Same cluster, opposite settings, chosen by data value. The dangerous configuration is the accidental one: acks=all with min.insync.replicas=1, which feels durable but acknowledges writes stored on a single broker whenever ISR shrinks.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Kafka producer acks, ISR and durability is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Setting | Latency | Availability under replica loss | Acknowledged-write loss |
+| --- | --- | --- | --- |
+| acks=0 | Lowest | Highest | Possible, invisible |
+| acks=1 | Low | Continues while leader alive | Possible on leader crash |
+| acks=all, min.isr=1 | Medium | Continues with ISR=1 | Possible when ISR shrunk |
+| acks=all, min.isr=2, RF=3 | Medium | Rejects writes at ISR<2 | None for 1 broker loss |
+| acks=all, min.isr=3, RF=3 | Highest | Rejects writes at any replica loss | None, fragile availability |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- acks=all with min.insync.replicas=1: durability theatre; single-copy acknowledgements when ISR shrinks.
+- Unclean leader election enabled, trading acknowledged data for availability silently.
+- Producer retries without idempotence creating duplicates and reordering.
+- Request timeout shorter than replication time under load, causing retry storms.
+- Assuming acks=all means all replicas (RF) — it means all *in-sync* replicas.
+
+## Interview follow-ups
+
+**Q: Durable Kafka producer config?** A: acks=all, min.insync.replicas=2 with RF=3, idempotent producer enabled, retries with backoff.
+
+**Q: What is the high watermark?** A: Minimum ISR offset; consumers see only records up to HW, so they never read data that could be lost on leader failover.
+
+**Q: ISR shrink causes?** A: Follower lag beyond replica.lag.time.max.ms from GC, disk or network trouble; alert on under-replicated partitions.
+
+**Q: When is acks=1 acceptable?** A: Loss-tolerant telemetry where latency/availability outrank completeness.
+
+**Q: Idempotent producer mechanism?** A: Producer ID plus per-partition sequence numbers; broker dedupes retried batches.
+
+Producer configuration beyond acks decides behaviour under stress: delivery.timeout.ms bounds total retry time, max.in.flight.requests.per.connection interacts with ordering (idempotence makes up to 5 safe), and linger.ms plus batch.size trade latency for throughput. Buffer memory exhaustion under broker outage should surface as explicit producer errors with application-level queueing or shedding, not silent drops or unbounded memory growth. Load testing should include broker-failure scenarios verifying that acks=all producers error visibly rather than losing acknowledged data, and that ISR recovery restores normal latency without manual intervention. These behaviours are configuration, and configuration deserves the same review and testing as code.
+
+Rack awareness completes the durability picture: replicas placed across racks or availability zones ensure one facility failure shrinks ISR by at most one for RF=3, keeping min.insync.replicas=2 satisfiable. Without rack awareness, a single rack loss can take two replicas and halt acks=all writes cluster-wide.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Kafka producer acks, ISR and durability in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- acks=all waits for ISR, not all replicas; pair with min.insync.replicas=2, RF=3.
+- Writes rejected below min ISR — durability refusing unsafe acknowledgements.
+- Unclean leader election trades acknowledged data for availability; keep disabled.
+- Idempotent producer prevents retry duplicates; keep enabled.

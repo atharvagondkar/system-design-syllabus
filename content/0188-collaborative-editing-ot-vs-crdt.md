@@ -5,62 +5,68 @@ order: 188
 ---
 # Collaborative editing: OT vs CRDT
 
-> 9.1 Real-time systems · Priority P2
+## Definition
+Collaborative editing lets multiple users edit one document concurrently with convergence: all replicas end with identical content regardless of operation arrival order. Operational Transformation (OT) transforms concurrent operations against each other so they apply correctly at each replica, typically coordinated by a central server. Conflict-free Replicated Data Types (CRDTs) design data structures whose operations commute by construction, converging without coordination, at the cost of metadata per element.
 
-## Why this matters
+## Intuition
+Two users insert text at the same position simultaneously. Naively applying both inserts in different orders on different screens gives different documents. OT fixes operations in flight: "insert at position 5" becomes "insert at position 6" after accounting for the other insert. CRDTs avoid positions entirely: every character gets a unique, orderable identity, and the document is the sorted set of characters — order of arrival cannot change the final sort.
 
-Collaborative editing: OT vs CRDT is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[User A edits] --ops--> [Server / peers] <--ops-- [User B edits]
+        OT: transform ops against concurrent ops
+        CRDT: merge states/ops, converge without central order
+```
 
-Operational transformation vs CRDT convergence, presence cursors, document sharding. Google Docs design.
+## How it works / Formal theory
+OT: each operation is defined against a document version; when concurrent operations meet, a transform function adjusts indices (insert/insert, insert/delete, delete/delete cases) satisfying convergence properties (TP1/TP2). Central-server OT (Google Docs model) serialises operations through the server, simplifying transforms to client-vs-server history. CRDT text types (RGA, Yjs's YATA, Automerge) assign each element a unique ID (site ID + counter) and a reference to its predecessor; the sequence is reconstructed by a deterministic traversal. Tombstones mark deletions until garbage collection is safe (all replicas have seen them).
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+OT:   op' = transform(op, concurrent_op)   # adjust positions
+CRDT: element = {id: (site, counter), after: predecessor_id, char, deleted?}
+      document = deterministic_order(all elements)
+metadata: OT ~ operation history; CRDT ~ per-character IDs + tombstones
+```
 
-## Deep dive
+Yjs and Automerge are the common CRDT libraries; they also provide awareness (cursors/presence) as ephemeral state separate from the document. CRDTs extend beyond text: counters, sets, maps, and JSON-like structures (Automerge) for local-first apps with offline editing and peer-to-peer sync. OT remains strong for centralised, server-authoritative editing with rich formatting models. Intention preservation — the merged result matching what users meant — is the subtle criterion beyond mere convergence for both.
 
-- **Operational transformation vs CRDT convergence** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Presence cursors, document sharding. Google Docs design** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: users A and B both edit "HELLO". A inserts "X" after position 2 (HE|X|LLO) while B deletes "E" (position 1) concurrently. OT: B's delete transforms A's insert position from 2 to 1 (one character before it vanished), and A's insert transforms B's delete target appropriately; both replicas converge to "HX LLO" without the E — "HXLLO". CRDT: characters carry IDs; X references predecessor "E"(id) even though E is tombstoned; traversal yields H, X, L, L, O deterministically on every replica. Scale check: a 100k-character document as a CRDT carries per-character metadata often several times the text size before compaction; Yjs encodes efficiently with run-length compression of sequential inserts from one site. Offline edits for a day merge on reconnect in both models, CRDT without server mediation, OT by transforming against server history since the client's version.
 
-## How to reason about it in an interview
+Persistence differs too: OT systems store operation logs with periodic snapshots; CRDT systems store encoded document state plus update logs, compacting when updates accumulate. Either way, loading a large document must not replay its entire history, so snapshot/compaction cadence is a first-order design parameter, not an optimisation.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Collaborative editing: OT vs CRDT into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Access control and history features sit above the merge layer: who may edit versus comment, version history with restore, and suggestions/track-changes modes are product structures built on operations or document states. Choosing OT or CRDT does not answer those questions, but it constrains how history is stored and replayed, so requirements there should feed the choice early.
 
-## Worked example (hypothetical)
+## Comparisons & trade-offs
 
-Suppose a team must apply Collaborative editing: OT vs CRDT under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+| Aspect | OT | CRDT |
+|---|---|---|
+| Coordination | Central server typical | None required; P2P/offline native |
+| Convergence proof | Transform properties, error-prone | By construction |
+| Metadata | Operation history | Per-element IDs + tombstones |
+| Offline/long divergence | Transform against long history | Merge states/operations anytime |
+| Rich text/formatting | Mature (Google Docs) | Supported (Yjs/Automerge), evolving |
+| Implementation | Hand-rolling is risky | Use Yjs/Automerge libraries |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- Hand-rolling OT transforms; subtle TP2 violations cause rare divergence that is brutal to debug.
+- CRDT tombstones never garbage-collected; documents grow unboundedly with edit history.
+- Confusing convergence with intention: merged text can be identical everywhere and still garble meaning.
+- Presence/cursors stored in the document CRDT instead of ephemeral awareness state.
+- No access control on operations: a malicious client sends operations deleting others' content; server must authorise.
+- Undo semantics across users: undo must revert only own operations, requiring operation attribution.
 
-- How would you measure whether Collaborative editing: OT vs CRDT is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: OT or CRDT for a new collaborative editor?** CRDT via Yjs/Automerge for offline/local-first and simpler convergence; OT if central server authority and an existing OT stack dominate.
+**Q2: How does offline editing merge in each?** CRDT: exchange operations/state, deterministic merge. OT: client transforms its queued operations against server operations since its base version.
+**Q3: Document metadata growth concerns?** Tombstones and per-character IDs; compaction/GC when all replicas acknowledge, snapshots for loading.
+**Q4: How do cursors/presence work?** Ephemeral awareness channel keyed by user, not part of document state; positions anchored to element IDs so they move correctly with edits.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Collaborative editing: OT vs CRDT in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- OT transforms concurrent ops; central server simplifies; Google Docs model.
+- CRDT: unique element IDs + deterministic order; converges without coordination.
+- Yjs/Automerge are the practical CRDT choices; do not hand-roll OT.
+- Tombstones need GC; metadata can exceed text size uncompacted.
+- Presence is ephemeral awareness, separate from document.
+- Convergence ≠ intention preservation; test merge semantics.

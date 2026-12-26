@@ -5,62 +5,63 @@ order: 259
 ---
 # API versioning and backward compatibility
 
-> 13.1 Service architecture · Priority P1
+## Definition
+API versioning is how an API evolves without breaking existing clients: identifying which contract a request expects (URL path, header, media type) and honouring it while the implementation moves on. Backward compatibility is the discipline that minimises version bumps: additive changes (new optional fields, new endpoints) are compatible; removing/renaming fields, tightening validation, changing semantics or error shapes are breaking. The real subject is contract management over years — deprecation policy, client telemetry, expand-contract migrations — because APIs with external or mobile clients cannot be changed in lockstep.
 
-## Why this matters
+## Intuition
+Internal services you deploy together can change contracts freely; public APIs and mobile apps in the wild cannot. A field renamed today breaks app versions users will run for another year. Versioning strategy is therefore a promise about time: how long old contracts live, how clients learn of changes, and how the provider measures who still depends on what before removing anything.
 
-API versioning and backward compatibility is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Clients v1] --> [API v1] --+
+[Clients v2] --> [API v2] --+--> [Shared core]  additive changes safe;
+                             deprecate with telemetry per client version
+```
 
-Additive changes, deprecation windows, consumer-driven contracts.
+## How it works / Formal theory
+**Versioning mechanisms.** URL path (`/v1/orders`): explicit, cacheable, easy to route, but versions the whole API surface and invites copy-paste implementations. Header/media-type (`Accept: application/vnd.example.v2+json`, Stripe-style date versions `Stripe-Version: 2024-06-20`): cleaner URLs, finer granularity, harder to test/cache/debug. Query parameter: simple, pollutes caches/logs. No explicit version with strict additive-only evolution (evolving API): works with disciplined compatibility and tolerant readers, until a genuinely breaking change forces the issue. Internal gRPC/protobuf uses field-number compatibility rules: never reuse field numbers, reserve removed ones, additive fields are safe.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**Compatibility rules.** Safe: add optional response fields, add endpoints, add optional request parameters with defaults, widen accepted values. Breaking: remove/rename fields, change types, make optional required, tighten validation, change error format/codes, change semantics of existing values (status enum meanings), change pagination/ordering guarantees. Clients must be tolerant readers: ignore unknown fields, handle unknown enum values gracefully — contract tests (consumer-driven, Pact-style) verify both sides.
 
-## Deep dive
+**Lifecycle.** Announce → deprecate (headers `Deprecation`/`Sunset`, docs, direct outreach to heavy users) → measure usage per version/client → brownouts (brief scheduled failures to surface hidden dependencies) → removal. Telemetry per API key/client version tells you exactly who breaks; without it, deprecation is guesswork. Implementation strategy: one codebase with version-aware serialisation/translation at the edge (anti-corruption layer) beats maintaining parallel v1/v2 stacks; expand-contract for data: add new field, dual-write/backfill, migrate readers, remove old.
 
-- **Additive changes** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Deprecation windows, consumer-driven contracts** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Semantics versioning traps.** Behavioural changes behind identical schemas (rounding rules, default sort, timezone handling) break clients invisibly; treat semantic changes as breaking and version or flag them. Error contracts matter as much as success shapes; clients code against error codes.
 
-## How to reason about it in an interview
+## Worked example
+Hypothetical: a payments API serves 4,000 integrators; v1 is 3 years old, v2 launched 8 months ago with a restructured error format and idempotency requirements. Telemetry shows v1 still carries 22% of volume from 310 integrators, top 10 accounting for 80% of that. Deprecation plan: 12-month sunset announced, migration guide plus sandbox, monthly usage reports to v1 integrators, `Sunset` headers on v1 responses, two 1-hour brownouts in month 9–10 with advance notice, dedicated support for top integrators. Implementation: single service, v1 translation layer at gateway mapping error formats, so security fixes land once. Success criterion is measured: v1 volume below 0.1% before removal, with contractual exceptions handled explicitly rather than discovering them via outage.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break API versioning and backward compatibility into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
+| Mechanism | Explicitness | Granularity | Cache/debug | Fits |
+|---|---|---|---|---|
+| URL path /v1 | High | Whole API | Easy | Public REST APIs |
+| Header/media type | Medium | Per-resource possible | Harder | Mature API programmes |
+| Date version (Stripe-style) | High | Whole API, dated | Medium | Long-lived public APIs |
+| Additive-only, no version | Low | Field-level | Easy | Internal, tolerant clients |
+| Protobuf field rules | Schema-level | Field-level | N/A | gRPC/internal services |
 
-## Worked example (hypothetical)
+## Failure modes & traps
+- **Breaking changes labelled minor**: renamed fields, tightened validation, changed error shapes shipped without version bump.
+- **Semantic changes behind identical schema** — rounding, defaults, ordering — invisible to schema diffing.
+- **Deprecation without telemetry**: removing versions while unknown clients still depend on them.
+- **Parallel version stacks** diverging until security fixes land in one and not the other.
+- **Clients as strict readers** crashing on unknown fields/enum values, making additive change breaking in practice.
+- **Versioning every internal API** deployed in lockstep, paying contract overhead for no independence.
 
-Suppose a team must apply API versioning and backward compatibility under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Interview follow-ups
+**Q: URL or header versioning?** A: URL for explicitness, caching, and debuggability in public REST; header/date versions for finer control in mature programmes. Consistency and lifecycle discipline matter more than the mechanism.
 
-## Follow-up questions to expect
+**Q: What counts as breaking?** A: Removing/renaming/retyping fields, tightening validation, changing error contracts or semantics/defaults. Additive optional fields and new endpoints are safe if clients are tolerant readers.
 
-- How would you measure whether API versioning and backward compatibility is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+**Q: How do you retire a version safely?** A: Telemetry per client/version, announced sunset with headers and outreach, migration support, brownouts to surface hidden use, removal only below a measured usage threshold.
 
-## Common traps
+**Q: One codebase or parallel stacks per version?** A: One implementation with translation/serialisation at the edge. Parallel stacks diverge and double security/maintenance cost.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: Protobuf/gRPC compatibility rules?** A: Never reuse field numbers, reserve removed fields, add optional fields freely, do not change field types/wire formats. Schema registry enforces in CI.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain API versioning and backward compatibility in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Additive = compatible; remove/rename/retype/tighten/semantic change = breaking, needs version.
+- Tolerant readers: clients ignore unknown fields and enum values; contract tests enforce.
+- Version via URL/header/date; one implementation + edge translation, not parallel stacks.
+- Deprecate with telemetry, Sunset headers, outreach, brownouts; remove below measured threshold.
+- Expand-contract for data; error contracts and semantics are part of the API.

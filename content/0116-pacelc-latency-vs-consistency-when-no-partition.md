@@ -7,59 +7,79 @@ order: 116
 
 > 6.1 Consistency & CAP · Priority P1
 
-## Why this matters
+## Definition
 
-PACELC: latency vs consistency when no partition is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+PACELC (Abadi, 2010) extends CAP: **if** there is a **P**artition, trade **A**vailability against **C**onsistency; **E**lse, trade **L**atency against **C**onsistency. Systems get a pair label such as PA/EL (available under partition, low-latency otherwise) or PC/EC (consistent in both regimes, paying latency). The else-branch matters most day to day: partitions are rare, but the latency–consistency trade-off is paid on every request.
 
-## Core intuition
+## Intuition
 
-The extension interviewers use to separate memorised CAP from understood trade-offs.
+Keeping replicas perfectly in step requires coordination before answering — checking with peers that you hold the latest value — costing at least one network round trip: sub-millisecond in a rack, tens of milliseconds across regions. Skipping the check gives fast local reads that may be stale. CAP never mentions this everyday cost, so two "CP" systems can feel entirely different: one answers locally with bounded staleness, the other waits for a cross-region quorum on each read.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Partition? --yes--> C vs A choice (CAP)
+    |
+    no: Latency vs Consistency choice (PACELC 'ELC')
+PA/EL: Cassandra/Dynamo defaults   PC/EC: Spanner, etcd
+Labels describe defaults; tunable stores choose per operation.
+```
 
-- **The extension interviewers use to separate memorised CAP from understood trade-offs** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Classic placements: Dynamo, Cassandra and Riak default to PA/EL; HBase and MongoDB with majority read concern lean PC/EC; Spanner is PC/EC, using Paxos quorums plus TrueTime commit-wait; PNUTS (a historical Yahoo system) was PC/EL, consistent under partition but latency-optimised normally via per-record mastership and asynchronous cross-region replication.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break PACELC: latency vs consistency when no partition into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+Strongly consistent cross-region operation latency floor:
+  >= 1 quorum round trip
+  us-east <-> eu-west RTT ~70-90 ms  =>  EC writes cannot beat ~70 ms
+  EL local read ~1-5 ms; staleness = replication lag (usually <1 s, unbounded in failure)
+```
+
+Two refinements: EL systems can offer strong reads per request (Cassandra QUORUM, DynamoDB strongly consistent read) at higher latency, so PACELC labels describe defaults, and tunable stores let each operation choose. And EC needs only a quorum, not all replicas: placing 2 of 3 replicas near the writer avoids the slowest link.
+
+PACELC also clarifies design reviews that CAP leaves muddy. When a team proposes synchronous cross-region replication "for consistency", PACELC forces the follow-up: you have chosen EC, so every write pays the inter-region round trip — is the p99 budget compatible, and what happens to write availability when that link degrades but has not cleanly partitioned? Conversely, an EL design must state its staleness distribution and what user-visible anomalies follow, plus the mechanism (version tokens, read repair, bounded staleness) that keeps those anomalies inside product tolerance. The framework turns an abstract preference into two measurable commitments: behaviour during partitions, and latency-versus-freshness on every ordinary request.
+
+Placement is the main lever for softening the else-branch. Quorum systems need not span oceans: three replicas in nearby regions give EC behaviour with single-digit-millisecond round trips while still surviving a regional failure, at the cost of correlated-failure exposure. Similarly, EL systems can shrink staleness with faster replication pipelines rather than coordination. The mature answer rarely picks a corner of the PACELC square for everything; it assigns classes per data type and uses placement, caching and session guarantees to move each workload's effective operating point.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply PACELC: latency vs consistency when no partition under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: profile reads, 50,000/sec across three regions. EL local reads: p50 3 ms, replication lag p99 800 ms; a changed avatar may lag under a second — acceptable. EC quorum reads: p50 75 ms. By Little's law (L = λW), in-flight concurrency rises from 50,000 × 0.003 = 150 to 50,000 × 0.075 = 3,750 requests — 25x more threads/connections for the same throughput. For a checkout balance check at 200/sec, the same 75 ms is irrelevant and correctness dominates. Classify per workload, not per company.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether PACELC: latency vs consistency when no partition is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Class | Partition | Normal | Typical systems |
+| --- | --- | --- | --- |
+| PA/EL | Available | Fast, possibly stale | Cassandra, DynamoDB eventual |
+| PC/EC | Consistent | Quorum latency | Spanner, etcd, HBase |
+| PC/EL | Consistent | Fast local, async elsewhere | PNUTS-style, single-master multi-region |
+| PA/EC | Available | Strong when connected | Rare — pays latency, still diverges |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Citing CAP for a latency argument; CAP has no latency term.
+- Assuming EC means synchronous replication to every region; quorum placement usually avoids the slowest link.
+- Treating EL staleness as bounded by the usual lag; it is unbounded during failures unless monitored and enforced.
+- Labelling a tunable store with one class when operations differ.
+- Missing cheap fixes: EL plus session stickiness or version tokens restores read-your-writes.
+
+## Interview follow-ups
+
+**Q: Why is PA/EC rare?** A: If you already pay quorum latency normally, surrendering consistency in partitions buys little.
+
+**Q: How does Spanner keep EC latency acceptable?** A: Per-shard Paxos groups placed so quorum RTT is intra-/near-region, plus a few-ms TrueTime commit wait; genuinely cross-region writes still pay inter-region RTT.
+
+**Q: p99 reads under 10 ms globally, but no stale price at checkout?** A: Split paths: EL cached catalogue reads, EC quorum check only at low-volume checkout.
+
+**Q: Does EL violate CAP?** A: No — CAP constrains partition behaviour; EL is the no-partition latency choice.
+
+**Q: How prove EL staleness is safe?** A: Monitor replication-lag percentiles and sampled stale-read rate against a stated staleness budget.
+
+A useful habit is to annotate architecture diagrams with PACELC classes per data flow rather than per box. The same database may serve PA/EL catalogue reads, PC/EC checkout writes and session-consistent profile reads; the diagram should show which path pays quorum latency and which accepts staleness. That annotation also guides alerting: EL paths need replication-lag alerts, EC paths need quorum-latency and minority-side error alerts, and confusing the two produces dashboards that look healthy while the actual guarantee is being violated.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain PACELC: latency vs consistency when no partition in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Partition → A vs C; Else → L vs C.
+- PA/EL: Cassandra/Dynamo defaults. PC/EC: Spanner, etcd. PC/EL: PNUTS.
+- EC latency floor ≈ quorum RTT (~70–90 ms transatlantic).
+- Added latency becomes concurrency: L = λW.

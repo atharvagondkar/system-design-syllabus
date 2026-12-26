@@ -7,61 +7,81 @@ order: 144
 
 > 7.1 Queues & pub-sub · Priority P0
 
-## Why this matters
+## Definition
 
-Queue semantics: visibility timeout, ack, redelivery, DLQ is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Queue semantics define what happens between a consumer receiving a message and finishing it. **Visibility timeout**: after delivery, the message is hidden from other consumers for a window; if not acknowledged/deleted within it, the message reappears for redelivery. **Ack** confirms processing and removes the message. **Redelivery** repeats delivery after timeout or nack, giving at-least-once semantics. A **dead-letter queue (DLQ)** receives messages that exceed a maximum receive count, isolating poison messages for inspection instead of infinite retry loops.
 
-## Core intuition
+## Intuition
 
-At-least-once mechanics, poison messages, dead-letter handling and replay tooling.
+The visibility timeout is a lease on processing: long enough to finish the work, short enough that a crashed consumer's message returns promptly. Every parameter is a trade-off between duplicate processing (timeout too short, slow consumer still working when redelivery starts) and recovery latency (timeout too long, crashed consumer's work waits). The DLQ is the admission that some messages will never succeed — malformed payloads, deleted references — and must be quarantined rather than blocking or looping forever.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Producer --> Queue --> Consumer receives (visibility timeout starts)
+                          | success: ack/delete
+                          | crash/timeout: message reappears (redelivery)
+                          | poison: receive count > max --> DLQ
+SQS: visibility default 30s, max 12h. At-least-once: dedupe consumers.
+```
 
-- **At-least-once mechanics** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Poison messages** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Dead-letter handling and replay tooling** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+SQS model: receive sets visibility timeout (default 30 s, max 12 hours — [AWS SQS queue docs](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/creating-sqs-standard-queues.html)); consumer deletes on success, extends visibility via ChangeMessageVisibility for long work, or lets it expire for redelivery. Receive count increments per delivery; redrive policy moves messages to DLQ after maxReceiveCount (commonly 3–5). RabbitMQ model: manual ack/nack, prefetch limits unacked messages per consumer, dead-letter exchanges route nacked/expired messages. Kafka has no per-message visibility; offsets commit after processing, redelivery is replay from last committed offset, and poison messages need application-level DLQ topics.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Queue semantics: visibility timeout, ack, redelivery, DLQ into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+Visibility timeout sizing: > p99 processing time + margin
+  too short -> duplicates while original still processing
+  too long  -> crash recovery delayed by full timeout
+At-least-once = ack after processing. Ack before processing = at-most-once (loss risk).
+DLQ policy: maxReceiveCount 3-5, alarm on DLQ depth > 0, replay tooling after fix
+```
+
+Idempotent consumers remain mandatory: redelivery is normal operation, not an anomaly.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Queue semantics: visibility timeout, ack, redelivery, DLQ under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: an image-processing queue, processing time p50 8 s, p99 45 s. Visibility timeout set to 30 s causes ~5% of jobs to reappear while still processing, duplicating expensive work and racing writes to the same output. Raising timeout to 90 s eliminates most duplicates but a crashed worker's job now waits up to 90 s for redelivery — acceptable for images, not for payment webhooks. Better: heartbeat extension — worker extends visibility every 20 s while processing, timeout 30 s — combining prompt crash recovery with no false redelivery. Poison handling: a corrupt image crashes the processor repeatedly; after 3 receives it lands in the DLQ, alarm fires, engineers inspect payload, fix decoder, redrive DLQ messages back to the main queue.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Queue semantics: visibility timeout, ack, redelivery, DLQ is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Mechanism | SQS | RabbitMQ | Kafka |
+| --- | --- | --- | --- |
+| In-flight hiding | Visibility timeout | Unacked until ack/nack | Offset not yet committed |
+| Redelivery trigger | Timeout expiry | Nack/requeue, consumer disconnect | Restart from committed offset |
+| Poison isolation | DLQ via redrive policy | Dead-letter exchange | App-level DLQ topic |
+| Ordering | FIFO queues per group | Per queue, single consumer caveats | Per partition |
+| Backpressure | Consumer pull rate | Prefetch limit | Consumer poll rate, lag metrics |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Visibility timeout shorter than p99 processing time, manufacturing duplicates.
+- Acking before processing completes (or before effects commit), converting crashes into message loss.
+- No DLQ, so one poison message loops forever consuming consumer capacity.
+- DLQ without alarms or replay tooling — a silent graveyard.
+- Retry without backoff/jitter, hammering a failing downstream dependency.
+
+## Interview follow-ups
+
+**Q: Size a visibility timeout.** A: Above p99 processing time with margin, or use heartbeat extension for variable-duration work.
+
+**Q: Why do duplicates still occur with correct timeouts?** A: Crash after processing before ack, network delays, and redelivery races are inherent to at-least-once.
+
+**Q: DLQ maxReceiveCount trade-off?** A: Too low quarantines transient failures; too high wastes capacity retrying poison. 3–5 with backoff is typical.
+
+**Q: Kafka poison message handling?** A: Skip-and-DLQ in consumer logic, or pause partition; never let one record block a partition indefinitely.
+
+**Q: Prefetch/backpressure role?** A: Limits in-flight messages per consumer so slow consumers do not hoard work others could process.
+
+Operational metrics complete the semantics: queue depth, age of oldest message, receive-count distribution, DLQ depth and redelivery rate. Age of oldest message is usually the best user-facing SLO proxy, because depth alone says nothing about processing speed. Alerting should distinguish a growing backlog from a poison-message loop: the first needs capacity, the second needs quarantine. Redrive procedures deserve rehearsal — bulk-moving DLQ messages back after a fix can overwhelm downstream systems if done without rate limiting, recreating the incident that filled the DLQ.
+
+Visibility and ack choices should be reviewed whenever processing time distribution changes — a downstream dependency slowing down silently converts a correct timeout into a duplicate generator. Dashboards plotting processing p99 against configured timeout make that drift visible before it corrupts work.
+
+Queue configuration should be version-controlled and reviewed like code, because visibility timeouts, redrive policies and DLQ wiring are correctness parameters. Console-clicked queue settings drift silently and surprise teams during incidents.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Queue semantics: visibility timeout, ack, redelivery, DLQ in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Visibility timeout = processing lease; size above p99 or extend by heartbeat.
+- Ack after effects commit; redelivery is normal, consumers idempotent.
+- DLQ after 3–5 receives, with alarms and redrive tooling.
+- Kafka: offsets instead of visibility; poison handling is application logic.

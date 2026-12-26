@@ -6,60 +6,87 @@ order: 96
 # Resharding and online data migration
 
 > 5.2 Replication & partitioning · Priority P1
+## Definition
 
-## Why this matters
+Resharding is changing how data maps to shards — adding shards, splitting hot ones, or moving tenants — while the system stays online. Online data migration is the general discipline: copying data from old layout to new, keeping both in sync during the transition, verifying correctness, and cutting traffic over without downtime or data loss. It is where sharding decisions come home to roost: systems that pre-partitioned into virtual buckets or used consistent hashing move a fraction of data; systems that hashed modulo N face moving almost everything.
 
-Resharding and online data migration is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Renovating a shop while it stays open: you build the new shelving, copy stock across aisle by aisle while customers keep shopping, track every sale made from the old shelves so the new shelves stay accurate, then redirect customers and only then demolish the old layout. The hard parts are never the copying — they are the changes happening during the copy, proving the copy is complete, and switching over in a way that can be reversed when something looks wrong at 2 a.m.
 
-Dual writes, backfill, cutover, consistent hashing to minimise movement. How systems grow past initial shard count.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Old shards [A][B] --backfill copy--> New shards [A][B][C][D]
+Dual-write / CDC stream keeps new shards current during copy
+Verify counts/checksums --> cut reads over --> retire old
+Online migration: no downtime, rollback path until cutover.
+```
 
-## Deep dive
+## How it works
 
-- **Cutover, consistent hashing to minimise movement. How systems grow past initial shard count** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Why movement amount depends on scheme.** Hash-modulo-N: going from 10 to 11 shards remaps roughly 10/11 of keys. Consistent hashing: adding a node moves about 1/(N+1) of keys. Virtual buckets (fixed 1,024 buckets assigned to shards): adding shards reassigns whole buckets, moving only the data in reassigned buckets, in controllable units. Range splitting: only the split range moves. This is the concrete payoff of designing for movement before you need it.
 
-## How to reason about it in an interview
+**The standard online migration sequence:**
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Resharding and online data migration into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+1. **Backfill:** bulk-copy existing data to the new layout, throttled to avoid saturating source/target, resumable and idempotent (upserts keyed by primary key).
+2. **Catch-up:** stream changes that occurred during backfill — via CDC from the source log, dual writes from the application, or both — until the target is near-current. CDC is usually safer than dual writes because it captures every writer, including batch jobs someone forgot.
+3. **Verify:** row counts, checksums per bucket/range, sampled record comparison, and invariant checks; shadow reads comparing old vs new responses on live traffic without serving them.
+4. **Cutover:** flip routing (directory entry, bucket assignment, feature flag) — ideally per bucket/tenant in waves, not big-bang — while keeping the old copy readable for rollback.
+5. **Cleanup:** after a bake period, stop syncing and decommission old shards; keep backups until confidence is high.
+
+```
+migration state per bucket: COPYING -> CATCHING_UP -> VERIFIED -> CUT_OVER -> DONE
+rollback = flip routing back (old copy kept current until bake period ends)
+dual-write hazard: write succeeds on old, fails on new (or vice versa)
+  -> prefer CDC from one source of truth during transition
+```
+
+**Consistency during transition.** Decide the source of truth at each phase. Common pattern: old layout remains authoritative; new layout is a replica built by backfill+CDC; at cutover, briefly pause writes for the migrating bucket (seconds) or use versioned records so late-arriving changes apply in order. Dual writes from application code risk partial failure divergence and miss writers outside the app; if used, pair with reconciliation.
+
+**Throttling and safety.** Copy traffic competes with production: rate-limit backfill, monitor source lag/replication and target compaction, migrate during low-traffic windows where possible, and automate abort criteria (error rate, lag, latency) that pause migration without human intervention.
+
+**Schema and code compatibility.** During migration, old and new code versions coexist; data format changes need expand–contract discipline so both layouts remain readable by both code versions until cutover completes.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Resharding and online data migration under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a SaaS platform outgrows 8 shards; target 24 shards, data 40 TB, pre-partitioned into 1,024 virtual buckets. Adding 16 shards means reassigning about 2/3 of buckets so each shard ends with ~43 buckets; data moved ≈ 27 TB. At a throttled aggregate copy rate of 2 GB/sec (chosen to keep source p99 latency flat), backfill takes ~3.75 hours, run in waves per bucket group. CDC streams changes throughout; per-bucket verification compares counts and rolling checksums; shadow reads run for a day. Cutover flips bucket routing in waves of 64 buckets with automated rollback on error-budget burn. Total elapsed: days, with zero planned downtime and per-wave blast radius. Contrast with hash-modulo-8 and no buckets: nearly all 40 TB moves and routing logic changes globally — same destination, far riskier journey.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Resharding and online data migration is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Approach | Data moved on growth | Downtime | Risk profile |
+|---|---|---|---|
+| Hash mod N | ~all keys | Often required | Simple start, painful growth |
+| Consistent hashing | ~1/(N+1) of keys | None | Ring/vnode management |
+| Virtual buckets | Reassigned buckets only | None | Upfront bucket design |
+| Range split | Split range only | None | Hot-range management |
+| Directory remap | Per-tenant, controlled | None | Directory on critical path |
+| Offline dump/restore | Everything | Yes | Simplest, only for small systems |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- **Dual-write divergence:** partial failures and forgotten writers desynchronise layouts silently; prefer CDC plus reconciliation.
+- **Backfill without throttling** saturating source I/O and causing the outage the migration was meant to prevent.
+- **Cutover big-bang:** flipping everything at once maximises blast radius; wave by bucket/tenant with rollback.
+- **Deleting the old copy too early:** no rollback path when verification missed a class of records.
+- **Verification by row count only:** equal counts with different contents pass; use checksums and sampled deep comparison.
+- **Forgetting secondary systems:** indexes, caches, analytics pipelines, and backups keyed to the old layout.
+
+## Interview follow-ups
+
+**Q: How do you reshard without downtime?** A: Backfill to the new layout, catch up via CDC, verify with checksums/shadow reads, cut over routing in waves, keep old copy for rollback, then clean up.
+
+**Q: Why virtual buckets or consistent hashing?** A: They bound data movement when shard count changes — buckets reassign wholesale, ring moves ~1/(N+1) of keys — versus near-total remapping with modulo hashing.
+
+**Q: Dual writes vs CDC for catch-up?** A: CDC captures all writers from the source log and avoids partial dual-write divergence; dual writes are simpler to start but need reconciliation to be trustworthy.
+
+**Q: How do you verify a migration?** A: Per-bucket counts plus checksums, sampled record diffs, invariant checks, and shadow-read comparison before serving traffic from the new layout.
+
+**Q: What is the rollback plan?** A: Routing flip back to the old layout, kept current until a bake period passes; never delete the source before rollback is no longer needed.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Resharding and online data migration in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Design for movement early: virtual buckets / consistent hashing / directory.
+- Sequence: backfill → CDC catch-up → verify → wave cutover → bake → cleanup.
+- One source of truth per phase; throttle copies; automate abort criteria.
+- Rollback is a routing flip, kept possible until confidence is earned.

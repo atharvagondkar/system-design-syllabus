@@ -5,61 +5,68 @@ order: 159
 ---
 # CQRS: separating read and write models
 
-> 7.2 Kafka & stream processing · Priority P1
+## Definition
+CQRS (Command Query Responsibility Segregation) splits a system into a write model that handles commands and enforces invariants, and one or more read models shaped for specific queries, kept up to date asynchronously from the write side's changes or events. Commands mutate and return little; queries read denormalised views and never mutate. It is often paired with event sourcing but does not require it — a transactional database plus CDC-fed read stores is also CQRS.
 
-## Why this matters
+## Intuition
+The shape that makes writes safe (normalised, constrained, one row per fact) is rarely the shape that makes reads fast (joined, denormalised, sorted for one screen). Forcing one schema to serve both produces either slow queries with heroic joins or write paths tangled in denormalisation upkeep. CQRS lets each side be shaped for its job, paying with eventual consistency between them.
 
-CQRS: separating read and write models is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
+Write side: commands --> normalised DB (invariants, txns)
+                 | CDC / outbox events
+                 v
+Read side: projector --> denormalised read models (per query shape)
+Reads scale independently; read models eventually consistent.
+Cost: two models + projector to operate; use only when shapes diverge.
+```
 
-Optimised read projections, eventual consistency UX, when CQRS is over-engineering.
+## How it works / Formal theory
+The write side validates commands against current state and commits. Changes propagate via domain events, an outbox, or CDC to projectors that update read stores: a search index for full-text, a wide table for a feed, a cache for hot lookups, a columnar store for analytics. Read models can be rebuilt by replaying the change stream. The consistency contract changes explicitly:
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+write latency:   command -> committed (strong, on write model)
+read freshness:  commit -> projected, lag = projection delay (eventual)
+read-your-writes: needs session token / version check, or read from write side
+```
 
-## Deep dive
+Lag is usually milliseconds to seconds; the design must decide what users see in that window. Techniques include returning the new state in the command response (so the UI need not re-read), version tokens the read side waits for, and optimistic UI updates. Scaling is asymmetric: reads typically outnumber writes 10:1 to 1000:1, so read replicas/indexes scale independently while the write model stays small and strongly consistent. CQRS at the service level also clarifies ownership: the write model is the source of truth; every read model is disposable.
 
-- **Optimised read projections, eventual consistency UX, when CQRS is over-engineering** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: a marketplace product page needs title, price, seller rating, stock, and review summary — five tables joined — at 30,000 reads/sec, while writes (price/stock changes) are 300/sec. A single normalised database spends most CPU on joins and cache misses. With CQRS, writes go to Postgres; Debezium streams changes to a projector maintaining a denormalised document per product in a search store. Reads become single-document fetches at ~2 ms. Projection lag measures p99 800 ms, so a seller changing a price sees the new value immediately from the command response, while buyers may see the old price for under a second — acceptable, and checkout re-validates price against the write model before charging, so staleness never causes a wrong charge.
 
-## How to reason about it in an interview
+A lighter-weight variant applies the same split inside one database: normalised tables for writes, materialised views or summary tables refreshed by triggers or scheduled jobs for reads. That keeps operational simplicity while capturing much of the benefit, and it is often the right first step before introducing separate read stores, projectors, and the monitoring they require.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break CQRS: separating read and write models into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
 
-## Worked example (hypothetical)
+| Aspect | Single model | CQRS |
+|---|---|---|
+| Read performance | Joins, indexes compromise | Per-query denormalised views |
+| Consistency | Immediate everywhere | Eventual on reads; lag must be designed for |
+| Scaling | Reads and writes scale together | Independent; read side scales out |
+| Complexity | One schema, one path | Projectors, replay, lag monitoring |
+| Schema change | Migration affects all | Read models rebuild independently |
+| Failure surface | DB down = everything down | Projector down = stale reads, writes continue |
 
-Suppose a team must apply CQRS: separating read and write models under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+- Adopting CQRS for a CRUD app with modest reads; you buy eventual-consistency bugs and projector operations for nothing.
+- Users not seeing their own writes (post then refresh, post gone) because read-your-writes was never designed.
+- Projector lag unmonitored: reads silently serve minutes-old data during an incident.
+- Read models treated as sources of truth by other teams, then a rebuild wipes their hand-edited data.
+- Commands that need read-model data to validate (checking a denormalised counter) creating races; invariants belong on the write model.
+- Duplicated business logic in projectors that drifts from write-side rules.
 
-## Follow-up questions to expect
-
-- How would you measure whether CQRS: separating read and write models is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: CQRS without event sourcing — how?** Write to a relational DB, stream changes via outbox/CDC to projectors. Event sourcing is one way to produce the change stream, not a prerequisite.
+**Q2: How do you guarantee read-your-writes?** Return state from the command, use version tokens and wait/poll on the read side, route the user's immediate reads to the write model, or optimistic UI. Pick per surface.
+**Q3: A projector falls an hour behind. Impact and recovery?** Reads are stale but writes unaffected; fix the projector, let it catch up (or rebuild into a fresh store and swap), and surface staleness if users act on the data.
+**Q4: Where do you validate "username must be unique"?** On the write model with a unique constraint — never against an eventually consistent read model.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain CQRS: separating read and write models in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Write model: invariants, normalised, strongly consistent. Read models: denormalised per query, eventually consistent.
+- Propagation via events/outbox/CDC; read models are disposable and rebuildable.
+- Design the lag window: command responses, version tokens, optimistic UI.
+- Validate invariants only against the write model.
+- Monitor projection lag as a first-class SLI.
+- Skip CQRS when one schema serves reads and writes comfortably.

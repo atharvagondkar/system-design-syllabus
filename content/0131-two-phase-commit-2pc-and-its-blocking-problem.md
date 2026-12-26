@@ -7,60 +7,77 @@ order: 131
 
 > 6.2 Consensus & coordination · Priority P0
 
-## Why this matters
+## Definition
 
-Two-phase commit (2PC) and its blocking problem is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Two-phase commit (2PC) is an atomic commitment protocol ensuring all participants in a distributed transaction either commit or abort together. A coordinator runs Phase 1 (prepare): each participant votes yes (promising it can commit, having written redo/undo to durable log) or no. Phase 2: if all voted yes, the coordinator records commit and tells everyone to commit; any no vote or timeout means abort everywhere. XA transactions in databases and message brokers are the classic implementation.
 
-## Core intuition
+## Intuition
 
-Coordinator failure windows, presumed abort, why 2PC rarely spans services in modern designs.
+2PC separates the decision from its execution. In prepare, participants give up autonomy: having voted yes, a participant must be able to commit even after crashing, and must wait for the coordinator's decision. That surrender is what makes atomicity possible — and what makes the protocol block. If the coordinator dies after collecting yes votes but before announcing the decision, participants hold locks, unable to commit or abort safely, because either choice might contradict the coordinator's recorded decision.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Coordinator --prepare--> Participant A, B (vote yes, locks held)
+Coordinator --commit---> A, B apply; --abort--> A, B roll back
+Coordinator dies after prepare: participants block, holding locks
+Fix: replicate coordinator via consensus (Spanner-style), or sagas.
+```
 
-- **Coordinator failure windows** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Presumed abort, why 2PC rarely spans services in modern designs** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+```
+Phase 1: Coordinator -> Prepare -> all participants
+         Participant: write prepare record to WAL, hold locks, vote Yes/No
+Phase 2: All Yes -> Coordinator logs COMMIT, sends Commit to all
+         Any No/timeout -> Coordinator logs ABORT, sends Abort
+         Participants apply, release locks, ack; coordinator forgets after all ack
+Blocking window: participant voted Yes, coordinator unreachable
+  -> participant cannot decide alone (in-doubt transaction)
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Two-phase commit (2PC) and its blocking problem into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Presumed-abort/presumed-commit optimisations reduce logging. Three-phase commit adds a pre-commit phase to avoid blocking, but assumes bounded message delay and does not survive partitions — which is why industry largely chose consensus (Paxos/Raft-replicated coordinators, e.g. Spanner's Paxos groups per shard) or sagas instead. Modern distributed databases run 2PC with the coordinator state itself replicated via consensus, removing the single-coordinator blocking point at the cost of consensus latency per transaction.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Two-phase commit (2PC) and its blocking problem under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a transfer across two bank shards, 2PC with coordinator. Both shards prepare in 5 ms, locking the accounts; coordinator logs commit and broadcasts; total latency ~15 ms versus ~5 ms for a single-shard transaction — three round trips and two fsyncs instead of one. Now the coordinator crashes after both shards vote yes but before sending commit. Both accounts stay locked; other transactions touching them queue or time out. If the coordinator recovers in 60 seconds with its log intact, it resends commit and locks clear. If its disk is lost, operators must manually resolve in-doubt transactions, risking inconsistency if they guess wrong. At 1,000 such transactions/sec, even a 0.1% coordinator-failure rate creates a steady trickle of blocked transactions holding locks.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Two-phase commit (2PC) and its blocking problem is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Approach | Atomicity | Blocking risk | Latency | Fits |
+| --- | --- | --- | --- | --- |
+| Classic 2PC/XA | Full ACID across participants | Coordinator failure blocks | 2 phases + fsyncs | Same-datacentre XA resources |
+| 2PC + consensus coordinator | Full | Majority failure only | Consensus per phase | Spanner, distributed SQL |
+| Saga | Eventual, compensations | None | Async steps | Cross-service business flows |
+| Single-shard design | Local ACID | None | Lowest | When data can be co-located |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- In-doubt transactions holding locks during coordinator outage, cascading into timeouts elsewhere.
+- Heuristic decisions: an operator or timeout forcing commit/abort on one participant, breaking atomicity.
+- Holding locks across the prepare phase serialises contended rows for the full protocol duration.
+- Assuming 2PC across organisations/internet is viable; latency and failure independence make it fragile.
+- Forgetting participants must persist prepare records before voting yes.
+
+## Interview follow-ups
+
+**Q: Why does 2PC block?** A: After voting yes, a participant cannot unilaterally abort (coordinator may have committed) or commit (coordinator may have aborted); without the coordinator it must wait.
+
+**Q: How does Spanner avoid the blocking problem?** A: Each shard is a Paxos group and transaction coordination state is consensus-replicated, so coordinator failure is just leader failover.
+
+**Q: 2PC vs Paxos?** A: Paxos agrees on a value despite proposer failure; 2PC's coordinator is a single point whose failure after prepare blocks participants.
+
+**Q: When is XA still reasonable?** A: Within one datacentre across a database and broker under one administration, with modest transaction rates.
+
+**Q: What do you use across microservices instead?** A: Sagas with compensations, outbox-based event publication, and idempotent consumers.
+
+The presumed-abort and presumed-commit optimisations, plus read-only transaction shortcuts, show how much engineering XA implementations invested in reducing 2PC's logging and latency. Yet the structural issues remained: locks held across phases, coordinator dependence, and poor fit with independently operated services. That history is why modern guidance is so consistent — use 2PC inside a boundary you control (one database cluster, one vendor's stack, consensus-replicated coordinators), and use sagas with compensations across service and organisational boundaries. In interviews, naming the boundary you would draw, and what crosses it, demonstrates more judgement than reciting the protocol phases alone.
+
+Heuristic resolution procedures deserve a written runbook before they are needed: how to list in-doubt transactions, who may force commit or abort, and how downstream reconciliation detects a wrong guess. Organisations that improvise during an incident tend to force-commit for availability and discover inconsistencies during audit. The runbook is part of the cost of choosing 2PC, alongside coordinator high availability and lock-timeout tuning.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Two-phase commit (2PC) and its blocking problem in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Prepare (vote + durable promise), then commit/abort broadcast.
+- Yes-voters surrender autonomy; coordinator failure ⇒ in-doubt, locked, blocked.
+- Consensus-replicated coordinators fix blocking at consensus latency cost.
+- Across services, prefer sagas; co-locate data to avoid the problem.

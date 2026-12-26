@@ -3,63 +3,95 @@ title: Cache stampede / dogpile and mitigations
 group: 4 · Caching
 order: 71
 ---
+
 # Cache stampede / dogpile and mitigations
 
-> 4.2 Cache failure modes & Redis · Priority P0
+## Definition
 
-## Why this matters
+A cache stampede (dogpile) occurs when a popular cached entry expires or is evicted and many concurrent requests miss simultaneously, all querying the backend for the same data and overwhelming it — potentially causing timeouts that prevent the cache from ever repopulating, sustaining the outage. Mitigations include request coalescing/single-flight, locking with stale serving, stale-while-revalidate, probabilistic early refresh, and TTL jitter. It is the cache-specific form of the thundering herd, focused on hot keys.
 
-Cache stampede / dogpile and mitigations is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+A single door into a shop with a queue outside: when the 'closed' sign flips, everyone pushes through at once and jams the doorway, so nobody gets in — including the person who would reopen the shop properly. The backend query that would repopulate the cache is that person. Stampede protection ensures one request does the repopulation work while others wait briefly or use the slightly stale copy already in hand.
 
-Locking, request coalescing, probabilistic early refresh (PER), stale-while-revalidate. Explicitly expected micro-topic.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Hot key TTL expires
+  Req1 --miss--> DB fetch (slow) --+
+  Req2 --miss--> DB fetch ---------+--> DB stampede
+  ReqN --miss--> DB fetch ---------+
+Fix: lock/coalesce to 1 fetch, serve stale meanwhile, TTL jitter,
+     refresh-ahead before expiry, probabilistic early refresh.
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Request coalescing, probabilistic early refresh (PER), stale-while-revalidate. Explicitly expected micro-topic** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+The arithmetic is brutal for hot keys: a key read 20,000 times/s whose regeneration query takes 200 ms will, on expiry without protection, launch up to 20,000 × 0.2 = 4,000 concurrent identical queries before the first completes — enough to saturate a database shard, slow the regeneration query itself, and cascade. Locking approaches (only lock holder regenerates, others wait or serve stale) must handle lock-holder death with lock TTLs, and waiters need timeouts with stale fallback. Single-flight coalescing achieves the same within a process; across instances, per-instance coalescing plus an origin shield or distributed lock bounds total regeneration concurrency.
 
-## How to reason about it in an interview
+Probabilistic early expiration (PER algorithm) refreshes before expiry with probability increasing as expiry nears and scaled by regeneration cost: a request recomputes early if now − delta × beta × ln(random) ≥ expiry, where delta is regeneration time. This spreads refreshes and makes stampede probability negligible for hot keys at the cost of occasional early regeneration. Stale-while-revalidate is the HTTP-native equivalent: serve stale, one background revalidation. Both require tolerating bounded staleness, which is usually the right trade for hot display data.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Cache stampede / dogpile and mitigations into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Prevention also includes not creating stampede conditions: jitter TTLs set in bulk, warm caches before traffic shifts, avoid flushing entire caches in production (flushall is an outage button), and set eviction policies so hot keys are not evicted under memory pressure in the first place. Detection: origin query rate spikes correlated with key expiry, cache miss rate alarms per hot key, and regeneration concurrency metrics.
 
-## Worked example (hypothetical)
+```text
+concurrent_regenerations ≈ read_rate x regeneration_time (unprotected)
+PER: refresh early if now - delta*beta*ln(rand) >= expiry_time
+protected: 1 regeneration per key per instance (or globally via shield/lock)
+```
 
-Suppose a team must apply Cache stampede / dogpile and mitigations under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+Hot key expires ─▶ 4,000 concurrent DB queries (stampede) vs 1 leader + waiters/stale
+SWR/PER: refresh before/at expiry in background; readers never block
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Cache stampede / dogpile and mitigations is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a celebrity profile cache entry is read 15,000 times/s, TTL 60 s, regeneration joins three tables taking 150 ms. Unprotected expiry launches roughly 15,000 × 0.15 = 2,250 concurrent identical joins; DB CPU saturates, join latency rises to 3 s, application threads pile up waiting, and the entry cannot repopulate because every regeneration attempt times out — a 60-second TTL has created a multi-minute outage. With single-flight per instance (40 instances) plus stale-while-revalidate, regeneration concurrency is at most 40, readers serve the stale profile for under a second, and DB load for the key is negligible. Adding PER-style early refresh makes even the stale window rare.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Mitigation | Mechanism | Staleness | Scope | Risk |
+|---|---|---|---|---|
+| Single-flight/coalescing | Leader regenerates, waiters share | None (waiters wait) | Per instance | Waiter timeout handling |
+| Lock + serve stale | Holder refreshes, others stale | Bounded stale | Distributed via lock | Lock holder death, TTL needed |
+| Stale-while-revalidate | Background refresh on expiry | SWR window | CDN/app layer | Budget must allow staleness |
+| Probabilistic early refresh | Refresh before expiry randomly | Minimal | Per instance | Extra regenerations |
+| TTL jitter + warming | Desynchronise expiry | None | Fleet | Does not protect single hot key alone |
+
+## Failure modes & traps
+
+- Hot keys with expensive regeneration and no coalescing — the exact stampede recipe.
+- Lock-based regeneration where waiters block with no timeout or stale fallback, converting stampede into queueing collapse.
+- Flushing caches (flushall, full redeploy with cold local caches) into full production traffic.
+- Identical TTLs across hot keys set during warming, synchronising multiple stampedes.
+- Eviction pressure removing hot keys, creating stampedes unrelated to TTL expiry.
+
+## Interview follow-ups
+
+**Q: Single-flight or distributed lock?**
+
+Single-flight per instance is simpler and usually enough (origin sees instance-count regenerations). Distributed locks/shields cut it to one globally but add lock failure modes.
+
+**Q: How does probabilistic early refresh work?**
+
+Each read may trigger regeneration before expiry with probability rising as expiry approaches, scaled by regeneration cost, so some request refreshes early and expiry never finds a cold key.
+
+**Q: What should waiters do during regeneration?**
+
+Serve stale if available; else wait with a short timeout then regenerate independently or fail fast. Never wait unboundedly behind one leader.
+
+**Q: How do you test stampede protection?**
+
+Load-test hot-key expiry: prime the key, let it expire under load, and measure origin concurrency and p99. Also test cache-flush and cold-start scenarios.
+
+**Q: Does a longer TTL fix stampedes?**
+
+It makes them rarer, not smaller, and increases staleness. Coalescing/SWR fix the mechanism; TTL choice remains a freshness decision.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Cache stampede / dogpile and mitigations in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Stampede load ≈ read rate × regeneration time concurrent duplicates.
+- Coalesce regeneration; waiters serve stale or wait briefly.
+- SWR and probabilistic early refresh remove the expiry cliff.
+- Jitter TTLs, warm caches, never flush into live traffic.
+- Protect hot keys from eviction as well as expiry.

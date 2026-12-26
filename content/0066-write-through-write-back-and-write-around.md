@@ -3,63 +3,93 @@ title: Write-through, write-back and write-around
 group: 4 · Caching
 order: 66
 ---
+
 # Write-through, write-back and write-around
 
-> 4.1 Cache placement & policies · Priority P0
+## Definition
 
-## Why this matters
+Write-through, write-back (write-behind), and write-around are policies for how writes interact with a cache. Write-through updates cache and database synchronously before acknowledging, keeping cache always fresh at the cost of write latency. Write-back acknowledges after updating cache only, flushing to the database asynchronously, gaining write speed and batching at the risk of data loss if the cache dies before flushing. Write-around writes directly to the database, bypassing cache, so cache is populated only on reads — avoiding pollution by write-once-read-never data.
 
-Write-through, write-back and write-around is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Three ways to handle updating a reference book. Write-through: update the desk copy and the archive copy before telling anyone it is done — slow, always consistent. Write-back: update the desk copy, tell everyone immediately, and send corrections to the archive in batches later — fast, but if the desk burns down, corrections are lost. Write-around: send the update straight to the archive and leave the desk copy absent or stale until someone actually asks for it — sensible for material nobody may read.
 
-Consistency vs write latency vs data-loss risk of each write policy, and where each fits.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Write-through: App --> Cache --> DB (sync) --> ack   [fresh, slower]
+Write-back:    App --> Cache --> ack; flush to DB async [fast, loss risk]
+Write-around:  App --> DB; cache filled on read miss   [cold cache]
+Pick per data: correctness vs write latency vs read pattern.
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Consistency vs write latency vs data-loss risk of each write policy, and where each fits** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Write-through suits read-after-write consistency needs and moderate write rates: cache hit ratio stays high because written data is present, and no stale reads occur. Costs: every write pays cache + DB latency, and write-heavy workloads pollute cache with data that may never be read, evicting hot entries. Implementations include cache libraries with write-through loaders and some distributed caches; the application or cache layer must handle partial failure (cache updated, DB failed) with retries/rollback semantics, which is where real complexity hides.
 
-## How to reason about it in an interview
+Write-back is how CPU caches, storage controllers, and some databases (with WAL protection) achieve write performance: coalescing repeated writes to the same key, batching flushes, and absorbing bursts. In application caching (Redis as write-back buffer) it is dangerous without durability: Redis persistence (AOF) narrows but does not close the loss window, and ordering/flush failures create divergence between cache and DB that is hard to reconcile. It fits counters, metrics, and session activity where losing seconds of updates is acceptable, or systems where the cache tier is itself replicated and durable enough to be the primary store for that data.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Write-through, write-back and write-around into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Write-around pairs naturally with cache-aside reads: writes go to DB and invalidate any cached copy; reads populate cache on demand. It prevents cache pollution from bulk imports, log-like writes, and write-once data, at the cost of first-read misses after every write. Most CRUD systems effectively run write-around plus invalidation. Choosing among the three is choosing where write latency, freshness, and loss risk sit; hybrid policies per data type are normal.
 
-## Worked example (hypothetical)
+```text
+write-through: ack after cache+DB (latency = both, freshness = perfect)
+write-back: ack after cache, flush async (loss window = flush interval)
+write-around: ack after DB, cache untouched/invalidated (first read misses)
+```
 
-Suppose a team must apply Write-through, write-back and write-around under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+Write-through: App ─▶ Cache ─▶ DB ─▶ ack
+Write-back:    App ─▶ Cache ─▶ ack        Cache ─async flush─▶ DB
+Write-around:  App ─────────▶ DB ─▶ ack    (cache filled later on read)
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Write-through, write-back and write-around is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: an IoT platform ingests device state updates at 100,000 writes/s, while dashboards read latest state for a small subset of devices. Write-through to Postgres caps at roughly 20,000 updates/s on the available hardware and pollutes cache with states nobody reads. Write-back through Redis absorbs 100,000/s, coalescing multiple updates per device per second, flushing about 15,000 rows/s to Postgres in batches; losing up to 2 s of state updates on a Redis failure is acceptable because devices re-report every 10 s. Billing-relevant events on the same platform use write-through to the database with idempotency keys — same system, different policy per data criticality, which is the mature answer.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Policy | Write latency | Freshness | Loss risk | Cache pollution | Fits |
+|---|---|---|---|---|---|
+| Write-through | Cache+DB | Perfect | None beyond DB | High for write-heavy | Read-after-write, moderate writes |
+| Write-back | Cache only | Cache fresh, DB lags | Flush window | Moderate | Counters, telemetry, coalescable writes |
+| Write-around | DB only | Stale until invalidated/TTL | None | None | Write-once, bulk, cache-aside reads |
+| Cache-aside + delete | DB + delete | Next read fresh | None | None | General CRUD default |
+
+## Failure modes & traps
+
+- Write-back for money/order data without durable replication, losing acknowledged writes on cache failure.
+- Write-through on write-heavy, read-rare data, evicting the hot working set with pollution.
+- Partial-failure blindness: cache updated but DB write failed (or vice versa) with no reconciliation path.
+- Write-around without invalidation, leaving pre-write values cached until TTL.
+- One policy for all data types instead of per-criticality choices.
+
+## Interview follow-ups
+
+**Q: Which policy for a shopping cart?**
+
+Write-through or cache-aside with delete: read-after-write matters, write rate is moderate, loss is user-visible. Write-back only if the cart store itself is durable and replicated.
+
+**Q: How do CPU/storage write-back caches avoid data loss?**
+
+WAL/journaling, battery-backed or persistent memory, and replication — durability machinery application caches usually lack. Do not borrow the pattern without the machinery.
+
+**Q: Write-around vs cache-aside — difference?**
+
+Write-around describes the write path bypassing cache; cache-aside describes app-managed reads populating cache. They are commonly combined: write-around + invalidate + lazy read fill.
+
+**Q: When does write-through hurt hit ratio?**
+
+When writes vastly exceed reads of the same keys: cache fills with never-read data and evicts hot entries. Measure read-after-write probability per data type.
+
+**Q: How do you reconcile write-back divergence?**
+
+Versioned values, flush acknowledgements, dead-letter handling for failed flushes, and periodic anti-entropy comparison. If that sounds heavy, the data probably should not be write-back.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Write-through, write-back and write-around in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Write-through: fresh + safe, pays DB latency, pollutes on write-heavy data.
+- Write-back: fast + coalescing, loss window = flush interval; needs durability story.
+- Write-around: no pollution, first read misses; pairs with cache-aside.
+- Choose per data type by criticality, read-after-write need, write/read ratio.
+- Partial failure between cache and DB is where designs succeed or fail.

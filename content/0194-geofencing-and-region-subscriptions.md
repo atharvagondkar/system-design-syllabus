@@ -5,62 +5,73 @@ order: 194
 ---
 # Geofencing and region subscriptions
 
-> 9.2 Geospatial & location · Priority P2
+## Definition
 
-## Why this matters
+Geofencing is detecting when a device enters, exits, or dwells within a virtual boundary — a circle, polygon, or administrative region — and triggering an action or subscription update. Region subscriptions generalise this: a client or service registers interest in events within an area (new orders near a courier, price changes in a zone, alerts for a neighbourhood) and the system delivers matching events without the subscriber polling. Both invert the proximity query: instead of asking what is near me now, the system continuously watches moving points against registered regions.
 
-Geofencing and region subscriptions is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Polling asks the same question thousands of times to hear 'nothing changed' almost every time; geofencing registers the question once and pays only when the answer flips. The hard part is that boundaries are where reality is fuzzy: GPS jitter near an edge makes a stationary phone appear to hop in and out, so enter/exit detection needs hysteresis, dwell time, and accuracy awareness, or users get notification spam from standing still.
 
-Point-in-polygon at scale, subscription indexing, event triggering on entry/exit.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Location updates] --> [Cell index: candidate fences] --> [Point-in-polygon]
+                                                              |
+                                          enter/exit + dwell -+--> [Events]
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Point-in-polygon at scale** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Subscription indexing, event triggering on entry/exit** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+On-device geofencing uses OS services (Android GeofencingClient, iOS region monitoring) that watch significant location changes with low power, but platforms cap registered regions (commonly 20 on iOS, 100 on Android) and trigger latency can be minutes. Server-side geofencing evaluates streamed positions against stored fences, scaling to millions of fences with spatial indexing: fences are indexed by the geohash/S2/H3 cells they cover, so a position update only tests fences registered in its cell and neighbours.
 
-## How to reason about it in an interview
+```
+candidates = fences indexed under cell(point) ∪ neighbour cells
+state machine per (device, fence): OUTSIDE → ENTER → INSIDE → EXIT
+hysteresis: enter at radius r, exit at r + margin (e.g. +50–100 m or +20%)
+dwell: fire only after T seconds continuously inside
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Geofencing and region subscriptions into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Point-in-polygon tests (ray casting, winding) run only on candidates, not all fences. State is kept per device-fence pair that is currently inside or near; everything else is implicitly outside, which keeps state proportional to active overlaps rather than the cross product. Region subscriptions for events invert again: publishers emit events with locations, subscribers register areas, and a spatial index over subscription regions finds matches per event — the same cell-index trick with roles swapped.
 
-## Worked example (hypothetical)
+Delivery semantics need care: enter/exit events should carry fence ID, timestamp, and a sequence or state version so consumers can deduplicate retries and reconcile missed events by querying current state. Privacy and battery argue for coarse cells and on-device evaluation where possible; server-side evaluation sees continuous location, which is sensitive data requiring retention limits and consent.
 
-Suppose a team must apply Geofencing and region subscriptions under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a logistics platform tracks 50,000 vehicles against 20,000 customer-site fences, with position updates every 10 seconds — 5,000 updates/second. Testing every fence per update would be 100 million point-in-polygon tests per second; indexing fences by H3 cells reduces candidates per update to a handful, so the same workload is a few tens of thousands of cheap tests per second on a small service. Adding 75 m exit hysteresis and a 60-second dwell requirement eliminates most boundary flapping for vehicles parked at a site edge. Arrival notifications then fire once per genuine visit, which is what customers actually wanted from the feature.
 
-- How would you measure whether Geofencing and region subscriptions is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Comparisons & trade-offs
 
-## Common traps
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| On-device OS geofences | Battery-efficient, private, works offline-ish | Region caps (20 iOS / 100 Android), minute-scale latency, OS quirks |
+| Server-side evaluation | Unlimited fences, consistent logic, rich polygons | Continuous location upload: battery, bandwidth, privacy burden |
+| Polling proximity API | Simple, stateless, easy to reason about | Wasted requests, latency equal to poll interval, thundering herds |
+| Cell-indexed subscriptions | Scales to millions of regions; pay per event | Index maintenance when regions change; boundary cells need care |
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Failure modes & traps
+
+- No hysteresis or dwell, so GPS jitter at a fence edge generates enter/exit spam and duplicate notifications for a stationary device.
+- Indexing fences only by centroid cell, missing large polygons whose area covers cells far from their centre; index every covered cell or use a proper spatial tree.
+- Keeping state for every device-fence pair instead of only active overlaps, turning state storage into a cross product that explodes combinatorially.
+- Assuming OS geofence triggers are prompt; background limits and Doze/App Standby can delay them by minutes, breaking time-sensitive use cases.
+- Delivering enter/exit events without versioning, so a retried or reordered event leaves consumers believing a vehicle is inside after it left.
+- Collecting continuous precise location server-side when coarse on-device checks would do, creating privacy and compliance exposure for marginal accuracy.
+
+## Interview follow-ups
+
+**Q1. How do you scale to millions of fences?** Index fences by the spatial cells they cover so each position update tests only candidate fences in its cell neighbourhood, and store state only for active overlaps.
+
+**Q2. How do you stop boundary flapping?** Separate enter and exit radii (hysteresis), require dwell time, and ignore fixes whose accuracy radius straddles the boundary.
+
+**Q3. On-device or server-side?** On-device for battery, privacy, and few fences; server-side for many/complex fences, consistent behaviour, and when positions already stream for other reasons.
+
+**Q4. What if an exit event is lost?** Events carry state versions and consumers can reconcile against current-state queries; design triggers as state transitions, not fire-and-forget messages.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Geofencing and region subscriptions in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Invert the query: register regions once, pay on transitions, not polls.
+- Index fences by covered geohash/S2/H3 cells; test only candidates per update.
+- Hysteresis (exit radius > enter radius) + dwell time kills GPS-jitter flapping.
+- OS caps: ~20 regions iOS, ~100 Android; trigger latency can be minutes.
+- State ∝ active overlaps, never devices × fences.

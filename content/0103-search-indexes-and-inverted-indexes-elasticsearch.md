@@ -6,61 +6,81 @@ order: 103
 # Search indexes and inverted indexes (Elasticsearch)
 
 > 5.3 Database types & specialised stores · Priority P0
+## Definition
 
-## Why this matters
+A search index is a data structure optimised for finding documents matching terms and filters, ranked by relevance. Its core is the inverted index: a dictionary mapping each term to a postings list of documents containing it (with positions, frequencies, and field information). Elasticsearch/OpenSearch and Lucene implement this with sharding, replication, near-real-time refresh, and BM25 relevance scoring. Search indexes are derived data — built from a primary store via indexing pipelines — and trade strong consistency and transactional guarantees for text search, faceting, and ranking that relational indexes cannot provide.
 
-Search indexes and inverted indexes (Elasticsearch) is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+A book's index at the back maps words to pages; searching the book cover-to-cover for every query would be absurd. The inverted index is that back-of-book index for your whole corpus: to find documents containing "wireless headphones", you look up both terms' page lists and intersect them, rather than scanning every document. Ranking then asks which of the matching documents is most about those terms — rare terms count more than common ones, repeated mentions count with diminishing returns, and short documents mentioning a term are more focused than long ones. That intuition, formalised, is BM25.
 
-Tokenisation, postings lists, BM25 ranking, near-real-time indexing lag, shard/replica layout. Powers every search feature design.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Docs --> Analyser (tokenise, stem) --> Inverted index
+         term -> postings [doc ids, freq, positions]
+Query --> dictionary lookup --> merge postings --> BM25 rank + filters
+Elasticsearch: shards/replicas, ~1s refresh (near-real-time visibility)
+```
 
-## Deep dive
+## How it works
 
-- **Postings lists, BM25 ranking** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Near-real-time indexing lag, shard/replica layout. Powers every search feature design** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Analysis pipeline.** Text is analysed at index and query time identically: tokenisation (splitting), lowercasing, stop-word removal, stemming/lemmatisation ("running" → "run"), synonyms, and language-specific analysers. Mismatched analysis between indexing and querying is a classic cause of "search cannot find what is plainly there". Keyword fields (exact values for filtering/faceting) bypass analysis; text fields are analysed. Choosing per field is schema design.
 
-## How to reason about it in an interview
+**Inverted index internals.** Term dictionary (often a finite-state transducer in Lucene) points to postings lists, compressed with delta encoding and bit-packing, storing doc IDs, term frequencies, and positions for phrase queries. Indexes are built from immutable segments: new documents go to a buffer, refresh (default `refresh_interval` 1s in Elastic Stack — [Elastic near-real-time search docs](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search)) makes them searchable as a new segment, background merges combine segments and purge deleted documents. Near-real-time means a just-indexed document may be invisible for about a second — design UX and tests around it.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Search indexes and inverted indexes (Elasticsearch) into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**BM25 scoring.** For term t in document d:
+
+```
+score += IDF(t) * ( tf * (k1 + 1) ) / ( tf + k1 * (1 - b + b * |d|/avgdl) )
+IDF(t) = log(1 + (N - df + 0.5) / (df + 0.5))
+k1 ≈ 1.2 (term-frequency saturation), b ≈ 0.75 (length normalisation)
+```
+
+Rare terms (low document frequency df) score higher; term frequency saturates; long documents are penalised. Production ranking layers business signals on top: recency, popularity, personalisation, boosting fields (title over body), and increasingly vector/semantic retrieval fused with lexical scores.
+
+**Cluster layout.** An index is split into primary shards (each a Lucene index), with replica shards for availability and read scaling. Shard count is fixed at creation for primary shards (reindex to change, or use split/shrink APIs); too many small shards waste heap and slow queries (each query fans out to all shards), too few limit parallelism and node balance. Rule-of-thumb shard sizes are tens of GB. Routing by a key (tenant, user) can confine queries to one shard in multi-tenant setups.
+
+**Indexing pipeline.** Primary store remains source of truth; changes flow via CDC/outbox to an indexer that transforms and bulk-indexes documents, handling updates as delete+reindex of the document. Reindexing into a new index with alias swap is the standard path for mapping changes. Idempotent document IDs make replays safe.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Search indexes and inverted indexes (Elasticsearch) under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: an e-commerce catalogue, 20 million products, search at 3,000 queries/sec with filters (category, price range, brand facets) and relevance ranking. Index design: title/description as analysed text with synonyms ("sneakers" ≈ "trainers"), brand/category as keyword fields for filters/facets, price as numeric for range queries, popularity as a ranking signal. Sizing: assume ~2 KB indexed size per product after compression → 40 GB primary data; 4 primary shards of 10 GB with 1 replica each across 4+ nodes spreads query load; each query fans out to 4 shards and merges top results. Freshness: price/stock updates stream via CDC with ~1–5s visibility lag, acceptable for search; the product page itself reads price/stock from the primary store. Facet counts come from aggregations over the filtered set, cached for popular queries. The design states derived-data lag, shard fan-out, and where truth lives — the three things interviewers probe.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Search indexes and inverted indexes (Elasticsearch) is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Approach | Text relevance | Filters/facets | Freshness | Notes |
+|---|---|---|---|---|
+| Elasticsearch/OpenSearch | BM25 + signals, analysers | Aggregations, keyword fields | ~1s NRT refresh | Derived index, cluster ops |
+| Postgres FTS (tsvector) | Basic ranking | SQL filters | Transactional | Fine at modest scale |
+| SQL LIKE %term% | None | Exact filters | Strong | Full scans, no ranking |
+| Vector search | Semantic similarity | Metadata filters | Index-dependent | Complements lexical |
+| Dedicated SaaS search | Tuned relevance, typo tolerance | Built-in | API-fed | Cost, data leaves your infra |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- **Treating the search index as source of truth:** it is derived, eventually consistent, and rebuildable; losing the pipeline means losing search.
+- **Analyser mismatch** between index and query time, or keyword vs text field confusion breaking filters.
+- **Over-sharding:** hundreds of tiny shards, heap pressure, slow fan-out on every query.
+- **Deep pagination** (`from + size` beyond 10k) exploding memory; use search_after cursors.
+- **Mapping explosion** from dynamic fields (user-generated keys) destabilising the cluster.
+- **Relevance without evaluation:** tuning boosts by vibes; maintain judged query sets and measure NDCG or click metrics.
+
+## Interview follow-ups
+
+**Q: How does an inverted index answer a query?** A: Analyse query terms, fetch postings lists, intersect/union per query logic, score matches with BM25 plus signals, return top-k per shard and merge.
+
+**Q: Why is search near-real-time, not immediate?** A: Documents become searchable at refresh when a new segment is published (default ~1s); shorter refresh costs indexing throughput.
+
+**Q: How do you keep the index in sync?** A: CDC/outbox from the primary store into an idempotent indexer; alias-swap reindexing for mapping changes; the primary store stays authoritative.
+
+**Q: Shard sizing guidance?** A: Tens of GB per shard, enough shards for parallelism and node balance, few enough that per-query fan-out stays cheap; primary count is hard to change later.
+
+**Q: Lexical vs vector search?** A: BM25 excels at exact terms, names, SKUs; vectors excel at semantic paraphrase; hybrid retrieval with rank fusion is the modern default for user-facing search.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Search indexes and inverted indexes (Elasticsearch) in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Inverted index: term → postings; analysis identical at index/query time.
+- BM25: rare terms weigh more, TF saturates, length normalised.
+- Derived data with ~1s NRT lag; primary store remains truth; CDC-fed.
+- Shards tens of GB; fan-out cost and deep pagination are the traps.

@@ -7,60 +7,80 @@ order: 134
 
 > 6.2 Consensus & coordination · Priority P0
 
-## Why this matters
+## Definition
 
-Exactly-once semantics: the honest version is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Exactly-once semantics would mean every message is delivered and its effects applied precisely one time despite crashes, retries and network failures. End-to-end exactly-once delivery over an unreliable network is impossible in the general case: a sender that times out cannot distinguish "message lost" from "acknowledgement lost", so it must retry (risking duplicates) or not (risking loss). The honest engineering version is **effectively-once processing**: at-least-once delivery combined with idempotent consumers or transactional state updates, so observable effects happen once even if messages arrive twice.
 
-## Core intuition
+## Intuition
 
-At-least-once delivery plus idempotent processing; exactly-once within Kafka transactions and its boundaries.
+The impossibility is the Two Generals problem in work clothes. Any finite exchange of acknowledgements leaves one side unsure whether the last message arrived. Systems that advertise exactly-once have scoped the claim: Kafka's exactly-once covers produce-consume-transform within Kafka (idempotent producer plus transactions) provided downstream effects are also transactional or idempotent; the moment an effect escapes to an external system — an email sent, a card charged — the guarantee needs that system's cooperation via idempotency keys.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Producer retry --> broker dedupe (producer id + sequence)
+Consume-transform-produce: output + offset commit atomically (Kafka txn)
+External side effect (charge card): idempotency key at the gateway
+True exactly-once across systems: impossible. Effectively-once =
+at-least-once delivery + idempotent processing.
+```
 
-- **At-least-once delivery plus idempotent processing** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Exactly-once within Kafka transactions and its boundaries** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Building blocks: idempotent producers (producer ID + sequence number, broker dedupes retries); transactional writes (Kafka transactions atomically writing output records and consumer offsets); idempotent consumers (dedupe store/inbox keyed by message ID); idempotency keys on APIs (client-generated key, server stores result); deterministic processing with state checkpointing (Flink/Kafka Streams exactly-once state via barriers/transactions).
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Exactly-once semantics: the honest version into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+Delivery semantics:
+  At-most-once:  send once, no retry        -> loss possible, no duplicates
+  At-least-once: retry until ack            -> no loss, duplicates possible
+  Effectively-once: at-least-once + idempotent processing -> effects once
+Kafka EOS scope: idempotent producer + transactions across Kafka topics/offsets;
+  external side effects still need idempotency keys at the target.
+```
+
+Flink achieves exactly-once state semantics with distributed snapshots (Chandy-Lamport barriers) plus transactional sinks; sinks that cannot transact fall back to at-least-once with idempotent writes (e.g. upserts keyed by deterministic IDs).
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Exactly-once semantics: the honest version under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a payment consumer processing Kafka messages, 5,000/sec, charging cards via an external gateway. A consumer crashes after charging but before committing its offset; on restart it reprocesses the message and would charge twice. Fix: pass an idempotency key (the order ID) to the gateway, which returns the original result for repeats; record processed order IDs in the same database transaction as the ledger entry. Now redelivery is harmless: gateway dedupes, ledger insert conflicts and is skipped. Kafka transactions alone would not have helped, because the card charge is outside Kafka. Cost: dedupe storage for order IDs (retained, say, 30 days: 5,000 × 86,400 × 30 ≈ 13 billion rows is too many — so dedupe keys live in the orders table itself as a unique constraint, not a separate ever-growing log).
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Exactly-once semantics: the honest version is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Claim | Actually guarantees | Boundary | Requirement |
+| --- | --- | --- | --- |
+| At-most-once | No duplicates | Everywhere | Accept loss |
+| At-least-once | No loss | Everywhere | Handle duplicates |
+| Kafka exactly-once | Atomic produce + offset commit | Within Kafka | Transactional producer/consumer |
+| Flink exactly-once | State + transactional sinks | Supported sinks | Checkpointing, 2PC sinks |
+| Effectively-once | Effects applied once | End-to-end with cooperation | Idempotency keys/dedupe at targets |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Believing a broker feature removes the need for idempotent consumers with external side effects.
+- Dedupe window shorter than the maximum redelivery delay, letting old duplicates through.
+- Non-deterministic processing (timestamps, random IDs) making replays produce different effects that dedupe cannot match.
+- Idempotency keys generated per attempt instead of per logical operation, defeating dedupe.
+- Exactly-once configured but consumer isolation level left at read-uncommitted, exposing aborted transaction records.
+
+## Interview follow-ups
+
+**Q: Is exactly-once possible at all?** A: Delivery, no, in general. Effectively-once processing, yes, with at-least-once delivery plus idempotency/transactions at every effect boundary.
+
+**Q: What does Kafka's exactly-once actually cover?** A: Idempotent producing and atomic consume-transform-produce across Kafka topics and offsets; external systems still need idempotency keys.
+
+**Q: How do idempotency keys work on APIs?** A: Client sends a unique key per logical request; server stores key plus result and replays the result for retries within a retention window.
+
+**Q: Flink exactly-once mechanism?** A: Barrier-based distributed snapshots for state, two-phase-commit sinks for outputs; non-transactional sinks need idempotent writes.
+
+**Q: Design a dedupe store.** A: Unique constraint on message/operation ID in the same transaction as effects; prune beyond redelivery horizon; partition by key for scale.
+
+Retention and key design decide whether idempotency works in practice. Keys must be stable per logical operation, scoped to the acting account or aggregate, and retained longer than any possible retry or redelivery — including manual replays weeks later, which argues for anchoring dedupe in durable business records (unique constraints on order IDs, payment references) rather than expiring caches. Response replay matters too: a duplicate request should return the original result, including generated IDs, not an error. Systems that dedupe effects but return inconsistent responses still confuse clients into retrying or double-acting downstream.
+
+A useful review question for any pipeline claiming exactly-once is: where exactly does the guarantee end? Trace one message from producer to final side effect and mark each boundary — broker, consumer state, database, external API — checking which mechanism (idempotent producer, transaction, dedupe, idempotency key) covers it. Unmarked boundaries are where duplicates will eventually appear.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Exactly-once semantics: the honest version in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Timeout ambiguity (lost message vs lost ack) makes pure exactly-once delivery impossible.
+- Effectively-once = at-least-once + idempotent processing.
+- Kafka/Flink EOS is scoped; external side effects need idempotency keys.
+- Dedupe retention must exceed maximum redelivery delay.

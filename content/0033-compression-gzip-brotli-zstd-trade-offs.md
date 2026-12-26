@@ -7,60 +7,118 @@ order: 33
 
 > 2.2 Performance concepts · Priority P2
 
-## Why this matters
+## Definition
 
-Compression: gzip/brotli/zstd trade-offs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Compression encodes data in fewer bytes by exploiting redundancy, trading CPU (and sometimes latency) for bandwidth and storage. **gzip** (DEFLATE) is the universal baseline. **Brotli** compresses text/web assets better at higher CPU cost, designed for HTTP content encoding. **zstd** offers a wide speed/ratio range with very fast decompression, dominant in storage, logs and streaming systems.
 
-## Core intuition
+## Intuition
 
-CPU vs bandwidth trade-offs at edge, in storage and in Kafka. Know when compression hurts latency.
+Compression is buying bandwidth with CPU. It wins when bytes are expensive (egress fees, mobile links, disk IOPS) and data is redundant (text, JSON, logs — often 5–10x reducible). It loses when data is already compressed (JPEG, video, encrypted payloads — near-zero gain), when payloads are tiny (overhead, dictionary warmup), or when CPU/latency is the scarce resource.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Static assets: build-time brotli (high quality) --> CDN --> browser
+Dynamic JSON:  edge gzip/zstd (moderate level) --> client
+Logs/events:   zstd batch --> storage (smaller, cheaper retention)
+Skip: already-compressed media, tiny payloads, encrypted data.
+```
 
-- **CPU vs bandwidth trade-offs at edge** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **In storage and in Kafka. Know when compression hurts latency** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Relative characteristics (orders of magnitude, text data):
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Compression: gzip/brotli/zstd trade-offs into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```text
+algorithm  ratio vs gzip   compress speed   decompress speed   typical home
+gzip       baseline        moderate         fast               HTTP, files
+brotli     often smaller* slow at high q   fast               static web assets
+zstd       similar/better  very fast (low levels) very fast   storage, Kafka, logs
+lz4        worse ratio     extremely fast   extremely fast     in-memory, caches
+```
+
+*Ratio depends on corpus, level and payload; measure on your data.
+
+Level tuning matters more than algorithm choice in many systems: zstd level 1 vs 19 spans fast-streaming to archival; brotli quality 11 is for pre-compressed static assets, quality 4–6 for dynamic responses. Pre-compress static assets at build time (brotli q11) and serve from CDN; compress dynamic API responses at moderate levels or not at all if small.
+
+Where compression applies in a design:
+
+```text
+HTTP responses:   gzip/brotli via Accept-Encoding; TLS + compression
+                  has side-channel history (CRIME) - modern stacks mitigate
+Storage/logs:     zstd segments; ratio directly cuts storage bill
+Kafka/messages:   batch compression (producer) - bigger batches, better ratio
+Database pages:   transparent compression trades CPU for IOPS/cache density
+Backups/archives: high levels, CPU spent once, stored long
+```
+
+Latency accounting: compressing 100 KB JSON at a hypothetical 100 MB/s costs 1 ms CPU; sending uncompressed over a 10 Mbps mobile link costs 80 ms vs 16 ms at 5x ratio. On a 10 Gbps datacentre link the same transfer is 0.08 ms — compression there is about cost/CPU balance, not latency. Small payloads (<~1 KB) often expand or gain nothing after framing; set a minimum size threshold.
+
+Dictionary compression (zstd dictionaries, shared brotli dictionaries) helps many small similar messages (JSON events) by pre-seeding redundancy.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Compression: gzip/brotli/zstd trade-offs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical API: 20k QPS, JSON responses averaging 30 KB, egress-priced.
 
-## Follow-up questions to expect
+```text
+uncompressed egress: 20k x 30 KB = 600 MB/s = 4.8 Gbps
+gzip (~6x on JSON):  ~100 MB/s = 0.8 Gbps; CPU at hypothetical
+                     50 MB/s/core compress -> 12 cores fleet-wide
+brotli q5 (~7x):     ~86 MB/s; more CPU per byte than gzip
+zstd level 3 (~6x):  ~100 MB/s; less CPU than gzip
+```
 
-- How would you measure whether Compression: gzip/brotli/zstd trade-offs is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Decision: zstd or gzip at edge for dynamic responses (CPU-cheap), brotli pre-compressed for static JS/CSS bundles (build-time CPU, best ratio, CDN-cached), no compression for already-compressed media or responses under 1 KB. Storage side: logs at 2 TB/day raw compress ~8x with zstd to 250 GB/day, cutting retention cost proportionally.
 
-## Common traps
+```text
+static assets: build-time brotli q11 -> CDN -> browser
+dynamic JSON:  edge zstd/gzip (size threshold 1 KB) -> client
+logs/events:   zstd batch compression -> storage (8x smaller)
+media:         already compressed -> serve as-is
+```
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Comparisons & trade-offs
+
+| Choice | Ratio | CPU | Use |
+|---|---|---|---|
+| gzip | Good | Moderate | Universal HTTP fallback |
+| brotli high-q | Best for text | High compress, fast decompress | Pre-compressed static assets |
+| zstd low level | Good | Low both ways | Streaming, storage, RPC |
+| lz4 | Modest | Minimal | Latency-critical, in-memory |
+| None | 1x | Zero | Media, encrypted, tiny payloads |
+
+## Failure modes & traps
+
+- **Compressing compressed data**: JPEG/video/zip gain ~0%, burn CPU, sometimes grow.
+- **High brotli quality on dynamic responses**: CPU saturation for marginal ratio.
+- **Compression + TLS secrets**: length side-channels (CRIME/BREACH class); avoid compressing responses mixing secrets with attacker input.
+- **No size threshold**: tiny responses pay framing/CPU for nothing.
+- **Forgetting decompression bombs**: cap decompressed size on untrusted input.
+
+## Interview follow-ups
+
+**Q: gzip vs brotli for an API?**
+A: Brotli better ratio, more CPU; dynamic APIs often gzip/zstd at edge, brotli for static assets.
+
+**Q: Why zstd in Kafka/storage?**
+A: Fast both ways, good ratio, tunable levels, dictionary support.
+
+**Q: When does compression hurt latency?**
+A: Fast links, small payloads, CPU-saturated tiers — transfer saving below CPU cost.
+
+**Q: Compress before or after encryption?**
+A: Before — encrypted data is incompressible. Mind side-channel caveats with secrets.
+
+**Q: Ratio expectations?**
+A: Text/JSON/logs 5–10x; binaries modest; media/encrypted ~1x. State per data type.
+
+## Deeper mechanics
+
+Compression at the database and storage-engine layer follows the same economics with different constants. Columnar stores compress each column with encodings matched to its type — dictionary for low-cardinality strings, delta for timestamps, frame-of-reference for integers — achieving ratios general-purpose codecs cannot on structured data. LSM-tree stores compress SSTable blocks, trading CPU during compaction and reads for smaller footprint and better cache density; block size tuning balances ratio against random-read amplification, since reading one record decompresses its whole block. Network protocols between services increasingly negotiate compression per message with size thresholds, and dictionary-based schemes shine for fleets of similar small RPC payloads. The interview pattern is consistent: identify redundancy, price bytes against CPU at the relevant link or disk, choose algorithm and level accordingly, and exclude incompressible data. Candidates who quote a single ratio for all data, or compress everything by default, reveal they have not measured either side of the trade.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Compression: gzip/brotli/zstd trade-offs in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Compression buys bandwidth/storage with CPU; text 5–10x, media ~1x.
+- Static assets: brotli pre-compressed. Dynamic: gzip/zstd moderate level.
+- zstd: fast decompression, level range, dictionaries for small messages.
+- Threshold ~1 KB; never compress encrypted/already-compressed data.
+- Account CPU cores in the design, not just bytes saved.

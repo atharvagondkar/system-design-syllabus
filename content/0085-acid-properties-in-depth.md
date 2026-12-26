@@ -6,60 +6,83 @@ order: 85
 # ACID properties in depth
 
 > 5.1 Relational internals · Priority P0
+## Definition
 
-## Why this matters
+ACID is the set of guarantees a transaction system provides: Atomicity (a transaction's changes all happen or none do), Consistency (a transaction moves the database from one valid state to another, respecting declared constraints), Isolation (concurrent transactions do not interfere in ways that break correctness, to a specified degree), and Durability (once a transaction commits, its effects survive crashes). The term comes from Haerder and Reuter (1983), building on Jim Gray's work. Precision matters: each letter guarantees less than casual usage suggests, and none of them, alone or together, means "the data is correct" in a business sense.
 
-ACID properties in depth is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Think of a bank transfer as the canonical transaction: debit account A and credit account B. Atomicity says you never see the debit without the credit. Consistency says the database's own rules — balances are numbers, accounts referenced exist, maybe balance ≥ 0 if declared as a constraint — hold before and after. Isolation says a concurrent transfer touching the same accounts does not produce a result impossible under some serial order (at the strongest level). Durability says once the bank tells you "done", a power cut does not un-happen it. Notice what is absent: if the application transfers the wrong amount to the wrong person, ACID faithfully and durably records that mistake. ACID protects the mechanics, not the intent.
 
-Atomicity, consistency, isolation, durability — what each guarantees and what it does not. Vocabulary precision is graded.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Atomicity:   all-or-nothing commit          [txn: debit+credit]
+Consistency: invariants hold (FK, checks)   [balance >= 0]
+Isolation:   concurrent txns do not corrupt each other
+Durability:  committed data survives crash  [WAL fsync]
+ACID is per-transaction scope; distributed scope costs coordination.
+```
 
-## Deep dive
+## How it works
 
-- **Isolation, durability — what each guarantees and what it does not. Vocabulary precision is graded** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Atomicity** is implemented with undo information: the engine records before-images (undo log / rollback segments) or versions, so an aborted or crashed transaction's partial changes can be removed. In MVCC systems, aborted versions simply never become visible. Atomicity is also what makes retries safe to reason about: a failed transaction leaves no partial state to clean up.
 
-## How to reason about it in an interview
+**Consistency** is the odd letter out: it is largely a property of the application plus declared constraints (primary/foreign keys, unique, check constraints, triggers). The database enforces what you declare; invariants you never declare — "total debits equal total credits across the ledger" — are the application's responsibility, maintained by writing transactions that preserve them. Interviewers probe exactly this: consistency in ACID is not a mechanism the database magically provides.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break ACID properties in depth into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Isolation** is a spectrum, not a binary: read committed, repeatable read, snapshot isolation, serializable, each forbidding a defined set of anomalies (dirty reads, non-repeatable reads, phantoms, write skew). The SQL standard defines levels by anomalies prevented; real engines implement them with locking and/or MVCC, and defaults vary (Postgres and Oracle default to read committed; MySQL InnoDB to repeatable read). Saying "we use ACID" without naming the isolation level is an incomplete claim.
+
+**Durability** rests on the write-ahead log: commit is acknowledged only after the commit record is flushed to durable storage, so crash recovery can redo it. Durability is bounded by the honesty of the storage stack and by configuration knobs that relax flushing; it also says nothing about surviving loss of the whole machine or datacentre — that is replication's job, with its own synchronous/asynchronous trade-offs.
+
+```
+transfer(A, B, 100):
+  BEGIN
+    UPDATE accounts SET balance = balance - 100 WHERE id = A AND balance >= 100
+    -- check rowcount = 1, else ROLLBACK (insufficient funds)
+    UPDATE accounts SET balance = balance + 100 WHERE id = B
+  COMMIT   -- durable only after WAL flush; atomic: both or neither
+```
+
+**Scope limits.** ACID applies within one database (or one shard/partition in distributed stores that offer it). Across services, there is no atomic commit without distributed transaction protocols (2PC) and their availability costs; systems use sagas, outboxes, and idempotent retries instead, accepting eventual consistency between services while keeping ACID inside each service's database.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply ACID properties in depth under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a ticketing system sells the last seat on a flight. Two buyers concurrently run: check seats remaining, insert booking, decrement counter. With atomicity alone, each transaction fully applies or not — but both can read "1 seat left" and both book, overselling. The fix is isolation plus a declared constraint: either run at serializable isolation (one transaction aborts with a serialization error and retries to find the seat gone), or make the decrement atomic and conditional — `UPDATE flights SET seats = seats - 1 WHERE id = ? AND seats > 0` and check the affected row count — letting the row lock serialise the contenders. Durability ensures the winning booking survives a crash after the confirmation email is sent; consistency constraints (foreign key to flight, unique booking reference) catch structural errors. The example shows the letters working together, and that atomicity by itself never prevented the oversell.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether ACID properties in depth is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Guarantee | Mechanism | Does NOT guarantee |
+|---|---|---|
+| Atomicity | Undo log / version visibility | That the transaction was the right thing to do |
+| Consistency | Declared constraints + app logic | Undeclared business invariants |
+| Isolation | Locking / MVCC, per level | Freedom from all anomalies below serializable |
+| Durability | WAL fsync before ack | Survival of machine/datacentre loss |
+| ACID overall | Within one DB/partition | Atomicity across services or shards |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- **"ACID means consistent reads everywhere":** replicas can still lag; ACID on the primary says nothing about stale replica reads.
+- **Assuming default isolation is serializable:** most defaults allow anomalies like write skew; name the level your design needs.
+- **Undeclared invariants:** expecting the database to enforce rules never expressed as constraints or transactional checks.
+- **Durability theatre:** async commit settings or lying write caches silently void the D.
+- **Distributed ACID by wishful thinking:** two databases plus hope is not a transaction; use outbox/saga patterns and idempotency.
+- **Long transactions:** holding a transaction open across user think-time or network calls blocks vacuum, holds locks, and bloats undo.
+
+## Interview follow-ups
+
+**Q: Which ACID letter is not really the database's job?** A: Consistency — the database enforces declared constraints, but preserving application invariants is on the transaction author.
+
+**Q: Does atomicity prevent overselling?** A: No; atomicity is all-or-nothing per transaction. Preventing oversell needs isolation/conditional updates so concurrent transactions cannot both claim the last unit.
+
+**Q: What does durability depend on physically?** A: The commit record reaching non-volatile storage before acknowledgement, and storage that honours flush requests; machine loss additionally needs synchronous replication.
+
+**Q: Is snapshot isolation serializable?** A: No — it prevents many anomalies but allows write skew, where two transactions read overlapping data and write disjoint rows, jointly breaking an invariant.
+
+**Q: How do you keep ACID-like behaviour across services?** A: You do not, directly: local ACID per service plus transactional outbox, idempotent consumers, and sagas with compensating actions for the cross-service flow.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain ACID properties in depth in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- A: all-or-nothing (undo/versions). C: declared constraints + app invariants. I: level-dependent anomaly prevention. D: WAL flushed before ack.
+- Always name the isolation level; defaults are not serializable.
+- ACID scope = one database/partition; across services use sagas/outbox.
+- ACID never guarantees the business logic was correct.

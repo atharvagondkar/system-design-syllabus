@@ -5,62 +5,74 @@ order: 206
 ---
 # Autoscaling: signals, lag, predictive scaling
 
-> 10.2 Capacity & scaling operations · Priority P1
+## Definition
 
-## Why this matters
+Autoscaling automatically adjusts fleet size or allocated resources in response to demand signals, adding capacity when load rises and removing it when load falls. Its design centres on choosing signals that predict saturation (CPU, queue depth, request rate, custom metrics), accounting for scaling lag — detection, provisioning, warm-up — and using predictive or scheduled scaling for known patterns. Done well, it matches cost to diurnal demand and absorbs growth; done poorly, it oscillates, scales on the wrong signal, or arrives minutes after the spike that needed it.
 
-Autoscaling: signals, lag, predictive scaling is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Autoscaling is a thermostat with a slow furnace: by the time new capacity is warm, the temperature may have moved again. Reactive scaling on CPU alone is like heating based on yesterday's weather, because CPU saturates after queues already formed. The craft is picking leading indicators — queue depth, in-flight requests, scheduled events — and accepting that step-change spikes need headroom or pre-scaling, since no reactive loop outruns a flash crowd.
 
-CPU vs queue-depth signals, scale-out latency, pre-warming for known events.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Signal: queue/CPU/lag] --> [Autoscaler] --> [Add/remove instances]
+        scaling lag = metric + decision + boot + warmup
+        headroom must cover demand growth during lag
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **CPU vs queue-depth signals** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Scale-out latency, pre-warming for known events** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Signals ranked by lead time: schedule/prediction (known peaks, campaigns), queue depth and backlog age for workers, requests per instance and in-flight concurrency for services, then CPU/memory as lagging confirmation. Target-tracking policies hold a metric near a setpoint; step policies react proportionally to breach size. Cooldowns and stabilisation windows prevent flapping — scale-out fast, scale-in slow, because premature removal during a lull between spikes is a classic self-inflicted wound.
 
-## How to reason about it in an interview
+```
+scaling_lag = metric_delay + decision + provision + boot + warmup (often 2–10 min)
+required_headroom ≈ demand_growth_rate × scaling_lag
+workers_needed = backlog / (throughput_per_worker × target_drain_time)
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Autoscaling: signals, lag, predictive scaling into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Warm-up matters: new instances with cold caches, empty connection pools, and JIT compilation serve at partial capacity and can be crushed by full traffic share; load balancers should slow-start them. Predictive scaling fits historical patterns (daily/weekly seasonality) and pre-provisions; scheduled scaling handles launches and events a human knows about. Database and dependency capacity bound the benefit — autoscaling app servers into a saturated database converts a queue in one place into a thundering herd in another, so connection pools and downstream limits must scale or cap accordingly.
 
-## Worked example (hypothetical)
+Guardrails: minimum capacity for AZ-loss survival, maximum capacity as a cost and blast-radius cap, alarms on scaling failures and quota exhaustion, and regular tests that scaling actually works — an autoscaler that has never scaled is a hypothesis.
 
-Suppose a team must apply Autoscaling: signals, lag, predictive scaling under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a worker fleet processes image jobs arriving at 100/minute overnight and 2,000/minute at midday. Scaling on CPU reacts after queues build; scaling on backlog age — oldest job waiting — triggers earlier. With each worker clearing 20 jobs/minute and a target drain time of 5 minutes, a backlog of 5,000 jobs needs 5,000/(20×5) = 50 workers. Provisioning plus warm-up takes 4 minutes, during which arrivals add 8,000 more jobs, so the policy also pre-scales on the known midday pattern. Scale-in uses a 15-minute stabilisation window to avoid shedding workers between bursts. The result: p95 job latency stays under 10 minutes without paying for midday capacity at 3 a.m.
 
-- How would you measure whether Autoscaling: signals, lag, predictive scaling is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Scaling signals need protection against their own feedback loops: a metric that rises because scaling is happening, or falls because new instances dilute it, can oscillate the fleet. Per-instance metrics should be evaluated with instance count in mind, and scale-out decisions should consider pending capacity already provisioning, not only current fleet size. Cost guardrails — maximum fleet size, budget alarms, and alerts when scaling runs at maximum for sustained periods — convert runaway automation from a billing surprise into a paged, deliberate decision.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| CPU target tracking | Simple, universally available signal | Lagging; CPU saturates after queues and latency already hurt |
+| Queue depth / backlog age | Leading indicator for workers; directly user-relevant | Needs per-queue tuning; poison messages distort depth |
+| Requests/concurrency per instance | Matches service saturation closely | Requires good instrumentation; heterogeneous instance sizes complicate |
+| Predictive/scheduled scaling | Capacity warm before known peaks; no lag penalty | Forecast error wastes money or under-provisions; needs maintenance |
+
+## Failure modes & traps
+
+- Scaling on CPU for an I/O-bound service that saturates connections and queues long before CPU moves.
+- No scale-in stabilisation, flapping fleet size and repeatedly cold-starting instances between bursts.
+- Autoscaling app tier into a fixed database, moving the bottleneck and amplifying connection storms.
+- New instances receiving full traffic with cold caches and pools, failing health checks and triggering more scaling.
+- Maximum capacity set by an unexamined cloud quota, so scaling silently stops during the biggest spike.
+- Minimum capacity below AZ-loss survival, so the autoscaler optimises cost by removing the redundancy policy.
+
+## Interview follow-ups
+
+**Q1. Which signal should drive scaling?** The most leading user-relevant one available: backlog age for workers, concurrency/requests per instance for services, CPU as confirmation rather than trigger.
+
+**Q2. How do you handle flash spikes?** Headroom for the lag window, predictive/scheduled pre-scaling for known events, and load shedding for the truly unforeseeable step change.
+
+**Q3. Why scale in slowly?** Demand lulls between bursts are common; premature removal forces cold starts into the next spike and causes oscillation.
+
+**Q4. What bounds autoscaling benefit?** Downstream capacity — database, quotas, connection limits — plus provisioning lag and warm-up time.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Autoscaling: signals, lag, predictive scaling in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- scaling_lag = metric + decision + provision + boot + warmup; plan headroom for it.
+- Leading signals: backlog age, concurrency; CPU is lagging confirmation.
+- Scale out fast, scale in slow with stabilisation windows.
+- Slow-start new instances; cold caches serve at partial capacity.
+- Cap by downstream capacity and quotas; floor by AZ-loss survival.

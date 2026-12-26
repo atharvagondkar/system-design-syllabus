@@ -3,64 +3,93 @@ title: Thundering herd and request coalescing
 group: 3 · Load balancing & traffic
 order: 62
 ---
+
 # Thundering herd and request coalescing
 
-> 3.3 Traffic protection patterns · Priority P1
+## Definition
 
-## Why this matters
+A thundering herd is a synchronised surge of requests triggered by a shared event: a cache entry expiring, a service restarting, a cron boundary, a popular item dropping, or thousands of clients retrying at the same instant. Request coalescing (also called request collapsing or single-flight) is the primary defence at cache/origin boundaries: concurrent identical requests are merged so one executes against the backend and all waiters share its result, converting a herd of N into load of 1.
 
-Thundering herd and request coalescing is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+When a stadium gate opens, everyone surges at once; when a cache key expires, every waiting request misses simultaneously and stampedes the database for the same row. The herd is rarely caused by total traffic volume — average load may be trivial — but by synchronisation: independent actors aligned by a shared clock, TTL, or failure. Defences therefore attack synchronisation itself: jitter the triggers, coalesce the duplicates, and serve stale while one request refreshes.
 
-Many clients missing cache simultaneously; coalescing, locking and staggered TTLs as mitigations.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Hot key expires --> 10k requests miss at once --> Origin (crushed)
+Fix: request coalescing / lock: 1 fetcher, 9,999 wait or serve stale
+     + TTL jitter so keys do not expire together
+     + stale-while-revalidate refreshes before expiry
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Many clients missing cache simultaneously** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Locking and staggered TTLs as mitigations** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Coalescing mechanics: the first request for a key becomes the leader and executes; subsequent identical requests attach as waiters to the leader's in-flight result (Go's singleflight, CDN request collapsing, cache-lock patterns). Waiters need timeouts — if the leader hangs, waiters must not hang forever; typically they wait a bounded time then either serve stale or execute independently. Coalescing works per instance naturally; across a fleet, each instance coalesces its own herd, so origin load becomes fleet-size rather than client-count, and an origin shield coalesces again to near one. Key correctness matters: coalesce only truly identical requests (same cache key, same authorisation scope), never merge personalised responses across users.
 
-## How to reason about it in an interview
+Desynchronisation is the complementary defence: jitter TTLs so keys set together do not expire together (TTL ± 10–20% random), jitter retry backoffs, jitter cron schedules and client polling intervals, and stagger cache warming. Probabilistic early refresh (refresh a hot key before expiry with probability increasing as expiry approaches) spreads refresh load. Serving stale-while-revalidate means expiry never blocks readers at all: one background refresh, everyone else serves the slightly stale copy.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Thundering herd and request coalescing into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Capacity view: a hot key requested 50,000 times/s with a 60 s TTL generates, without coalescing, a burst of up to 50,000 origin requests in the second after expiry if all readers miss — enough to saturate a database shard. With coalescing plus SWR, origin sees about one fetch per TTL window. Herds also occur without caches: service restart causing connection storms to a database (mitigate with connection-pool ramp-up and jittered reconnect), and synchronised client polling (add jitter and use push/long-poll where appropriate).
 
-## Worked example (hypothetical)
+```text
+herd_size_without_coalescing ≈ request_rate x miss_window
+with coalescing: origin_load ≈ instances (or ~1 behind a shield)
+jittered TTL = TTL x (1 ± random(0.1-0.2)) desynchronises expiry
+```
 
-Suppose a team must apply Thundering herd and request coalescing under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+50k readers ─▶ cache key expires ─▶ 1 leader fetches origin, 49,999 wait/serve stale
+without coalescing: 50k simultaneous origin fetches for the same row
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Thundering herd and request coalescing is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a homepage configuration object is read 30,000 times/s from cache with a 300 s TTL, set identically on all edge nodes during a deploy. At expiry, each of 40 app instances sees a flood of misses; without coalescing they issue thousands of concurrent identical queries, database CPU spikes to 100%, query latency rises from 5 ms to 2 s, and timeouts cascade into the homepage itself — a self-inflicted outage every 5 minutes. With per-instance single-flight plus stale-while-revalidate, exactly one query per instance refreshes the object while readers serve the stale copy; origin load for the object becomes 40 queries per 5 minutes. Adding ±15% TTL jitter prevents the next synchronised expiry across instances.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Defence | Attacks | Mechanism | Limit |
+|---|---|---|---|
+| Request coalescing/single-flight | Duplicate concurrent misses | Leader executes, waiters share | Per-instance unless shielded |
+| Stale-while-revalidate | Expiry blocking readers | Serve stale, refresh async | Bounded staleness required |
+| TTL/schedule jitter | Synchronised triggers | Randomise expiry/poll times | Does not reduce total load |
+| Probabilistic early refresh | Expiry cliff | Refresh before TTL with rising probability | Extra refreshes for cold keys |
+| Connection ramp/jitter | Restart storms | Stagger reconnects, pool warm-up | Slower recovery to full capacity |
+
+## Failure modes & traps
+
+- Identical TTLs set in bulk during deploys or cache warming, guaranteeing synchronised expiry herds.
+- Coalescing waiters with no timeout, so one hung leader stalls every waiter behind it.
+- Merging requests across authorisation scopes, leaking one user's response to coalesced waiters.
+- Retry storms after an outage with no jitter — the herd that keeps a recovering service down.
+- Polling clients on fixed intervals aligned to wall-clock boundaries, creating minute-boundary spikes.
+
+## Interview follow-ups
+
+**Q: Coalescing or stale-while-revalidate?**
+
+Both: SWR means readers never block on expiry, coalescing ensures the background refresh itself is singular. Together origin load per hot key approaches one fetch per TTL window.
+
+**Q: How do you coalesce across a fleet, not just per instance?**
+
+An origin shield/mid-tier cache coalesces fleet-wide; alternatively a distributed lock per key (with care for lock-holder failure). Per-instance coalescing already cuts load by the herd-per-instance factor.
+
+**Q: What timeout should coalesced waiters have?**
+
+A fraction of the request deadline; on timeout serve stale if available or execute independently. Waiters must never be worse off than uncoalesced requests by much.
+
+**Q: Where else do herds hide?**
+
+Cron jobs at midnight, certificate/token refresh at fixed expiry, connection re-establishment after failover, and cache warming after deploys. Jitter every synchronised trigger.
+
+**Q: How do you detect herd risk before an incident?**
+
+Look for hot keys with aligned TTLs, graph origin request rate at fine granularity around expiry boundaries, and load-test cache-cold scenarios, not just steady state.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Thundering herd and request coalescing in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Herds are synchronisation failures, not volume failures.
+- Coalescing: one leader executes, waiters share — origin load ~instances or ~1.
+- SWR + jittered TTLs remove the expiry cliff entirely.
+- Waiter timeouts and authorisation-scoped keys are mandatory.
+- Jitter retries, polls, crons, reconnects — every shared trigger.

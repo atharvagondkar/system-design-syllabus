@@ -3,64 +3,95 @@ title: Timeouts, deadlines and cancellation propagation
 group: 2 · Fundamentals
 order: 41
 ---
+
 # Timeouts, deadlines and cancellation propagation
 
-> 2.3 Scaling basics · Priority P1
+## Definition
 
-## Why this matters
+A timeout bounds how long a caller waits for one attempt; a deadline is an absolute point in time by which the whole operation must finish, propagated across every hop so downstream work stops when the answer is no longer useful. Cancellation propagation is the mechanism — context objects, gRPC deadlines, HTTP/2 stream resets, database statement timeouts — that turns 'the client gave up' into 'the system stopped spending resources'. Together they prevent slow dependencies from converting into thread-pool exhaustion and cascading failure.
 
-Timeouts, deadlines and cancellation propagation is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Without deadlines, a request is like a relay team where each runner waits forever for the baton: one stalled leg freezes everyone behind it, and the crowd at the start keeps growing. A deadline is the race clock. Each participant can see how much time remains, decides whether starting is worthwhile, and abandons work that cannot finish before the clock runs out — freeing capacity for requests that still can succeed.
 
-Per-hop timeouts, overall deadlines, retry budgets. Missing timeouts turn one slow dependency into a cascading outage.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+User SLO 800ms
+  Gateway (deadline: now+800ms)
+    -> Service A (remaining ~600ms)
+         -> DB call (timeout 200ms)   -> Service B (remaining ~300ms)
+Deadline expiry: cancel downstream work, free threads/connections.
+Retry only if remaining budget fits another attempt + backoff.
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Per-hop timeouts** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Overall deadlines, retry budgets. Missing timeouts turn one slow dependency into a cascading outage** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Budget arithmetic drives the design. If the user-facing SLO is 800 ms and the handler does 100 ms of its own work plus two serial downstream calls, each call gets at most roughly 300 ms with headroom, not a default 30-second socket timeout. Deadlines should shrink as they propagate: a service receiving a request with 500 ms remaining sets its own downstream timeouts to min(its configured cap, remaining − reserve). gRPC carries this natively as an absolute deadline in metadata; in HTTP systems it is often a header such as X-Deadline-Ms or a remaining-budget value, with care for clock skew by sending durations rather than timestamps between machines.
 
-## How to reason about it in an interview
+Timeouts exist at several layers and must be ordered: connect timeout (short, ~100–250 ms within a region), read/response timeout per attempt, overall request deadline, and queue-wait timeout before work even starts. Little's Law shows why this matters: with 200 threads and a downstream that hangs for 30 s, a service sustains under 7 requests/s through that path; at a 300 ms timeout the same pool sustains hundreds per second of failed-but-fast responses, preserving capacity for healthy traffic. Hedged requests and retries only make sense inside the remaining budget — retrying after the deadline has passed is pure waste that amplifies load during incidents.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Timeouts, deadlines and cancellation propagation into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Cancellation must reach the expensive resource: cancelling the HTTP handler while the SQL query runs for another minute, or the GPU inference continues, saves nothing. Wire context cancellation into database drivers (statement timeout), downstream RPCs, queue consumers (check deadline before starting a message), and batch loops. Also distinguish client disconnects — stop work nobody wants — from internal deadlines, and log deadline-exceeded separately from downstream errors so dashboards show budget exhaustion versus dependency failure.
 
-## Worked example (hypothetical)
+```text
+remaining = deadline - now;  downstream_timeout = min(cap, remaining - reserve)
+max_throughput_through_hang = threads / hang_duration   (Little's Law)
+retry only if remaining > expected_attempt_latency + backoff
+```
 
-Suppose a team must apply Timeouts, deadlines and cancellation propagation under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+Client deadline 800ms ─▶ API (700 left) ─▶ Service A (450 left) ─▶ DB stmt timeout 400ms
+                              └──▶ Service B (cancelled when budget expires)
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether Timeouts, deadlines and cancellation propagation is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a search API has a 600 ms p99 budget. It fans out to 6 shard services in parallel; each shard is 99% likely to answer within 200 ms, so the chance at least one exceeds 200 ms is 1 − 0.99^6 ≈ 5.8% — the fan-out tail dominates. Setting a per-shard deadline of 250 ms and returning partial results from the shards that answered keeps p99 near 300 ms including merging, at the cost of occasionally missing one shard's documents. Without the deadline, a single hung shard with a 5-second socket timeout would push those 5.8% of requests to 5 seconds, blowing the SLO and holding connection-pool slots that then queue healthy requests behind them.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Mechanism | Scope | Typical value | Failure it prevents |
+|---|---|---|---|
+| Connect timeout | TCP/TLS establishment | 100–250 ms intra-region | Dead host stalls |
+| Per-attempt timeout | One RPC/HTTP call | p99 of dependency + margin | Slow dependency pile-up |
+| Deadline | Whole operation, propagated | User SLO minus reserve | Work nobody is waiting for |
+| Queue-wait timeout | Before execution starts | Small fraction of budget | Executing already-stale requests |
+| Statement timeout | Database query | Below caller's remaining budget | Runaway queries holding locks |
+
+## Failure modes & traps
+
+- Default library timeouts (30 s, 60 s, infinite) are the most common cause of cascading failure; every outbound call needs an explicit, budgeted timeout.
+- Setting the client timeout shorter than the server's work guarantees wasted server effort and client retries that double the load.
+- Propagating absolute timestamps across machines with skewed clocks causes premature or never-firing deadlines; propagate remaining duration.
+- Retrying without checking remaining budget turns a latency incident into a load incident.
+- Cancelling only the edge handler while queries and downstream calls continue saves no capacity where it matters.
+
+## Interview follow-ups
+
+**Q: How do you pick a timeout value for a dependency?**
+
+From its latency distribution under load: around p99–p99.5 plus margin, capped by the caller's remaining budget. A timeout far above p99.9 only delays failure detection; far below p95 manufactures errors.
+
+**Q: Deadline or per-call timeout — which matters more?**
+
+The deadline, because it composes across hops and retries. Per-call timeouts are how each hop enforces its slice of the deadline; without propagation, nested timeouts multiply into minutes.
+
+**Q: What do you return when the deadline expires mid-fan-out?**
+
+Partial results if the product tolerates them (search, recommendations), otherwise a fast, explicit timeout error. Decide per endpoint in advance; do not improvise during an incident.
+
+**Q: How does cancellation interact with retries?**
+
+A retry is a new attempt inside the same deadline. Check remaining budget before each attempt, use backoff with jitter, and stop when the next attempt cannot plausibly finish in time.
+
+**Q: Should queue consumers honour deadlines?**
+
+Yes: if a message's usefulness expires (OTP, price quote), check age before processing and drop or deprioritise stale work instead of spending capacity on answers nobody needs.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Timeouts, deadlines and cancellation propagation in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Timeout = one attempt; deadline = whole operation, propagated and shrinking per hop.
+- Budget from the SLO backwards; never accept library defaults of 30 s+.
+- Little's Law: hang duration directly caps throughput through a fixed pool.
+- Propagate remaining duration, not absolute timestamps (clock skew).
+- Cancellation must reach DB statements and downstream RPCs to free real capacity.

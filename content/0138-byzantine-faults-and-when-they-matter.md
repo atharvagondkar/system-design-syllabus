@@ -7,60 +7,76 @@ order: 138
 
 > 6.2 Consensus & coordination · Priority P2
 
-## Why this matters
+## Definition
 
-Byzantine faults and when they matter is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+A Byzantine fault is arbitrary, potentially malicious behaviour by a node: lying, sending contradictory messages to different peers, forging data, or colluding — as opposed to crash faults where a node simply stops. Byzantine fault tolerance (BFT) protocols (PBFT, and modern descendants in blockchains and some databases) reach agreement despite up to f Byzantine nodes out of n, requiring n ≥ 3f + 1. The name comes from the Byzantine Generals problem (Lamport, Shostak, Pease, 1982).
 
-## Core intuition
+## Intuition
 
-Crash vs Byzantine failure models; why internal systems assume crash faults and blockchains do not.
+Crash faults are honest silence; Byzantine faults are dishonesty. A crashed node sends nothing, so majorities work: 2f+1 nodes tolerate f crashes because any two majorities intersect in a live, honest node. A Byzantine node can tell one peer "commit" and another "abort", so intersection must contain enough honest nodes to outvote lies — hence 3f+1, with quorums of 2f+1 intersecting in at least f+1 nodes, guaranteeing an honest majority in the overlap. Signatures prevent forgery but not equivocation (signing two contradictory statements).
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Crash faults: node stops / is slow (usual assumption, quorum f+1 of 2f+1)
+Byzantine: node lies, sends conflicting messages (need 3f+1, BFT)
+Matters: blockchains, multi-org untrusted systems, some aerospace
+Inside one datacentre: crash-fault consensus (Raft/Paxos) suffices.
+```
 
-- **Crash vs Byzantine failure models** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Why internal systems assume crash faults and blockchains do not** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+PBFT (Castro–Liskov, 1999): client request to primary; primary multicasts pre-prepare; replicas exchange prepare messages (quorum 2f+1), then commit messages (quorum 2f+1), then execute and reply; client waits for f+1 matching replies. View changes replace a faulty primary. Message complexity O(n²) per decision in classic PBFT, which limited scale; modern BFT (HotStuff, used in Diem/Libra lineage) uses threshold signatures and leader-based pipelining for O(n) communication.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Byzantine faults and when they matter into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+Crash tolerance:     n >= 2f + 1, quorum f+1 majority
+Byzantine tolerance: n >= 3f + 1, quorum 2f+1, intersection >= f+1 (honest majority)
+f=1 Byzantine -> n=4 minimum. f=3 -> n=10.
+Assumptions: cryptographic signatures, eventual synchrony for liveness (partial synchrony)
+```
+
+Where Byzantine faults actually arise: multi-organisation systems with no mutual trust (blockchains, consortium ledgers), adversarial environments, and — the mundane case — software bugs or corrupted state making a node behave arbitrarily rather than crashing cleanly. Within one organisation's datacentre, crash-fault tolerance plus checksums, authentication and monitoring is the standard economic choice.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Byzantine faults and when they matter under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: four banks settling shared transactions, none willing to trust another's infrastructure. Tolerating f=1 Byzantine bank requires n ≥ 4 nodes — exactly the consortium size — with quorums of 3. If one bank's node equivocates, signing conflicting settlement batches, the other three still intersect quorums in at least 2 honest nodes and agree on one history; the equivocation is also provable from the two signatures, enabling governance action. Contrast an internal payments database run by one company: Raft with 3–5 nodes, TLS, checksums and audit logs addresses realistic faults (crashes, disk corruption detected by checksums, operator error) at a fraction of BFT's complexity and latency. Choosing BFT internally "for safety" usually buys O(n²) messaging and operational pain against a threat model that access control already covers.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Byzantine faults and when they matter is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Aspect | Crash-fault tolerance (Raft/Paxos) | Byzantine fault tolerance (PBFT/HotStuff) |
+| --- | --- | --- |
+| Fault model | Nodes stop or are unreachable | Nodes lie, equivocate, collude |
+| Nodes for f faults | 2f+1 | 3f+1 |
+| Quorum | Majority | 2f+1 |
+| Message complexity | O(n) per decision | O(n²) PBFT; O(n) HotStuff with threshold sigs |
+| Typical setting | One organisation's infrastructure | Multi-party, adversarial, blockchains |
+| Extra machinery | None | Signatures, view change, client reply quorums |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Deploying BFT inside one trust domain while neglecting authentication, checksums and backups — the realistic fault sources.
+- Forgetting clients need f+1 matching replies; one replica's answer proves nothing.
+- Assuming signatures prevent equivocation; they only make it attributable.
+- Ignoring liveness assumptions: BFT safety holds asynchronously, progress needs partial synchrony and honest leader rotation.
+- Correlated faults: one software bug in identical replicas can make many nodes Byzantine simultaneously, exceeding f.
+
+## Interview follow-ups
+
+**Q: Why 3f+1 and not 2f+1?** A: Quorums of 2f+1 from 3f+1 intersect in f+1 nodes, so at least one honest node — in fact an honest majority of the intersection — prevents conflicting decisions despite f liars.
+
+**Q: When do Byzantine faults matter in practice?** A: Multi-organisation trust boundaries, blockchains, and arbitrary-behaviour bugs; rarely within one company's datacentre.
+
+**Q: PBFT vs HotStuff?** A: HotStuff uses threshold signatures and pipelined leader proposals for linear communication and simpler view changes.
+
+**Q: Does BFT protect against a malicious client?** A: No — it tolerates faulty replicas; client authentication, authorisation and input validation remain necessary.
+
+**Q: Crash fault as special case?** A: Yes; a BFT protocol tolerates crashes too, but pays extra nodes and messages for the stronger model.
+
+A middle ground exists for arbitrary-behaviour bugs without full BFT: checksums and authenticated messages between replicas, deterministic state machines with cross-checking of state hashes, and watchdogs that halt a node whose behaviour diverges. Some storage systems use end-to-end checksums precisely so corrupted data is detected rather than propagated, which covers the realistic 'node lies because its disk or memory is corrupt' case. The interview-ready position is layered: name the threat model, match the mechanism to it, and reserve BFT's 3f+1 cost for genuine multi-party distrust or adversarial exposure.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Byzantine faults and when they matter in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Byzantine = arbitrary/malicious behaviour; crash = silence.
+- n ≥ 3f+1, quorums 2f+1, intersection has honest majority.
+- PBFT O(n²); HotStuff O(n) with threshold signatures.
+- Use BFT across trust boundaries; crash tolerance plus security controls inside one.

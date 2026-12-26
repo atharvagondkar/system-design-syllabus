@@ -5,63 +5,68 @@ order: 158
 ---
 # Event sourcing: event store, projections, snapshots
 
-> 7.2 Kafka & stream processing · Priority P1
+## Definition
+Event sourcing stores state changes as an append-only sequence of immutable domain events (`OrderPlaced`, `PaymentCaptured`, `OrderShipped`) rather than overwriting current state. Current state is derived by replaying an aggregate's events in order. An event store persists streams per aggregate with optimistic-concurrency appends; projections consume the global event log to build read models; snapshots periodically save derived state so replay does not start from event zero.
 
-## Why this matters
+## Intuition
+A bank statement is event-sourced: the balance is a fold over deposits and withdrawals, and the history explains every number. Overwriting a balance column destroys the explanation. Event sourcing keeps the explanation as the primary record and treats every current-state view — including the one the write side uses — as a derived, rebuildable cache of that history.
 
-Event sourcing: event store, projections, snapshots is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```text
+Commands --> Aggregate --append events--> Event store (source of truth)
+                          |
+                          +--> Projection A: read table (queries)
+                          +--> Projection B: search index
+                          +--> Snapshot: rebuild fast without full replay
+State = fold(events). Schema evolution via upcasters, forever.
+```
 
-State as fold over events, projection rebuilds, versioning events forever. Powerful and costly; know when not to.
+## How it works / Formal theory
+Each aggregate stream has a version; appends specify the expected version, so two concurrent writers cannot both succeed on the same version:
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+append(stream="order-123", expected_version=7,
+       events=[PaymentCaptured(...)])  -> version 8, or concurrency error
+state = fold(apply, initial_state, events[0..n])
+```
 
-## Deep dive
+Projections subscribe to the all-events stream in global position order and materialise read models (tables, search indexes, caches) optimised per query. Because projections are derived, a bug fix means rebuilding the projection by replaying history — powerful, and the reason event schemas must remain readable forever (upcasters transform old event versions on read). Snapshots store aggregate state at a version; loading reads the latest snapshot plus subsequent events. Snapshot every N events (say 100) bounds load time at the cost of snapshot storage and schema upkeep. Command handling loads the aggregate, validates invariants against derived state, and appends new events; it never updates a row. Systems: EventStoreDB/Kurrent is purpose-built; Kafka with compacted topics plus a database, or a Postgres table with `(stream_id, version)` unique constraint, are common hand-rolled stores.
 
-- **State as fold over events** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Projection rebuilds, versioning events forever. Powerful and costly** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Know when not to** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## Worked example
+Hypothetical: a lending aggregate accumulates 40 events over its life on average, but a few long-lived accounts reach 20,000 events. Replaying 20,000 events at 50,000 applies/sec takes 0.4 seconds per command — too slow for a hot path. Snapshotting every 200 events caps replay at 199 events (~4 ms) plus snapshot load. Storage: 10 million aggregates × 40 events × 500 bytes ≈ 200 GB of events, retained permanently; snapshots at 2 KB per aggregate add 20 GB if only the latest is kept. A new read model (say, exposure by region) is built by replaying 400 million events; at 200,000 events/sec projection throughput that is about 33 minutes — acceptable for a backfill, planned rather than improvised.
 
-## How to reason about it in an interview
+Global ordering deserves care: the event store assigns each appended event a position in the all-events stream, and projections checkpoint the last position they processed. That checkpoint, stored atomically with the projection's writes where possible, is what makes restart safe. If the checkpoint and the read-model update are not atomic, the projection must be idempotent — for example upserting by aggregate id and version — so reprocessing a slice of the log after a crash converges to the same read model instead of double-applying increments.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Event sourcing: event store, projections, snapshots into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+## Comparisons & trade-offs
 
-## Worked example (hypothetical)
+| Aspect | Event sourcing | Current-state tables + audit log |
+|---|---|---|
+| History | Complete, first-class | Audit often incomplete or afterthought |
+| New read models | Replay to build | Only if audit captured enough |
+| Querying current state | Via projections only | Direct |
+| Schema evolution | Events immutable; upcasters forever | Migrations rewrite rows |
+| Debugging | Replay exact sequence | Reconstruct from logs |
+| Complexity | High: projections, snapshots, versioning | Familiar CRUD |
 
-Suppose a team must apply Event sourcing: event store, projections, snapshots under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Failure modes & traps
+- Event-sourcing everything, including reference data and CRUD admin screens where history has no value; the complexity tax is real.
+- Events named as CRUD (`OrderUpdated` with a diff) instead of domain facts, losing intent and making projections guess.
+- Mutable or deleted events to "fix" mistakes; corrections should be compensating events, or replay diverges from what projections saw.
+- Projections without idempotency or position tracking: a restart re-applies events and double-counts.
+- Personal data inside immutable events colliding with erasure duties; crypto-shredding (encrypt per subject, delete the key) is the usual answer.
+- Aggregate boundaries drawn too large, so every command contends on one stream version.
 
-## Follow-up questions to expect
-
-- How would you measure whether Event sourcing: event store, projections, snapshots is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
-
-## Common traps
-
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+## Interview follow-ups
+**Q1: When is event sourcing worth it?** When history itself is a product/audit requirement (finance, healthcare, logistics), when temporal queries matter, or when many read models derive from the same facts. Not for simple CRUD.
+**Q2: How do you fix a bug in a projection?** Fix the handler, reset its position, replay from the start (or a snapshot) into a fresh table, then swap. The event log makes this safe.
+**Q3: How do commands enforce invariants with concurrent writers?** Expected-version appends: the loser gets a concurrency error, reloads, revalidates, and retries or rejects.
+**Q4: Event schema needs a new field. Old events lack it.** Version the event type or add the field as optional; upcast old events on read with a sensible default. Never rewrite stored events.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Event sourcing: event store, projections, snapshots in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- State = fold over immutable events; appends use expected-version optimistic concurrency.
+- Projections build read models from the global log; rebuildable by replay.
+- Snapshots every N events bound aggregate load time.
+- Upcasters handle old event versions; stored events never change.
+- Compensating events correct mistakes; deletion breaks replay.
+- Crypto-shredding addresses erasure of personal data in events.

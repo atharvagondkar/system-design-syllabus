@@ -6,61 +6,80 @@ order: 106
 # Graph databases and traversal queries
 
 > 5.3 Database types & specialised stores · Priority P1
+## Definition
 
-## Why this matters
+A graph database stores entities as nodes and relationships as first-class edges, each with properties, and answers traversal queries — follow edges from a starting node through multiple hops — efficiently via index-free adjacency: each node directly references its neighbours, so hop cost depends on the node's degree, not total graph size. Neo4j is the archetype; Amazon Neptune and TigerGraph occupy managed/distributed niches. Graph stores shine when the questions are about connections: friends-of-friends, shortest paths, recommendation by shared neighbours, fraud rings, dependency impact analysis.
 
-Graph databases and traversal queries is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+In a relational schema, relationships live in join tables, and a three-hop question — friends of friends of friends who liked this — becomes a three-way self-join whose intermediate results explode combinatorially. In a graph store, relationships are physical pointers: start at the user node, walk edges to friends, their friends, and so on, touching only the neighbourhood you explore. The cost is proportional to the explored subgraph, not the database. The flip side: questions that are not traversals — aggregate sales by region, scan all users by signup date — gain nothing from adjacency pointers and are usually better served by relational/columnar stores.
 
-Adjacency storage, friend-of-friend and recommendation traversals, when joins explode. Social graph designs.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+(User)-[:FOLLOWS]->(User)-[:LIKES]->(Post)-[:TAGGED]->(Topic)
+Traversal: start node, walk edges k hops (index-free adjacency)
+Great: recommendations, fraud rings, permissions reachability.
+Poor: global aggregations, scans; supernodes explode traversals.
+```
 
-## Deep dive
+## How it works
 
-- **Adjacency storage** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Friend-of-friend and recommendation traversals, when joins explode. Social graph designs** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Model and storage.** Property graph: nodes with labels and properties, directed typed relationships with properties. Index-free adjacency means traversal follows stored references (in Neo4j, relationship records linked per node) without index lookups per hop. Entry points come from indexes on node properties (find user by ID/email), then traversal takes over. Query languages (Cypher, Gremlin) express patterns declaratively:
 
-## How to reason about it in an interview
+```
+MATCH (u:User {id: $id})-[:FRIEND]->(f)-[:FRIEND]->(fof)
+WHERE NOT (u)-[:FRIEND]->(fof) AND fof <> u
+RETURN fof, count(DISTINCT f) AS mutuals
+ORDER BY mutuals DESC LIMIT 20   -- friend suggestions by mutual count
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Graph databases and traversal queries into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Traversal cost and supernodes.** Hop cost scales with degree: a celebrity node with 10 million followers makes any traversal through it explode — the graph form of the hot-partition problem. Mitigations: cap/filter expansions, treat supernode relationships separately (store follower lists in a wide-column store, graph for normal-degree edges), bidirectional search for shortest paths, and degree-aware query planning. Path queries need depth limits and cycle handling; unbounded variable-length paths are a denial-of-service against your own database.
+
+**Distribution difficulty.** Graphs resist sharding: edges cross any partition, so traversals become network hops. Most graph databases scale vertically or with read replicas; distributed graph systems partition vertices and accept cross-partition traversal costs, or replicate the graph for analytics (GraphX/Spark, Pregel-style batch processing) separate from online traversal. This is the honest scaling caveat: if the graph is huge and queries are global analytics, batch graph processing beats an online graph DB; if queries are local traversals on a graph that fits a large node (billions of edges is feasible), index-free adjacency wins.
+
+**Consistency and writes.** Neo4j-style stores offer ACID transactions on a single leader with replica reads. Write-heavy edge ingestion (social graph updates) contends on hot nodes; batching and avoiding supernode write amplification matter. Modelling choices — relationship vs node for events (a purchase as node when it has its own properties/relationships), direction conventions, label design — shape query performance as much as indexes do.
+
+**When relational is enough.** One- or two-hop joins on indexed foreign keys are fast in Postgres, and recursive CTEs handle modest hierarchies (org charts, category trees). Reach for a graph store when hop depth is variable, paths themselves are the answer, or join explosion is measured, not imagined. Many systems keep the system of record relational and project a graph view for traversal queries, syncing via CDC.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Graph databases and traversal queries under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a professional network, 100 million users, average 200 connections each → 10 billion edges (counted once). Friend suggestions need friends-of-friends ranked by mutual connections for one user: traversal touches 200 friends, then their 200 connections each = 40,000 second-hop nodes, aggregating counts — trivial for index-free adjacency, milliseconds to tens of milliseconds. The relational equivalent self-joins a 10-billion-row edges table twice; with indexes on both columns it is feasible but heavier, and three-hop queries degrade sharply. The celebrity problem: a user with 5 million followers appears in countless traversals; suggestion queries must exclude or cap expansion through supernodes, and follower counts are maintained as properties/counters rather than counted by traversal. Shortest-path "how am I connected to X" uses bidirectional BFS meeting in the middle, typically exploring thousands of nodes instead of millions.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Graph databases and traversal queries is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Approach | Multi-hop traversal | Aggregations/scans | Scaling | Notes |
+|---|---|---|---|---|
+| Graph DB (Neo4j) | Index-free adjacency, fast | Weak | Vertical + replicas | Paths, recommendations |
+| Relational + joins | Explodes with depth | Strong | Sharding possible | 1–2 hops fine |
+| Recursive CTE | Moderate hierarchies | Strong | Single node | Org/category trees |
+| Wide-column adjacency | App-managed hops | Weak | Horizontal | Huge graphs, simple hops |
+| Batch graph (Pregel) | Whole-graph algorithms | PageRank, components | Cluster batch | Offline analytics |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- **Supernode traversals** exploding through celebrity/high-degree nodes without caps.
+- **Unbounded variable-length paths** and missing depth limits causing runaway queries.
+- **Graph DB for non-graph queries:** reporting/aggregations that columnar stores do better.
+- **Modelling everything as nodes/edges** without thinking about which traversals must be fast.
+- **Ignoring distribution limits:** assuming graph sharding behaves like key-value sharding; edges cross partitions.
+- **Counting by traversal** (follower counts) instead of maintaining counters.
+
+## Interview follow-ups
+
+**Q: What is index-free adjacency and why does it matter?** A: Nodes directly reference neighbours, so hop cost depends on local degree, not global graph size — multi-hop traversals stay fast as the graph grows.
+
+**Q: When is a graph database the wrong choice?** A: Aggregation/reporting workloads, simple 1–2 hop joins relational handles well, or graphs needing horizontal write sharding with global queries.
+
+**Q: How do you handle supernodes?** A: Cap expansions, exclude high-degree nodes from traversals, store their adjacency separately, and maintain counters instead of counting edges.
+
+**Q: Shortest path at scale?** A: Bidirectional BFS from both ends, degree-aware expansion, depth limits; precompute for frequent pairs if needed.
+
+**Q: How do graph stores scale?** A: Mostly vertical plus read replicas; distributed variants pay cross-partition traversal costs, and whole-graph analytics move to batch processing.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Graph databases and traversal queries in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Nodes + edges as first-class data; traversal cost ~ explored neighbourhood.
+- Variable-depth paths and connection questions are the sweet spot.
+- Supernodes are the hot-partition problem in graph form — cap and special-case.
+- Relational for 1–2 hops/aggregations; project graph views via CDC when needed.

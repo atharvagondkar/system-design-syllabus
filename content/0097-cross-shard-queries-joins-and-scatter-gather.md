@@ -6,61 +6,81 @@ order: 97
 # Cross-shard queries, joins and scatter–gather
 
 > 5.2 Replication & partitioning · Priority P1
+## Definition
 
-## Why this matters
+A cross-shard query is any query whose data lives on more than one shard: joins between entities sharded by different keys, aggregations over all tenants, or lookups by a non-shard-key attribute. Scatter–gather is the execution pattern: fan the query out to all (or many) shards in parallel, then merge partial results at a coordinator. It works, but its cost, latency, and failure behaviour differ fundamentally from single-shard queries, so mature sharded designs minimise cross-shard operations by key choice, denormalisation, and pushing global queries to purpose-built systems.
 
-Cross-shard queries, joins and scatter–gather is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Asking one branch office a question is a phone call. Asking every branch and combining answers is a conference call where the slowest branch sets the pace, one branch being closed means an incomplete answer, and sorting the combined results means collecting everyone's list first. Scatter–gather is exactly that conference call, repeated per query. Occasionally necessary — a global leaderboard, an admin search — but if every user request convenes all shards, you have paid distributed-systems costs to build something slower than the single database you started with.
 
-Fan-out query cost, secondary indexes across shards, avoiding cross-shard transactions by design.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+Query (no shard key) --> Coordinator --scatter--> Shard 1..N
+                                            <--gather-- partial results
+Coordinator merges/sorts/limits; slowest shard sets latency (tail).
+Cross-shard join: denormalise, replicate small table, or join in app.
+```
 
-## Deep dive
+## How it works
 
-- **Fan-out query cost** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Secondary indexes across shards, avoiding cross-shard transactions by design** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+**Latency maths.** Scatter–gather latency is the maximum over shards, so tail latency compounds: if each shard has p99 = 50 ms and you query 32 shards, the probability at least one exceeds 50 ms is 1 − 0.99^32 ≈ 27%. The p99 of the fan-out is far worse than per-shard p99, and grows with shard count. Mitigations: hedged requests, partial results with deadlines, caching, and keeping fan-out off the user-facing hot path.
 
-## How to reason about it in an interview
+```
+P(at least one shard slow) = 1 - (1 - p)^k    k = shards queried
+k=32, p=1%  -> 27.5% of queries hit a >p99 shard
+k=100, p=1% -> 63.4%
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Cross-shard queries, joins and scatter–gather into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Merging semantics.** Global ORDER BY ... LIMIT n requires each shard to return its top n, then merge — correct but transfers k*n rows. Global aggregates (SUM, COUNT) merge trivially; AVG needs sum+count pairs; percentiles and distinct counts need sketches (t-digest, HyperLogLog) or approximation. Joins across shards mean shipping one side's rows to the coordinator or to the other shards — feasible for small dimension tables (broadcast join), ruinous for large-large joins.
+
+**Secondary indexes across shards.** Looking up by email when sharded by user_id requires either scatter-gather (query every shard's local index) or a global secondary index: a separate sharded-by-email mapping table maintained via CDC/dual write, with its own consistency lag. DynamoDB global secondary indexes and Vitess lookup tables are this pattern productised. Every global index is another distributed system to keep in sync.
+
+**Avoidance by design.** Co-locate data joined together under one shard key (orders and items under customer_id; messages under conversation_id). Denormalise the joined attributes onto the row (author name on post). Maintain materialised read models for global queries (search index, analytics warehouse, leaderboard service). Reserve scatter–gather for admin, batch, and low-QPS paths where its cost is acceptable, with timeouts and partial-result semantics stated explicitly.
+
+**Transactions across shards.** Atomic multi-shard writes need 2PC (blocking, coordinator failure modes) or sagas (eventual, compensations). Most sharded designs structure aggregates so one business transaction touches one shard; cross-shard flows become asynchronous with idempotent steps.
+
+**Partial failure semantics.** With k shards, some shard is often slow or down. Decide per query: fail the whole request, return partial results flagged incomplete, or serve from replicas/cache. Silent partial results are a correctness bug; labelled partial results are a product decision.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Cross-shard queries, joins and scatter–gather under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: an e-commerce platform sharded by customer_id across 64 shards. "My orders" is single-shard and fast. Then product asks for a seller dashboard: orders by seller, sharded by customer — a 64-way scatter–gather per dashboard load. At 200 dashboard loads/sec, that is 12,800 shard queries/sec of pure fan-out, with p99 set by the slowest of 64 shards. Better: stream order changes via CDC into a seller-keyed read model (another table/store partitioned by seller_id), so the dashboard reads one partition; accept seconds of lag, displayed honestly. Admin global search by order_id goes to a lookup index mapping order_id → customer_id → shard. The pattern to state in interviews: identify the cross-shard query, then either re-key, denormalise, build a read model, or explicitly budget scatter–gather with deadlines and partial-result rules.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Cross-shard queries, joins and scatter–gather is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Approach | Latency | Freshness | Cost | Best for |
+|---|---|---|---|---|
+| Scatter–gather | Max of k shards | Current | k queries per request | Rare admin/global queries |
+| Global secondary index | Single lookup + fetch | Lagged by sync | Index storage + sync | Lookup by alternate key |
+| Read model (CDC-fed) | Single partition | Seconds lag | Duplicate store + pipeline | Dashboards, search, feeds |
+| Denormalised columns | Single shard | Write-maintained | Storage + update fan-out | Joined attributes on hot path |
+| Co-location by key | Single shard | Current | Constrains key choice | Naturally grouped entities |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- **Fan-out on the hot path:** every user request querying all shards; latency and load scale with shard count.
+- **Tail-latency blindness:** quoting per-shard p99 while users experience max-of-k.
+- **Silent partial results** when shards time out, presented as complete answers.
+- **Global ORDER BY/LIMIT done naively** transferring huge intermediate results to the coordinator.
+- **Cross-shard joins of large tables** shipping gigabytes to merge in application memory.
+- **Global index sync lag ignored:** lookups missing newly created records with no fallback path.
+
+## Interview follow-ups
+
+**Q: Why is scatter–gather latency worse than per-shard latency?** A: It is the maximum over k shards; with k=32 and per-shard p99, ~27% of queries include a beyond-p99 shard, so tails compound with fan-out.
+
+**Q: How do you support lookup by a non-shard key?** A: Global secondary index/lookup table maintained via CDC, or scatter-gather if rare; the index trades sync lag and storage for single-shard routing.
+
+**Q: Cross-shard join options?** A: Co-locate by key design, denormalise attributes, broadcast small dimension tables, or move the query to a read model/warehouse; large-large online joins are the thing to avoid.
+
+**Q: Partial results when a shard is down?** A: Decide explicitly per query — fail, degrade with labelled incompleteness, or serve cached/replica data; never silently pretend completeness.
+
+**Q: Global top-10 across shards?** A: Each shard returns its top 10, coordinator merges; correct because any global top-10 row is in its shard's top 10, at k*10 rows transferred.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Cross-shard queries, joins and scatter–gather in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Cross-shard = conference call: latency is max-of-k, failures are partial.
+- Avoid by co-location, denormalisation, CDC read models, global indexes.
+- Budget scatter–gather explicitly: deadlines, partial-result semantics, low QPS.
+- Aggregates merge with sketches for percentiles/distinct counts.

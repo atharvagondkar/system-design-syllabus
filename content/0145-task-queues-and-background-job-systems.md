@@ -7,60 +7,80 @@ order: 145
 
 > 7.1 Queues & pub-sub · Priority P1
 
-## Why this matters
+## Definition
 
-Task queues and background job systems is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+A task queue (job system) accepts units of background work — send email, resize image, generate report, sync data — and executes them asynchronously on worker processes, with retries, scheduling, prioritisation and result tracking. Systems range from libraries (Celery, Sidekiq, BullMQ) backed by Redis/RabbitMQ, to managed services (SQS plus workers, Cloud Tasks), to durable workflow engines (Temporal) for multi-step jobs. Core concerns: at-least-once execution, idempotency, retry policy, concurrency control, and observability of queue depth and job latency.
 
-## Core intuition
+## Intuition
 
-Scheduling, priorities, retries with backoff, idempotent jobs, worker autoscaling.
+Moving work off the request path buys latency and resilience: the user request returns after enqueueing, workers absorb spikes by queueing, and failures retry without user involvement. The cost is a new distributed system to operate — workers, broker, dead jobs, duplicate execution — and eventual rather than immediate completion, which product design must acknowledge ("your report will be emailed") instead of pretending synchrony.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+API --enqueue job--> Task queue --> Worker pool (scale on depth)
+                          | retry w/ backoff, DLQ for poison jobs
+                          v
+                    Result store / webhook / status poll
+Priorities, rate limits per tenant, idempotent job handlers.
+```
 
-- **Retries with backoff** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Idempotent jobs, worker autoscaling** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Anatomy: producers enqueue serialised job payloads (small, referencing IDs rather than embedding large data); broker stores them durably; workers pull with bounded concurrency, execute, ack on success; failures retry with exponential backoff and jitter up to a cap, then dead-letter. Scheduling adds delayed jobs; rate limiting protects downstream APIs; unique-job constraints dedupe enqueueing.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Task queues and background job systems into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+Retry policy: delay = min(cap, base * 2^attempt) + jitter; max attempts 3-10 by job type
+Concurrency sizing: workers x concurrency vs downstream capacity (DB connections, API quotas)
+Queue latency SLO: enqueue-to-start p95; depth alarm when drain time > target
+Idempotency: job key / unique constraint; safe re-execution after worker crash mid-job
+```
+
+Long jobs need heartbeats/visibility extension; jobs with side effects need idempotency keys at targets. Payload versioning matters: workers must handle jobs enqueued by older code during deploys.
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Task queues and background job systems under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a SaaS product sends transactional email and generates PDF reports. Email jobs: 200/sec peak, 50 ms each, retry 5 times with backoff — 10 concurrent workers suffice, but provision 30 for spike absorption. PDF jobs: 5/sec, 20 s each, CPU-heavy — separate queue and worker pool (100 concurrency) so reports never starve email; mixing them would let a report backlog delay password-reset emails. A downstream email provider outage queues 200/sec × 600 s = 120,000 jobs; on recovery, workers drain at provider rate limit 500/sec while new jobs arrive at 200/sec, clearing backlog in ~400 s. Queue depth and oldest-job age alarms fire at 2 minutes of backlog, paging before users notice missing email.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Task queues and background job systems is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Option | Strengths | Weaknesses | Fits |
+| --- | --- | --- | --- |
+| Celery/Sidekiq/BullMQ + Redis | Rich features, scheduling, priorities | Operate broker + workers; Redis durability care | Most application background jobs |
+| SQS + workers | Managed, durable, scales | Fewer features (no native priorities/results) | AWS-native, simple jobs |
+| Cloud Tasks | Managed HTTP dispatch, rate limits | GCP-bound, HTTP targets | GCP services |
+| Temporal/workflow engine | Durable multi-step, timers, signals | Heavier model and operations | Long-running business processes |
+| Cron + batch scripts | Simplest | No per-job retry/visibility | Periodic bulk work |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Non-idempotent jobs double-executing after worker crashes or retries.
+- One queue for latency-sensitive and bulk jobs; bulk backlog starves urgent work.
+- Unbounded retries against a failing dependency, amplifying outage load.
+- Large payloads in jobs instead of references; broker memory and serialisation costs explode.
+- No dead-job visibility: failed jobs accumulate unnoticed until users complain.
+
+## Interview follow-ups
+
+**Q: Separate queues or priorities?** A: Separate queues/worker pools for hard isolation between job classes; priorities within a class for softer ordering.
+
+**Q: Retry policy design?** A: Exponential backoff with jitter, attempt caps by error type, dead-letter with alarms; never retry non-transient errors.
+
+**Q: Worker crashes mid-job?** A: Visibility timeout/ack semantics redeliver; idempotent job design makes re-execution safe.
+
+**Q: When Temporal over a task queue?** A: Multi-step, long-running, human-in-the-loop or compensation-heavy processes needing durable state.
+
+**Q: Scale workers safely?** A: Bound concurrency by downstream capacity (DB pool, API quotas), autoscale on queue depth/age.
+
+Job payload and code versioning is a recurring production trap: jobs enqueued before a deploy execute on new code, and jobs enqueued by new code may execute on old workers during rolling deploys. Backward-compatible payloads, tolerant deserialisation and draining queues before incompatible changes prevent a class of deploy-time failures. Observability should trace jobs end to end — enqueue time, start time, duration, attempts, worker — with the same correlation IDs as the originating request, so 'where is my report?' is answerable from tooling rather than guesswork. Finally, load-test the queue system itself: broker throughput, worker autoscaling lag and downstream limits under backlog-drain conditions.
+
+Capacity planning for task queues means modelling drain time after outages, not just steady-state throughput. If backlog accumulated during a one-hour downstream outage takes six hours to clear at safe drain rates, user-facing promises must reflect that or capacity must grow.
+
+Dead-job handling needs an owner and a cadence: a daily review of dead jobs by type, alerting thresholds on dead-job rate, and tooling to inspect payloads and requeue after fixes. Without that loop, dead-letter queues become write-only archives and recurring job failures stay invisible until customer impact accumulates.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Task queues and background job systems in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Async execution: enqueue fast, workers absorb spikes, retries hide failures.
+- Idempotent jobs, backoff+jitter retries, dead-letter with alarms.
+- Separate queues per latency/resource class; bound concurrency by downstream limits.
+- Monitor depth and oldest-job age, not just worker health.

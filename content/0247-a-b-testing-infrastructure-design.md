@@ -5,63 +5,72 @@ order: 247
 ---
 # A/B testing infrastructure design
 
-> 12.2 Profiling, cost & experimentation · Priority P1
+## Definition
+A/B testing infrastructure is the system that assigns users (or tenants, devices, sessions) to experiment variants consistently, records exposures and outcomes, and computes trustworthy effect estimates. Its components: an assignment service (deterministic hashing into buckets, mutually exclusive layers to prevent experiment interference), exposure/outcome event pipelines, a metrics/statistics layer (pre-registered primary metric, guardrails, sample-ratio-mismatch checks, sequential-testing corrections), and governance (experiment registry, review, ramp schedules). The hard part is not splitting traffic — it is ensuring the numbers mean what decision-makers think they mean.
 
-## Why this matters
+## Intuition
+An experiment is a measurement instrument. If assignment is biased, exposure logging drops events, or analysts peek and stop early, the instrument lies with statistical confidence. Infrastructure exists to make the honest path the easy path: consistent bucketing, automatic SRM checks, pre-registered metrics, and power calculations before launch rather than storytelling after.
 
-A/B testing infrastructure design is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Diagram
 
-## Core intuition
+```
+[Users] --hash(user_id)--> [Control] / [Treatment]
+        |  pre-registered metric + MDE + duration
+        v
+[Exposure log] --> [Analysis: effect, CI, SRM check, guardrails]
+```
 
-Consistent bucketing, exposure logging, metric computation pipelines, interference effects.
+## How it works / Formal theory
+**Assignment.** Deterministic hashing of experiment key + unit ID into buckets (e.g. 10,000 buckets), sticky for the experiment duration. Choose the randomisation unit to match the metric and interference structure: user for consumer features, tenant/account for B2B (users within a tenant contaminate each other), session only when carryover is impossible. Layers/domains partition bucket space so experiments in the same layer are mutually exclusive, while independent layers can overlap — the Google/Booking-style layered architecture that lets hundreds of experiments run concurrently. Ramp schedules (1% → 10% → 50%) with holdout groups for long-term effects where needed.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+**Instrumentation.** Exposure event fired when the user actually encounters the variant (not merely assigned), with experiment/variant/unit/timestamp; outcome events joined by unit. Pipeline must be loss-aware: dropped exposures biased by variant (e.g. slower variant times out logging) invalidate results. Identity resolution across devices/logged-out states is a perennial source of dilution.
 
-## Deep dive
+**Statistics.** Pre-register primary metric, minimum detectable effect (MDE), and duration from a power calculation. For a binary metric with baseline rate p, per-arm sample for two-sided α=0.05, power 80% is approximately:
 
-- **Consistent bucketing** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Exposure logging** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Metric computation pipelines, interference effects** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+```
+n per arm ≈ 16 * p(1-p) / MDE^2        [rough rule for small effects]
+```
 
-## How to reason about it in an interview
+Baseline conversion 10%, MDE 0.5 percentage points (5% relative): n ≈ 16×0.09/0.000025 ≈ 57,600 per arm. At 20,000 eligible users/day split evenly, that is ~6 days — and must cover full weekly cycles. Peeking with fixed-horizon tests inflates false positives; use sequential methods (always-valid p-values, group-sequential boundaries) if early stopping is desired. Variance reduction (CUPED using pre-experiment covariates) can cut required sample materially. Guardrail metrics (latency, error rate, revenue per user, unsubscribe) monitored with alert thresholds. Sample-ratio mismatch (SRM) check: observed split vs intended via chi-square; SRM means assignment/logging is broken and results are void until explained.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break A/B testing infrastructure design into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+**Decision hygiene.** Ship criteria defined in advance; segment analysis treated as exploratory (multiple-comparison correction); novelty/primacy effects considered for UI changes; results recorded in the registry including nulls, so the organisation learns base rates instead of re-running forgotten experiments.
 
-## Worked example (hypothetical)
+## Worked example
+Hypothetical: testing a new checkout layout, baseline conversion 8%, traffic 100,000 eligible users/day. Product wants to detect a 2% relative lift (8.00% → 8.16%, MDE 0.16 pp). Sample per arm ≈ 16×0.08×0.92/0.0016² ≈ 460,000 — over 9 days at 50/50 split, spanning two weekends. Options: accept a larger MDE (4% relative → ~115,000/arm, ~2.3 days but still run a full week for day-of-week effects), use CUPED with pre-period conversion covariate for perhaps 20–40% variance reduction, or test on a higher-traffic surface. The infrastructure's job is surfacing this trade-off before launch. During the run, SRM check passes (50.1/49.9), guardrails flat; result +1.1% relative, p=0.21 — correctly reported as inconclusive, not 'trending positive', and the registry records it so the next team does not re-litigate.
 
-Suppose a team must apply A/B testing infrastructure design under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Comparisons & trade-offs
+| Design choice | Options | Trade-off |
+|---|---|---|
+| Randomisation unit | User / tenant / session / geo | Contamination vs sample size vs realism |
+| Bucketing | Hash buckets + layers | Consistent assignment, controlled overlap |
+| Analysis | Fixed-horizon vs sequential | Simplicity vs safe early stopping |
+| Variance reduction | CUPED, stratification | Smaller samples, more pipeline complexity |
+| Rollout | Ramp + holdout | Safety and long-term measurement vs speed |
+| Metrics | Primary + guardrails pre-registered | Decision clarity vs exploratory freedom |
 
-## Follow-up questions to expect
+## Failure modes & traps
+- **Peeking and stopping at first p<0.05**, inflating false positives several-fold.
+- **Ignoring SRM**: a 48/52 split when 50/50 was intended means broken assignment/logging; results are invalid.
+- **Randomising users when tenants share the experience** (B2B contamination), diluting or biasing effects.
+- **Exposure logged at assignment**, not at actual encounter, diluting effects toward zero.
+- **Underpowered tests** launched without MDE/power maths, producing inconclusive noise dressed as insight.
+- **Metric shopping** across dozens of unregistered metrics until one is significant.
+- **Overlapping experiments** on the same surface without layers, interacting invisibly.
 
-- How would you measure whether A/B testing infrastructure design is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+## Interview follow-ups
+**Q: How long should a test run?** A: From the power calculation for the pre-registered MDE, rounded up to full weekly cycles, with sequential boundaries if early stopping is planned. 'Until significant' is not a duration.
 
-## Common traps
+**Q: What is SRM and what do you do when it fires?** A: Sample-ratio mismatch: observed arm sizes deviate from intended beyond chance. Stop trusting results, debug assignment, exposure logging, and eligibility filters; rerun after fixing.
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+**Q: Why layers for concurrent experiments?** A: Layers partition bucket space so experiments within a layer never overlap on the same user, while independent layers can. This prevents interaction effects while allowing many simultaneous tests.
+
+**Q: CUPED in one paragraph?** A: Adjust each unit's outcome using its pre-experiment behaviour as a covariate, removing predictable variance. Same effect estimate, tighter confidence interval, smaller required sample.
+
+**Q: User-level or tenant-level randomisation for B2B?** A: Tenant, if the feature is experienced or configured per tenant; user-level assignment contaminates arms within a tenant. The cost is fewer units and cluster-aware analysis.
 
 ## Cheat sheet
-
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain A/B testing infrastructure design in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Sticky hash bucketing; layers prevent experiment interference; unit matches contamination structure.
+- Log exposure at encounter, not assignment; guardrails + SRM check on every experiment.
+- `n/arm ≈ 16·p(1−p)/MDE²` (α=0.05, power 80%); pre-register metric, MDE, duration.
+- No peeking with fixed-horizon tests — use sequential methods for early stopping.
+- CUPED variance reduction; full weekly cycles; record null results in the registry.

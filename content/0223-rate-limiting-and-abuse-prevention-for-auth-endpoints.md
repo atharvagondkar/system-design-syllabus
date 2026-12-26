@@ -5,61 +5,75 @@ order: 223
 ---
 # Rate limiting and abuse prevention for auth endpoints
 
-> 11.1 Auth & access control · Priority P1
+## Definition
 
-## Why this matters
+Auth endpoints — login, password reset, MFA verification, account recovery — are the most attacked surface of any system, targeted by credential stuffing, password spraying, brute force, and enumeration. Rate limiting and abuse prevention layer controls by account, IP, device, and behaviour: progressive delays, CAPTCHA or proof-of-work challenges, breached-password screening, anomaly detection, and lockout policies designed so attackers are throttled without handing them a denial-of-service weapon against legitimate users' accounts.
 
-Rate limiting and abuse prevention for auth endpoints is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+The login form is a door that the whole internet can knock on, billions of times, with keys stolen from other buildings. Defending it is a classification problem under adversarial adaptation: block too little and accounts fall; block too aggressively and attackers lock out your users or your controls punish travellers and shared NATs. The craft is graduated friction — invisible for normal users, escalating for suspicious patterns — rather than a single hard wall.
 
-Credential stuffing, OTP abuse economics, CAPTCHA/step-up challenges.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```
+[Login attempts] --> [Rate limit + risk signals] --> [Allow]
+                          | stuffing / brute force
+                          v
+                    [Challenge / delay / block + alert]
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Credential stuffing, OTP abuse economics, CAPTCHA/step-up challenges** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Attack shapes differ and controls must match. Credential stuffing tries leaked username-password pairs at scale, succeeding wherever passwords were reused; defence is breached-password screening, MFA, and detecting stuffing patterns (many accounts, few attempts each, distributed IPs, headless fingerprints). Password spraying tries a few common passwords across many accounts to stay under per-account limits; defence is per-IP and global velocity checks plus common-password bans. Brute force hammers one account; per-account progressive delay and lockout answer it — with care, since hard lockout lets attackers deny service to victims, favouring delays, CAPTCHA, and step-up verification over outright refusal.
 
-## How to reason about it in an interview
+```
+limits by: account, IP, device fingerprint, ASN, global endpoint velocity
+graduated response: delay → CAPTCHA/proof-of-work → MFA step-up → temporary block
+enumeration defence: identical responses/timing for exists vs not-exists
+```
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Rate limiting and abuse prevention for auth endpoints into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Enumeration resistance matters across login, signup, and reset: identical messages, comparable timing, and reset emails that do not confirm account existence to the requester. Recovery flows are authentication too — reset tokens are single-use, short-lived, hashed at rest, and requesting a reset must not invalidate the current password until used, else attackers lock users out by spamming resets. MFA endpoints need their own limits: six-digit codes have only a million possibilities, so attempt caps and expiry are non-negotiable, and push-MFA needs number matching against fatigue attacks.
 
-## Worked example (hypothetical)
+Signals compound: device reputation, impossible travel, bot fingerprints, and risk scoring step friction up or down. Metrics watch attack success rate, challenge solve rates, and legitimate-user friction, because a control that stops attackers by stopping customers has failed commercially.
 
-Suppose a team must apply Rate limiting and abuse prevention for auth endpoints under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+## Worked example
 
-## Follow-up questions to expect
+Hypothetical: a streaming service sees login attempts jump from 50,000 to 4 million per hour overnight, success rate 0.1% — a stuffing run using a fresh breach corpus. Per-account limits barely engage since each account gets one or two tries. Defences that work: global velocity anomaly triggers CAPTCHA for high-risk fingerprints, breached-password screening had already forced resets for known-compromised passwords at next login, and MFA-protected accounts shrug off correct passwords entirely. Legitimate users on known devices see no change. The attack burns botnet capacity for a handful of accounts, which anomaly detection flags for forced reset — economics, not absolutes, ended the campaign.
 
-- How would you measure whether Rate limiting and abuse prevention for auth endpoints is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Defence telemetry needs its own pipeline: login attempt logs with outcome, risk signals, and challenge results, retained long enough to spot slow campaigns and to support account-recovery disputes. Attackers adapt to controls within days, so detection rules and thresholds require continuous tuning against observed traffic, ideally with a named owner. Customer-support tooling must see the same risk picture, because attackers who fail online pivot to social-engineering recovery through support channels — the human endpoint needs rate limits and verification discipline too.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Option | Strengths | Costs / when it loses |
+|---|---|---|
+| Per-account lockout only | Stops naive brute force; simple | Spraying/stuffing evade it; attackers DoS victims via lockout |
+| Layered velocity limits (IP/device/global) | Matches stuffing and spraying shapes | Shared NATs and travel cause false friction; needs tuning |
+| CAPTCHA / proof-of-work challenges | Raises attacker cost per attempt; graduated | Accessibility and UX cost; solver farms exist |
+| MFA/passkeys + breach screening | Correct stolen password becomes insufficient | Enrolment friction; recovery flows become the weak link |
+
+## Failure modes & traps
+
+- Hard account lockout that attackers weaponise to deny service to targeted users.
+- Login/reset responses revealing whether an account exists, feeding enumeration for targeted attacks.
+- Unlimited MFA code attempts against a six-digit space, making brute force arithmetic, not luck.
+- Reset tokens long-lived, reusable, or stored plaintext, turning email compromise into permanent access.
+- Rate limits keyed only on IP, defeated by residential proxy botnets rotating addresses.
+- Push MFA without number matching, letting attackers fatigue users into approving fraudulent prompts.
+
+## Interview follow-ups
+
+**Q1. Stuffing vs spraying vs brute force?** Stuffing: leaked pairs across accounts. Spraying: few common passwords across many accounts. Brute force: many guesses on one account. Each needs matched controls.
+
+**Q2. Why not hard-lock accounts after failures?** Attackers then lock out victims at will; progressive delay, challenges, and step-up verification throttle without handing over a DoS lever.
+
+**Q3. How do you stop enumeration?** Identical responses and timing for existing and non-existing accounts across login, signup, and reset flows.
+
+**Q4. What makes recovery flows safe?** Single-use short-lived hashed tokens, no password invalidation until use, rate limits, and notifications to the account holder.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Rate limiting and abuse prevention for auth endpoints in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Limit by account + IP + device + global velocity; graduate friction.
+- Stuffing/spraying evade per-account limits — match controls to attack shape.
+- Identical responses/timing prevent account enumeration.
+- MFA codes: attempt caps + expiry; push needs number matching.
+- Breached-password screening + MFA make stolen passwords insufficient.

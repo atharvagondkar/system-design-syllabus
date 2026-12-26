@@ -7,60 +7,76 @@ order: 130
 
 > 6.2 Consensus & coordination · Priority P1
 
-## Why this matters
+## Definition
 
-Membership, heartbeats and failure detection trade-offs is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+Membership is the set of nodes a distributed system believes are alive and participating; heartbeats are the periodic signals used to maintain that belief, and failure detection is the decision rule that converts missing heartbeats into a declaration of death. The fundamental trade-off: detect failures quickly for fast failover, but not so eagerly that slow-but-alive nodes are evicted, causing flapping, re-replication and split views. In asynchronous networks perfect failure detection is impossible, so every detector balances completeness (real failures detected) against accuracy (live nodes not suspected).
 
-## Core intuition
+## Intuition
 
-False positives vs detection speed; SWIM protocol intuition.
+Silence is ambiguous: a node that stops heartbeating may have crashed, be paused by garbage collection, be overloaded, or be cut off by the network. Declaring it dead triggers expensive machinery — leader election, replica replacement, request rerouting. If the node was merely paused, it returns to find itself evicted, its work reassigned, possibly its writes fenced. Every membership system is therefore a bet on how long silence must last before acting, priced by the cost of acting wrongly versus waiting.
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+## Diagram
 
-## Deep dive
+```text
+Heartbeat: every node pings every node: O(n^2), fast detection
+Gossip/SWIM: probe random peer; indirect probe via others on failure
+Trade: detection latency vs false positives vs message load
+Tune timeouts to network reality; flapping members churn the system.
+```
 
-- **False positives vs detection speed** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **SWIM protocol intuition** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+## How it works / Formal theory
 
-## How to reason about it in an interview
+Mechanisms: direct heartbeats to a coordinator or peers; gossip-based dissemination of heartbeat counters (each node increments its own counter, gossip spreads the vector, stale counters imply failure); SWIM probing; lease-based membership in coordination services (etcd lease expiry removes the member key). Detectors range from fixed timeouts to phi-accrual statistical models.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break Membership, heartbeats and failure detection trade-offs into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+```
+Detection time ~= heartbeat interval x missed-beat threshold
+e.g. 1 s interval, 5 misses -> ~5 s detection; 200 ms x 5 -> ~1 s, more false positives
+False positive drivers: GC pauses (100 ms-seconds), CPU saturation, network jitter,
+  clock adjustments, overloaded event loops delaying heartbeat threads
+```
+
+Design responses: separate heartbeat threads from application load; adaptive thresholds (phi-accrual); suspicion before eviction (mark suspect, probe indirectly, then declare); graceful-shutdown announcements so planned departures do not look like crashes; and incarnation numbers so a returning node rejoins as a new incarnation rather than resurrecting stale state (SWIM's incarnation mechanism refutes false death declarations).
 
 ## Worked example (hypothetical)
 
-Suppose a team must apply Membership, heartbeats and failure detection trade-offs under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+Hypothetical: a 100-node storage cluster, heartbeat every 1 second, eviction after 5 missed beats. A node suffers a 6-second GC pause under memory pressure. Peers declare it dead at 5 seconds, trigger re-replication of its 2 TB of data to other nodes — hours of network and disk load — and reroute its traffic. The node wakes at 6 seconds, healthy, but evicted; rejoining requires re-streaming or reconciliation. With phi-accrual detection tuned to observed jitter plus a suspect-then-probe phase, the same pause raises suspicion but indirect probes and statistical tolerance delay eviction to, say, 15 seconds, and the node survives. The cost: a genuinely crashed node also takes 15 seconds to replace, during which its replicas are under-redundant. That exchange — slower true detection for far fewer false evictions — is usually correct when re-replication is expensive.
 
-## Follow-up questions to expect
+## Comparisons & trade-offs
 
-- How would you measure whether Membership, heartbeats and failure detection trade-offs is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+| Approach | Detection speed | False positives | Load | Notes |
+| --- | --- | --- | --- | --- |
+| Fixed timeout heartbeats | Tunable, simple | High under jitter/pauses | Low | Fine for small, stable clusters |
+| Phi-accrual | Adaptive | Lower, statistical | Low | Cassandra; needs history |
+| SWIM probing | Seconds | Low (indirect probes) | O(1) per node | Consul/Serf membership |
+| Lease in etcd/ZooKeeper | TTL-bound | Session-timeout dependent | Coordinator load | Strong membership view |
+| Cloud health checks | Seconds–minutes | Provider-tuned | External | Coarse; no app-level nuance |
 
-## Common traps
+## Failure modes & traps
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+- Heartbeats sent from the same overloaded thread pool as application work, so load spikes look like death.
+- Eviction triggering immediate expensive re-replication without a grace period for return.
+- Split membership views during partition: both sides declare the other dead and both take corrective action.
+- No incarnation/epoch handling, so a returning node's stale state conflicts with its replacement.
+- Detection tuned for demos (sub-second) deployed where GC pauses and jitter are routine.
+
+## Interview follow-ups
+
+**Q: Why is perfect failure detection impossible?** A: In an asynchronous network, a crashed node and a slow node are indistinguishable within any finite timeout.
+
+**Q: Completeness vs accuracy?** A: Completeness: real failures eventually detected. Accuracy: live nodes not suspected. Practical detectors trade one against the other.
+
+**Q: How reduce false evictions?** A: Adaptive thresholds, suspect/probe phases, dedicated heartbeat threads, grace periods before expensive remediation.
+
+**Q: What are incarnation numbers for?** A: A node falsely declared dead refutes with a higher incarnation, letting the cluster accept its return cleanly.
+
+**Q: Membership via etcd leases — pros/cons?** A: Strong consistent view and watch notifications, at the cost of coordinator dependence and session-timeout tuning.
+
+Membership design also interacts with deployment practice. Rolling deploys deliberately churn membership; if every restart looks like a failure, the cluster spends its life re-replicating and re-electing. Graceful-leave announcements, drain periods, and deploy-aware suppression of eviction are therefore part of membership design, not operational garnish. Similarly, autoscaling events and spot-instance terminations should announce departure where possible. The general principle: distinguish planned departure, suspected failure and confirmed failure as separate states with different remediation speeds. Collapsing them into a single alive/dead bit forces one timeout to serve three different situations, and it will serve at least two of them badly.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain Membership, heartbeats and failure detection trade-offs in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Silence is ambiguous: crash, pause, overload and partition look identical.
+- Detection time ≈ interval × missed threshold; faster means more false positives.
+- Phi-accrual and SWIM indirect probes cut false evictions.
+- Grace periods and incarnation numbers soften wrong declarations.
+- Price detection speed against remediation cost (re-replication, elections).

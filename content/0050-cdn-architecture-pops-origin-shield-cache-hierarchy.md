@@ -3,65 +3,93 @@ title: CDN architecture: PoPs, origin shield, cache hierarchy
 group: 3 · Load balancing & traffic
 order: 50
 ---
+
 # CDN architecture: PoPs, origin shield, cache hierarchy
 
-> 3.2 Edge, CDN & gateway · Priority P0
+## Definition
 
-## Why this matters
+A content delivery network is a globally distributed cache tier: points of presence (PoPs) near users serve content from edge caches, fetching misses from regional mid-tier caches or an origin shield, which in turn fetches from the origin servers. The hierarchy exists to maximise cache hit ratio and minimise origin load and user latency simultaneously: edges are numerous and close but small, shields are fewer and larger, and the origin sees only the aggregated miss stream of the whole network rather than per-user demand.
 
-CDN architecture: PoPs, origin shield, cache hierarchy is a load-bearing topic: interviewers probe it because it separates memorised vocabulary from judgement about a real architecture decision. A strong answer connects the concept to scale, consistency, availability, cost and operability — in that order — and states the trade-off explicitly instead of listing features.
+## Intuition
 
-## Core intuition
+Think of a library system: neighbourhood branches (edge PoPs) hold popular books close to readers, a central warehouse (origin shield) holds everything and restocks branches, and the publisher (origin) only ships to the warehouse. Without the warehouse, every branch ordering the same new book hammers the publisher simultaneously. The shield's job is request collapsing at global scale — turning thousands of edge misses for the same object into one origin fetch.
 
-Edge caching tiers, origin offload, invalidation and purge semantics. How static and semi-dynamic content scales globally.
+## Diagram
 
-Think of it as a contract: inputs you control, outputs you promise, and the conditions under which the promise fails. If you cannot state all three, you do not yet own the topic.
+```text
+User --> Edge PoP cache --miss--> Origin shield --miss--> Origin
+            | hit: near user        | collapsing: many     | truth
+            v                       v edge misses -> 1     v
+         response                regional cache        app + DB
+Origin load = user rate x (1-edge hit) x (1-shield hit)
+```
 
-## Deep dive
+## How it works / Formal theory
 
-- **Edge caching tiers** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Origin offload** — define it precisely, state when it applies, and name the failure mode when it is ignored.
-- **Invalidation and purge semantics. How static and semi-dynamic content scales globally** — define it precisely, state when it applies, and name the failure mode when it is ignored.
+Hit ratio maths drives the design. If edge hit ratio is 90% and shield hit ratio on the remaining misses is 80%, origin sees 2% of user requests: at a hypothetical 1 million requests/s, that is 20,000 origin requests/s instead of 100,000 without a shield. Bandwidth tells the same story: serving 95% of bytes from edge reduces origin egress — often the dominant cost — by 20×. Cacheability is the lever: static assets, images, video segments, and even HTML with short TTLs and stale-while-revalidate can be cached; personalised responses need cache-key design (vary on the right headers, strip cookies) or edge-side includes/fragment caching to separate cacheable shell from private fragments.
 
-## How to reason about it in an interview
+PoP placement trades latency against hit ratio: more, smaller PoPs put content closer to users (often single-digit to tens of milliseconds, geography-dependent) but each holds less, so long-tail objects miss more often; fewer, larger PoPs raise hit ratio but add network distance. Tiered caching resolves the tension — small edges for latency, big shields for hit ratio. Anycast or DNS steering sends users to a PoP, and the CDN's private backbone often beats public internet paths between PoP and origin, so even cache misses can be faster via CDN than direct. TLS termination at the edge with session resumption and HTTP/3 further cut connection setup for distant users.
 
-1. **Clarify** — scope, users, scale, and the metric that defines success.
-2. **Structure** — break CDN architecture: PoPs, origin shield, cache hierarchy into components or decision points before solving any of them.
-3. **Quantify** — put rough numbers on scale, consistency, availability, cost and operability; labelled hypothetical numbers beat hand-waving.
-4. **Decide** — pick an option, name what you are giving up, and state the evidence that would flip you.
-5. **Guardrail** — failure modes, monitoring, rollback, and the human in the loop where one is needed.
+Invalidation and freshness are the operational core: TTLs bound staleness, purge APIs evict specific URLs/tags (tag-based purging, e.g. surrogate keys, is essential at scale), and stale-while-revalidate/stale-if-error keep serving during origin trouble. Origin protection features — request collapsing, rate limiting to origin, and shield-only origin access via signed requests — prevent a cache-miss storm or direct-to-origin attack from bypassing the CDN entirely.
 
-## Worked example (hypothetical)
+```text
+origin_request_rate = user_rate x (1 - edge_hit) x (1 - shield_hit)
+origin_egress_saved ≈ byte_hit_ratio (often 90-98% for media)
+latency_edge ≈ RTT(user, PoP) vs RTT(user, origin region)
+```
 
-Suppose a team must apply CDN architecture: PoPs, origin shield, cache hierarchy under a fixed deadline with imperfect data. The winning move is rarely the most sophisticated option: it is the simplest version that (a) is measurable within one release cycle, (b) fails safely, and (c) leaves an upgrade path. State the baseline, the expected delta on the primary metric, the cost per unit of improvement, and the kill criterion before building. Numbers in an interview answer should be labelled as assumptions and sensitivity-checked: "if adoption is half my estimate, the decision still holds because...".
+```text
+User ─▶ Edge PoP (cache) ─miss─▶ Origin shield (regional cache) ─miss─▶ Origin
+              ▲ hit: ~5-20 ms              ▲ collapsing: 1 fetch for many edges
+```
 
-## Follow-up questions to expect
+## Worked example
 
-- How would you measure whether CDN architecture: PoPs, origin shield, cache hierarchy is working, and what is your guardrail metric?
-- What breaks first at 10x scale, and what do you change then?
-- What is the cheapest experiment that could prove your approach wrong?
-- Where does a human need to stay in the loop, and what does that cost?
-- How does this differ across AWS, Google Cloud and Azure if you had to deploy it tomorrow?
+Hypothetical: a video/image site serves 300,000 requests/s averaging 200 KB, about 480 Gbps of egress. Direct from origin that bandwidth is ruinous and a single region cannot serve global users within latency targets. With edge byte-hit ratio of 96% and a shield catching 75% of edge misses, origin egress falls to roughly 300,000 × 4% × 25% × 200 KB ≈ 4.8 Gbps — a 100× reduction — and origin request rate falls to about 3,000/s, servable by a modest fleet. Users mostly hit a PoP within 10–30 ms instead of a cross-continent origin at 150 ms+. The numbers to watch are hit ratio by object class: if a new personalised URL pattern drops edge hit ratio to 70%, origin load triples overnight without any traffic growth.
 
-## Common traps
+## Comparisons & trade-offs
 
-- Naming tools or frameworks instead of explaining the mechanism.
-- Optimising one axis (scale) while silently wrecking another.
-- No baseline: claiming improvement without stating "compared to what".
-- Treating a demo result as production evidence; no eval, no monitoring, no rollback.
+| Tier | Count/scale | Role | Hit-ratio contribution |
+|---|---|---|---|
+| Edge PoP | Hundreds, near users | Latency, TLS termination, DDoS absorption | First and largest filter |
+| Origin shield / mid-tier | Few per region/continent | Request collapsing, origin protection | Catches most edge misses |
+| Origin | One/few regions | Source of truth, dynamic compute | Sees only aggregated misses |
+| Browser cache | Per user | Repeat-visit latency | Removes requests entirely |
+
+## Failure modes & traps
+
+- Caching personalised responses under a shared key, leaking one user's data to another — the cardinal CDN sin; audit cache keys and cookie handling.
+- Origin reachable directly, letting attackers or misconfigured clients bypass CDN protection and caching.
+- No shield/collapsing, so a viral object's expiry sends thousands of simultaneous edge misses to the origin.
+- Long TTLs with no purge path, so a bad deploy or wrong price stays cached globally for hours.
+- Treating hit ratio as one number; per-class breakdowns reveal the URL pattern that is quietly destroying origin capacity.
+
+## Interview follow-ups
+
+**Q: Why add an origin shield if edges already cache?**
+
+Edges are many and small, so long-tail objects miss at most PoPs; the shield aggregates those misses into one origin fetch per object per region and protects the origin during miss storms. It typically cuts origin traffic several-fold.
+
+**Q: What can be cached beyond static files?**
+
+HTML with short TTLs, API GET responses with careful keys, video segments, and page fragments. The question is always staleness tolerance and key correctness, not file type.
+
+**Q: How does a CDN help dynamic, uncacheable requests?**
+
+Anycast to a nearby PoP, TLS termination and resumption at the edge, and a private backbone to origin usually beat direct public-internet paths; connection reuse to origin also helps.
+
+**Q: How do you invalidate at scale?**
+
+Tag/surrogate-key purging for related objects, short TTLs with stale-while-revalidate for freshness, and versioned URLs for immutable assets so purging is rarely needed.
+
+**Q: What origin capacity should you provision behind a CDN?**
+
+For the miss stream at realistic worst-case hit ratio, including a cold-cache or purge event — not for average hit ratio. Shield and collapsing determine how bad that worst case is.
 
 ## Cheat sheet
 
-| Question | One-line answer shape |
-| --- | --- |
-| What is it? | Problem, mechanism, boundary — in that order |
-| Why now? | The metric or risk that changed |
-| How measured? | Primary metric + guardrail + eval method |
-| What breaks? | First failure at scale + mitigation |
-| Trade-off? | What you gave up, and the flip condition |
-
-## Mastery check
-
-- Explain CDN architecture: PoPs, origin shield, cache hierarchy in 60 seconds without jargon, then again in 3 minutes with depth.
-- Give one example where it is the wrong choice, and say what you would do instead.
-- Sketch the measurement plan: metric, baseline, target, guardrail, review cadence.
+- Edge = latency, shield = hit ratio + origin protection, origin = truth.
+- Origin load = user rate × (1−edge hit) × (1−shield hit).
+- Byte-hit ratio drives egress cost; watch it per content class.
+- Cache keys and cookie handling decide safety of caching dynamic content.
+- Purge by tag, version immutable assets, serve stale on origin error.
