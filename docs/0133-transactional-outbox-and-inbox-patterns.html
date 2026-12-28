@@ -4,6 +4,9 @@
 <title>Transactional outbox and inbox patterns · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,44 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="transactional-outbox-and-inbox-patterns">Transactional outbox and inbox patterns</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Transactional outbox and inbox patterns</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,227 words · ~6 min read</div><article><h1 id="transactional-outbox-and-inbox-patterns">Transactional outbox and inbox patterns</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>The <strong>transactional outbox</strong> pattern solves dual-write inconsistency: instead of writing to a database and publishing an event as two separate operations (one can succeed without the other), the service writes business data and an outbox row describing the event in the <em>same</em> local transaction. A relay then publishes outbox rows to the broker and marks them sent. The <strong>inbox</strong> pattern is the consumer-side mirror: record processed message IDs in the same transaction as the handling logic, so redeliveries are detected and skipped. Together they deliver at-least-once publication with effectively-once processing.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The dual-write bug is silent and common: commit the order, crash before publishing OrderCreated, and downstream services never learn the order exists; or publish first, crash before commit, and downstream acts on an order that does not exist. No retry logic fixes the atomicity gap between two systems. The outbox moves the event into the one system that already gives atomicity — the local database transaction — and turns publication into a recoverable, repeatable relay step. Duplicates become possible; loss becomes impossible.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Service txn: [write order + write outbox row] --atomic commit--&gt; DB
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="208" y="35" text-anchor="middle">Service txn: [write order + write outbox row]</text>
+<text class="dg-text" x="208" y="52" text-anchor="middle">--atomic commit</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="44" text-anchor="middle">DB</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="132" text-anchor="middle">Relay (poll or CDC)</text>
+<line class="dg-arrow" x1="184" y1="128" x2="232" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="108" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="132" text-anchor="middle">publish event</text>
+<line class="dg-arrow" x1="406" y1="128" x2="454" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="132" text-anchor="middle">Kafka/queue</text>
+<line class="dg-arrow" x1="628" y1="128" x2="676" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="108" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="132" text-anchor="middle">consumers</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">Inbox: consumer records message id in same txn as its effect (dedupe)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Kills dual-write inconsistency; delivery is at-least-once.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Service txn: [write order + write outbox row] --atomic commit--&gt; DB
 Relay (poll or CDC) --&gt; publish event --&gt; Kafka/queue --&gt; consumers
 Inbox: consumer records message id in same txn as its effect (dedupe)
-Kills dual-write inconsistency; delivery is at-least-once.</code></pre>
+Kills dual-write inconsistency; delivery is at-least-once.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Relay options: polling publisher (SELECT unpublished rows every 100 ms–1 s, publish, mark sent) — simple, adds latency and DB load; change data capture (Debezium reading the WAL) — low latency, no polling, more infrastructure. Ordering: publish in outbox insertion order per aggregate to preserve per-key ordering; use a monotonically increasing sequence. Cleanup: delete/archive published rows to keep the table small, with indexes on unpublished rows.</p>
 <pre><code>BEGIN;
@@ -577,7 +607,19 @@ Consumer inbox: BEGIN; INSERT INTO inbox(message_id) -- PK violation = duplicate
 <p><strong>Q: How preserve ordering?</strong> A: Single relay publishing in insertion order, partition broker by aggregate ID, consumers process per key sequentially.</p>
 <p><strong>Q: Inbox table growth?</strong> A: Prune IDs older than the broker's redelivery horizon; the dedupe window only needs to cover possible duplicates.</p>
 <p>Schema management for outbox events mirrors API versioning: additive changes are safe, removals and semantic changes need new event types or version fields, and consumers must tolerate unknown fields. Because outbox rows may sit unpublished during relay outages, deploy order matters — consumers that understand the new schema should ship before producers emit it. Retention of published rows also has a debugging benefit: keeping a day of outbox history lets operators replay events to a rebuilt consumer without returning to the source tables. Treat the outbox as an event log with a retention policy, not merely a transient queue.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The outbox works because it reduces two atomicity domains to one. A dual write needs the conjunction "database commit \(\land\) broker publish" to be atomic across systems that share no transaction manager; any crash between the two operations breaks the conjunction, and no ordering of the operations fixes it, because whichever runs second can be lost. Writing the event as a row inside the database transaction makes the conjunction local: commit implies the event exists durably, and publication becomes a separate at-least-once relay problem, which is solvable by retry. Formally the guarantee chain is</p>
+<div class="math-display">\[\text{commit} \Rightarrow \text{outbox row durable} \Rightarrow \text{eventually published} \Rightarrow \text{inbox dedupes} \Rightarrow \text{effect once}\]</div>
+<p>where the middle implication is liveness (the relay must keep running) and the last is safety (the inbox insert and the effect commit atomically, so a duplicate delivery finds the message ID already present). Note what is not guaranteed: publication latency, and ordering across aggregates unless the relay and partitioning enforce it.</p>
+<p>Relay throughput sizing is a queueing exercise. If events are generated at rate \(\lambda\) and the relay publishes batches of size \(B\) with per-batch cost \(t_b\) (query, publish, mark), stability requires \(\lambda t_b / B &lt; 1\), and polling with interval \(T\) adds average latency \(T/2\) plus batch drain time. The outbox table itself is a write-ahead log with retention: at row size \(s\) and retention \(R\) seconds, steady-state size is \(\lambda s R\) bytes before indexes, which is why cleanup policy is a capacity decision, not housekeeping.</p>
+<p><strong>Second worked example (hypothetical).</strong> A payments ledger service emits \(350\) events/sec, each outbox row about \(600\) bytes with payload and indexes. A polling relay every \(500\) ms sees batches near \(175\) rows; publish-plus-mark takes \(40\) ms, so relay utilisation is \(0.04/0.5 = 8\%\) and mean added latency is about \(250\) ms. During a broker outage of \(20\) minutes, the backlog grows to \(350 \times 1200 = 420{,}000\) rows, roughly \(250\) MB — harmless. The sensitivity appears at catch-up: if the relay can publish \(5{,}000\) rows/sec, draining takes \(420{,}000/(5{,}000-350) \approx 90\) seconds, during which consumers see events up to \(20\) minutes stale; downstream fraud checks keyed on event time must tolerate that or use ledger timestamps, not arrival time. Switching to CDC relay cuts normal latency to tens of milliseconds but does not change the outage arithmetic — backlog is \(\lambda \times \text{outage}\) regardless of relay type, so retention and disk headroom should be sized for the longest broker outage you intend to survive, say \(4\) hours: \(350 \times 14{,}400 \times 600 \approx 3\) GB.</p>
+<p>Edge cases: marking rows published before broker acknowledgement reintroduces loss; marking after acknowledgement creates duplicates, which is the correct trade only if consumers truly dedupe. Multiple relay instances polling the same table need row claiming (<code>FOR UPDATE SKIP LOCKED</code> or partitioning by aggregate) or they will publish duplicates and possibly reorder per-aggregate events. Clock-based ordering of outbox rows is unsafe under concurrent transactions committing out of timestamp order; use a sequence assigned at insert, accepting gaps from rolled-back transactions. Inbox pruning before the broker's maximum redelivery horizon — including manual replay during incident recovery — silently converts duplicates back into double effects.</p>
+<p>Decision rules: choose polling when added latency of \(100\)–\(500\) ms is acceptable and \(\lambda\) is below a few thousand/sec; choose CDC when latency must stay under about \(50\) ms or polling load on the primary is measurable. Keep unpublished-row indexes partial, alert on oldest-unpublished age (for example \(&gt;60\) s) rather than row count, and size retention as \(\lambda s R\) with \(R\) covering replay debugging needs, typically \(24\)–\(72\) hours. If a consumer cannot dedupe, the outbox alone does not make the pipeline safe — fix the consumer first.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://microservices.io/patterns/data/transactional-outbox.html">Transactional outbox pattern reference</a></li>
+<li><a href="https://debezium.io/documentation/">Debezium change data capture documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Write data + outbox row in one local transaction; relay publishes at-least-once.</li>
 <li>Inbox: message ID + effects in one transaction; duplicates skipped.</li>
@@ -585,7 +627,7 @@ Consumer inbox: BEGIN; INSERT INTO inbox(message_id) -- PK violation = duplicate
 <li>Clean published rows; index unpublished; order per aggregate.</li>
 </ul></article><nav class='pager'><a href='0132-saga-pattern-choreography-vs-orchestration.html'>&larr; Saga pattern: choreography vs orchestration</a><a class='next' href='0134-exactly-once-semantics-the-honest-version.html'>Exactly-once semantics: the honest version &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

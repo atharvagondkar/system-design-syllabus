@@ -4,6 +4,9 @@
 <title>Ordering guarantees: per-key, causal, total order · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="ordering-guarantees-per-key-causal-total-order">Ordering guarantees: per-key, causal, total order</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Ordering guarantees: per-key, causal, total order</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,641 words · ~8 min read</div><article><h1 id="ordering-guarantees-per-key-causal-total-order">Ordering guarantees: per-key, causal, total order</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Ordering guarantees specify the sequence in which operations or messages are observed. <strong>Total order</strong>: all observers see all operations in one identical sequence. <strong>Per-key (partition) order</strong>: operations on the same key are ordered; different keys interleave arbitrarily. <strong>Causal order</strong>: if operation A causally precedes B (B's author had seen A), everyone observes A before B; concurrent operations may order differently per observer. <strong>FIFO order</strong>: messages from one sender arrive in send order. Stronger ordering costs throughput and availability; the design task is choosing the weakest order the product actually needs.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Most systems do not need a global sequence of everything; they need the sequence that protects their invariants. A bank needs order per account, not between unrelated accounts. A chat room needs a shared order per room so everyone reads the same conversation, but rooms are independent. Forcing total order across all keys creates a single sequencing bottleneck — one leader, one partition — whose throughput caps the system and whose failure halts everything.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Per-key order:   key K events --&gt; one partition --&gt; in order
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Per-key order: key K events</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">one partition</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">in order</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Causal order: reply after parent, across keys (vector/HLC stamps)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Total order: single sequence for all (one partition/leader, bottleneck)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">No order: max parallelism, consumer must tolerate any sequence</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Per-key order:   key K events --&gt; one partition --&gt; in order
 Causal order:    reply after parent, across keys (vector/HLC stamps)
 Total order:     single sequence for all (one partition/leader, bottleneck)
-No order:        max parallelism, consumer must tolerate any sequence</code></pre>
+No order:        max parallelism, consumer must tolerate any sequence</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Mechanisms: single leader/sequencer assigning sequence numbers (total order, bottleneck); partitioning by key with order within partition (Kafka partitions, Kinesis shards — per-key order, parallel across keys); vector clocks/dependency tracking for causal order without coordination; consensus log for total order with fault tolerance (Raft/Paxos). Ordering interacts with retries: a retried message can arrive after its successor unless producers are idempotent and consumers dedupe by sequence.</p>
 <pre><code>Total order throughput ceiling: sequencer rate, e.g. 50k-200k ops/sec per leader
@@ -575,7 +598,20 @@ Kafka: order guaranteed within a partition only; key choice defines the ordering
 <p><strong>Q: Ordering and exactly-once interaction?</strong> A: Idempotent producers preserve order across retries within Kafka; consumers still need dedupe for effectively-once effects.</p>
 <p>Ordering decisions should be recorded per data flow, because defaults differ by platform and are easy to misremember: SQS standard queues offer best-effort ordering while FIFO queues order per message group; Kafka orders per partition; RabbitMQ orders per queue with single-consumer caveats. A design that assumes ordering the platform does not provide fails intermittently under retries and scaling events — the hardest class of bug to reproduce. Where ordering matters, add sequence numbers and consumer-side gap handling so violations are detected loudly rather than absorbed silently into corrupted state.</p>
 <p>Ordering also interacts with schema and versioning: consumers applying events out of order may encounter newer schema versions before older ones, so tolerant readers and explicit event versions are part of ordering design. Documenting the ordering scope on each topic or queue — total, per-key with the key named, causal, or none — prevents consumers from silently assuming stronger guarantees than producers provide.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Ordering guarantees form a lattice of how much concurrency they forbid. Total order serialises everything: one sequence, one bottleneck, throughput capped by the sequencer. Per-key order serialises only within a key, so with \(P\) partitions the ceiling is roughly \(P\) times the per-partition rate, provided load spreads evenly. Causal order forbids only inversions of cause and effect: if \(a \rightarrow b\) in the happens-before relation, no observer sees \(b\) before \(a\), but concurrent events may appear in any order. The metadata cost differs sharply. A total order needs one sequence number; per-key order needs one per key; causal order needs dependency information — a vector clock of dimension equal to the number of participants, or explicit dependency lists — because "what had the author seen?" must travel with each event.</p>
+<p>The throughput derivation for per-key order is a load-balance bound. If key frequencies follow a skewed distribution and the hottest key carries fraction \(h\) of traffic \(\lambda\), then no partitioning scheme beats the single-partition ceiling for that key:</p>
+<div class="math-display">\[\lambda_{\max} \le \frac{\mu_{\text{partition}}}{h}\]</div>
+<p>where \(\mu_{\text{partition}}\) is per-partition consumer throughput. Adding partitions helps only until the hot key dominates; after that, ordering scope itself is the limit and must be renegotiated (sub-keys, commutative operations, or accepting the cap).</p>
+<p><strong>Second worked example (hypothetical).</strong> A live-chat platform handles \(25{,}000\) messages/sec across rooms; messages within a room must appear in one shared order, rooms are independent — per-key order with room ID as key. With \(64\) partitions each sustaining \(2{,}000\) messages/sec of consumer work, aggregate capacity is \(128{,}000\)/sec, ample. But a single viral room generating \(6{,}000\) messages/sec exceeds one partition's \(2{,}000\)/sec: its lag grows by \(4{,}000\) messages/sec, reaching \(240{,}000\) queued messages after a minute, while other partitions idle. Sensitivity: raising per-partition throughput to \(6{,}500\)/sec via batching fixes this room but not the next; splitting the room into sub-keys breaks the shared-order requirement unless a merge step re-sequences, reintroducing a sequencer for that room alone. Causal order would not satisfy the product either — two concurrent messages in one room could render in different orders for different viewers, which users perceive as inconsistency. The honest options are a faster per-key path, admission control on mega-rooms, or relaxing the guarantee for rooms above a size threshold, stated explicitly.</p>
+<p>There is also a replay dimension: rebuilding a consumer from the log reproduces per-key order only if partitioning by the same key is preserved during reprocessing, and changing partition count mid-stream can split one key's history across partitions, so partition-count changes need a migration plan that drains or dual-writes. Ordering guarantees should therefore be specified together with retention and replay behaviour, not as an isolated broker setting.</p>
+<p>Edge cases: retries reorder unless the producer is idempotent or the consumer buffers by sequence number; a gap policy (wait how long for missing sequence \(s+1\)?) trades latency against completeness and must be decided before incidents. Rebalancing and partition reassignment can deliver a key's events to two consumers concurrently during handover, breaking per-key order at the application layer even though the broker kept its promise. Clock timestamps are not an ordering mechanism: skew makes "sort by timestamp" silently wrong, and hybrid logical clocks only bound the error. Schema evolution interacts too — out-of-order delivery means newer event versions can arrive before older ones, so consumers need tolerant readers.</p>
+<p>Decision rules: write the ordering scope on every topic and queue — total, per-key with the key named, causal, FIFO per sender, or none — and review consumer parallelism against it. Size partitions from the hot-key bound \(\mu/h\), not from average load; if \(h\) exceeds about \(5\%\) at target scale, design the hot-key escape hatch early. Use per-key sequence numbers wherever loss or reordering would corrupt state, with gap alerts. Pay for total order only when a single state machine genuinely requires it: consensus logs, global ledgers, configuration versions.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://www.rabbitmq.com/docs">RabbitMQ documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Total &gt; per-key &gt; causal/FIFO &gt; none, in strength and in cost.</li>
 <li>Partitioning by key is the standard per-key ordering mechanism; hot keys cap out.</li>
@@ -583,7 +619,7 @@ Kafka: order guaranteed within a partition only; key choice defines the ordering
 <li>Retries and parallel consumers are where ordering quietly breaks.</li>
 </ul></article><nav class='pager'><a href='0134-exactly-once-semantics-the-honest-version.html'>&larr; Exactly-once semantics: the honest version</a><a class='next' href='0136-idempotent-consumers-and-dedupe-stores.html'>Idempotent consumers and dedupe stores &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

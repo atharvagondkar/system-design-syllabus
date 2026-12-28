@@ -4,6 +4,9 @@
 <title>Kafka consumer groups, offsets and rebalancing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="kafka-consumer-groups-offsets-and-rebalancing">Kafka consumer groups, offsets and rebalancing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Kafka consumer groups, offsets and rebalancing</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,477 words · ~7 min read</div><article><h1 id="kafka-consumer-groups-offsets-and-rebalancing">Kafka consumer groups, offsets and rebalancing</h1>
 <blockquote>7.2 Kafka &amp; stream processing · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A Kafka <strong>consumer group</strong> is a set of consumers cooperatively reading a topic: each partition is assigned to exactly one consumer in the group, so the group collectively processes every record once (at-least-once), while different groups each receive the full stream independently. <strong>Offsets</strong> record each group's progress per partition, committed to the <code>__consumer_offsets</code> topic. <strong>Rebalancing</strong> redistributes partitions when consumers join, leave or are declared dead — the mechanism that provides elasticity and fault tolerance, and the source of many operational incidents.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Consumer groups give Kafka both queue semantics (within a group, work divides) and pub-sub semantics (across groups, everyone sees everything), with offsets replacing per-message acknowledgement. The group coordinator assigns partitions; consumers heartbeat to prove liveness; missed heartbeats or poll timeouts trigger rebalance. Rebalancing is where theory meets operations: during eager rebalancing all consumers stop processing, and flapping consumers cause rebalance storms that halt consumption entirely.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Topic P0 P1 P2 P3 --&gt; Consumer group: C1[P0,P1] C2[P2] C3[P3]
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Topic P0 P1 P2 P3</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Consumer group: C1[P0,P1] C2[P2] C3[P3]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">each partition: exactly one consumer per group; offsets committed</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">member joins/leaves/dies</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">rebalance partitions (pause risk)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">KIP-848 (Kafka 4.0 GA): broker-side incremental assignment, opt-in client.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Topic P0 P1 P2 P3 --&gt; Consumer group: C1[P0,P1] C2[P2] C3[P3]
   each partition: exactly one consumer per group; offsets committed
   member joins/leaves/dies --&gt; rebalance partitions (pause risk)
-KIP-848 (Kafka 4.0 GA): broker-side incremental assignment, opt-in client.</code></pre>
+KIP-848 (Kafka 4.0 GA): broker-side incremental assignment, opt-in client.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Assignment strategies: range, round-robin, sticky, and cooperative-sticky (incremental rebalancing — only moving partitions pause, others keep consuming; the modern default recommendation). Key parameters: <code>session.timeout.ms</code> (heartbeat liveness, broker-side), <code>heartbeat.interval.ms</code>, <code>max.poll.interval.ms</code> (maximum time between polls before consumer is considered dead — long processing must respect it or pause partitions), <code>max.poll.records</code>.</p>
 <pre><code>Parallelism ceiling: consumers beyond partition count sit idle
@@ -577,6 +600,18 @@ Static membership (group.instance.id): restarts rejoin without triggering rebala
 <p>Offset management strategy deserves explicit choice per consumer: commit synchronously after each batch for simplicity, asynchronously for throughput with duplicate tolerance, or transactionally with output production for exactly-once stream processing. Consumer lag alerting should use time-based lag (how old is the next record) alongside record-count lag, because a million small records and a thousand large ones imply very different recovery times. Partition assignment also interacts with key-based state: sticky assignment preserves local caches and state stores across rebalances, which matters greatly for stateful consumers. Finally, group coordinator load and offset-topic health are cluster concerns; thousands of groups committing frequently can bottleneck coordinators if commit intervals are careless.</p>
 <p>Consumer deployment practice matters as much as configuration: rolling restarts one instance at a time, waiting for lag to recover between restarts, and avoiding deploys during peak lag. Autoscaling consumers on lag metrics works only up to partition count, beyond which partitions must increase first.</p>
 <p>Rebalance behaviour should be load-tested before production: kill consumers under peak throughput, measure lag growth and recovery time, and verify no duplicate-processing assumptions break. Consumer groups that only ever rebalance during incidents are untested exactly where it matters. Static membership, cooperative rebalancing and conservative session timeouts are cheap insurance, but only drills prove the combination works with real processing times, real payload sizes and real downstream latency. Include deploy-time restarts in the drill, since rolling deploys are the most frequent rebalance trigger in practice.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A consumer group is best modelled as \(P\) independent queues (the partitions) served by \(C\) workers, with the hard constraint that a queue has exactly one server at a time. If partition \(i\) receives records at rate \(\lambda_i\) and its assigned consumer drains that partition at rate \(\mu_i\), lag on that partition obeys a fluid equation: it grows whenever arrival exceeds service and shrinks otherwise. Group-level throughput is therefore not \(C\) times single-consumer throughput in general; it is bounded by the slowest partition assignment. With balanced partitions and \(C \le P\), each consumer holds either \(\lfloor P/C \rfloor\) or \(\lceil P/C \rceil\) partitions, so the busiest consumer carries a fraction \(\lceil P/C \rceil / (P/C)\) more than the mean — an imbalance that is severe when \(P/C\) is small and non-integer (for example \(P=10\), \(C=6\) gives some consumers two partitions and others one, a 2:1 load ratio before any key skew).</p>
+<div class="math-display">\[\frac{dL_i}{dt} = \lambda_i - \mu_i, \qquad \mu_{\text{group}} \le \sum_i \min(\lambda_i, \mu_i), \qquad T_{\text{catch-up}} = \frac{L}{\mu - \lambda} \;\; (\mu &gt; \lambda)\]</div>
+<p>The catch-up formula is the one that matters during incidents: recovery time depends on <em>headroom</em> \(\mu - \lambda\), not on raw capacity, so a group running at 90% utilisation recovers from a backlog nine times more slowly than one at 50%. Rebalancing enters the same equation as a service interruption: an eager rebalance sets \(\mu = 0\) for the whole group for its duration, while cooperative-sticky assignment only zeroes service on the partitions actually moving. Detection latency adds a third term — a dead consumer's partitions stay unserved until <code>session.timeout.ms</code> expires (heartbeat path) or <code>max.poll.interval.ms</code> expires (poll path), whichever mechanism fires first, so worst-case stall is roughly the larger configured timeout plus rebalance duration.</p>
+<p><strong>Second worked example (hypothetical).</strong> Consider a hypothetical click-attribution group: 96 partitions, 24 consumers, ingest \(\lambda = 48{,}000\) records/sec, each consumer sustaining 2,600 records/sec. Capacity is \(24 \times 2{,}600 = 62{,}400\)/sec, utilisation \(48{,}000/62{,}400 \approx 77\%\), headroom 14,400/sec. One consumer dies; until detection (say 45 s session timeout) its 4 partitions accumulate \(4 \times 500 \times 45 = 90{,}000\) records of extra lag, and after reassignment the survivors (capacity \(23 \times 2{,}600 = 59{,}800\)/sec) need \(90{,}000 / 11{,}800 \approx 7.6\) s to drain it — trivial. Sensitivity: raise ingest to 58,000/sec (93% utilisation) and the same failure leaves headroom of only 1,800/sec after reassignment, stretching drain time to 50 s; at 60,000/sec the surviving group can never catch up (\(\mu &lt; \lambda\)) and lag grows without bound until the consumer is replaced. The lesson is that consumer count should be sized for \(N-1\) (or \(N-2\) during deploys) capacity, not for steady state.</p>
+<p>Edge cases cluster around the two liveness mechanisms disagreeing. A consumer in a long garbage-collection pause stops heartbeating but may resume and try to commit offsets for partitions already reassigned; Kafka fences this with generation IDs, rejecting commits from stale generations, which is correct but surfaces as <code>CommitFailedException</code> that applications often log as data loss. A consumer that polls rarely because one record triggers a slow external call is evicted by <code>max.poll.interval.ms</code> even though it is healthy — the fix is bounding per-poll work, since worst-case poll gap is approximately <code>max.poll.records</code> × worst per-record latency. Static membership has its own trap: a permanently dead member with <code>group.instance.id</code> keeps its partitions reserved until session timeout, so static membership trades deploy smoothness for slower genuine-failure recovery. Finally, offset commits are themselves writes to <code>__consumer_offsets</code>; thousands of groups committing every second can make the coordinator, not the data path, the bottleneck.</p>
+<p>Decision rules with concrete thresholds: keep steady-state utilisation at or below ~70% of group capacity so an \(N-1\) failure still leaves positive headroom; choose partition count so \(P/C\) is an integer or large (imbalance below ~10%), and never expect benefit from \(C &gt; P\). Set <code>max.poll.records</code> such that records × p99 per-record latency stays under half of <code>max.poll.interval.ms</code>. Alert on time-lag (age of next record) exceeding your freshness SLO and on rebalance rate above roughly 1 per consumer per hour outside deploys. Prefer cooperative-sticky assignment plus static membership for rolling deploys, but shorten <code>session.timeout.ms</code> (e.g. 30–45 s) when static membership is on, so real deaths are detected promptly.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://kafka.apache.org/40/getting-started/upgrade/">Kafka 4.0 upgrade guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Group = queue semantics inside, pub-sub across groups; offsets track progress.</li>
@@ -585,7 +620,7 @@ Static membership (group.instance.id): restarts rejoin without triggering rebala
 <li>Respect max.poll.interval.ms; monitor lag per partition.</li>
 </ul></article><nav class='pager'><a href='0150-kafka-producer-acks-isr-and-durability.html'>&larr; Kafka producer acks, ISR and durability</a><a class='next' href='0152-kafka-retention-compaction-and-tiered-storage.html'>Kafka retention, compaction and tiered storage &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

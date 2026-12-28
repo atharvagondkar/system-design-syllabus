@@ -4,6 +4,9 @@
 <title>Paxos and Multi-Paxos intuition · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="paxos-and-multi-paxos-intuition">Paxos and Multi-Paxos intuition</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Paxos and Multi-Paxos intuition</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,644 words · ~8 min read</div><article><h1 id="paxos-and-multi-paxos-intuition">Paxos and Multi-Paxos intuition</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Paxos is a family of consensus protocols (Lamport, 1989/1998) by which a set of acceptors agrees on a single value — or, in Multi-Paxos, a sequence of values forming a replicated log — despite crash failures and asynchronous message delays. Roles: proposers suggest values, acceptors vote, learners learn the chosen value. Safety (never choosing two different values) holds under any timing; liveness (eventually choosing) requires partial synchrony and a stable leader in practice.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Paxos works by ballot numbers: before proposing, a proposer asks a majority of acceptors to promise not to accept older ballots, and learns any value they may already have accepted. If some acceptor already accepted a value, the proposer must re-propose the most recent such value — this single rule is what prevents two different values both winning. Once a majority accepts a value at some ballot, every future proposer will discover it in its prepare phase and be forced to carry it forward.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Proposer --prepare(ballot n)--&gt; Acceptors (majority promise)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Proposer --prepare(ballot n)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Acceptors (majority promise)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Proposer --accept(value)</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">&gt; Acceptors store if ballot still highest</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Learner reads majority: chosen value is the one majority accepted</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Multi-Paxos: stable leader skips prepare; log = sequence of instances.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Proposer --prepare(ballot n)--&gt; Acceptors (majority promise)
 Proposer --accept(value)------&gt; Acceptors store if ballot still highest
 Learner reads majority: chosen value is the one majority accepted
-Multi-Paxos: stable leader skips prepare; log = sequence of instances.</code></pre>
+Multi-Paxos: stable leader skips prepare; log = sequence of instances.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Phase 1 (Prepare): proposer picks ballot number n (unique, increasing), sends Prepare(n) to acceptors. An acceptor that has not promised a higher ballot replies Promise(n) plus the highest-ballot value it has accepted, if any. Phase 2 (Accept): with promises from a majority, the proposer sends Accept(n, v), where v is the highest-ballot accepted value reported, or its own value if none. Acceptors accept unless they have promised a higher ballot. A value accepted by a majority is chosen.</p>
 <pre><code>Safety core: any two majorities intersect
@@ -575,7 +598,22 @@ Multi-Paxos: stable leader runs Phase 1 once, then Phase 2 per log slot
 <p><strong>Q: Why is Paxos called hard to implement?</strong> A: The core algorithm is small, but membership, persistence, log management and liveness engineering dominate real systems.</p>
 <p><strong>Q: Where is Paxos used?</strong> A: Google Chubby/Spanner, and Paxos variants underpin many coordination and storage systems; etcd/ZooKeeper use Raft/ZAB relatives instead.</p>
 <p>The Paxos literature rewards one careful reading of Lamport's Paxos Made Simple, then the engineering papers: Chubby for coarse-grained locking, Spanner for Paxos groups plus TrueTime, and Flexible Paxos for quorum trade-offs. In interviews, the goal is rarely to reproduce the full protocol; it is to explain majority intersection, the adopt-previous-value rule, and why leadership is a liveness mechanism rather than a safety requirement. Candidates who can also contrast Paxos with two-phase commit's blocking behaviour usually satisfy the depth being probed.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="the-invariant-behind-the-adopt-previous-value-rule">The invariant behind the adopt-previous-value rule</h3>
+<p>Paxos safety rests on one invariant: if a value \(v\) has been chosen — accepted by a majority at some ballot — then every higher ballot that reaches the accept phase proposes \(v\). The proof is inductive. Consider the first ballot \(n\) greater than the ballot at which \(v\) was chosen whose proposer might propose something else. Its prepare quorum \(Q_1\) and the majority \(Q_2\) that accepted \(v\) intersect in at least one acceptor, which reports an accepted value with some ballot \(n' &lt; n\). The proposer must adopt the value reported with the highest ballot. Suppose that highest reported ballot is \(n''\) with value \(v' \ne v\). Then \(v'\) was accepted at ballot \(n''\), and by minimality of \(n\) — no ballot between the choosing of \(v\) and \(n\) proposed a different value — \(v'\) must equal \(v\), a contradiction. Hence the proposer adopts \(v\), completing the induction. Notice what the proof consumes: quorum intersection, acceptor memory of the highest accepted ballot, and the adoption rule. Remove any one and two values can be chosen.</p>
+<div class="math-display">\[|Q_1 \cap Q_2| \ge |Q_1| + |Q_2| - N &gt; 0 \quad\text{when}\quad |Q_1|, |Q_2| &gt; \frac{N}{2}, \qquad \text{Flexible Paxos: } |Q_1| + |Q_2| &gt; N\]</div>
+<p>Flexible Paxos reads the same inequality more loosely: prepare and accept quorums need only intersect each other, so with \(N=5\) a prepare quorum of 4 permits an accept quorum of 2, trading slower leader takeover for faster steady-state decisions.</p>
+<h3 id="second-worked-example-hypothetical-duelling-proposers-and-ballot-cost">Second worked example (hypothetical): duelling proposers and ballot cost</h3>
+<p>Hypothetical: two proposers, \(P\) and \(Q\), compete to choose a configuration value among 5 acceptors with 2 ms round trips. \(P\) prepares ballot 10 and wins promises from 3 acceptors; before its accept messages land, \(Q\) prepares ballot 11, wins promises from 3 acceptors (overlapping \(P\)'s set), and thereby blocks \(P\)'s accepts, since those acceptors now reject ballots below 11. \(P\) retries at ballot 12 and blocks \(Q\) in turn. Each duel cycle costs two round trips, about 4 ms, and chooses nothing. If both retry immediately with deterministic timing, they can livelock indefinitely — safety intact, progress zero. Sensitivity: adding randomised backoff uniform on 0–20 ms makes the probability of repeated collision fall geometrically; with backoff windows doubling per retry (10, 20, 40 ms), expected time to a stable proposer is a few tens of milliseconds. Contrast a stable Multi-Paxos leader: after one prepare phase, each log slot costs a single accept round trip, so at 2 ms per round trip with pipelining of 100 in-flight slots, throughput reaches roughly 50,000 decisions/sec, bounded by acceptor fsync rather than protocol rounds.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Acceptor state loss is fatal in a specific way: an acceptor that forgets a promise after restart can accept a lower ballot it had promised to reject, potentially letting a second value reach a majority. Hence promises and accepted values must be persisted before replying, and acceptor disks are part of the safety argument. Ballot-number exhaustion and reuse are quieter edges: ballots are usually structured as \((\text{counter}, \text{proposer id})\) pairs, and a proposer that restarts with a reset counter can reissue an old ballot with a different value, breaking the invariant that a ballot names one proposal. Learner gaps are the Multi-Paxos edge: slots can be chosen out of order or left empty by a crashed leader, so a new leader must fill holes with no-ops or previously accepted values before the log prefix is executable.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Reach for Paxos-family protocols when a small set of decisions — leader identity, configuration, lock ownership — must never diverge, and accept that a stable leader will be engineered around it for liveness. Prefer Raft for a new replicated log unless a specific Paxos property is needed, such as Flexible Paxos quorum asymmetry or leaderless single-decree decisions. Size acceptor sets at 3 or 5; larger sets buy fault tolerance at linear message cost per phase and rarely pay off beyond 5. Persist acceptor state with fsync before every promise or accept reply, and treat any proposal to relax that as a safety change requiring proof, not a performance tweak. Structure ballots as monotonically increasing pairs with proposer identity, persisted across restarts.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://lamport.azurewebsites.net/pubs/paxos-simple.pdf">Lamport, "Paxos Made Simple"</a></li>
+<li><a href="https://dl.acm.org/doi/10.1145/568425.568433">ACM record for "Paxos Made Simple" (DOI 10.1145/568425.568433)</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Prepare (promise + report accepted) then Accept; majority intersection gives safety.</li>
 <li>Proposer must re-propose highest-ballot accepted value if any exists.</li>
@@ -584,7 +622,7 @@ Multi-Paxos: stable leader runs Phase 1 once, then Phase 2 per log slot
 <li>Safety always; liveness needs partial synchrony and a leader.</li>
 </ul></article><nav class='pager'><a href='0124-raft-leader-election-log-replication-safety.html'>&larr; Raft: leader election, log replication, safety</a><a class='next' href='0126-leader-election-patterns-and-split-brain-prevention.html'>Leader election patterns and split-brain prevention &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#the-invariant-behind-the-adopt-previous-value-rule'>The invariant behind the adopt-previous-value rule</a><a class='toc-3' href='#second-worked-example-hypothetical-duelling-proposers-and-ballot-cost'>Second worked example (hypothetical): duelling proposers and ballot cost</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

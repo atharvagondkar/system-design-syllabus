@@ -4,6 +4,9 @@
 <title>Vector clocks and version vectors · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="vector-clocks-and-version-vectors">Vector clocks and version vectors</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Vector clocks and version vectors</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,576 words · ~8 min read</div><article><h1 id="vector-clocks-and-version-vectors">Vector clocks and version vectors</h1>
 <blockquote>6.1 Consistency &amp; CAP · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A vector clock gives each process/replica a counter; an event's clock is the vector of counters showing how many events from each participant lie in its causal past. Comparing vectors: if every component of A is ≤ B's (and at least one &lt;), A <strong>happens before</strong> B; if each has some component greater, they are <strong>concurrent</strong> — neither caused the other, so a genuine conflict may exist. A <strong>version vector</strong> applies the same idea per data item, summarising which replica updates a version incorporates.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A single timestamp forces a total order and pretends one of two simultaneous edits won. A vector clock refuses: Alice and Bob editing offline produce incomparable vectors, so the system surfaces both versions for merging instead of silently discarding one. If Bob edited after receiving Alice's version, his vector dominates hers and safely supersedes it. The vector answers "what had I seen when I wrote this?"</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Node A: [A:2, B:1]     Node B: [A:1, B:3]     concurrent: neither dominates
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Node A: [A:2, B:1] Node B: [A:1, B:3] concurrent: neither dominates</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Node C: [A:2, B:3] dominates both: causally later, wins silently</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Vector clock per version detects concurrency vs causality.</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Cost: size grows with writers; siblings need merge policy.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Node A: [A:2, B:1]     Node B: [A:1, B:3]     concurrent: neither dominates
 Node C: [A:2, B:3]     dominates both: causally later, wins silently
 Vector clock per version detects concurrency vs causality.
-Cost: size grows with writers; siblings need merge policy.</code></pre>
+Cost: size grows with writers; siblings need merge policy.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Each process increments its own component per event; messages carry the sender's vector; receivers merge by component-wise maximum, then increment their own component.</p>
 <pre><code>V(a) &lt;= V(b) component-wise, V(a) != V(b)  =&gt;  a happens-before b
@@ -578,7 +595,18 @@ C merges, writes:    [1,1,1]   dominates both -&gt; resolved</code></pre>
 <p><strong>Q: 10,000 writers?</strong> A: Impractical raw; use dotted version vectors, interval tree clocks, or a small replica component set with client context.</p>
 <p><strong>Q: NTP needed?</strong> A: No — causality comes from message exchange, immune to clock skew.</p>
 <p>Testing vector-clock logic deserves property-based tests: generate random event graphs, apply updates in shuffled orders, and assert dominance and concurrency classifications match the causal graph. Edge cases cluster around pruning, ID reuse and client context handling rather than the comparison rule itself. In interviews, mentioning how you would test conflict detection — especially that concurrent writes are never silently dropped — is often more convincing than reciting the merge rule, because it shows the guarantee is treated as a correctness property rather than a data-structure detail.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A version vector \(V\) summarises a causal history: component \(V[i]\) counts updates from replica \(i\) included in this version, so the history is the set \(H(V) = \{(i,k) : 1 \le k \le V[i]\}\). Dominance is set inclusion in disguise — \(V \le W\) component-wise exactly when \(H(V) \subseteq H(W)\) — and concurrency is incomparability: neither history contains the other, so each version includes an update the other lacks. Merge is component-wise maximum because \(H(\max(V,W)) = H(V) \cup H(W)\), the smallest history containing both. This derivation shows both the power and the cost: the vector is a compressed representation of a set of updates, compression works only because each replica's updates are numbered contiguously, and the representation size is \(O(m)\) in the number of distinct writers \(m\) whose updates appear. Pruning an entry \((i, V[i])\) discards the knowledge that those updates were seen, so a later comparison may classify a descendant as concurrent — a false conflict, safe but wasteful — while the dangerous direction, classifying concurrent versions as ordered, cannot result from pruning alone. Dotted version vectors fix a subtler flaw: when two clients write through the same replica without reading each other, plain vectors can make one appear to dominate the other; adding a dot naming the specific write event restores exactness:</p>
+<div class="math-display">\[V \le W \iff \forall i,\ V[i] \le W[i] \iff H(V) \subseteq H(W), \qquad V \sqcup W = (\max(V[i], W[i]))_i\]</div>
+<p>Comparison is also \(O(m)\), taxing bandwidth and CPU.</p>
+<p><strong>Second worked example (hypothetical).</strong> Consider a hypothetical shared-notes product, distinct from the shopping-cart case above: notes replicated across 4 server regions, but edited from many client devices, with the server regions as vector components. Each version vector is 4 counters; encoded compactly with region IDs, about 40 bytes against a note body averaging 2 KB — 2% overhead, negligible. Conflict rate is the real variable: if a note is edited \(\mu = 2\) times per hour from different regions and replication lag is 300 ms, the chance two edits are concurrent is roughly \(\mu \times L\) per edit, about \(2 \times 0.3/3600 \approx 0.017\%\) — siblings are rare and a merge UI is almost never shown. Sensitivity: during a 30-minute regional partition, concurrent edits accumulate deterministically — every note edited on both sides returns siblings on healing, so if 1% of 50,000 active notes were edited in both partitions, 500 notes need merging at once, and the merge path, however rarely exercised normally, must handle a burst without data loss. If instead clients were vector components, a note edited from 200 devices over its life would carry 200 entries, roughly 2 KB of metadata rivalling the body, and comparisons would cost 50 times more — the quantitative reason components should be servers, not clients, with client context carried as the vector the client last read. Pruning is exact here because the writer set is closed.</p>
+<p>Edge cases revolve around identity and context handling. If a client writes without returning the causal context it read, its update looks concurrent with everything, manufacturing siblings from ordinary sequential edits — the most common production cause of sibling storms. Replica replacement reusing an ID with a reset counter makes new updates appear older than they are, potentially causing them to be discarded as dominated; IDs must be unique across incarnations or counters must persist. Garbage-collecting tombstones and old versions before all replicas have seen them breaks the history-inclusion logic, resurrecting deleted values. Concurrent writes to disjoint fields need not conflict; CRDTs merge those automatically. Vectors detect concurrency but do not rank concurrent versions; last-write-wins discards that information.</p>
+<p>Decision rules: use version vectors when concurrent writes are possible, must not be silently lost, and the component set can be kept small and closed — server replicas, ideally under about 20 components, keeping metadata under roughly 5% of value size. Require clients to echo causal context on every write, and treat missing context as a bug to reject or log, not a default to accept silently. Prune only entries older than the oldest version any replica may still present, and bound sibling counts with alerting: sustained siblings above about 0.1% of reads signal context-handling bugs or partitions, not normal operation. Choose dotted version vectors when multiple clients write through shared replicas, which is most real deployments. If the writer set is large and open (thousands of devices as first-class writers), prefer CRDTs or dependency-list causal consistency over raw vectors. Property-test merge logic over random causal graphs.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.riak.com/riak/kv/2.2.0/learn/concepts/causal-context.html">Riak causal context documentation</a></li>
+<li><a href="https://docs.riak.com/riak/kv/2.1.3/developing/usage/conflict-resolution.html">Riak conflict resolution documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Component-wise ≤ ⇒ happens-before; mixed ⇒ concurrent.</li>
 <li>Increment own component; merge = component-wise max.</li>
@@ -586,7 +614,7 @@ C merges, writes:    [1,1,1]   dominates both -&gt; resolved</code></pre>
 <li>Client echoes read context on write.</li>
 </ul></article><nav class='pager'><a href='0119-quorum-reads-writes-r-w-n.html'>&larr; Quorum reads/writes: R + W &gt; N</a><a class='next' href='0121-lamport-timestamps-and-logical-ordering.html'>Lamport timestamps and logical ordering &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

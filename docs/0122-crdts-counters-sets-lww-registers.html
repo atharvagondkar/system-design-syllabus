@@ -4,6 +4,9 @@
 <title>CRDTs: counters, sets, LWW registers · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="crdts-counters-sets-lww-registers">CRDTs: counters, sets, LWW registers</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>CRDTs: counters, sets, LWW registers</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,671 words · ~8 min read</div><article><h1 id="crdts-counters-sets-lww-registers">CRDTs: counters, sets, LWW registers</h1>
 <blockquote>6.1 Consistency &amp; CAP · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A Conflict-free Replicated Data Type (CRDT) is a data structure replicated across nodes that accept updates independently — including during partitions — and are mathematically guaranteed to converge to the same state once updates are exchanged, with no coordination and no conflict resolution step. The guarantee comes from merge operations that are commutative, associative and idempotent: applying updates in any order, any number of times, yields the same result. State-based CRDTs (CvRDTs) merge whole states via a join operation on a semilattice; operation-based CRDTs (CmRDTs) broadcast operations that commute.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Instead of deciding which of two concurrent writes "won", a CRDT designs the data type so both writes can be kept and combined. A counter is not one number but a per-replica tally: my increments live in my slot, yours in yours, and the total is the sum — merging takes the maximum of each slot, so no increment is ever lost or double-counted. The design move is always the same: replace overwriting with accumulating evidence, and define merge as taking the union/maximum of evidence.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Replica A: counter +3 ----merge----&gt; Replica B: counter +5
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Replica A: counter +3</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">merge</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">&gt; Replica B: counter +5</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Merged state: +8 on both, no coordination, order of merges irrelevant</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">CRDT: merge is commutative/associative/idempotent by construction</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Types: G/PN-counter, OR-set, LWW-register (clock-dependent, lossy)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Replica A: counter +3 ----merge----&gt; Replica B: counter +5
 Merged state: +8 on both, no coordination, order of merges irrelevant
 CRDT: merge is commutative/associative/idempotent by construction
-Types: G/PN-counter, OR-set, LWW-register (clock-dependent, lossy)</code></pre>
+Types: G/PN-counter, OR-set, LWW-register (clock-dependent, lossy)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Canonical types: <strong>G-Counter</strong> (grow-only, per-replica slots, merge = element-wise max, value = sum); <strong>PN-Counter</strong> (two G-Counters, increments minus decrements); <strong>G-Set</strong> (add-only, merge = union); <strong>OR-Set</strong> (observed-remove: each add carries a unique tag, remove deletes only tags it has seen, so a concurrent add survives a remove — "add wins"); <strong>LWW-Register</strong> (value plus timestamp, merge keeps later timestamp — convergent but lossy); <strong>RGA/sequence CRDTs</strong> for collaborative text, where each character has a unique ID and position is derived from causal ordering.</p>
 <pre><code>G-Counter merge:  M[i] = max(A[i], B[i]) for each replica i; value = sum(M)
@@ -573,7 +596,22 @@ Convergence condition: merge commutative + associative + idempotent (join-semila
 <p><strong>Q: State-based vs operation-based?</strong> A: State-based ships whole states (simple, bandwidth-heavy, works over any transport); operation-based ships small operations but needs reliable causal delivery.</p>
 <p><strong>Q: Can a CRDT enforce "username unique"?</strong> A: Not alone — uniqueness is a global invariant; use consensus/unique constraint for claiming, CRDTs for the profile data around it.</p>
 <p>Production CRDT adoption is strongest where offline-first or multi-region active-active writes are core requirements: collaborative editors (Automerge, Yjs), active-active databases (Redis Enterprise, Riak data types), and mobile sync layers. The operational questions to ask are how metadata is compacted, what happens after a replica is offline for weeks, and which invariants the application still enforces elsewhere. A CRDT design review that cannot state its tombstone garbage-collection rule and its invariant boundary is incomplete, however elegant the merge functions look.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="convergence-as-a-lattice-join">Convergence as a lattice join</h3>
+<p>A state-based CRDT is a join-semilattice: a set of states with a partial order \(\sqsubseteq\) ("has seen no more than") and a merge operator \(\sqcup\) returning the least upper bound. Convergence follows from three algebraic properties alone. Commutativity, \(x \sqcup y = y \sqcup x\), makes merge order irrelevant; associativity makes grouping irrelevant; idempotence, \(x \sqcup x = x\), makes duplicate delivery harmless. Because merge only ever moves a replica upward in the lattice, and every update also moves it upward, two replicas that have exchanged all updates must sit at the same least upper bound — there is no other candidate. For a G-Counter with per-replica slots, the order is component-wise: \(A \sqsubseteq B\) iff \(A[i] \le B[i]\) for every replica \(i\), and the join is component-wise maximum. The value \(\sum_i M[i]\) is then monotone, which is precisely the property a grow-only counter needs and precisely what a PN-Counter sacrifices by subtracting a second monotone counter.</p>
+<div class="math-display">\[M = A \sqcup B, \qquad M[i] = \max(A[i], B[i]), \qquad \text{value}(M) = \sum_i M[i], \qquad x \sqcup y = y \sqcup x,\;\; x \sqcup x = x\]</div>
+<p>The OR-Set shows the same pattern with tags: each add of element \(x\) creates a unique tag, the state is a set of (element, tag) pairs plus tombstoned tags, and merge is set union. Remove deletes only tags the remover had observed, so a concurrent add carries a tag the remove never saw and survives.</p>
+<h3 id="second-worked-example-hypothetical-cart-or-set-under-partition">Second worked example (hypothetical): cart OR-Set under partition</h3>
+<p>Hypothetical: a shopping cart is an OR-Set replicated between a phone, a tablet, and a server. The cart holds items \(\{a, b\}\) with tags \(a_1, b_1\). The phone goes offline; on the phone the user removes \(b\) (tombstoning \(b_1\)) and adds \(c\) (tag \(c_1\)). Simultaneously, on the tablet, the user removes \(a\) (tombstoning \(a_1\)) and re-adds \(b\) after noticing it, creating tag \(b_2\). Neither side sees the other's edits. On reconnection, union merge yields live tags \(\{b_2, c_1\}\): \(a\) is gone because its only tag was tombstoned and no concurrent add existed; \(b\) is present because \(b_2\) was concurrent with the phone's remove; \(c\) is present. Sensitivity: if the tablet had merely kept \(b\) without re-adding, \(b\) would be absent after merge, since the phone's remove observed \(b_1\). If instead the cart used an LWW register per item with the phone's clock 90 seconds fast, the phone's removal of \(b\) would beat the tablet's genuinely later re-add, and the item would silently vanish.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>The classic failure is invariant violation despite convergence: two regions each sell the final unit of inventory because a PN-Counter cannot enforce \(\text{value} \ge 0\) without coordination; escrow designs pre-allocate decrement rights per replica to restore the bound. Replica identity churn is a second trap: if every phone install mints a new counter slot, a G-Counter accumulates millions of slots, and merge payloads grow linearly in slot count. Tombstone resurrection is third: collecting a tombstone before a long-offline replica returns lets its stale add reappear, because nothing records that the tag was deleted.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Choose a CRDT when updates commute by design and availability during partition is worth more than invariant enforcement: counters, sets, flags, collaborative text. Reject it, or pair it with escrow/reservation, when a global invariant such as non-negative inventory, unique usernames, or a spending cap must hold at all times. Budget metadata explicitly: if expected lifetime operations exceed roughly 100 times live elements, require a causal-stability garbage-collection mechanism before adopting OR-Set or sequence types. Cap replica identities to a small server set (tens, not millions) for slot-based counters, aggregating device increments at an edge tier. Treat LWW registers as acceptable only when losing a concurrent write is a product decision with a measured loss rate, and require clock-skew monitoring (alert beyond, say, 1 second) wherever LWW decides outcomes.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://crdt.tech/">CRDT research and implementations hub</a></li>
+<li><a href="https://automerge.org/">Automerge, a production CRDT library for collaborative documents</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Convergence from commutative, associative, idempotent merge (join-semilattice).</li>
 <li>G-Counter: per-replica slots, max-merge, sum. OR-Set: tags, add-wins.</li>
@@ -582,7 +620,7 @@ Convergence condition: merge commutative + associative + idempotent (join-semila
 <li>Convergence ≠ invariants: negative inventory and duplicate usernames remain possible.</li>
 </ul></article><nav class='pager'><a href='0121-lamport-timestamps-and-logical-ordering.html'>&larr; Lamport timestamps and logical ordering</a><a class='next' href='0123-tunable-consistency-in-practice-cassandra-dynamodb.html'>Tunable consistency in practice (Cassandra/DynamoDB) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#convergence-as-a-lattice-join'>Convergence as a lattice join</a><a class='toc-3' href='#second-worked-example-hypothetical-cart-or-set-under-partition'>Second worked example (hypothetical): cart OR-Set under partition</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Partition key choice and ordering/skew · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,33 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="partition-key-choice-and-ordering-skew">Partition key choice and ordering/skew</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Partition key choice and ordering/skew</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,733 words · ~9 min read</div><article><h1 id="partition-key-choice-and-ordering-skew">Partition key choice and ordering/skew</h1>
 <h2 id="definition">Definition</h2>
 <p>A partition key is the field whose hash (or range) decides which partition of a topic, table, or shard receives a record. In Kafka, all records with the same key go to the same partition (while partition count is fixed), so ordering is guaranteed only within that key's partition, never across the whole topic. The same choice in DynamoDB, Cassandra, or a sharded database also decides load distribution: a key with few distinct values, or one very popular value, creates a hot partition while others idle.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Think of checkout lanes where everyone with the same surname must use the same lane so their receipts stay in sequence. If surnames are evenly spread, lanes balance. If half the customers share one surname, that lane queues while others are empty, and adding lanes does not help that surname. Partitioning therefore trades two things against each other: the ordering and locality you get by co-locating related records, and the parallelism you lose when related records are concentrated.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Record key --hash--&gt; partition (Kafka: murmur2 mod partition count)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Record key --hash</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">partition (Kafka: murmur2 mod partition count)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Same key: same partition, ordered. Null key: sticky batching.</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Skewed key (one celebrity/tenant): hot partition, consumer lag</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Fix: composite key, key salting + merge, more partitions (ordering cost).</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Record key --hash--&gt; partition (Kafka: murmur2 mod partition count)
   Same key: same partition, ordered. Null key: sticky batching.
 Skewed key (one celebrity/tenant): hot partition, consumer lag
-Fix: composite key, key salting + merge, more partitions (ordering cost).</code></pre>
+Fix: composite key, key salting + merge, more partitions (ordering cost).</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Kafka's default partitioner hashes the key with murmur2 and takes it modulo the partition count; a null key uses a sticky round-robin strategy that fills batches before rotating. Ordering per key holds only if the producer does not reorder retries — set <code>max.in.flight.requests.per.connection</code> appropriately (Kafka's idempotent producer preserves order with up to 5 in flight) and <code>enable.idempotence=true</code>. Consumer parallelism is capped by partition count: extra consumers in a group sit idle.</p>
 <p>Skew is quantified by comparing the busiest partition to the mean:</p>
@@ -572,6 +592,18 @@ usable_parallelism &lt;= total_rate / max_partition_rate   # the hot partition i
 <p><strong>Q2: How do you keep per-user ordering and still scale past one user's volume?</strong> If one user truly exceeds a partition, ordering and parallelism conflict; salt the key and resequence with per-user sequence numbers at the consumer, accepting buffering.</p>
 <p><strong>Q3: What breaks when partition count increases?</strong> The hash modulo changes, so a key moves partition; consumers may see newer events before older ones still in the old partition. Migrate via a new topic or accept a bounded disorder window.</p>
 <p><strong>Q4: When is a null key correct?</strong> When events are independent (metrics, clicks for aggregate counting) and balance matters more than sequence.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Hash partitioning is a balls-into-bins process, and its imbalance can be derived rather than guessed. Throw \(K\) equally weighted keys into \(P\) partitions uniformly at random; the expected load per partition is \(K/P\), but the maximum load concentrates above the mean. For \(K = P\) the classic result is a maximum bin load of about \(\ln P / \ln \ln P\) — with 1,000 keys and 1,000 partitions, the busiest partition holds roughly 4–5 keys while the mean is 1, even with a perfect hash and perfectly uniform keys. Imbalance shrinks only when keys per partition grow: by a Chernoff bound, the relative deviation of a partition's share falls like \(\sqrt{P/K}\), so \(K = 100P\) keys gives typical deviations near 10%, while \(K = 4P\) leaves deviations around 50%. Cardinality is therefore a quantitative requirement, not a qualitative preference.</p>
+<div class="math-display">\[\Pr\!\left[X_i \ge (1+\delta)\frac{K}{P}\right] \le \exp\!\left(-\frac{\delta^2 K}{3P}\right), \qquad \text{usable parallelism} \le \frac{\lambda_{\text{total}}}{\lambda_{\text{max partition}}}\]</div>
+<p>Weighted keys break the uniform assumption entirely. If key popularity follows a Zipf-like distribution, the top key alone can exceed a whole partition's fair share, and no hash function fixes that because the key is indivisible: ordering for that key serialises its traffic onto one partition, one consumer, and (in DynamoDB or Cassandra) one storage node. Salting a hot key into \(S\) buckets divides its rate by roughly \(S\) but converts per-key ordering into \(S\) independent orderings that a reader must merge, and the merge is only correct if records carry sequence numbers or timestamps trustworthy enough to resequence. There is also a second-order effect: partition count multiplies fixed costs — file handles, replication connections, leader elections, and per-partition consumer state — so \(P\) in the thousands per broker slows failover measurably.</p>
+<p><strong>Second worked example (hypothetical).</strong> A hypothetical multiplayer game emits 90,000 events/sec keyed by <code>match_id</code> across 90 partitions: mean 1,000/sec per partition. A tournament final match generates 18,000 events/sec from spectators' reactions, all one key, so one partition receives 18× the mean and its consumer, capable of 4,000/sec, falls behind by 14,000/sec — about 50 million events of lag per hour — while total cluster utilisation looks like a comfortable 25%. Sensitivity: salting only spectator-reaction events by <code>match_id#0..7</code> spreads that key to 2,250/sec per bucket, within consumer capacity, at the cost of merging eight sub-streams for the reaction counter (acceptable, since counts commute). Salting by 4 instead gives 4,500/sec per bucket, still above the 4,000/sec consumer ceiling once background load is added — the salt factor must satisfy \(S \ge \lambda_{\text{hot}} / (\mu_{\text{consumer}} - \lambda_{\text{background}})\), here \(18{,}000/(4{,}000-1{,}000) = 6\), so 8 is the smallest power-of-two choice with headroom. Note that doubling partitions to 180 without salting changes nothing for the hot match: it still hashes to exactly one partition.</p>
+<p>Edge cases hide in key semantics rather than volume. A key that is unique per record (a UUID event id) balances perfectly but provides no useful ordering and destroys locality for joins and compaction — a compacted topic keyed by unique ids never compacts. Null keys in Kafka get sticky batching, which balances throughput but can still skew if producers are few, since each producer sticks to one partition per batch window. Composite keys must be checked component by component: <code>(country, user_id)</code> is fine, but if the hash uses only a prefix in some systems (Cassandra partition key vs clustering columns), the effective key is just <code>country</code>. Time-based keys (<code>date</code>) concentrate all current writes on one partition — the classic hot-partition anti-pattern in time-series tables — unless bucketed. Finally, key distributions drift: a tenant that is 2% of traffic at launch can be 40% after one enterprise deal, so skew is a monitored property, not a design-time constant.</p>
+<p>Decision rules: require distinct keys \(K \ge 50\)–\(100 \times P\) for hash balance within roughly ±15%; measure skew ratio (max/mean partition rate) continuously and investigate above 1.5, act above 2. Before choosing a key, estimate the largest single key's share; if it exceeds \(1/P\) of traffic by more than the consumer headroom allows, plan salting or a dedicated path from day one. Size \(P\) for target throughput divided by per-partition consumer throughput, times a growth factor of 2–3, because increasing \(P\) later remaps keys and breaks ordering across the change. Never key by a mutable field, a low-cardinality status, or a bare timestamp.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.Partitions.html">Amazon DynamoDB partitions and data distribution</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Ordering scope = one partition = one key value; never topic-wide.</li>
@@ -582,7 +614,7 @@ usable_parallelism &lt;= total_rate / max_partition_rate   # the hot partition i
 <li>Partition-count increases remap keys and break per-key ordering across the change.</li>
 </ul></article><nav class='pager'><a href='0152-kafka-retention-compaction-and-tiered-storage.html'>&larr; Kafka retention, compaction and tiered storage</a><a class='next' href='0154-schema-registry-and-event-schema-evolution.html'>Schema registry and event schema evolution &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

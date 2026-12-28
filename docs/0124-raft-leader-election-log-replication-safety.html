@@ -4,6 +4,9 @@
 <title>Raft: leader election, log replication, safety · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,43 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="raft-leader-election-log-replication-safety">Raft: leader election, log replication, safety</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Raft: leader election, log replication, safety</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,769 words · ~9 min read</div><article><h1 id="raft-leader-election-log-replication-safety">Raft: leader election, log replication, safety</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Raft is a consensus algorithm for replicating a log across servers so they behave as one reliable state machine despite crashes. It decomposes consensus into leader election, log replication and safety rules. At any time each server is leader, follower or candidate; time is divided into terms, each with at most one leader. Clients send commands to the leader, which appends them to its log, replicates to followers, and marks entries committed once a majority stores them; committed entries are applied to the state machine in order on every server.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Raft's insight is understandability through a strong leader: instead of peers negotiating every decision, one leader sequences everything and followers passively copy. If the leader dies, followers notice missing heartbeats, elect a replacement from among the most up-to-date logs, and continue. Majority quorums are the safety net: any two majorities overlap, so a new leader necessarily contains every committed entry, and two leaders in the same term are impossible.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Followers --election timeout, no heartbeat--&gt; Candidate (term+1)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Followers --election timeout, no heartbeat</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Candidate (term+1)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Candidate --RequestVote</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">majority grants</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">Leader</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Leader --AppendEntries (log)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">Followers; commit when majority stored</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Safety: one leader per term; committed entries never lost/overwritten.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Followers --election timeout, no heartbeat--&gt; Candidate (term+1)
 Candidate --RequestVote--&gt; majority grants --&gt; Leader
 Leader --AppendEntries (log)--&gt; Followers; commit when majority stored
-Safety: one leader per term; committed entries never lost/overwritten.</code></pre>
+Safety: one leader per term; committed entries never lost/overwritten.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Election: followers that hear nothing for a randomised election timeout (typically 150–300 ms in the paper) become candidates, increment term, vote for themselves and request votes. A candidate wins with a majority, provided its log is at least as up-to-date as voters' (compare last log term, then length). Randomised timeouts make split votes rare and self-resolving.</p>
 <p>Replication: the leader appends entries, sends AppendEntries RPCs (also heartbeats), and advances the commit index when a majority has stored an entry from its current term. Followers delete conflicting suffixes to match the leader's log. Safety rests on: election restriction (only up-to-date logs can lead), leader completeness (committed entries appear in every future leader), and state-machine safety (same index + term ⇒ same command everywhere). Membership changes use joint consensus or single-server changes; snapshots compact the log.</p>
@@ -574,7 +603,21 @@ Election timeout &gt;&gt; heartbeat interval (e.g. 150-300 ms vs 50 ms) to avoid
 <p><strong>Q: How scale Raft beyond one leader?</strong> A: Multi-Raft: shard data into ranges, each with its own group and leader, balancing leaders across nodes (CockroachDB, TiKV).</p>
 <p><strong>Q: Raft vs Paxos in one line?</strong> A: Same guarantees; Raft trades some generality for a strong-leader structure that is easier to implement correctly.</p>
 <p>Operationally, Raft groups need disk-fsync discipline (a vote or log entry acknowledged before fsync can be lost and break safety), snapshot transfer for lagging followers, and membership-change care during node replacement. Monitoring should cover leader changes per hour, commit latency, follower lag in entries, and snapshot size. Frequent elections are a symptom — of overloaded leaders, tight timeouts, or network trouble — and treating them as normal hides the underlying fault until a partition makes it decisive.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="why-the-election-restriction-proves-leader-completeness">Why the election restriction proves leader completeness</h3>
+<p>Raft's safety argument is a chain of three implications. First, one leader per term: winning requires a majority of votes, each server votes once per term, and any two majorities of an \(n\)-server cluster intersect in at least \(2\lceil (n+1)/2 \rceil - n\) servers, which is 1 for odd \(n\); that intersecting server cannot have voted for two candidates, so at most one candidate wins. Second, the election restriction — a voter rejects a candidate whose log is less up-to-date, comparing last entry term first, then length — ensures the winner's log is at least as current as a majority of servers. Third, a committed entry sits on a majority, so the voter's majority and the entry's majority intersect at some server holding the entry; since the winner's log is at least as up-to-date as that server's, and logs only diverge by suffix truncation from a common prefix, the winner must contain the committed entry. That is leader completeness, and it is why committed entries survive every subsequent election. The commit rule's current-term restriction closes the remaining hole: an entry from an older term stored on a majority might still be overwritten, because a future leader could have a longer log from a higher term without it; only when a current-term entry above it commits does the prefix become safe.</p>
+<div class="math-display">\[\text{majority} = \left\lfloor \frac{n}{2} \right\rfloor + 1, \qquad \text{failures tolerated} = \left\lfloor \frac{n-1}{2} \right\rfloor, \qquad n=3 \Rightarrow 1,\;\; n=5 \Rightarrow 2,\;\; n=7 \Rightarrow 3\]</div>
+<h3 id="second-worked-example-hypothetical-sizing-a-seven-node-group-across-zones">Second worked example (hypothetical): sizing a seven-node group across zones</h3>
+<p>Hypothetical: a metadata service considers 3, 5, or 7 nodes spread over three availability zones with 1 ms intra-zone and 4 ms inter-zone round trips, heartbeat 50 ms, election timeout 300–600 ms. Availability against independent node failures at 99.9% per node: a 3-node group needs 2 up, succeeding about 99.9997% of the time; 5 nodes need 3 up, about 99.99999%; 7 nodes need 4 up, marginally better still. The costs move the other way. Commit latency is set by the majority-th fastest acknowledgement: with 7 nodes the leader waits for 3 follower acks, still fast, but every write now fans out to 6 followers, doubling replication traffic versus 5 nodes, and election requires 4 votes, so a zone loss removing 3 of 7 nodes leaves exactly 4 — quorum survives with zero margin, and one additional slow node stalls commits. Sensitivity to correlated failure dominates: if a whole zone fails with probability 0.1% in a month, a 3-node group with one node per zone keeps quorum through any single zone loss, while a 7-node group placed 3-2-2 also survives but with less headroom for a second fault during repair.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Disk behaviour is the silent safety dependency: a server that acknowledges a vote or log entry before fsync, then crashes and restarts, can vote again in the same term or lose an entry counted toward commit, voiding the intersection argument. Pre-vote is the standard guard against a partitioned node inflating its term and disrupting a healthy leader on return; without it, a node isolated for an hour rejoins with a huge term and forces an unnecessary election. Snapshot transfer is another edge: a follower too far behind receives a snapshot, and applying it must not resurrect state the leader has since overwritten. Membership change during leader failure is the most delicate operation, since two overlapping configurations must each retain a majority intersection.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Use 3 nodes for most control-plane data and 5 when two simultaneous failures or rolling maintenance without quorum risk is required; avoid even sizes and treat 7 as exceptional. Set election timeout at least 10 times the heartbeat interval and at least 5 times the p99 heartbeat round trip including fsync and GC pauses — for example 50 ms heartbeats with 500–1000 ms timeouts on loaded JVM nodes, tighter only on measured-quiet systems. Enable pre-vote wherever partitions or long pauses are plausible. Require fsync-before-acknowledge for votes and log appends, and alert if leader changes exceed roughly one per hour in steady state, since flapping signals overload or network trouble rather than normal operation. Serve linearizable reads through ReadIndex by default; accept lease reads only with monitored clock skew bounded well inside the lease margin.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://raft.github.io/">Raft paper and resources</a></li>
+<li><a href="https://etcd.io/docs/">etcd documentation (production Raft implementation)</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Terms, one leader per term, majority quorums intersect.</li>
 <li>Election restriction + commit rule ⇒ leader completeness, no committed loss.</li>
@@ -583,7 +626,7 @@ Election timeout &gt;&gt; heartbeat interval (e.g. 150-300 ms vs 50 ms) to avoid
 <li>Linearizable reads need lease or ReadIndex; follower reads may lag.</li>
 </ul></article><nav class='pager'><a href='0123-tunable-consistency-in-practice-cassandra-dynamodb.html'>&larr; Tunable consistency in practice (Cassandra/DynamoDB)</a><a class='next' href='0125-paxos-and-multi-paxos-intuition.html'>Paxos and Multi-Paxos intuition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#why-the-election-restriction-proves-leader-completeness'>Why the election restriction proves leader completeness</a><a class='toc-3' href='#second-worked-example-hypothetical-sizing-a-seven-node-group-across-zones'>Second worked example (hypothetical): sizing a seven-node group across zones</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

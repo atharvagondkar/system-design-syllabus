@@ -4,6 +4,9 @@
 <title>Stream processing: windows, watermarks, late data · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,39 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="stream-processing-windows-watermarks-late-data">Stream processing: windows, watermarks, late data</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Stream processing: windows, watermarks, late data</span></nav><div class='page-meta'>7 · Async &amp; streaming · 581 words · ~3 min read</div><article><h1 id="stream-processing-windows-watermarks-late-data">Stream processing: windows, watermarks, late data</h1>
 <h2 id="definition">Definition</h2>
 <p>Stream processing computes aggregates over unbounded event streams by slicing them into windows: tumbling (fixed, non-overlapping), sliding (fixed length, advancing by a smaller step), session (gap-based), and global windows. Because events arrive out of order, a watermark is the processor's estimate that event time has progressed to a point T, meaning events with timestamps ≤ T are expected to be complete. Events arriving after the watermark passes their window's end are late data, handled by allowed lateness, side outputs, or dropping.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Counting orders per minute is easy if every order arrives instantly and in order. In reality a phone goes offline in a tunnel and uploads ten minutes later. Waiting forever for stragglers means results never emit; emitting immediately means results are wrong. Watermarks formalize the trade: emit when you believe the data is complete enough, and decide explicitly what late arrivals do — update the result, go to a side stream for correction, or get discarded.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Events (event time) --&gt; Window operator [10:00-10:05) --&gt; aggregate
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Events (event time)</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Window operator [10:00-10:05)</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">aggregate</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Watermark: "events before T are complete"</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">window fires</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Late event (after watermark): allowed lateness / side output / drop</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Processing time vs event time: choose explicitly, state the bound.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Events (event time) --&gt; Window operator [10:00-10:05) --&gt; aggregate
 Watermark: "events before T are complete" -&gt; window fires
 Late event (after watermark): allowed lateness / side output / drop
-Processing time vs event time: choose explicitly, state the bound.</code></pre>
+Processing time vs event time: choose explicitly, state the bound.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Distinguish event time (when it happened), ingestion time, and processing time (when the processor sees it). Correct aggregates use event time. A common watermark strategy tracks the maximum event timestamp seen and subtracts a bounded out-of-orderness delay:</p>
 <pre><code>watermark = max_event_time_seen - allowed_out_of_orderness
@@ -571,6 +597,18 @@ with allowed lateness L, state is kept until watermark &gt;= end + L</code></pre
 <p><strong>Q2: A window result must be final for billing. Late data policy?</strong> Long allowed lateness plus a correction stream, or delay final emission; never silently drop billable events — route them to reconciliation.</p>
 <p><strong>Q3: Why did all windows stop firing after adding a new source?</strong> The combined watermark is the minimum across inputs; a new idle or backfilling source pins it. Use idleness detection and per-source watermarks.</p>
 <p><strong>Q4: Tumbling vs hopping for "orders in the last hour, updated every minute"?</strong> Hopping window 1h/1m, or a tumbling 1m aggregate plus a rolling sum; the latter is cheaper in state.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A watermark is a probabilistic completeness claim, and it can be derived from the delay distribution. Let each event's delay \(D = t_{\text{arrival}} - t_{\text{event}}\) have cumulative distribution \(F\). With bounded out-of-orderness \(B\), the watermark trails the maximum observed event time by \(B\), so an event is late roughly when its delay exceeds \(B\) plus the slack between its timestamp and its window's end. The fraction of events arriving late is therefore approximately \(1 - F(B)\) for events near a window boundary — choosing \(B\) is choosing a point on the delay CDF, and the cost of that choice is result latency: no window can fire until processing time reaches window end plus \(B\). Completeness and latency are the same knob read from opposite sides.</p>
+<div class="math-display">\[P(\text{late}) \approx 1 - F(B), \qquad \text{emission latency} \ge B, \qquad \text{state} \approx \text{keys} \times \frac{W + B + L}{S} \times \text{bytes per window}\]</div>
+<p>State size follows from how many windows per key must be retained simultaneously: a hopping window of length \(W\) and slide \(S\) keeps \(W/S\) windows per key, and allowed lateness \(L\) plus out-of-orderness \(B\) extend retention of each window's state beyond its end. Session windows have a different derivation: state per key is proportional to the number of concurrent sessions, and merging means a single bridging event can combine two large session states, so worst-case per-event work is not constant. The combined watermark across parallel inputs is the minimum of per-input watermarks, which makes the <em>slowest</em> input — not the average — the latency determinant; with \(n\) inputs, the probability that at least one is lagging grows with \(n\), so large parallelism needs idleness handling as a correctness feature, not a tuning nicety.</p>
+<p><strong>Second worked example (hypothetical).</strong> A hypothetical ride-hailing surge feature counts ride requests per city zone in 1-minute tumbling windows, updated for a pricing model that tolerates 30 seconds of staleness. Measured delay: p50 2 s, p95 12 s, p99 45 s, p999 6 minutes (phones in tunnels). Setting \(B = 12\) s (p95) fires windows about 12 s after window end but leaves roughly 5% of events late; with allowed lateness \(L = 60\) s those late events emit corrections the pricing model can absorb. Setting \(B = 45\) s (p99) cuts late events to ~1% but pushes every result 33 s later, violating the staleness budget — the correct answer is the smaller \(B\) plus a correction path, not the "more correct" watermark. Sensitivity on state: 40,000 zones × 1 window × 64 bytes ≈ 2.6 MB, trivial; but switching to a hopping window of 10 minutes sliding every 10 seconds multiplies windows per key by 60, and retaining state through \(B + L = 72\) s adds roughly 7 more window slots, taking state to about 170 MB per replica before RocksDB overhead — the window-shape decision dominates the state budget, not the key count.</p>
+<p>Edge cases mostly involve watermarks being dragged by bad clocks or stalled inputs. One producer with a clock 10 minutes fast emits future timestamps that yank the watermark forward, making every honest event "late"; defences include clamping event times to arrival time plus a skew bound, or using per-source watermarks with sanity limits. The opposite failure — a partition that goes quiet at night — pins the minimum watermark and stops all firing until idleness detection excludes it, and when it resumes with old buffered events, they arrive massively late. Late firings create a downstream contract problem: sinks must distinguish first emission from correction, typically via upsert keys of (window, key) plus a version or accumulation mode, otherwise dashboards double-count. Finally, watermarks do not survive job restarts automatically in all systems; a restored job may reset its watermark and re-fire windows, so idempotent sinks matter here too.</p>
+<p>Decision rules: pick \(B\) from measured delay percentiles against an explicit latency budget — \(B\) at p95–p99 of delay, never a round number guessed in a design doc — and re-measure quarterly as clients change. Set allowed lateness \(L\) to cover the delay tail you intend to correct (e.g. to p999) only if downstream accepts updates; otherwise route late events to a side output with a named owner. Budget state with the formula above before choosing hopping windows, and prefer tumbling-plus-rolling-sum when \(W/S &gt; 20\). Configure idleness timeouts (e.g. 30–60 s) on every multi-input operator, clamp future timestamps to a few seconds of skew, and alert on watermark lag (processing time minus watermark) as a first-class SLI.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://nightlies.apache.org/flink/flink-docs-stable/">Apache Flink documentation</a></li>
+<li><a href="https://beam.apache.org/documentation/programming-guide/">Apache Beam programming guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Watermark = max event time seen − bounded out-of-orderness.</li>
@@ -581,7 +619,7 @@ with allowed lateness L, state is kept until watermark &gt;= end + L</code></pre
 <li>Sliding window state multiplier = window length / slide.</li>
 </ul></article><nav class='pager'><a href='0154-schema-registry-and-event-schema-evolution.html'>&larr; Schema registry and event schema evolution</a><a class='next' href='0156-stateful-stream-processing-and-exactly-once-state.html'>Stateful stream processing and exactly-once state &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

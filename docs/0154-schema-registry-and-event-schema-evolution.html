@@ -4,6 +4,9 @@
 <title>Schema registry and event schema evolution · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,39 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="schema-registry-and-event-schema-evolution">Schema registry and event schema evolution</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Schema registry and event schema evolution</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,701 words · ~9 min read</div><article><h1 id="schema-registry-and-event-schema-evolution">Schema registry and event schema evolution</h1>
 <h2 id="definition">Definition</h2>
 <p>A schema registry is a versioned store of event schemas (Avro, Protobuf, or JSON Schema) that producers and consumers consult so a payload can be validated and decoded without embedding the full schema in every message. Each registered version gets an ID; the producer writes that ID (Confluent's wire format uses a magic byte plus a 4-byte schema ID) ahead of the serialized bytes. Compatibility rules in the registry reject schema changes that would break existing readers or writers.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Events outlive the code that produced them: a message written today may be replayed by a consumer deployed next year, and old consumers keep running while new producers deploy. A registry is the contract desk between teams that deploy independently. Without it, a renamed field silently becomes nulls downstream; with it, the incompatible change fails at registration time, in CI, instead of at 3 a.m. in a consumer.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Producer --register schema--&gt; Schema registry (compatibility check)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Producer --register schema</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Schema registry (compatibility check)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Producer --message + schema id</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Topic</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">Consumer --fetch schema</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">decode with writer/reader resolution (Avro defaults, Protobuf numbers)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Breaking change rejected at registration, not discovered by consumers.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Producer --register schema--&gt; Schema registry (compatibility check)
 Producer --message + schema id--&gt; Topic --&gt; Consumer --fetch schema--&gt;
   decode with writer/reader resolution (Avro defaults, Protobuf numbers)
-Breaking change rejected at registration, not discovered by consumers.</code></pre>
+Breaking change rejected at registration, not discovered by consumers.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Compatibility modes define which direction of change is safe. BACKWARD: new schema can read old data (add a field with a default; delete a field). FORWARD: old schema can read new data (delete a field with a default in the old schema; add a field old readers ignore). FULL: both. Transitive variants check against all previous versions, not just the latest — important when consumers lag several versions behind.</p>
 <pre><code>BACKWARD safe:  add field WITH default, remove any field
@@ -571,6 +597,18 @@ Unsafe always:  rename field, change type incompatibly (string -&gt; int),
 <p><strong>Q2: How do you rename a field safely?</strong> Add the new field with a default, dual-write, migrate readers, then drop the old field in a later version.</p>
 <p><strong>Q3: What happens if the registry is down?</strong> Cached schemas keep running producers/consumers working; new versions cannot register and cold consumers cannot fetch schemas, so treat it as a tier-1 dependency with replication.</p>
 <p><strong>Q4: Why not just use JSON and be careful?</strong> Care does not scale across teams and years of retention; the registry turns a social convention into a deploy-time check and shrinks payloads.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Schema compatibility is a relation between two versions, and the registry's job is to check that relation before data flows. Formally, a reader schema \(R\) can read data written with writer schema \(W\) if every field \(R\) requires is either present in \(W\) with a promotable type or has a default in \(R\). BACKWARD compatibility requires the new schema as reader to read all old data; FORWARD requires old readers to read new data; FULL requires both; transitive variants quantify over <em>every</em> previous version rather than only the immediately preceding one. The transitive check is where cost and safety trade off: checking version \(n+1\) against all \(n\) predecessors is \(O(n)\) compatibility tests per registration, trivial computationally, but it constrains evolution because a field removed in version 5 and re-added with a different type in version 9 must still be readable against version 4 data sitting in a long-retention topic.</p>
+<div class="math-display">\[\text{readable}(R, W) \iff \forall f \in R:\; f \in W \text{ with } \text{type}_W(f) \preceq \text{type}_R(f), \text{ or } f \text{ has a default in } R\]</div>
+<p>The wire-format economics also derive cleanly. Embedding a schema (or field names, as JSON does) costs bytes per message; referencing it by ID costs a fixed 5-byte header in Confluent's format. The break-even is immediate, but the subtler term is registry load: producers and consumers cache schemas by ID, so steady-state registry traffic is proportional to schema <em>churn</em> and instance restarts, not message rate — a cold-starting fleet of \(N\) consumers each fetching \(M\) schemas generates \(N \times M\) requests in a burst, which is why registries need rate headroom for deploys rather than for throughput. Retention interacts with compatibility choice: the longer data lives, the older the writer schemas a new reader must handle, so required compatibility horizon equals topic retention plus consumer deployment lag.</p>
+<p><strong>Second worked example (hypothetical).</strong> A hypothetical insurance-claims topic retains events for 2 years for audit replay, at 3,000 events/sec averaging 900 bytes in Avro. JSON with field names would average roughly 1,350 bytes, so the registry-backed binary format saves about \(450 \times 3{,}000 = 1.35\) MB/sec, roughly 116 GB/day before replication — meaningful but secondary. The binding constraint is evolution: claims consumers deploy quarterly, so at any moment readers span up to 4 schema versions, and a replay after a bug fix may run today's reader against 2-year-old writer schemas. That forces BACKWARD_TRANSITIVE as the only safe mode; non-transitive BACKWARD would permit a sequence of individually compatible steps whose composition breaks (add field with default in v5, remove the default in v6 because "everyone writes it now", then v7 reader crashes on v4 data lacking the field). Sensitivity: if retention were 7 days and all consumers deployed weekly, plain BACKWARD would suffice and evolution would be faster; the compatibility mode should be derived from retention × deploy cadence, not copied from a tutorial. A rename of <code>claimant_name</code> to <code>policyholder_name</code> under transitive rules needs the add-dual-write-drop dance stretched over at least one full consumer deploy cycle — realistically two quarters here — which is the true cost of the 2-year retention decision.</p>
+<p>Edge cases are semantic, not syntactic. Compatibility checkers verify structure, not meaning: changing <code>amount</code> from dollars to cents, or <code>status</code> enum value 2 from <code>PENDING</code> to <code>REVIEW</code>, passes every check while corrupting every consumer. Enum evolution is asymmetric — adding a symbol breaks FORWARD readers that cannot handle unknown symbols in Avro unless a default symbol is declared. Default values themselves can be traps: a default of 0 for a new <code>discount_cents</code> silently conflates "no discount" with "written before discounts existed". Subject naming strategy mistakes (one subject for many event types, or record-name subjects colliding across teams) couple unrelated schemas. And a registry configured with <code>auto.register.schemas=true</code> in production lets any producer deploy an unreviewed schema straight into the contract, defeating the CI gate the registry exists to provide.</p>
+<p>Decision rules: choose BACKWARD_TRANSITIVE whenever retention exceeds your slowest consumer's deploy cycle; choose FULL_TRANSITIVE when old and new consumers must coexist for long rollouts and you can afford slower change. Require defaults on every added field, forbid field-number reuse in Protobuf (enforce <code>reserved</code> in review), and treat semantic changes (units, enum meanings) as new fields or new event types, never edits. Disable auto-registration in production, register schemas in CI, and alert on registration failures as deploy blockers. Size the registry for cold-start bursts (\(N\) instances × schemas) and run it replicated, since it gates deploys and cold starts even though steady-state traffic is cached.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.confluent.io/platform/current/schema-registry/index.html">Confluent Schema Registry documentation</a></li>
+<li><a href="https://avro.apache.org/docs/">Apache Avro documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Header: magic byte + 4-byte schema ID (Confluent wire format).</li>
@@ -580,7 +618,7 @@ Unsafe always:  rename field, change type incompatibly (string -&gt; int),
 <li>Clients cache; registry outage blocks registration and cold starts, not steady-state traffic.</li>
 </ul></article><nav class='pager'><a href='0153-partition-key-choice-and-ordering-skew.html'>&larr; Partition key choice and ordering/skew</a><a class='next' href='0155-stream-processing-windows-watermarks-late-data.html'>Stream processing: windows, watermarks, late data &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

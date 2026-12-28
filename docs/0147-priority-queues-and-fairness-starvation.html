@@ -4,6 +4,9 @@
 <title>Priority queues and fairness/starvation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,44 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="priority-queues-and-fairness-starvation">Priority queues and fairness/starvation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Priority queues and fairness/starvation</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,628 words · ~8 min read</div><article><h1 id="priority-queues-and-fairness-starvation">Priority queues and fairness/starvation</h1>
 <blockquote>7.1 Queues &amp; pub-sub · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Priority queues order work by importance so urgent jobs execute before bulk work; fairness mechanisms prevent low-priority or heavy tenants from starving or monopolising shared capacity. Techniques: strict priority (always highest first), weighted fair queueing (proportional shares), aging (priority increases with waiting time), token buckets per tenant, and separate queues/pools per class. Starvation — low-priority work never running under sustained high-priority load — is the central failure to design against.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Strict priority is a promise that can become a lie: if urgent work arrives continuously, everything else waits forever, and "low priority" quietly becomes "never". Real systems need bounded unfairness: urgent work jumps the queue, but every job eventually runs, and no single tenant can consume the whole fleet. Aging and weighted shares convert priority from an absolute ranking into a controlled bias, which is what operators actually want.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>High priority queue ----&gt; Worker (served first, bounded share)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">High priority queue</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">&gt; Worker (served first, bounded share)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Normal queue</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">&gt; Worker</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Low priority queue</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">&gt; Worker (aging: priority rises with wait)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Strict priority starves low; weighted fair queueing + aging prevents it.</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Per-tenant fairness: one tenant's flood must not starve others.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>High priority queue ----&gt; Worker (served first, bounded share)
 Normal queue ---------&gt; Worker
 Low priority queue ---&gt; Worker (aging: priority rises with wait)
 Strict priority starves low; weighted fair queueing + aging prevents it.
-Per-tenant fairness: one tenant's flood must not starve others.</code></pre>
+Per-tenant fairness: one tenant's flood must not starve others.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Strict priority: multiple queues, drain highest non-empty first; simple, starvation-prone. Weighted fair queueing: virtual finish times or deficit round robin allocate service proportional to weights (e.g. 70/20/10 across classes) while remaining work-conserving — idle class capacity is used by others. Aging: effective priority = base priority + wait_time × aging_rate, guaranteeing eventual promotion. Per-tenant fairness: token bucket or concurrency caps per tenant, fair-share scheduling across tenants (dominant resource fairness in multi-resource cases).</p>
 <pre><code>Aging guarantee: job with base priority p, aging rate a, max priority P
@@ -578,6 +607,18 @@ Utilisation warning: at sustained utilisation near 100%, any priority scheme
 <p>Measurement closes the loop: per-class queue wait percentiles, per-tenant throughput shares, and oldest-job age per class reveal whether the scheduling policy delivers its intended bias. Policies should be reviewed against product promises — if marketing campaigns are sold with completion windows, the guaranteed share must mathematically support those windows at peak transactional load. Admission control complements scheduling: rejecting or deferring low-priority submissions at enqueue time, with honest feedback to submitters, beats accepting work into a queue where it will miss its deadline silently.</p>
 <p>Priority schemes also need protection against gaming through job splitting: a tenant submitting many small jobs should receive the same aggregate share as one submitting few large jobs, which is why fairness accounting belongs at tenant level with resource-weighted costs.</p>
 <p>Load shedding complements scheduling at overload: when queues exceed latency budgets, reject or degrade low-priority submissions explicitly rather than letting every class miss its target. Shedding decisions, like priority assignments, need product agreement in advance — which work is dropped first is a business decision, not an infrastructure improvisation.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Non-preemptive priority queueing has a classical result, Cobham's formula, that quantifies exactly how strict priority redistributes waiting. For classes ordered by priority with utilisations \(\rho_i\) and cumulative utilisation \(\sigma_k = \sum_{i \le k} \rho_i\), mean waiting time for class \(k\) in an M/G/1 queue is</p>
+<div class="math-display">\[E[W_k] \;=\; \frac{\sum_i \lambda_i E[S_i^2] / 2}{(1 - \sigma_{k-1})(1 - \sigma_k)}\]</div>
+<p>The denominator is the lesson: as cumulative utilisation of higher classes \(\sigma_{k-1}\) approaches 1, waiting for class \(k\) diverges even if total utilisation is moderate, and the numerator shows that service-time variance \(E[S^2]\) — a few very long jobs — inflates everyone's wait. Weighted fair queueing instead bounds each class's service lag relative to a fluid ideal: with virtual finish tags \(F = \max(v(t), F_{\text{prev}}) + \ell / w\) for job length \(\ell\) and weight \(w\), a backlogged class is guaranteed its weight share over any window longer than a job transmission time. Aging gives a different bound: a job promoted at rate \(a\) priority units/sec reaches the top class within \((P_{\max} - p_0)/a\), converting starvation-freedom into a tunable deadline. Per-tenant fairness needs accounting in resource-seconds, not job count, or splitting one large job into many small ones games the share.</p>
+<p>Second worked example (hypothetical): a CI system has 200 runners; pull-request builds arrive at 30/minute averaging 4 minutes (\(\rho = 0.6\) of capacity), main-branch builds 5/minute averaging 6 minutes (\(\rho = 0.15\)), and nightly/full-matrix builds are effectively infinite backlog. Under strict priority with PR first, main builds see \(\sigma_{k-1} = 0.6\), inflating their wait by \(1/(1-0.6) = 2.5\times\) versus FIFO, while nightly builds get only the residual \(1 - 0.75 = 25\%\) of runners — 50 runner-equivalents — and finish whenever they finish. Sensitivity: if PR load grows to \(\rho = 0.85\) during a release freeze, main-branch wait inflation becomes \(1/(0.15) \approx 6.7\times\) and nightly share collapses to zero; the system is not overloaded in total, yet two classes are effectively starved. Weighted shares of 60/25/15 with work conservation guarantee nightly builds 30 runners even at peak PR load, at the cost of PR builds queueing slightly during bursts — a trade the organisation can price explicitly. Adding aging that promotes any build waiting over 45 minutes to PR class bounds worst-case wait regardless of weights.</p>
+<p>Edge cases: consumer prefetch silently defeats priority — jobs already delivered to a worker's local buffer cannot be reordered, so large prefetch turns a priority queue into FIFO batches. Priority inversion appears when a low-priority job holds a scarce resource (a licence seat, a database connection, a GPU) that urgent jobs need; the fix is resource partitioning or preemption, not more priority levels. Priority inflation is a governance failure: if marking urgent is free, everything becomes urgent and the classes collapse to FIFO with extra steps. Job-size variance interacts with fairness: one 2-hour job in a weighted scheme can monopolise a worker far beyond its class share unless jobs are chunked or preemptible. Finally, fairness per tenant conflicts with priority per job — a tenant's urgent job may deserve to jump its own queue but not another tenant's guaranteed share; two-level scheduling (fair across tenants, priority within) resolves this.</p>
+<p>Decision rules: cap the highest class's guaranteed share at roughly 50–70% of capacity so lower classes retain a mathematically real share, and require quota or budget approval to submit into the top class. Set an aging deadline per class — promote after a maximum wait such as 2–4\(\times\) the class latency SLO — so starvation is bounded by construction. Keep total utilisation below about 0.85 sustained; beyond that, queueing delay grows nonlinearly in every scheme and admission control or load shedding must reject low-priority work explicitly. Keep prefetch at 1–few for priority queues, account fairness in resource-seconds per tenant, and alert on oldest-job age per class: if it grows while utilisation is below 1, the scheduling policy, not capacity, is the bug.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rabbitmq.com/docs/priority">RabbitMQ priority queues documentation</a></li>
+<li><a href="https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/">Kubernetes pod priority and preemption</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Strict priority starves; aging and weighted shares bound unfairness.</li>
@@ -586,7 +627,7 @@ Utilisation warning: at sustained utilisation near 100%, any priority scheme
 <li>Near-100% utilisation defeats every scheme — add capacity or shed load.</li>
 </ul></article><nav class='pager'><a href='0146-delayed-scheduled-jobs-at-scale.html'>&larr; Delayed/scheduled jobs at scale</a><a class='next' href='0148-webhooks-delivery-retries-signing-ordering.html'>Webhooks: delivery, retries, signing, ordering &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

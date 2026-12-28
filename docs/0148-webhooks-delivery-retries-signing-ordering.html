@@ -4,6 +4,9 @@
 <title>Webhooks: delivery, retries, signing, ordering · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,39 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="webhooks-delivery-retries-signing-ordering">Webhooks: delivery, retries, signing, ordering</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Webhooks: delivery, retries, signing, ordering</span></nav><div class='page-meta'>7 · Async &amp; streaming · 490 words · ~2 min read</div><article><h1 id="webhooks-delivery-retries-signing-ordering">Webhooks: delivery, retries, signing, ordering</h1>
 <blockquote>7.1 Queues &amp; pub-sub · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Webhooks are HTTP callbacks: a provider POSTs event notifications to a consumer-registered URL when something happens (payment succeeded, order shipped). A production webhook system provides at-least-once delivery with retries and backoff, payload signing for authenticity, event IDs for idempotent handling, and ordering guarantees that are usually weak (per-resource at best). Consumers must acknowledge quickly (2xx), process asynchronously, verify signatures, and tolerate duplicates and out-of-order delivery.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Webhooks invert polling: instead of consumers asking "anything new?" every minute, providers push events as they occur. The catch is that the provider now depends on consumer availability and correctness: endpoints go down, respond slowly, or reject payloads. Delivery infrastructure — queues, retry schedules, signing secrets, replay tooling — is what separates a webhook feature from a webhook liability. Stripe, GitHub and Shopify webhook designs are the reference implementations.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Event --&gt; Webhook sender --POST + HMAC signature--&gt; Receiver endpoint
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Event</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">Webhook sender --POST + HMAC</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">signature</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">Receiver endpoint</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">2xx: done | timeout/5xx: retry w/ backoff + jitter</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">delivery log DLQ / disable endpoint after repeated failure</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Receiver: verify signature, dedupe by event id, ack fast, process async.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Event --&gt; Webhook sender --POST + HMAC signature--&gt; Receiver endpoint
              | 2xx: done    | timeout/5xx: retry w/ backoff + jitter
              v              v
         delivery log     DLQ / disable endpoint after repeated failure
-Receiver: verify signature, dedupe by event id, ack fast, process async.</code></pre>
+Receiver: verify signature, dedupe by event id, ack fast, process async.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Provider side: event generated → persisted in delivery queue → POST with headers (event ID, timestamp, signature) → 2xx marks delivered; failure retries with exponential backoff over hours/days (Stripe retries up to 3 days), then marks failed and may disable the endpoint after sustained failure. Signing: HMAC-SHA256 over <code>timestamp.payload</code> with a per-endpoint secret; consumer recomputes and compares in constant time, rejecting stale timestamps to prevent replay.</p>
 <pre><code>Signature: HMAC_SHA256(secret, timestamp + "." + raw_body)
@@ -579,6 +603,19 @@ Retry schedule example: immediate, 5 min, 30 min, 2 h, 6 h, ... up to days</code
 <p>Provider-side maturity shows in the developer experience around failure: endpoint health dashboards, delivery attempt logs with response codes, manual replay, secret rotation without downtime, and sandbox events for testing consumer handling of duplicates and signature failures. Consumer-side maturity shows in reconciliation: a periodic job comparing provider state (via API) with local state catches whatever webhooks missed, converting webhook loss from a correctness risk into a latency risk. Designs that treat webhooks as the sole source of truth, with no reconciliation path, eventually diverge silently.</p>
 <p>Secret rotation deserves a designed path: support two active secrets during rotation, sign with the new one, verify against either, then retire the old. Forcing flag-day secret changes across thousands of consumer endpoints guarantees breakage and support load.</p>
 <p>Webhook versioning should follow API versioning discipline: additive payload changes by default, new event versions for breaking changes, and long overlap periods where both versions deliver. Consumers pin versions per endpoint so provider-side payload evolution never breaks integrations silently.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Webhook delivery load is governed by endpoint behaviour, and Little's law sizes the sender: in-flight deliveries equal delivery rate times mean endpoint response time. A sender pushing \(\lambda\) events/sec to endpoints averaging \(\bar{t}\) seconds needs \(\lambda \bar{t}\) concurrent connections, and the tail matters — a small fraction of endpoints hanging until timeout \(T\) contributes disproportionately, since each occupies a worker for the full \(T\). Retry policy determines total attempt volume: if each attempt fails independently with probability \(f\) and you retry up to \(n\) times, expected attempts per event are \((1 - f^{n+1})/(1 - f)\), near 1 when \(f\) is small but approaching \(n+1\) for a dead endpoint, which is why per-endpoint circuit breaking matters more than global retry counts. Signing security rests on HMAC unforgeability, but the timestamp tolerance window \(\delta\) defines replay exposure: an intercepted payload is replayable for \(\delta\) seconds unless the receiver also dedupes event IDs, so \(\delta\) should cover clock skew (seconds) not convenience (hours). Ordering, when needed, is recovered from a per-resource sequence number: a receiver expecting sequence \(k\) that sees \(k+2\) knows an event is missing or delayed and can fetch current state rather than applying events blindly:</p>
+<div class="math-display">\[\text{in-flight} = \lambda \, \bar{t}, \qquad
+E[\text{attempts}] = \frac{1 - f^{\,n+1}}{1 - f}, \qquad
+\text{signature} = \mathrm{HMAC}_{secret}(\text{timestamp} \,\|\, \text{raw body})\]</div>
+<p>Second worked example (hypothetical): a marketplace sends 300,000 webhooks/day, about 3.5/sec average but 40/sec at peak, to seller endpoints with mean response 400 ms. In-flight at peak is \(40 \times 0.4 = 16\) connections — trivial. Sensitivity to bad endpoints: if 5% of peak deliveries go to endpoints that hang to a 10-second timeout, those 2/sec contribute \(2 \times 10 = 20\) in-flight slots, more than all healthy traffic combined; at 30% hanging, the sender needs 120+ slots and healthy deliveries queue behind dead ones unless concurrency is capped per endpoint. Retry arithmetic: with failure rate \(f = 0.02\) and \(n = 7\) retries over 24 hours, expected attempts are about 1.02 per event, but the 2% of events to a permanently dead endpoint each burn 8 attempts; across 6,000 such events/day that is 48,000 wasted attempts, dwarfing the 300,000 useful ones in worker time if each attempt hangs 10 seconds. Disabling endpoints after, say, 3 days of consecutive failure or a failure-rate threshold converts that waste into a support ticket instead.</p>
+<p>Edge cases: signing must cover the raw request body — verifying against re-serialised JSON breaks on whitespace and key ordering, a classic integration bug. Redirects should not be followed blindly, since a 301 to an internal address is an SSRF vector; similarly, receiver URLs must be validated against private IP ranges at registration and at delivery time to defeat DNS rebinding. A receiver returning 410 Gone is signalling permanent removal and should disable the endpoint immediately, unlike a 500. Secret rotation needs an overlap window where both old and new secrets verify, or thousands of receivers break simultaneously. Clock skew beyond tolerance causes valid deliveries to be rejected as replays; receivers should log timestamp delta to distinguish skew from attack. Finally, events about the same resource arriving out of order must not regress state — version checks (<code>apply only if version &gt; stored version</code>) make redelivery and reordering harmless.</p>
+<p>Decision rules: set delivery timeout at 5–10 seconds, cap per-endpoint concurrency (commonly 5–25 in-flight) so one seller cannot starve others, and size the sender fleet from \(\lambda \bar{t}\) using p95 endpoint latency, not the mean. Retry with exponential backoff and jitter over at least 24 hours for important events — e.g. attempts at minutes, then hours — and stop early on 410 or repeated 4xx that indicate a broken receiver rather than a busy one. Use timestamp tolerance of about 5 minutes, dedupe on event ID with a store retained longer than the retry window, and include per-resource version or sequence numbers in every payload. Disable endpoints after sustained failure (for example 3 consecutive days or 95% failure over 1,000 attempts), notify the owner before disabling, and always provide a delivery log with replay — the support cost of un-debuggable webhooks exceeds the infrastructure cost.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.stripe.com/webhooks">Stripe webhooks documentation</a></li>
+<li><a href="https://docs.github.com/en/webhooks">GitHub webhooks documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>At-least-once, unordered, duplicates normal: consumers idempotent on event ID.</li>
@@ -587,7 +624,7 @@ Retry schedule example: immediate, 5 min, 30 min, 2 h, 6 h, ... up to days</code
 <li>Thin payloads plus API fetch solve ordering/staleness.</li>
 </ul></article><nav class='pager'><a href='0147-priority-queues-and-fairness-starvation.html'>&larr; Priority queues and fairness/starvation</a><a class='next' href='0149-kafka-architecture-topics-partitions-brokers-controllers.html'>Kafka architecture: topics, partitions, brokers, controllers &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

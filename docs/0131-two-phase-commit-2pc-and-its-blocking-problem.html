@@ -4,6 +4,9 @@
 <title>Two-phase commit (2PC) and its blocking problem · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,40 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="two-phase-commit-2pc-and-its-blocking-problem">Two-phase commit (2PC) and its blocking problem</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Two-phase commit (2PC) and its blocking problem</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,671 words · ~8 min read</div><article><h1 id="two-phase-commit-2pc-and-its-blocking-problem">Two-phase commit (2PC) and its blocking problem</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Two-phase commit (2PC) is an atomic commitment protocol ensuring all participants in a distributed transaction either commit or abort together. A coordinator runs Phase 1 (prepare): each participant votes yes (promising it can commit, having written redo/undo to durable log) or no. Phase 2: if all voted yes, the coordinator records commit and tells everyone to commit; any no vote or timeout means abort everywhere. XA transactions in databases and message brokers are the classic implementation.</p>
 <h2 id="intuition">Intuition</h2>
 <p>2PC separates the decision from its execution. In prepare, participants give up autonomy: having voted yes, a participant must be able to commit even after crashing, and must wait for the coordinator's decision. That surrender is what makes atomicity possible — and what makes the protocol block. If the coordinator dies after collecting yes votes but before announcing the decision, participants hold locks, unable to commit or abort safely, because either choice might contradict the coordinator's recorded decision.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Coordinator --prepare--&gt; Participant A, B (vote yes, locks held)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Coordinator --prepare</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Participant A, B (vote yes, locks held)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Coordinator --commit</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">&gt; A, B apply; --abort</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">A, B roll back</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Coordinator dies after prepare: participants block, holding locks</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Fix: replicate coordinator via consensus (Spanner-style), or sagas.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Coordinator --prepare--&gt; Participant A, B (vote yes, locks held)
 Coordinator --commit---&gt; A, B apply; --abort--&gt; A, B roll back
 Coordinator dies after prepare: participants block, holding locks
-Fix: replicate coordinator via consensus (Spanner-style), or sagas.</code></pre>
+Fix: replicate coordinator via consensus (Spanner-style), or sagas.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <pre><code>Phase 1: Coordinator -&gt; Prepare -&gt; all participants
          Participant: write prepare record to WAL, hold locks, vote Yes/No
@@ -576,7 +602,19 @@ Blocking window: participant voted Yes, coordinator unreachable
 <p><strong>Q: What do you use across microservices instead?</strong> A: Sagas with compensations, outbox-based event publication, and idempotent consumers.</p>
 <p>The presumed-abort and presumed-commit optimisations, plus read-only transaction shortcuts, show how much engineering XA implementations invested in reducing 2PC's logging and latency. Yet the structural issues remained: locks held across phases, coordinator dependence, and poor fit with independently operated services. That history is why modern guidance is so consistent — use 2PC inside a boundary you control (one database cluster, one vendor's stack, consensus-replicated coordinators), and use sagas with compensations across service and organisational boundaries. In interviews, naming the boundary you would draw, and what crosses it, demonstrates more judgement than reciting the protocol phases alone.</p>
 <p>Heuristic resolution procedures deserve a written runbook before they are needed: how to list in-doubt transactions, who may force commit or abort, and how downstream reconciliation detects a wrong guess. Organisations that improvise during an incident tend to force-commit for availability and discover inconsistencies during audit. The runbook is part of the cost of choosing 2PC, alongside coordinator high availability and lock-timeout tuning.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Atomic commitment is a consensus problem disguised as a database feature. Let \(n\) participants each end in state \(d_i \in \{\text{commit}, \text{abort}\}\). Safety requires agreement, \(d_i = d_j\) for all \(i,j\), and validity: commit is allowed only if every participant voted yes. The prepare vote is the crux: voting yes converts a participant's local choice into a promise, because its redo and undo records are durable before the vote leaves the machine. After that point its decision function no longer depends on local state alone; it is \(d_i = D\), where \(D\) is the coordinator's logged decision. If the coordinator is unreachable and \(D\) is unknown, both guesses are unsafe: aborting risks contradicting a logged commit, committing risks contradicting a logged abort. That is the blocking proof in one line — no timeout, however long, distinguishes a crashed coordinator from a slow one in an asynchronous network, so termination cannot be guaranteed without extra information.</p>
+<p>The latency cost follows from the message pattern. With round-trip time \(r\), durable-write cost \(f\) at participants and coordinator, and lock-hold time \(H\), a lower bound is roughly</p>
+<div class="math-display">\[L_{2PC} \approx 2r + 2f, \qquad H \approx r + f + t_{\text{decide}}\]</div>
+<p>because prepare must be forced to disk before voting, and the coordinator's decision must be forced before broadcasting. Lock hold time, not raw latency, is usually the throughput killer: by Little's law, if conflicting transactions arrive at rate \(\lambda\) on a hot row and each holds it for \(H\), contention becomes severe as \(\lambda H\) approaches 1. Presumed-abort logging shaves one coordinator force on the abort path, and read-only participants can vote "read-only" and leave the protocol early, but neither changes the blocking structure.</p>
+<p><strong>Second worked example (hypothetical).</strong> Consider an XA transaction spanning an order database and a message broker in one datacentre, \(r = 0.6\) ms, \(f = 1.5\) ms on NVMe with group commit disabled. Then \(L_{2PC} \approx 2(0.6) + 2(1.5) = 4.2\) ms, versus about \(2.1\) ms for a local transaction — acceptable. The sensitivity is in \(H \approx 2.7\) ms: a flash-sale SKU row updated by \(300\) transactions/sec gives \(\lambda H = 0.81\), so queueing delay on that row explodes even though average latency looks fine. Halving \(f\) via group commit (batching forces over a 1 ms window) cuts \(H\) to about \(1.95\) ms and \(\lambda H\) to \(0.59\), at the price of adding up to 1 ms wait to uncontended transactions. If the coordinator process has a mean time between failures of 30 days and recovery takes 90 seconds, expected blocked time is \(90\) s per month; at \(2{,}000\) transactions/sec that is up to \(180{,}000\) transactions arriving while in-doubt locks may block the rows they need — which is why coordinator recovery time, not failure probability alone, belongs in the design review.</p>
+<p>Edge cases cluster around partial knowledge. A participant that crashes before voting can safely abort on recovery, because it never promised anything; one that crashes after voting yes must recover its prepare record and ask the coordinator. A coordinator that crashes after logging commit but before sending it is safe only if its log survives — losing that disk converts a liveness problem into a correctness gamble requiring heuristic resolution and later reconciliation. Participants that never receive the decision because of a partition block even though the coordinator is healthy elsewhere. Read-only optimisation has a subtle failure: a participant that read data later modified by the same transaction's other branch must not claim read-only status.</p>
+<p>Decision rules: use classic 2PC only inside one administrative boundary with \(r\) under roughly \(2\) ms and participant count small (2–4); above that, or across regions where \(r &gt; 20\) ms inflates \(H\) past contention limits, prefer consensus-replicated coordinators or sagas. Keep \(\lambda H &lt; 0.5\) on the hottest row, measured, not assumed. Set in-doubt alerting at tens of seconds, rehearse heuristic resolution, and never let an automatic timeout force a unilateral decision on a yes-voter. If participants cannot be forced to persist prepare records before voting, the protocol you have is not 2PC at all.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/two-phase.html">PostgreSQL prepared transactions documentation</a></li>
+<li><a href="https://dev.mysql.com/doc/refman/8.0/en/xa.html">MySQL XA transactions documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Prepare (vote + durable promise), then commit/abort broadcast.</li>
 <li>Yes-voters surrender autonomy; coordinator failure ⇒ in-doubt, locked, blocked.</li>
@@ -584,7 +622,7 @@ Blocking window: participant voted Yes, coordinator unreachable
 <li>Across services, prefer sagas; co-locate data to avoid the problem.</li>
 </ul></article><nav class='pager'><a href='0130-membership-heartbeats-and-failure-detection-trade-offs.html'>&larr; Membership, heartbeats and failure detection trade-offs</a><a class='next' href='0132-saga-pattern-choreography-vs-orchestration.html'>Saga pattern: choreography vs orchestration &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

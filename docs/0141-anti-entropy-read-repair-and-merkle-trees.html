@@ -4,6 +4,9 @@
 <title>Anti-entropy, read repair and Merkle trees · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="anti-entropy-read-repair-and-merkle-trees">Anti-entropy, read repair and Merkle trees</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Anti-entropy, read repair and Merkle trees</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,642 words · ~8 min read</div><article><h1 id="anti-entropy-read-repair-and-merkle-trees">Anti-entropy, read repair and Merkle trees</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Anti-entropy is the background process by which replicas compare state and repair divergence, ensuring eventual consistency actually converges. <strong>Read repair</strong> fixes stale replicas opportunistically during reads: when a quorum read finds differing versions, the newest is written back to stale replicas. <strong>Merkle trees</strong> make comparison efficient: hashes of data ranges form a tree, so two replicas compare root hashes and descend only into differing branches, locating divergent keys with logarithmic communication instead of exchanging full datasets. Dynamo, Cassandra and Riak use these mechanisms; version control and file sync use Merkle structures similarly.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Replicas diverge constantly — missed writes during downtime, partial quorum writes, hinted handoffs never delivered. Read repair heals hot data quickly because reads touch it, but cold data nobody reads can stay divergent indefinitely, until the one read that matters finds it stale or a replica failure makes the divergence permanent loss. Anti-entropy is the scheduled audit that bounds divergence for all data, and Merkle trees make that audit cheap enough to run continuously.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Replicas diverge (missed writes) --&gt; anti-entropy repair
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Replicas diverge (missed writes)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">anti-entropy repair</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Merkle tree compare: hash ranges, sync only differing leaves</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Read repair: quorum read finds stale replica, writes back latest</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Scheduled full/incremental repair is not optional in Dynamo-style DBs.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Replicas diverge (missed writes) --&gt; anti-entropy repair
   Merkle tree compare: hash ranges, sync only differing leaves
   Read repair: quorum read finds stale replica, writes back latest
-Scheduled full/incremental repair is not optional in Dynamo-style DBs.</code></pre>
+Scheduled full/incremental repair is not optional in Dynamo-style DBs.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Merkle tree: leaf hashes over key ranges (or individual keys), parent hash = hash of children, root summarises the dataset. Comparing replicas: exchange roots; if equal, done; if different, compare children recursively until differing leaf ranges are identified, then stream those keys. Cassandra builds Merkle trees per token range during repair; cost is disk I/O to build trees plus streaming of differences.</p>
 <pre><code>Dataset 1M keys, 100 divergent:
@@ -574,6 +594,18 @@ Hinted handoff + read repair + anti-entropy = layered convergence (fast, opportu
 <p><strong>Q: Incremental repair benefit?</strong> A: Only data changed since last repair is processed, cutting I/O dramatically on large datasets.</p>
 <p><strong>Q: How verify convergence?</strong> A: Repair completion metrics, divergence sampling via Merkle root comparison, and stale-read rate monitoring.</p>
 <p>Repair operations deserve the same engineering as backups: scheduled, monitored, alerted when overdue, and tested by deliberately diverging a replica and verifying convergence. Modern Cassandra incremental repair and sub-range repair exist because naive full repair at petabyte scale never finishes. Track repair duration, bytes streamed, and time since last successful repair per node as SLOs. An unrepaired cluster is quietly accumulating divergence that converts the next failure from an availability event into a data-loss event, and the conversion is invisible until it happens.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A Merkle tree trades comparison bandwidth against false-positive streaming, and the leaf bucket size is where that trade is set. Suppose a token range holds \(K\) keys grouped into buckets of \(b\) keys, giving \(L = K/b\) leaves and tree depth \(d = \lceil \log_2 L \rceil\). If \(m\) keys diverge and are scattered uniformly, the expected number of dirty buckets is \(L\left(1 - e^{-mb/K}\right)\), which is roughly \(m\) when \(mb \ll K\) but saturates at \(L\) once divergence is dense. Comparison traffic is proportional to dirty buckets times depth, while streamed data is proportional to dirty buckets times \(b\), because a bucket whose hash differs is reconciled as a unit even if only one key inside it changed. Total repair cost therefore has two opposing terms:</p>
+<div class="math-display">\[C(b) \;\approx\; \underbrace{m \log_2\!\left(\frac{K}{b}\right) \cdot h}_{\text{hash exchange}} \;+\; \underbrace{m\, b \cdot s}_{\text{streamed bytes}}\]</div>
+<p>where \(h\) is hash size and \(s\) is average row size. Differentiating shows the optimum sits where marginal hash savings equal marginal streaming waste; in practice streaming dominates because \(s \gg h\), which pushes toward small buckets, until tree-building disk I/O — reading every SSTable to hash it — becomes the binding cost instead. Read repair has a complementary derivation: if a key is read at rate \(\lambda\) and each quorum read touches the stale replica with probability \(q\), the expected time to heal that key is \(1/(\lambda q)\), which diverges as \(\lambda \to 0\). That single formula is the whole case for scheduled anti-entropy: healing time for cold keys is unbounded under read repair alone.</p>
+<p>Second worked example (hypothetical): a range holds \(K = 200\) million keys, average row 800 bytes, and 5,000 keys diverged during a network partition. With \(b = 1{,}024\), there are about 195,000 leaves, depth 18, and roughly 5,000 dirty buckets, so hash exchange is near \(5{,}000 \times 18 \times 32\) bytes \(\approx 2.9\) MB — trivial. But streaming ships whole buckets: \(5{,}000 \times 1{,}024 \times 800 \approx 4.1\) GB to move 4 MB of genuinely divergent data, a thousand-fold amplification. Shrinking \(b\) to 16 cuts streaming to about 64 MB while hash traffic rises only to roughly \(5{,}000 \times 24 \times 32 \approx 3.8\) MB. Sensitivity flips when divergence is clustered rather than scattered: if the 5,000 keys sit in 50 adjacent buckets, large buckets stream almost no waste and small buckets merely add tree-build cost. So bucket size should be tuned to expected divergence geometry — scattered missed writes favour fine leaves; a node that was down for hours, missing a contiguous time slice of every range, does not.</p>
+<p>Edge cases are where repair quietly fails. Writes landing during repair mean the two trees are snapshots of different instants, so a root mismatch may reflect in-flight mutations rather than true divergence; incremental repair and repaired-at marking exist to bound this. A tombstone that has been purged on one replica but not another makes hashes differ forever until grace-period rules resolve it, and repairing after <code>gc_grace_seconds</code> has elapsed on the purged side resurrects deleted rows. Hash collisions are negligible with 128-bit-plus hashes, but truncated hashes for bandwidth reintroduce a real, if small, false-convergence probability. Finally, comparing trees built over different schema or compaction states produces permanent mismatch noise that masks genuine divergence.</p>
+<p>Decision rules: set repair interval below half the tombstone grace period, so one missed or failed cycle still leaves margin — with the common 10-day grace, repair at least every 5 days, and alert when time since last successful repair exceeds 70% of grace. Choose bucket sizes so expected streaming amplification stays under roughly \(10\times\) the divergent bytes; if a repair streams more than about 25% of range size, full streaming or node replacement is usually cheaper than Merkle reconciliation. Throttle repair so foreground p99 latency degrades by no more than an agreed budget, commonly 10–20%, and stagger ranges so no two replicas of the same range repair simultaneously. If read-repair writes exceed a few percent of read volume, treat it as a divergence alarm rather than background noise.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cassandra.apache.org/doc/latest/">Apache Cassandra documentation</a></li>
+<li><a href="https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf">Dynamo: Amazon's Highly Available Key-value Store (SOSP 2007)</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Anti-entropy bounds divergence; read repair heals hot data opportunistically.</li>
@@ -582,7 +614,7 @@ Hinted handoff + read repair + anti-entropy = layered convergence (fast, opportu
 <li>Repair cadence &lt; tombstone grace period; throttle to protect foreground.</li>
 </ul></article><nav class='pager'><a href='0140-lease-based-coordination-and-clock-assumptions.html'>&larr; Lease-based coordination and clock assumptions</a><a class='next' href='0142-hinted-handoff-and-sloppy-quorum-availability.html'>Hinted handoff and sloppy quorum availability &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

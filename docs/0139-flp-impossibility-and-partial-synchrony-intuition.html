@@ -4,6 +4,9 @@
 <title>FLP impossibility and partial synchrony intuition · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="flp-impossibility-and-partial-synchrony-intuition">FLP impossibility and partial synchrony intuition</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>FLP impossibility and partial synchrony intuition</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,642 words · ~8 min read</div><article><h1 id="flp-impossibility-and-partial-synchrony-intuition">FLP impossibility and partial synchrony intuition</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>The FLP impossibility result (Fischer, Lynch, Paterson, 1985) proves that in a fully asynchronous system where even one process may crash, no deterministic consensus protocol can guarantee termination — agreement on a value within bounded time — while preserving safety. Partial synchrony is the standard escape: the system is asynchronous most of the time but eventually messages arrive within some bound (or eventually a leader can communicate with a majority), under which consensus protocols like Paxos and Raft guarantee safety always and liveness eventually.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The adversary in FLP's proof controls message timing. Whenever the protocol is about to decide, the adversary delays the one critical message, keeping the system in a bivalent state where either decision remains possible. Because a slow process is indistinguishable from a crashed one, no participant can safely force a decision, and the adversary can postpone decision forever. Real networks are not fully asynchronous forever — messages usually arrive quickly — so protocols bet on eventual timeliness: they never decide wrongly, and they decide promptly once the network behaves.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Async network + even 1 crash: no deterministic consensus algorithm
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Async network + even 1 crash: no deterministic consensus algorithm</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">can guarantee termination (FLP). Practice: timeouts + randomised</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">election timeouts (Raft) assume partial synchrony: messages eventually</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">arrive within bounds. Safety always; liveness when network behaves.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Async network + even 1 crash: no deterministic consensus algorithm
 can guarantee termination (FLP). Practice: timeouts + randomised
 election timeouts (Raft) assume partial synchrony: messages eventually
-arrive within bounds. Safety always; liveness when network behaves.</code></pre>
+arrive within bounds. Safety always; liveness when network behaves.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>FLP model: asynchronous message passing, no clocks/timeouts assumptions, one crash fault, deterministic protocol. Result: no protocol guarantees consensus termination. Escapes used in practice: partial synchrony (Dwork–Lynch–Stockmeyer: unknown bound Δ on message delay, or GST — global stabilisation time — after which bounds hold); failure detectors (eventually accurate suspicion, Chandra–Toueg); randomisation (Ben-Or: coin flips break bivalence with probability 1). Paxos/Raft embody partial synchrony: safety under all timing, liveness once a stable leader can exchange messages with a majority within election timeouts.</p>
 <pre><code>Safety:    never decide two different values  -- holds even asynchronously
@@ -576,7 +593,19 @@ Practical translation: timeouts and elections are liveness mechanisms;
 <p><strong>Q: Failure detectors as escape?</strong> A: An eventually perfect detector (accurate suspicion after some point) makes consensus solvable; real detectors approximate it.</p>
 <p>FLP also informs how to read vendor claims. A system promising consensus with bounded latency under arbitrary network failure is promising something FLP forbids, unless the bound assumes partial synchrony, randomised protocols, or weaker agreement than consensus. Asking 'what timing assumption makes this liveness claim true?' cuts through marketing quickly. The same question applied to one's own designs — listing every place correctness depends on a timeout, lease or clock bound — is a practical audit technique that finds split-brain risks before production does.</p>
 <p>For interviews, FLP is best deployed as a precision tool: state the model, state what is impossible, then name the assumption your design adds to escape it. That sequence shows theoretical grounding without derailing the practical design discussion into impossibility pessimism.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>FLP's proof is a bivalence argument. A configuration is bivalent if both decision values remain reachable from it, univalent if only one does. The proof shows an initial bivalent configuration exists (otherwise neighbouring initial configurations differing in one process's input would force a decision that a crash of that process makes indistinguishable), and then that from any bivalent configuration, the adversary — controlling message delivery order — can schedule steps to reach another bivalent configuration, postponing decision forever. The engine of the argument is indistinguishability: delaying one message makes a slow process look crashed, and any step the protocol takes to decide can be deferred by delaying the critical message. Formally, in a fully asynchronous model with even one crash fault, no deterministic protocol satisfies agreement, validity, and termination simultaneously.</p>
+<p>The impossibility can be stated compactly as the unsatisfiability of all three properties at once in the asynchronous model:</p>
+<div class="math-display">\[\text{Agreement} \;\land\; \text{Validity} \;\land\; \text{Termination} \quad \text{is impossible with } f \ge 1 \text{ crash faults, deterministically.}\]</div>
+<p>Partial synchrony restores termination by adding a timing assumption that safety never relies on: there exists a global stabilisation time (GST) after which message delays are bounded by some \(\Delta\), possibly unknown. Protocols then guarantee safety at all times and liveness after GST, with progress latency governed by timeout settings relative to \(\Delta\). Randomisation is the other escape: coin flips make indefinite bivalence a probability-zero event, at the cost of unbounded worst-case rounds. Failure detectors formalise the same intuition — an eventually perfect detector, accurate after some point, is sufficient for consensus, and real detectors approximate it with timeouts and suspicion levels.</p>
+<p><strong>Second worked example (hypothetical).</strong> A five-node Raft cluster uses randomised election timeouts uniform in \([150, 300]\) ms. When a leader dies, followers' timers expire at scattered times; the probability that two followers start elections within the same \(10\) ms window — risking a split vote — is roughly the chance their timeouts land within \(10\) ms of each other. For two uniform draws over a \(150\) ms range, \(P(|X - Y| &lt; 10\text{ ms}) \approx 1 - (140/150)^2 \approx 13\%\), and with four followers the chance some pair collides is higher, yet split votes merely cost one extra timeout period because re-randomisation decorrelates the next round; expected elections to get a leader stay close to \(1\). Sensitivity: narrowing the timeout range to \([150, 160]\) ms makes collisions near-certain and the cluster livelocks through repeated split votes — a self-inflicted FLP-like non-termination despite a healthy network. Widening to \([150, 600]\) ms reduces collisions but stretches worst-case failover toward \(600\) ms plus replication time. The design variable is thus a probability distribution over recovery latency, chosen against measured message-delay percentiles, not a single "correct" timeout.</p>
+<p>Edge cases: clock-based leases that assume bounded drift reintroduce timing into safety, violating the FLP-derived rule that correctness must survive arbitrary delay; fencing tokens restore safety by moving the check to the resource. Asymmetric partitions — A hears B but not vice versa — break naive failure detectors while quorums still protect safety. Protocols proven under partial synchrony can still stall indefinitely if GST never effectively arrives, for example under sustained congestion where delays exceed every timeout; availability budgets should state the assumed delay bound. Deterministic protocols with leader leases for reads trade exactly this safety margin for latency and must bound clock drift explicitly.</p>
+<p>Decision rules: audit every place correctness depends on a timeout, lease, or clock bound; each such place needs fencing, quorum intersection, or a written bounded-drift assumption with monitoring. Set election timeouts from measured p99.9 message delay with a randomised spread at least as wide as the base timeout, and alert on term churn (many elections without commits) as the operational signature of liveness failure. When evaluating vendor claims of bounded-latency consensus under arbitrary failures, ask which assumption — partial synchrony, randomisation, or weaker agreement — makes the claim possible; FLP says one of them must be present.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://raft.github.io/">Raft consensus site and paper</a></li>
+<li><a href="https://lamport.azurewebsites.net/pubs/paxos-simple.pdf">Paxos Made Simple (Lamport)</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>FLP: async + 1 crash ⇒ no deterministic consensus with guaranteed termination.</li>
 <li>Safety can hold always; liveness needs partial synchrony/failure detectors/randomness.</li>
@@ -584,7 +613,7 @@ Practical translation: timeouts and elections are liveness mechanisms;
 <li>Never let correctness depend on timeout or clock accuracy.</li>
 </ul></article><nav class='pager'><a href='0138-byzantine-faults-and-when-they-matter.html'>&larr; Byzantine faults and when they matter</a><a class='next' href='0140-lease-based-coordination-and-clock-assumptions.html'>Lease-based coordination and clock assumptions &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

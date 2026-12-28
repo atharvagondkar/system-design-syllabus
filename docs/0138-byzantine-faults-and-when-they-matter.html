@@ -4,6 +4,9 @@
 <title>Byzantine faults and when they matter · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="byzantine-faults-and-when-they-matter">Byzantine faults and when they matter</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Byzantine faults and when they matter</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,604 words · ~8 min read</div><article><h1 id="byzantine-faults-and-when-they-matter">Byzantine faults and when they matter</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A Byzantine fault is arbitrary, potentially malicious behaviour by a node: lying, sending contradictory messages to different peers, forging data, or colluding — as opposed to crash faults where a node simply stops. Byzantine fault tolerance (BFT) protocols (PBFT, and modern descendants in blockchains and some databases) reach agreement despite up to f Byzantine nodes out of n, requiring n ≥ 3f + 1. The name comes from the Byzantine Generals problem (Lamport, Shostak, Pease, 1982).</p>
 <h2 id="intuition">Intuition</h2>
 <p>Crash faults are honest silence; Byzantine faults are dishonesty. A crashed node sends nothing, so majorities work: 2f+1 nodes tolerate f crashes because any two majorities intersect in a live, honest node. A Byzantine node can tell one peer "commit" and another "abort", so intersection must contain enough honest nodes to outvote lies — hence 3f+1, with quorums of 2f+1 intersecting in at least f+1 nodes, guaranteeing an honest majority in the overlap. Signatures prevent forgery but not equivocation (signing two contradictory statements).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Crash faults: node stops / is slow (usual assumption, quorum f+1 of 2f+1)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Crash faults: node stops / is slow (usual assumption, quorum f+1 of 2f+1)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Byzantine: node lies, sends conflicting messages (need 3f+1, BFT)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Matters: blockchains, multi-org untrusted systems, some aerospace</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Inside one datacentre: crash-fault consensus (Raft/Paxos) suffices.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Crash faults: node stops / is slow (usual assumption, quorum f+1 of 2f+1)
 Byzantine: node lies, sends conflicting messages (need 3f+1, BFT)
 Matters: blockchains, multi-org untrusted systems, some aerospace
-Inside one datacentre: crash-fault consensus (Raft/Paxos) suffices.</code></pre>
+Inside one datacentre: crash-fault consensus (Raft/Paxos) suffices.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>PBFT (Castro–Liskov, 1999): client request to primary; primary multicasts pre-prepare; replicas exchange prepare messages (quorum 2f+1), then commit messages (quorum 2f+1), then execute and reply; client waits for f+1 matching replies. View changes replace a faulty primary. Message complexity O(n²) per decision in classic PBFT, which limited scale; modern BFT (HotStuff, used in Diem/Libra lineage) uses threshold signatures and leader-based pipelining for O(n) communication.</p>
 <pre><code>Crash tolerance:     n &gt;= 2f + 1, quorum f+1 majority
@@ -575,7 +592,20 @@ Assumptions: cryptographic signatures, eventual synchrony for liveness (partial 
 <p><strong>Q: Does BFT protect against a malicious client?</strong> A: No — it tolerates faulty replicas; client authentication, authorisation and input validation remain necessary.</p>
 <p><strong>Q: Crash fault as special case?</strong> A: Yes; a BFT protocol tolerates crashes too, but pays extra nodes and messages for the stronger model.</p>
 <p>A middle ground exists for arbitrary-behaviour bugs without full BFT: checksums and authenticated messages between replicas, deterministic state machines with cross-checking of state hashes, and watchdogs that halt a node whose behaviour diverges. Some storage systems use end-to-end checksums precisely so corrupted data is detected rather than propagated, which covers the realistic 'node lies because its disk or memory is corrupt' case. The interview-ready position is layered: name the threat model, match the mechanism to it, and reserve BFT's 3f+1 cost for genuine multi-party distrust or adversarial exposure.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The \(3f+1\) bound is a quorum-intersection derivation. To tolerate \(f\) Byzantine nodes among \(n\), a quorum of size \(q\) must satisfy two conditions: any two quorums intersect in more than \(f\) nodes, so the intersection contains an honest node that prevents conflicting decisions, and a quorum must be formable without the \(f\) faulty nodes, so \(q \le n - f\). Intersection of two quorums has size at least \(2q - n\), giving</p>
+<div class="math-display">\[2q - n &gt; f \qquad \text{and} \qquad q \le n - f \;\Rightarrow\; n &gt; 3f,\]</div>
+<p>hence \(n \ge 3f + 1\) with \(q = 2f + 1\). Compare crash tolerance, where faulty nodes are silent: intersection merely needs one live node, yielding \(n \ge 2f + 1\). The extra \(f\) nodes are the price of liars, and they are not the only price: signatures on every message, client-side reply quorums of \(f+1\) matching responses, and view-change protocols that must themselves be Byzantine-proof. Safety holds asynchronously; liveness still needs partial synchrony, because FLP applies to Byzantine protocols too — an honest leader must eventually get messages through within timeouts.</p>
+<p>Message complexity separates generations. Classic PBFT exchanges prepare and commit multicasts, \(O(n^2)\) authenticated messages per decision. HotStuff-style protocols use threshold signatures to aggregate votes into quorum certificates, reducing communication to \(O(n)\) per decision and making view change a leader-rotation rather than a special protocol — the reason modern BFT scales to dozens or hundreds of validators where PBFT strained beyond tens.</p>
+<p><strong>Second worked example (hypothetical).</strong> A supply-chain consortium of \(13\) organisations wants to tolerate \(f = 4\) malicious or compromised members, so \(n = 3(4) + 1 = 13\) exactly, quorums of \(9\). Under PBFT, each decision costs roughly \(2n(n-1) \approx 312\) prepare/commit messages plus client replies; at \(200\) decisions/sec that is about \(62{,}000\) signed messages/sec across the network, each requiring signature verification — feasible, but CPU for verification becomes the capacity plan. Sensitivity: growing to \(f = 10\) requires \(n = 31\) and PBFT messages per decision rise to about \(1{,}860\), a sixfold increase for a \(2.4\times\) larger consortium, while a threshold-signature design grows roughly linearly, near \(60\) messages per decision. The governance sensitivity matters more: if three members run the same cloud provider and one runs compromised software, correlated faults can exceed \(f\) without any member being malicious, so diversity of implementation and hosting is part of the fault budget, not an operational nicety.</p>
+<p>Checkpointing and state transfer deserve mention because a recovering replica must obtain state it can trust: it collects matching state digests from \(f+1\) replicas before accepting a snapshot, applying the same reply-quorum logic as clients. Garbage collection of old messages likewise waits for stable checkpoints agreed by a quorum, since a Byzantine node may otherwise trick honest nodes into discarding evidence needed for view changes.</p>
+<p>Edge cases: equivocation is attributable but not preventable — signatures prove a node signed two conflicting statements, enabling slashing or expulsion after the fact. A Byzantine primary can censor or delay particular clients while remaining protocol-compliant; leader rotation and client complaints to all replicas mitigate, not eliminate, this. Key compromise converts an honest node into a Byzantine one instantly, so key rotation and hardware-backed keys belong in the threat model. Finally, BFT protects agreement among replicas, not input validity: garbage transactions agreed by honest nodes are still garbage.</p>
+<p>Decision rules: adopt BFT only across genuine trust boundaries — multiple organisations, adversarial exposure, or regulatory requirements for non-repudiation — and size \(f\) from a written adversary model including correlated failures. Inside one organisation, spend the same budget on crash-tolerant consensus plus authentication, checksums, audit logs, and backups. If \(n\) must exceed roughly \(20\)–\(30\), choose a linear-communication protocol with threshold signatures rather than classic PBFT. Verify clients actually wait for \(f+1\) matching replies; a client trusting one replica silently voids the whole construction.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1803.05069">HotStuff paper (arXiv)</a></li>
+<li><a href="https://raft.github.io/raft.pdf">Raft paper for the crash-fault contrast</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Byzantine = arbitrary/malicious behaviour; crash = silence.</li>
 <li>n ≥ 3f+1, quorums 2f+1, intersection has honest majority.</li>
@@ -583,7 +613,7 @@ Assumptions: cryptographic signatures, eventual synchrony for liveness (partial 
 <li>Use BFT across trust boundaries; crash tolerance plus security controls inside one.</li>
 </ul></article><nav class='pager'><a href='0137-distributed-transactions-across-shards-percolator-spanner.html'>&larr; Distributed transactions across shards (Percolator/Spanner)</a><a class='next' href='0139-flp-impossibility-and-partial-synchrony-intuition.html'>FLP impossibility and partial synchrony intuition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

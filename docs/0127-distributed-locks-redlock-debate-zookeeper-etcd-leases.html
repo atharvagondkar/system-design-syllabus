@@ -4,6 +4,9 @@
 <title>Distributed locks: Redlock debate, ZooKeeper/etcd leases · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,40 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="distributed-locks-redlock-debate-zookeeper-etcd-leases">Distributed locks: Redlock debate, ZooKeeper/etcd leases</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Distributed locks: Redlock debate, ZooKeeper/etcd leases</span></nav><div class='page-meta'>6 · Distributed systems theory · 890 words · ~4 min read</div><article><h1 id="distributed-locks-redlock-debate-zookeeper-etcd-leases">Distributed locks: Redlock debate, ZooKeeper/etcd leases</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A distributed lock grants one holder at a time the right to perform an operation across machines — run a cron job once, update a shared resource, elect a singleton worker. Implementations: consensus-backed locks (ZooKeeper ephemeral nodes, etcd leases with keepalives), and Redis-based Redlock, which acquires locks on a majority of independent Redis instances with a validity window. The central debate: whether a lock without fencing is safe when holders can pause, clocks can skew, and networks can delay.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A lock is only as good as the resource's ability to reject a stale holder. If a process acquires a lock, pauses for a minute (GC, VM migration), and wakes after its lock expired and another holder took over, both may write concurrently. Kleppmann's critique of Redlock makes this concrete: timing assumptions about pauses and clock drift are exactly what distributed systems cannot guarantee. Martin's counter-position is that Redlock is adequate for efficiency locks (avoiding duplicate work) but not correctness locks (protecting invariants). That distinction — efficiency versus correctness — is the frame interviewers want.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client --SET token NX PX ttl--&gt; Redis x5 (Redlock: majority &gt;=3)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Client --SET token NX PX ttl</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Redis x5 (Redlock: majority &gt;=3)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Holder pauses (GC) past TTL</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">second holder acquires</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">both write!</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Safety needs fencing token checked by the resource, or consensus lease</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">(etcd/ZooKeeper). Redlock: efficiency lock, debated for correctness.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --SET token NX PX ttl--&gt; Redis x5 (Redlock: majority &gt;=3)
 Holder pauses (GC) past TTL -&gt; second holder acquires -&gt; both write!
 Safety needs fencing token checked by the resource, or consensus lease
-(etcd/ZooKeeper). Redlock: efficiency lock, debated for correctness.</code></pre>
+(etcd/ZooKeeper). Redlock: efficiency lock, debated for correctness.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Redlock: generate a random token; try to <code>SET key token NX PX ttl</code> on N=5 independent Redis instances; succeed if a majority (≥3) acquired within a small fraction of the TTL; validity time = TTL − elapsed − clock-drift allowance. Release via Lua script deleting only if the token matches. etcd/ZooKeeper locks: create an ephemeral node / lease with TTL, keepalive to renew; lock loss is detected when the session/lease expires, and a monotonic revision/fencing token can be issued with the lock.</p>
 <pre><code>Safety requirement for correctness locks:
@@ -575,7 +601,21 @@ Without fencing: safety depends on pause duration &lt; lock TTL and bounded cloc
 <p><strong>Q: Alternatives to distributed locks?</strong> A: Idempotent operations, unique constraints, CAS/version columns, queue-based single-consumer patterns, consensus-replicated state machines.</p>
 <p><strong>Q: Why majority of independent Redis in Redlock?</strong> A: So one instance crashing or being partitioned does not grant the lock to two holders; intersection of majorities is the safety argument, modulo timing.</p>
 <p>When a lock is unavoidable, document its class (efficiency or correctness), TTL, renewal mechanism, fencing-token check, and the behaviour when acquisition fails — queue, skip, or error. Load-test the contention path: a popular lock with naive retry creates a thundering herd against the coordination service. Fairness also matters for queued locks; ZooKeeper sequential nodes and etcd election recipes provide ordering that simple spin-retry locks do not, preventing starvation of unlucky contenders.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="the-timing-inequality-every-lease-lock-must-satisfy">The timing inequality every lease lock must satisfy</h3>
+<p>A lease-based lock is safe for correctness only while a timing inequality holds. Let the lock TTL be \(T\), the holder's worst pause (GC, VM stall, scheduling delay) be \(p\), clock skew between holder and lock service be \(s\), and the time to complete the protected write after waking be \(w\). The holder must finish, or reliably discover it has lost the lock, before another holder can act: roughly \(p + s + w &lt; T\) measured from the last successful renewal. None of \(p\), \(s\), or \(w\) has a hard bound in general-purpose systems — pauses of tens of seconds occur in production JVMs and virtualised hosts — so the inequality is probabilistic, not guaranteed. Redlock's validity calculation makes the same admission formally: validity \(= T - \text{elapsed acquisition time} - \text{drift allowance}\), where the drift allowance assumes bounded clock drift rates. Fencing removes the inequality from the safety argument entirely: the resource accepts a write only if its token exceeds every token seen before, so a holder that wakes after any pause, however long, is rejected by comparison rather than by timing.</p>
+<div class="math-display">\[\text{lease safety: } p + s + w &lt; T, \qquad \text{Redlock validity} = T - t_{\text{acquire}} - d_{\text{drift}}, \qquad \text{fencing: accept} \iff f &gt; f_{\max}\]</div>
+<h3 id="second-worked-example-hypothetical-choosing-ttl-for-a-report-generator">Second worked example (hypothetical): choosing TTL for a report generator</h3>
+<p>Hypothetical: a report generator must run once per hour; a run takes 4 minutes, and duplicate runs waste compute but also overwrite the same output file, so the lock is correctness-flavoured for the file write. Option A: Redis lock, TTL 30 seconds, renewed every 10 seconds. Measured p99.9 GC pause on the fleet is 2 seconds, but the observed maximum over a year is 48 seconds during a host migration. That single event exceeds the 30-second TTL: a second instance acquires the lock, both write the file, and the slower finisher wins regardless of data freshness. Option B: etcd lease, TTL 30 seconds, same renewal, but the file write goes through a metadata service that records the lease revision as a fencing token and rejects writes with older revisions. The 48-second pause now causes a rejected write and a retry, not corruption. Sensitivity: raising TTL to 120 seconds in option A covers the observed 48-second pause but delays failover after a genuine crash to up to 2 minutes and still offers no bound against a 3-minute stall; the probability of corruption falls, never to zero. Option B's cost is one metadata check per write — negligible at hourly cadence — and dependence on etcd availability for lock acquisition.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Renewal-thread starvation is a self-inflicted edge: if the renewal runs in the same thread pool as the protected work, a CPU-saturated holder stops renewing precisely when it is most active, expiring its own lock mid-operation. Clock jumps break Redlock's drift assumption directly: an NTP step of several seconds on one Redis instance can expire locks early or extend them, and the majority argument does not cover correlated time faults. Releasing without token comparison deletes a successor's lock, converting one holder's expiry into two concurrent holders.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Classify every lock before choosing technology: efficiency locks (duplicate work is merely wasteful) may use single-Redis or Redlock; correctness locks (duplicate execution corrupts state) require consensus-backed leases plus fencing checked at the resource, or a redesign that removes the lock. Prefer unique constraints, idempotency keys, compare-and-swap, or single-consumer queues whenever they express the requirement directly. Set TTL from measured pause data: at least 10 times p99.9 pause for efficiency locks, with renewal at \(T/3\) on a dedicated thread, and alert when renewals fail. Never let TTL tuning substitute for fencing on a correctness lock — if the resource cannot check a token, route writes through a component that can, or accept and document the corruption probability. Verify release paths compare tokens atomically (Lua script or transaction). Load-test contention: if more than about 50 contenders spin on one lock, switch to a queued recipe with backoff and jitter.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/develop/use/patterns/distributed-locks/">Redis distributed locks documentation</a></li>
+<li><a href="https://etcd.io/docs/">etcd documentation (leases and concurrency recipes)</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Efficiency lock (avoid duplicate work) ≠ correctness lock (protect invariant).</li>
 <li>Paused holders wake up dangerous; expiry does not stop them.</li>
@@ -584,7 +624,7 @@ Without fencing: safety depends on pause duration &lt; lock TTL and bounded cloc
 <li>Prefer constraints/idempotency/CAS when they remove the lock.</li>
 </ul></article><nav class='pager'><a href='0126-leader-election-patterns-and-split-brain-prevention.html'>&larr; Leader election patterns and split-brain prevention</a><a class='next' href='0128-zookeeper-etcd-consul-coordination-services.html'>ZooKeeper/etcd/Consul: coordination services &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#the-timing-inequality-every-lease-lock-must-satisfy'>The timing inequality every lease lock must satisfy</a><a class='toc-3' href='#second-worked-example-hypothetical-choosing-ttl-for-a-report-generator'>Second worked example (hypothetical): choosing TTL for a report generator</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

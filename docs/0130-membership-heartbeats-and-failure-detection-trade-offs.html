@@ -4,6 +4,9 @@
 <title>Membership, heartbeats and failure detection trade-offs · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="membership-heartbeats-and-failure-detection-trade-offs">Membership, heartbeats and failure detection trade-offs</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Membership, heartbeats and failure detection trade-offs</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,695 words · ~8 min read</div><article><h1 id="membership-heartbeats-and-failure-detection-trade-offs">Membership, heartbeats and failure detection trade-offs</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Membership is the set of nodes a distributed system believes are alive and participating; heartbeats are the periodic signals used to maintain that belief, and failure detection is the decision rule that converts missing heartbeats into a declaration of death. The fundamental trade-off: detect failures quickly for fast failover, but not so eagerly that slow-but-alive nodes are evicted, causing flapping, re-replication and split views. In asynchronous networks perfect failure detection is impossible, so every detector balances completeness (real failures detected) against accuracy (live nodes not suspected).</p>
 <h2 id="intuition">Intuition</h2>
 <p>Silence is ambiguous: a node that stops heartbeating may have crashed, be paused by garbage collection, be overloaded, or be cut off by the network. Declaring it dead triggers expensive machinery — leader election, replica replacement, request rerouting. If the node was merely paused, it returns to find itself evicted, its work reassigned, possibly its writes fenced. Every membership system is therefore a bet on how long silence must last before acting, priced by the cost of acting wrongly versus waiting.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Heartbeat: every node pings every node: O(n^2), fast detection
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Heartbeat: every node pings every node: O(n^2), fast detection</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Gossip/SWIM: probe random peer; indirect probe via others on failure</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Trade: detection latency vs false positives vs message load</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Tune timeouts to network reality; flapping members churn the system.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Heartbeat: every node pings every node: O(n^2), fast detection
 Gossip/SWIM: probe random peer; indirect probe via others on failure
 Trade: detection latency vs false positives vs message load
-Tune timeouts to network reality; flapping members churn the system.</code></pre>
+Tune timeouts to network reality; flapping members churn the system.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Mechanisms: direct heartbeats to a coordinator or peers; gossip-based dissemination of heartbeat counters (each node increments its own counter, gossip spreads the vector, stale counters imply failure); SWIM probing; lease-based membership in coordination services (etcd lease expiry removes the member key). Detectors range from fixed timeouts to phi-accrual statistical models.</p>
 <pre><code>Detection time ~= heartbeat interval x missed-beat threshold
@@ -574,7 +591,21 @@ False positive drivers: GC pauses (100 ms-seconds), CPU saturation, network jitt
 <p><strong>Q: What are incarnation numbers for?</strong> A: A node falsely declared dead refutes with a higher incarnation, letting the cluster accept its return cleanly.</p>
 <p><strong>Q: Membership via etcd leases — pros/cons?</strong> A: Strong consistent view and watch notifications, at the cost of coordinator dependence and session-timeout tuning.</p>
 <p>Membership design also interacts with deployment practice. Rolling deploys deliberately churn membership; if every restart looks like a failure, the cluster spends its life re-replicating and re-electing. Graceful-leave announcements, drain periods, and deploy-aware suppression of eviction are therefore part of membership design, not operational garnish. Similarly, autoscaling events and spot-instance terminations should announce departure where possible. The general principle: distinguish planned departure, suspected failure and confirmed failure as separate states with different remediation speeds. Collapsing them into a single alive/dead bit forces one timeout to serve three different situations, and it will serve at least two of them badly.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="detection-as-a-statistical-decision-problem">Detection as a statistical decision problem</h3>
+<p>Failure detection is hypothesis testing under uncertainty. A detector observes heartbeat arrival times and must decide between "node crashed" and "node alive but delayed"; in an asynchronous network no finite observation separates the two with certainty, so every detector trades completeness against accuracy. Fixed-timeout detectors make the trade crudely: detection time is about \(k \cdot h\) for heartbeat interval \(h\) and \(k\) missed beats, and the false-positive rate is whatever the tail of the heartbeat-delay distribution gives beyond \(k h\). Phi-accrual detectors make the trade explicitly. Modelling inter-arrival times with mean \(\mu\) and standard deviation \(\sigma\), the suspicion level for silence of duration \(t\) is \(\phi = -\log_{10} P(\text{arrival later than } t)\), so \(\phi = 8\) means a live node would produce silence this long with probability about \(10^{-8}\) under the fitted model. The threshold then has a probabilistic meaning that adapts as \(\mu\) and \(\sigma\) track network conditions, instead of a fixed timeout whose meaning drifts with load.</p>
+<div class="math-display">\[\phi(t) = -\log_{10} P(X &gt; t), \qquad P(X &gt; t) \approx 1 - \Phi\!\left(\frac{t - \mu}{\sigma}\right), \qquad T_{\text{detect}} \approx k \cdot h\]</div>
+<h3 id="second-worked-example-hypothetical-pricing-detection-speed-for-a-storage-fleet">Second worked example (hypothetical): pricing detection speed for a storage fleet</h3>
+<p>Hypothetical: a 300-node storage cluster, each node holding 4 TB, heartbeat interval 1 second. Configuration A evicts after 3 missed beats (about 3 seconds); configuration B uses phi-accrual with threshold 12 plus a 60-second grace period before re-replication begins. Measured heartbeat delays show p99.9 at 1.8 seconds and a yearly maximum pause of 25 seconds. Under A, any pause beyond 3 seconds — observed, say, 40 times per year across the fleet — evicts a live node and starts re-replicating 4 TB; at 200 MB/sec effective streaming, that is about 5.6 hours of load per false eviction, roughly 220 node-hours annually, plus the risk window while data is re-streamed. Under B, pauses under 60 seconds cause suspicion and traffic avoidance but no re-replication, so false-eviction cost falls near zero; the price is that a genuinely dead node's data stays under-replicated for an extra minute, during which a second failure in the same replica set could threaten durability. Sensitivity: if replica count is 3 and node failure rate is 2% per year, the probability of a second relevant failure inside any given 60-second window is tiny — on the order of \(10^{-6}\) per incident — while false evictions under A are a certainty dozens of times a year.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Correlated pauses defeat per-node statistics: a rack-level network event or a fleet-wide deploy makes many nodes miss heartbeats simultaneously, and detectors tuned on independent delays declare mass failure, triggering remediation storms precisely when the system is least able to absorb them. Heartbeat-path coupling is the classic implementation edge — heartbeats queued behind application traffic in the same thread pool or socket buffer report overload as death. Clock adjustments distort phi-accrual inputs if arrival times use wall clocks subject to NTP steps; monotonic clocks are required. Returning-node handling is another edge: without incarnation numbers, a node declared dead that rejoins with stale state can conflict with its replacement, while with incarnations it can refute false declarations cleanly.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Separate three states — planned departure, suspected failure, confirmed failure — with different remediation speeds; never let one alive/dead bit drive traffic avoidance, election, and re-replication at the same threshold. Avoid traffic within seconds of suspicion, elect replacements within the availability budget, but delay expensive remediation such as re-replication by a grace period (30–120 seconds is typical) unless redundancy is already breached. Prefer phi-accrual or SWIM-style probing over fixed timeouts wherever heartbeat delay variance is significant, with phi thresholds around 8–12 tuned against measured delay distributions rather than copied defaults. Send heartbeats from a dedicated thread with its own scheduling priority, timestamp arrivals on monotonic clocks, and monitor detector inputs — pause durations, delay percentiles — as production metrics. Require incarnation numbers and graceful-leave announcements in any membership protocol. Cap simultaneous remediations (for example, re-replication for at most 2% of nodes concurrently) so correlated false positives cannot cascade.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cassandra.apache.org/doc/latest/">Apache Cassandra documentation (phi-accrual failure detector)</a></li>
+<li><a href="https://etcd.io/docs/">etcd documentation (lease-based membership)</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Silence is ambiguous: crash, pause, overload and partition look identical.</li>
 <li>Detection time ≈ interval × missed threshold; faster means more false positives.</li>
@@ -583,7 +614,7 @@ False positive drivers: GC pauses (100 ms-seconds), CPU saturation, network jitt
 <li>Price detection speed against remediation cost (re-replication, elections).</li>
 </ul></article><nav class='pager'><a href='0129-gossip-protocols-and-failure-detectors.html'>&larr; Gossip protocols and failure detectors</a><a class='next' href='0131-two-phase-commit-2pc-and-its-blocking-problem.html'>Two-phase commit (2PC) and its blocking problem &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#detection-as-a-statistical-decision-problem'>Detection as a statistical decision problem</a><a class='toc-3' href='#second-worked-example-hypothetical-pricing-detection-speed-for-a-storage-fleet'>Second worked example (hypothetical): pricing detection speed for a storage fleet</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

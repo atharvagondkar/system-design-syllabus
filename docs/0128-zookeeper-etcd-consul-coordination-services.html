@@ -4,6 +4,9 @@
 <title>ZooKeeper/etcd/Consul: coordination services · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="zookeeper-etcd-consul-coordination-services">ZooKeeper/etcd/Consul: coordination services</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>ZooKeeper/etcd/Consul: coordination services</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,657 words · ~8 min read</div><article><h1 id="zookeeper-etcd-consul-coordination-services">ZooKeeper/etcd/Consul: coordination services</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Coordination services — ZooKeeper, etcd and Consul — provide a small, strongly consistent, highly available store for metadata that distributed systems use to agree: leader election, configuration, service discovery, distributed locks and membership. They replicate a modest dataset (megabytes to a few gigabytes) with consensus (ZAB, Raft, Raft respectively), expose watches for change notification, and offer ephemeral/lease-based keys that vanish when a client session dies. They are the control plane, never the data plane.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Every distributed system needs somewhere to put the few facts everyone must agree on: who leads, what the configuration is, which nodes are alive. Building that agreement repeatedly is error-prone, so coordination services factor it out: a tiny replicated log with linearizable writes, watches, and sessions. The data is small and changes slowly; the value is the guarantees. Putting bulk application data there inverts the design and collapses under write throughput and dataset limits.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Clients --&gt; ZooKeeper / etcd / Consul (Raft/ZAB quorum, small data)
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">Clients</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">ZooKeeper / etcd / Consul (Raft/ZAB quorum, small</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">data)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">leader election | config | service discovery | locks/leases</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">watches: notify on change; linearizable reads/writes</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Keep data tiny: etcd default quota 2 GB; ZK znode ~1 MB max practical.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Clients --&gt; ZooKeeper / etcd / Consul (Raft/ZAB quorum, small data)
   leader election | config | service discovery | locks/leases
   watches: notify on change; linearizable reads/writes
-Keep data tiny: etcd default quota 2 GB; ZK znode ~1 MB max practical.</code></pre>
+Keep data tiny: etcd default quota 2 GB; ZK znode ~1 MB max practical.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>ZooKeeper: hierarchical znodes, ephemeral nodes tied to sessions, sequential nodes for ordering, one-shot watches, reads possibly stale from followers unless <code>sync</code> is called; writes go through the leader (ZAB). etcd: flat key-value with MVCC revisions, leases, range watches with resume-from-revision, linearizable reads via Raft ReadIndex or serializable (possibly stale) reads; the backbone of Kubernetes. Consul: service discovery and health checking first, KV store second, gossip (Serf) for membership plus Raft for consistency, multi-datacentre federation built in.</p>
 <pre><code>Typical cluster: 3 or 5 nodes, tolerates 1 or 2 failures
@@ -575,7 +596,21 @@ Watch semantics: ZooKeeper one-shot (re-register); etcd streaming with revision 
 <p><strong>Q: What breaks first at scale?</strong> A: Watch fan-out and write throughput on the leader; shard coordination domains or move data-plane state out.</p>
 <p><strong>Q: Consul's differentiator?</strong> A: Integrated service discovery, health checking and multi-datacentre federation; KV coordination is secondary.</p>
 <p>Sizing and placement deserve explicit decisions: dedicated nodes or co-located, SSD-backed storage for the write-ahead log, and failure-domain spread so one rack or zone loss keeps a majority. Backups and disaster recovery for the coordination store itself are often forgotten — losing etcd state can mean losing Kubernetes cluster state, so snapshot schedules and restore drills belong in the design. The coordination service is small, but everything else's correctness leans on it, which argues for conservative operations.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="why-small-data-is-a-structural-requirement-not-a-preference">Why small data is a structural requirement, not a preference</h3>
+<p>Coordination services replicate through a single consensus log, so their throughput ceiling is set by one leader's ability to append, fsync, and replicate entries. Write latency decomposes as leader fsync plus majority acknowledgement: roughly one disk sync (0.1–1 ms on SSD) plus one round trip to the majority-th fastest follower. Throughput follows from batching: if the leader groups \(b\) writes per log entry and sustains \(r\) entries per second, it serves \(b \cdot r\) writes per second, which is how etcd reaches tens of thousands of small writes per second despite fsyncing every entry. Dataset size enters through snapshots and recovery: a follower that falls behind receives a snapshot of size \(S\), and at transfer bandwidth \(B\) it needs \(S/B\) seconds before it can vote usefully again; with \(S = 2\) GB and \(B = 100\) MB/sec that is 20 seconds of reduced redundancy, while \(S = 200\) MB costs 2 seconds. Watch fan-out multiplies similarly: a key watched by \(W\) clients generates \(W\) notifications per change, so configuration keys watched by 10,000 workers turn one update into 10,000 deliveries, each of which may trigger downstream work.</p>
+<div class="math-display">\[\text{write latency} \approx t_{\text{fsync}} + t_{\text{majority ack}}, \qquad \text{throughput} \approx b \cdot r, \qquad \text{follower recovery} \approx \frac{S}{B}\]</div>
+<h3 id="second-worked-example-hypothetical-watch-storm-versus-sharded-coordination">Second worked example (hypothetical): watch storm versus sharded coordination</h3>
+<p>Hypothetical: 8,000 workers watch a single etcd key holding a feature-flag bundle, updated 20 times per day. Each update fans out to 8,000 watchers; if each worker then re-reads a 50 KB configuration payload, one flag flip generates 400 MB of reads within seconds — a self-inflicted thundering herd against the very service meant to coordinate calmly. Sensitivity: embedding the payload in the watched key's value removes the re-reads but makes every watch notification 50 KB, so the fan-out itself moves 400 MB from the etcd leader's network interface. Jittered reaction — workers delay applying changes by a uniform random 0–30 seconds — spreads the same load to about 13 MB/sec, trivial for the cluster, at the cost of flags taking up to 30 seconds to fully propagate. Contrast a ZooKeeper deployment for the same job: one-shot watches must be re-registered after each firing, so 8,000 workers re-registering simultaneously create a write-like burst on the ensemble, and a missed re-registration window can lose an intermediate update unless the worker re-reads state after re-registering.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Quota exhaustion is the hard edge: etcd's default 2 GB backend quota, once exceeded, puts the cluster into a maintenance state rejecting writes until compaction and defragmentation, which can freeze every dependent control plane at once. Compaction debt is the slow version — MVCC history retained for watch resume grows the backend until compaction runs, so revision retention must be configured, not assumed. Session and lease expiry during a coordination-cluster partition is ambiguous by design: clients that cannot renew lose ephemerals even though they are alive, and watchers act on their apparent death. Clock and timeout misconfiguration causes flapping membership that cascades into election churn in every dependent system.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Keep coordination data in the megabytes-to-low-gigabytes range and writes in the low thousands per second per cluster; move anything larger to a database and store only pointers or epochs in the coordination service. Run 3 nodes normally, 5 when maintenance plus a failure must overlap, on SSD-backed dedicated nodes spread across failure domains, and avoid stretching one cluster across regions with round trips above roughly 10 ms — federate per region instead, as Consul's multi-datacentre model does. Set session/lease TTLs at least 3 times the renewal interval and above p99.9 client pause; 10-second leases renewed every 3 seconds are a sane starting point. Budget watch fan-out explicitly: above about 1,000 watchers on one key, add jittered application of changes, shard keys, or insert a distribution tier. Configure MVCC compaction, monitor backend size against quota with alerts at 50% and 75%, and drill snapshot restore quarterly.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://etcd.io/docs/">etcd documentation</a></li>
+<li><a href="https://zookeeper.apache.org/doc/current/">Apache ZooKeeper documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Small strongly-consistent metadata: election, config, discovery, locks. Not bulk data.</li>
 <li>ZooKeeper: znodes, sessions, one-shot watches, ZAB. etcd: MVCC KV, leases, Raft. Consul: discovery + Raft/Serf.</li>
@@ -584,7 +619,7 @@ Watch semantics: ZooKeeper one-shot (re-register); etcd streaming with revision 
 <li>Beware watch herds and stale follower reads.</li>
 </ul></article><nav class='pager'><a href='0127-distributed-locks-redlock-debate-zookeeper-etcd-leases.html'>&larr; Distributed locks: Redlock debate, ZooKeeper/etcd leases</a><a class='next' href='0129-gossip-protocols-and-failure-detectors.html'>Gossip protocols and failure detectors &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#why-small-data-is-a-structural-requirement-not-a-preference'>Why small data is a structural requirement, not a preference</a><a class='toc-3' href='#second-worked-example-hypothetical-watch-storm-versus-sharded-coordination'>Second worked example (hypothetical): watch storm versus sharded coordination</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Exactly-once semantics: the honest version · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="exactly-once-semantics-the-honest-version">Exactly-once semantics: the honest version</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Exactly-once semantics: the honest version</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,629 words · ~8 min read</div><article><h1 id="exactly-once-semantics-the-honest-version">Exactly-once semantics: the honest version</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Exactly-once semantics would mean every message is delivered and its effects applied precisely one time despite crashes, retries and network failures. End-to-end exactly-once delivery over an unreliable network is impossible in the general case: a sender that times out cannot distinguish "message lost" from "acknowledgement lost", so it must retry (risking duplicates) or not (risking loss). The honest engineering version is <strong>effectively-once processing</strong>: at-least-once delivery combined with idempotent consumers or transactional state updates, so observable effects happen once even if messages arrive twice.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The impossibility is the Two Generals problem in work clothes. Any finite exchange of acknowledgements leaves one side unsure whether the last message arrived. Systems that advertise exactly-once have scoped the claim: Kafka's exactly-once covers produce-consume-transform within Kafka (idempotent producer plus transactions) provided downstream effects are also transactional or idempotent; the moment an effect escapes to an external system — an email sent, a card charged — the guarantee needs that system's cooperation via idempotency keys.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Producer retry --&gt; broker dedupe (producer id + sequence)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Producer retry</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">broker dedupe (producer id + sequence)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Consume-transform-produce: output + offset commit atomically (Kafka txn)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">External side effect (charge card): idempotency key at the gateway</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">True exactly-once across systems: impossible. Effectively-once =</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">at-least-once delivery + idempotent processing.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Producer retry --&gt; broker dedupe (producer id + sequence)
 Consume-transform-produce: output + offset commit atomically (Kafka txn)
 External side effect (charge card): idempotency key at the gateway
 True exactly-once across systems: impossible. Effectively-once =
-at-least-once delivery + idempotent processing.</code></pre>
+at-least-once delivery + idempotent processing.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Building blocks: idempotent producers (producer ID + sequence number, broker dedupes retries); transactional writes (Kafka transactions atomically writing output records and consumer offsets); idempotent consumers (dedupe store/inbox keyed by message ID); idempotency keys on APIs (client-generated key, server stores result); deterministic processing with state checkpointing (Flink/Kafka Streams exactly-once state via barriers/transactions).</p>
 <pre><code>Delivery semantics:
@@ -578,7 +601,20 @@ Kafka EOS scope: idempotent producer + transactions across Kafka topics/offsets;
 <p><strong>Q: Design a dedupe store.</strong> A: Unique constraint on message/operation ID in the same transaction as effects; prune beyond redelivery horizon; partition by key for scale.</p>
 <p>Retention and key design decide whether idempotency works in practice. Keys must be stable per logical operation, scoped to the acting account or aggregate, and retained longer than any possible retry or redelivery — including manual replays weeks later, which argues for anchoring dedupe in durable business records (unique constraints on order IDs, payment references) rather than expiring caches. Response replay matters too: a duplicate request should return the original result, including generated IDs, not an error. Systems that dedupe effects but return inconsistent responses still confuse clients into retrying or double-acting downstream.</p>
 <p>A useful review question for any pipeline claiming exactly-once is: where exactly does the guarantee end? Trace one message from producer to final side effect and mark each boundary — broker, consumer state, database, external API — checking which mechanism (idempotent producer, transaction, dedupe, idempotency key) covers it. Unmarked boundaries are where duplicates will eventually appear.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The impossibility is an indistinguishability argument. A sender transmits a message and waits for an acknowledgement with timeout \(\tau\). On timeout, two worlds are observationally identical: the message was lost, or the message arrived and the acknowledgement was lost. Any deterministic policy errs in one world — retry duplicates in the second, not retrying loses in the first. Adding more acknowledgement rounds only moves the uncertainty to the last message; this is the Two Generals result, and it caps delivery semantics at at-most-once or at-least-once over unreliable channels. Exactly-once <em>effects</em> escape the trap by changing what is counted: if processing is idempotent, the observable state after \(m\) deliveries equals the state after one,</p>
+<div class="math-display">\[f(f(s)) = f(s) \quad \text{for every reachable state } s,\]</div>
+<p>so duplicates become unobservable. Every real "exactly-once" feature is a scoped construction of this equation: Kafka's idempotent producer dedupes retries by producer ID and sequence number, Kafka transactions make output records and offset commits atomic within Kafka, and stream processors checkpoint state so replays recompute the same outputs. The guarantee ends exactly where the transaction boundary ends.</p>
+<p>Duplicate volume is worth quantifying because it sizes dedupe. If each delivery independently fails after applying its effect but before acknowledgement with probability \(q\), expected deliveries per message are \(1/(1-q)\), and the duplicate rate is \(q/(1-q)\). Dedupe retention must cover the maximum redelivery delay \(D_{\max}\), so storage grows as \(\lambda D_{\max}\) keys — the equation that forces dedupe into business tables at high \(\lambda\).</p>
+<p><strong>Second worked example (hypothetical).</strong> An ad-click billing pipeline processes \(60{,}000\) events/sec into hourly aggregates. Consumer crashes and rebalances cause \(q = 0.002\) of events to be redelivered after their aggregate update but before offset commit: duplicates run at about \(0.2\%\), or \(120\) events/sec, inflating billed clicks by roughly \(432{,}000\) per hour if unhandled — a revenue-integrity bug, not noise. Keeping a dedupe key per click for a \(7\)-day replay window needs \(60{,}000 \times 604{,}800 \approx 3.6 \times 10^{10}\) keys, infeasible as rows. The workable design exploits determinism: aggregates are recomputed from immutable raw click logs keyed by click ID, so replay overwrites the same aggregate partition with identical values — idempotency by recomputation rather than by remembering every ID. Sensitivity: if \(q\) rises to \(2\%\) during a bad deploy, duplicate traffic hits \(1{,}200\)/sec and any non-idempotent sink (a downstream counter incremented per event) drifts \(2\%\) within minutes, which is why sink design, not broker settings, decides correctness.</p>
+<p>Ordering and exactly-once also interact: dedupe by message ID does not restore order, so a redelivered older update can overwrite a newer one unless version checks or per-key sequencing accompany dedupe. Systems claiming effectively-once state should specify whether the guarantee covers duplicates only, or duplicates plus reordering, because the mechanisms and the costs differ materially between the two claims.</p>
+<p>Edge cases: non-deterministic processing — wall-clock timestamps, random sampling, "current exchange rate" lookups — makes replay produce different effects that no dedupe key can reconcile, so determinism or recorded decisions are prerequisites. Idempotency keys scoped too broadly (per user instead of per operation) suppress legitimate distinct operations; scoped too narrowly (per attempt) they dedupe nothing. Transactional producers with <code>read_uncommitted</code> consumers leak aborted records. Fencing matters when a zombie producer from before a failover keeps writing with an old epoch; broker-side producer fencing by transactional ID exists precisely for this.</p>
+<p>Decision rules: state the boundary of every exactly-once claim in writing — which systems, which effects, what retention. Require dedupe retention \(&gt; D_{\max}\) including manual replay policy, and compute \(\lambda D_{\max}\) before promising a dedupe table; above roughly \(10^9\) keys, switch to deterministic recomputation or natural keys in business records. Treat any external side effect without an idempotency key at the target as at-least-once, whatever the broker marketing says, and test by killing consumers between effect and acknowledgement in staging.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://flink.apache.org/">Apache Flink documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Timeout ambiguity (lost message vs lost ack) makes pure exactly-once delivery impossible.</li>
 <li>Effectively-once = at-least-once + idempotent processing.</li>
@@ -586,7 +622,7 @@ Kafka EOS scope: idempotent producer + transactions across Kafka topics/offsets;
 <li>Dedupe retention must exceed maximum redelivery delay.</li>
 </ul></article><nav class='pager'><a href='0133-transactional-outbox-and-inbox-patterns.html'>&larr; Transactional outbox and inbox patterns</a><a class='next' href='0135-ordering-guarantees-per-key-causal-total-order.html'>Ordering guarantees: per-key, causal, total order &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

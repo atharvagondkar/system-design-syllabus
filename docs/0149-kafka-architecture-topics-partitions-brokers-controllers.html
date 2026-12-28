@@ -4,6 +4,9 @@
 <title>Kafka architecture: topics, partitions, brokers, controllers · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,19 +534,39 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="kafka-architecture-topics-partitions-brokers-controllers">Kafka architecture: topics, partitions, brokers, controllers</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Kafka architecture: topics, partitions, brokers, controllers</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,571 words · ~8 min read</div><article><h1 id="kafka-architecture-topics-partitions-brokers-controllers">Kafka architecture: topics, partitions, brokers, controllers</h1>
 <blockquote>7.2 Kafka &amp; stream processing · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Apache Kafka is a distributed event-streaming platform built on partitioned, replicated, append-only logs. <strong>Topics</strong> are named streams split into <strong>partitions</strong>, each an ordered sequence of records on a broker, replicated across brokers with one leader per partition. <strong>Brokers</strong> store partitions and serve reads/writes. <strong>Controllers</strong> (KRaft mode: a Raft-based quorum of controller nodes; ZooKeeper mode was removed in Kafka 4.0 — <a href="https://kafka.apache.org/40/getting-started/upgrade/">Kafka 4.0 upgrade docs</a>) manage cluster metadata, leader election and partition assignment. Producers append to partition leaders; consumers normally read from leaders (rack-aware follower fetching exists in supported versions) tracking offsets.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Kafka's core idea is that a log is the right abstraction for event data: appends are sequential and fast, reads are sequential and cache-friendly, retention decouples producers from consumers, and offsets make consumption resumable and replayable. Partitioning is the scaling unit — parallelism, ordering scope and throughput ceiling all follow from partition count and key choice. Everything else (replication, ISR, consumer groups) is machinery to keep those logs durable and available.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Producers --key hash--&gt; Topic partitions P0 P1 P2 ... (append-only logs)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Producers --key hash</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Topic partitions P0 P1 P2 ... (append-only logs)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">leader per partition, replicas (ISR)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Brokers (store + serve) KRaft controllers:</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Consumers &lt;--fetch offset-- partitions metadata Raft quorum</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Kafka 4.0+: KRaft only, ZooKeeper removed. Partition = parallelism unit.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Producers --key hash--&gt; Topic partitions P0 P1 P2 ... (append-only logs)
                            | leader per partition, replicas (ISR)
                            v
                         Brokers (store + serve)   KRaft controllers:
 Consumers &lt;--fetch offset-- partitions            metadata Raft quorum
-Kafka 4.0+: KRaft only, ZooKeeper removed. Partition = parallelism unit.</code></pre>
+Kafka 4.0+: KRaft only, ZooKeeper removed. Partition = parallelism unit.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Record flow: producer chooses partition by key hash (or round-robin/sticky for keyless), batches records, sends to partition leader; leader appends to its log segment, followers replicate; producer ack depends on acks setting and ISR. Segments roll by size/time; indexes map offsets and timestamps to file positions; page cache serves most reads. KRaft controllers maintain metadata log (topics, partitions, configs, leader elections) via Raft among typically 3–5 controller nodes, optionally combined with broker roles in small clusters.</p>
 <pre><code>Partition count sizing: throughput need / per-partition throughput;
@@ -581,6 +604,19 @@ Broker failure: controller elects new leaders for its partitions from ISR</code>
 <p>Capacity planning must include failure headroom: losing one broker shifts its partition leaders and replication load onto survivors, so clusters run comfortably below saturation in steady state — many operators target 50–70% utilisation. Rack/zone awareness spreads replicas across failure domains so one zone loss keeps ISR intact. Monitoring centres on under-replicated partitions, ISR shrink/expand events, request latency percentiles, disk usage per broker, and controller election stability. Kafka's performance depends heavily on page cache and sequential disk I/O, so co-locating latency-sensitive random-I/O workloads on broker disks undermines the design assumptions.</p>
 <p>Producer and consumer client configuration is part of architecture, not tuning trivia: batching, linger, compression, fetch sizes and session timeouts decide whether the cluster's theoretical throughput is reachable and how failures manifest. Defaults rarely match production intent.</p>
 <p>Metadata scale is the quiet constraint in large clusters: hundreds of thousands of partitions stress controller failover, client metadata refresh and rebalance times. Partition count per broker should be budgeted explicitly, and topic creation governed, rather than discovered as a limit during an incident.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Partition count is bounded from below by throughput and parallelism and from above by metadata and recovery costs, and both bounds are computable. If a single partition sustains \(t_p\) records/sec for producers and \(t_c\) for a consumer, the topic needs \(P \geq \lambda / \min(t_p, t_c)\) partitions, and also \(P\) at least the maximum consumer parallelism any group will need, since consumers beyond \(P\) sit idle. The upper bound comes from the cluster: total partitions across topics divided by brokers gives partitions per broker, each costing file handles, memory for indexes, and leader-election work on failure — electing new leaders for \(q\) partitions on a dead broker takes time proportional to \(q\), during which those partitions are unavailable. Storage follows retention arithmetic with compression ratio \(\gamma\) and replication \(r\): \(\text{bytes} = \lambda s T r / \gamma\). Key skew breaks the averages: if keys follow a Zipf-like distribution, the hottest partition may carry several times the mean load, so effective capacity is set by the hottest partition, not the average. KRaft controller quorum of \(n\) nodes tolerates \(\lfloor (n-1)/2 \rfloor\) failures, and metadata operations require a majority, which is why controller counts are odd:</p>
+<div class="math-display">\[P \;\geq\; \frac{\lambda}{\min(t_p, t_c)}, \qquad
+\text{storage} = \frac{\lambda \, s \, T \, r}{\gamma}, \qquad
+\text{controller failures tolerated} = \left\lfloor \frac{n-1}{2} \right\rfloor\]</div>
+<p>Second worked example (hypothetical): a clickstream topic ingests 1.2 million records/sec at 400 bytes, 480 MB/sec. If one partition sustains roughly 10 MB/sec of produce throughput on the chosen hardware, throughput alone demands at least 48 partitions; a consumer group that will scale to 96 instances for a reprocessing job argues for 96. With 7-day retention, replication 3 and compression \(\gamma = 4\), storage is \(480 \text{ MB/s} \times 604{,}800 \text{ s} \times 3 / 4 \approx 218\) TB — the retention decision, not the ingest rate, dominates cost, and halving retention to 3.5 days saves about 109 TB. Sensitivity to skew: if the top key (a single viral campaign ID) carries 8% of traffic, its partition sees about 38 MB/sec against a 10 MB/sec budget and lags or throttles while the cluster average looks healthy; salting the key or splitting that tenant onto its own topic is the fix, not more partitions, because one key always maps to one partition. On a 12-broker cluster, 96 partitions at replication 3 mean 24 replicas per broker for this topic; if the cluster hosts 200 such topics, partitions per broker approach 5,000 and broker-failure leader elections become the availability bottleneck.</p>
+<p>Edge cases: increasing partition count later breaks key-to-partition mapping for existing keys, so per-key ordering across the change is lost unless producers and consumers coordinate a cutover. Combined controller-broker mode is fine for small clusters but couples metadata quorum health to broker load; a busy broker that is also a controller can stall elections. Rack awareness must be configured before topics are created or replicas may land in one zone. Log compaction and retention interact: a compacted topic with aggressive segment settings can still grow unboundedly if keys are high-cardinality and never repeat. Consumer group rebalances during deploys can pause consumption longer than session timeouts if partition assignment is large, creating lag spikes that look like broker problems.</p>
+<p>Decision rules: size partitions from measured per-partition throughput with at least \(2\times\) headroom for growth, because raising \(P\) later is disruptive, but budget total partitions per broker — keep it in the low thousands at most, and govern topic creation. Run brokers at 50–70% steady-state utilisation so one broker loss redistributes load without saturating survivors. Use 3 or 5 dedicated controllers for production clusters, replication factor 3 across racks or zones, and alert on under-replicated partitions and ISR shrink rate rather than only on broker liveness. Set retention from replay requirements and price it with the storage formula before launch; if the number shocks, the answer is tiered storage or shorter retention, not hope. Monitor hottest-partition load separately from cluster averages; skew, not aggregate throughput, is the usual first wall.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://raft.github.io/">The Raft consensus algorithm</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Topic → partitions → replicated append-only logs, one leader per partition.</li>
@@ -589,7 +625,7 @@ Broker failure: controller elects new leaders for its partitions from ISR</code>
 <li>RF=3, min.insync.replicas=2, acks=all is the durable standard.</li>
 </ul></article><nav class='pager'><a href='0148-webhooks-delivery-retries-signing-ordering.html'>&larr; Webhooks: delivery, retries, signing, ordering</a><a class='next' href='0150-kafka-producer-acks-isr-and-durability.html'>Kafka producer acks, ISR and durability &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

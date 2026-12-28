@@ -4,6 +4,9 @@
 <title>Delayed/scheduled jobs at scale · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="delayed-scheduled-jobs-at-scale">Delayed/scheduled jobs at scale</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Delayed/scheduled jobs at scale</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,709 words · ~9 min read</div><article><h1 id="delayed-scheduled-jobs-at-scale">Delayed/scheduled jobs at scale</h1>
 <blockquote>7.1 Queues &amp; pub-sub · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Delayed and scheduled job systems execute work at a future time: one-off delays (send reminder in 24 hours, expire reservation in 15 minutes), recurring schedules (nightly billing, hourly sync), and timers inside workflows. Implementations: delay queues (SQS delay seconds up to 15 minutes, RabbitMQ delayed-message exchange), sorted-set schedulers (Redis ZSET scored by due time, polled by workers), database-backed schedulers (indexed due-time column), timing wheels, and managed schedulers (EventBridge Scheduler, Cloud Scheduler) plus workflow timers (Temporal).</p>
 <h2 id="intuition">Intuition</h2>
 <p>The naive approaches break at scale: sleeping threads do not survive restarts, cron on one machine is a single point of failure and cannot handle millions of individual timers, and polling a database every second for due jobs wastes load while still missing precision. The design problem is storing vast numbers of future triggers durably, firing each approximately on time exactly once (effectively), and surviving scheduler crashes without losing or duplicating firings.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Scheduler: timers in DB (run_at index) or Redis ZSET (score=due time)
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Scheduler: timers in DB (run_at index) or Redis ZSET (score=due time)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="50" rx="10"/>
+<text class="dg-text" x="208" y="119" text-anchor="middle">Worker claims due jobs atomically (SKIP LOCKED /</text>
+<text class="dg-text" x="208" y="136" text-anchor="middle">Lua)</text>
+<line class="dg-arrow" x1="406" y1="123" x2="454" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="103" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="128" text-anchor="middle">execute</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">SQS delay queue: max 15 min only. Long delays: timer store + enqueue</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">at due time. Recurring: cron leader election, avoid double-fire.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Scheduler: timers in DB (run_at index) or Redis ZSET (score=due time)
   Worker claims due jobs atomically (SKIP LOCKED / Lua) --&gt; execute
 SQS delay queue: max 15 min only. Long delays: timer store + enqueue
-at due time. Recurring: cron leader election, avoid double-fire.</code></pre>
+at due time. Recurring: cron leader election, avoid double-fire.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Redis ZSET pattern: <code>ZADD timers due_timestamp job_id</code>; workers poll <code>ZRANGEBYSCORE -inf now</code>, claim due jobs atomically (Lua script removing and enqueueing), execute. Database pattern: index on <code>run_at</code>, claim with <code>SELECT ... FOR UPDATE SKIP LOCKED</code>. Timing wheel: hashed buckets by expiry, O(1) insert/cancel, used in Kafka (purgatory), Netty and OS timers. Hierarchical wheels handle wide time ranges.</p>
 <pre><code>Scale maths (hypothetical): 100M pending timers, 1M due per hour
@@ -578,6 +599,19 @@ at due time. Recurring: cron leader election, avoid double-fire.</code></pre>
 <p>Scheduler reliability patterns include running multiple scheduler instances with leader election or partitioned claiming so no single instance is critical, and persisting next-fire times for recurring jobs so restarts resume correctly. Clock discipline matters: schedulers should use monotonic time for intervals and wall time only for calendar schedules, with explicit timezone storage per schedule rather than server-local assumptions. Audit trails of firings — scheduled time, actual fire time, handler outcome — make 'did the billing job run?' answerable and expose systematic lateness before it becomes a correctness issue.</p>
 <p>For recurring schedules, store the schedule definition and last/next fire times durably, and make firing claim the occurrence atomically. That combination prevents both missed runs after restarts and duplicate runs when scheduler instances overlap during deploys.</p>
 <p>Timer firing storms deserve planning: millions of timers set for the same moment (midnight expiries, campaign launches) should be jittered or rate-limited at firing time so downstream systems are not overwhelmed by perfectly punctual scheduling. Precision is a budget to spend where it matters.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A timing wheel achieves \(O(1)\) insert and cancel by hashing each timer into a bucket: with tick duration \(\Delta\) and \(W\) buckets, the wheel covers a horizon \(H = W\Delta\); timers beyond the horizon go to a higher-level wheel with coarser ticks, so a hierarchy of \(L\) levels covers \(\Delta \cdot W^L\) with \(O(L)\) insert. Firing precision is bounded by \(\Delta\), and per-tick work is proportional to timers expiring that tick, not total timers — the crucial contrast with polling. A database scheduler polling every \(\Delta\) seconds pays an index range scan per poll; cost per poll is roughly proportional to due timers plus index descent, but \(n\) scheduler instances polling independently multiply that by \(n\) and contend on the same hot index pages at the due-time frontier. Atomic claiming with <code>SKIP LOCKED</code> converts contention into skipped rows, at the price of each claimer scanning past locked rows. The claim rate needed is set by peak due rate \(\lambda_d\), and batch claiming of size \(B\) amortises transaction overhead: claim transactions per second are \(\lambda_d / B\), while worst-case added latency is the time to work through a claimed batch. Storage for \(M\) timers is \(M\) times row-plus-index size, which at hundreds of millions of timers dominates design:</p>
+<div class="math-display">\[H = \Delta \cdot W^{L}, \qquad
+\text{claim txn/s} = \frac{\lambda_d}{B}, \qquad
+\text{jitter} \in [0, \Delta] \text{ for poll interval } \Delta\]</div>
+<p>Second worked example (hypothetical): a subscription product schedules trial-expiry and dunning timers, 2 million new timers/day with delays from 1 hour to 30 days, so steady-state pending timers approach \(2\text{M} \times \sim15\) days average \(\approx 30\) million. At roughly 200 bytes per row plus index, that is about 6 GB — comfortable in one partitioned table. Peak due rate is spiky: trials started during a campaign expire together, reaching 5,000 due/sec for ten minutes. With batch claiming \(B = 500\), that is 10 claim transactions/sec — trivial — but if each claimed timer triggers a payment attempt against a gateway limited to 500 requests/sec, firing punctually creates a ten-minute overload; the scheduler must rate-limit firing, deliberately trading punctuality for downstream safety. Sensitivity to poll interval: \(\Delta = 1\) s gives mean lateness 0.5 s and 86,400 polls/day per instance; \(\Delta = 10\) s cuts poll load tenfold with mean lateness 5 s, irrelevant for dunning. The expensive direction is precision nobody needs: sub-second firing for 30-million timers forces timing wheels in memory with replication, a completely different system.</p>
+<p>Edge cases: the cancel-versus-fire race — a user pays at the exact moment the expiry timer is claimed — is resolved only by state checks inside the handler under the same transaction or version check as payment. DST fall-back makes a local time occur twice; storing schedules as UTC instants plus a timezone rule for recurrence, and defining which occurrence fires, prevents double billing. Clock skew between scheduler instances shifts firing by the skew amount; NTP discipline to within tens of milliseconds is enough for second-level precision but must be monitored. A scheduler outage longer than the delay of short timers creates a catch-up storm on recovery unless firing is rate-limited and stale timers (expiry checks whose moment has long passed) are recognised as state checks rather than actions. Recurring jobs need an explicit missed-run policy per job, because catch-up-all on a per-minute job after a day down means 1,440 firings.</p>
+<p>Decision rules: match mechanism to precision — minute-level managed schedulers or cron for coarse schedules, 1–10 s polling over an indexed store for second-level, timing wheels only when sub-second precision and millions of timers coincide. Partition the timer store by due-time bucket (hour or day) once pending timers exceed roughly 50–100 million, so old partitions drop instead of being vacuumed row by row. Claim in batches sized so claim transactions stay under a few hundred per second, and cap firing rate at the downstream system's safe throughput with jitter spread over at least the expected storm window. Alert on scheduler lag — now minus oldest unclaimed due time — with a threshold tied to your lateness SLO, and treat lag growth, not timer count, as the scaling signal. Every handler must be idempotent and state-checking; assume double-fire will eventually happen.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/sql-select.html">PostgreSQL SELECT documentation (SKIP LOCKED)</a></li>
+<li><a href="https://redis.io/docs/latest/develop/data-types/sorted-sets/">Redis sorted sets documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Durable timer store + atomic claiming + idempotent, state-checking handlers.</li>
@@ -586,7 +620,7 @@ at due time. Recurring: cron leader election, avoid double-fire.</code></pre>
 <li>Define missed-run and timezone policy for recurring jobs.</li>
 </ul></article><nav class='pager'><a href='0145-task-queues-and-background-job-systems.html'>&larr; Task queues and background job systems</a><a class='next' href='0147-priority-queues-and-fairness-starvation.html'>Priority queues and fairness/starvation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

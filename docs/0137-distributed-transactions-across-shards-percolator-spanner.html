@@ -4,6 +4,9 @@
 <title>Distributed transactions across shards (Percolator/Spanner) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="distributed-transactions-across-shards-percolator-spanner">Distributed transactions across shards (Percolator/Spanner)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Distributed transactions across shards (Percolator/Spanner)</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,601 words · ~8 min read</div><article><h1 id="distributed-transactions-across-shards-percolator-spanner">Distributed transactions across shards (Percolator/Spanner)</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Distributed transactions across shards provide ACID semantics for data partitioned over many machines. Two landmark designs: <strong>Percolator</strong> (Google, 2010), built on Bigtable, uses snapshot isolation with a timestamp oracle, lock columns and lazy cleanup, powering incremental indexing. <strong>Spanner</strong> (Google, 2012) shards data into Paxos groups, runs two-phase commit across groups with consensus-replicated coordinators, and uses TrueTime — GPS/atomic-clock-backed time with bounded uncertainty — to assign commit timestamps guaranteeing external consistency (strict serializability) globally.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Single-shard transactions are easy; the difficulty is atomicity and ordering across shards without a global lock. Percolator's answer: multi-version data plus a central timestamp service, letting transactions read a consistent snapshot and detect write conflicts at commit, accepting that crashed transactions leave locks others must clean up. Spanner's answer: make every shard consensus-replicated so coordinators never truly die, and make clocks trustworthy enough — with quantified uncertainty — that timestamp order can stand in for real-time order.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Txn spans shards: coordinator + 2PC across Paxos/Raft groups
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Txn spans shards: coordinator + 2PC across Paxos/Raft groups</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Percolator: snapshot isolation, timestamp oracle, lock columns</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Spanner: strict serializability, TrueTime commit-wait, wound-wait</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">CockroachDB: serializable, HLC + uncertainty windows, Raft ranges</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Cost: cross-shard latency, aborts under contention; keep txns short.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Txn spans shards: coordinator + 2PC across Paxos/Raft groups
   Percolator: snapshot isolation, timestamp oracle, lock columns
   Spanner: strict serializability, TrueTime commit-wait, wound-wait
   CockroachDB: serializable, HLC + uncertainty windows, Raft ranges
-Cost: cross-shard latency, aborts under contention; keep txns short.</code></pre>
+Cost: cross-shard latency, aborts under contention; keep txns short.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Percolator: each row has data, lock and write columns with timestamps. A transaction gets start timestamp from the oracle, reads snapshot as of that time, buffers writes, then prewrites: locks rows and writes data at start timestamp. It commits by writing the primary lock row's commit record at a commit timestamp; secondaries are committed lazily by readers or cleanup. Conflicts abort. Snapshot isolation, not serializability — write skew possible.</p>
 <p>Spanner: data in Paxos groups (shards); read-write transactions use wound-wait locking within groups and 2PC across groups, coordinator group replicated by Paxos. Commit timestamp chosen after TrueTime uncertainty interval passes (commit-wait, typically a few ms), ensuring any later transaction gets a higher timestamp: external consistency. Read-only transactions read at a timestamp from any replica without locking.</p>
@@ -577,7 +597,19 @@ Cost: cross-shard write latency = Paxos round trips + 2PC phases + commit-wait
 <p><strong>Q: What replaces TrueTime in CockroachDB?</strong> A: Hybrid logical clocks with uncertainty intervals; reads may restart if they encounter values in the uncertainty window.</p>
 <p><strong>Q: When are cross-shard transactions worth it?</strong> A: Financial/inventory invariants spanning shards at moderate rates, where compensation-based sagas cannot express the invariant.</p>
 <p>The operational profile of distributed transactions also shapes capacity planning: lock hold times multiply with cross-shard latency, so throughput on contended keys collapses long before CPU saturates, and abort rates rise nonlinearly under contention. Systems therefore expose transaction statistics — abort reasons, lock wait time, cross-shard fraction — as first-class metrics. Schema and key design reviews should ask what fraction of transactions will cross shards at projected scale, because a design that is 5% cross-shard at launch can become 50% as data grows and access patterns shift, quietly converting a fast system into a lock-bound one.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Cross-shard transactions pay for atomicity with coordination, and the two landmark designs spend differently. Percolator buys snapshot isolation with timestamps: a transaction reads at start timestamp \(t_s\), prewrites locks and data, then commits by converting the primary row's lock into a commit record at \(t_c &gt; t_s\). Write-write conflicts are detected because a row written after \(t_s\) invalidates the snapshot assumption; write skew survives because reads are not validated. Spanner buys strict serializability: wound-wait locking orders conflicting transactions by timestamp, 2PC across Paxos groups makes the decision durable, and TrueTime's uncertainty interval \([t_{\text{earliest}}, t_{\text{latest}}]\) with width \(2\epsilon\) forces commit-wait — the coordinator waits until real time provably exceeds the commit timestamp, so any transaction starting afterwards receives a larger timestamp and orders after it. The cost model is additive:</p>
+<div class="math-display">\[L_{\text{cross-shard}} \approx L_{\text{lock}} + L_{\text{2PC}} + 2\epsilon, \qquad L_{\text{single-shard}} \approx L_{\text{Paxos}}\]</div>
+<p>with \(\epsilon\) typically a few milliseconds in Spanner's deployment, so commit-wait alone can dominate same-region latency. Lock hold time grows with \(L_{\text{cross-shard}}\), and abort probability under contention grows with the product of conflicting arrival rate and hold time — the mechanism behind the nonlinear collapse when cross-shard fraction rises.</p>
+<p><strong>Second worked example (hypothetical).</strong> A ticketing platform shards events by venue; most purchases touch one event, but group orders spanning two venues need atomic seat reservation. Suppose \(12{,}000\) purchases/sec, \(4\%\) cross-shard, single-shard commit \(8\) ms, cross-shard commit \(55\) ms including commit-wait and two Paxos round trips. Mean latency is \(0.96 \times 8 + 0.04 \times 55 \approx 9.9\) ms, which looks benign. The tail is not: cross-shard transactions hold seat-row locks for about \(55\) ms, and a hot event receiving \(400\) purchase attempts/sec on overlapping seat rows gives \(\lambda H = 400 \times 0.055 = 22\) — hopeless contention, resolved by wound-wait aborts and retries that amplify load. Sensitivity: if a marketing change pushes cross-shard fraction to \(25\%\), mean latency rises to about \(20\) ms, but worse, lock-hold exposure on hot rows multiplies roughly sixfold, and abort rates climb superlinearly. The design response is placement and admission: co-locate seats for events sold together, cap concurrent cross-shard transactions per hot key, and make group orders reserve via a saga with compensating release when atomicity across venues is a preference rather than an invariant.</p>
+<p>Retry policy interacts with all of this: blind immediate retries of aborted transactions recreate the contention that caused the abort, so exponential backoff with jitter, bounded retry counts, and surfacing contention errors to callers are part of the transaction design rather than client afterthoughts. Read-write transactions that can be split into a snapshot read followed by a short write transaction should be, because shortening the locked window is usually worth more than any tuning of the coordination protocol itself.</p>
+<p>Edge cases: Percolator-style lazy cleanup means a crashed transaction's locks stall readers until someone checks the primary row and rolls back — read latency inherits write failures. Timestamp oracle or sequencer throughput caps transaction start rate in centralised designs, so batching timestamp allocation matters at scale. Hybrid logical clocks remove special hardware but widen uncertainty, causing read restarts when values fall inside the uncertainty window. Long-running transactions are poison in all variants: they hold locks or accumulate conflict probability, so systems enforce duration limits and abort aggressively.</p>
+<p>Decision rules: measure cross-shard fraction and abort rate as first-class metrics; treat cross-shard share above roughly \(10\)–\(20\%\) of writes, or abort rates above a few percent, as a schema-design alarm rather than a tuning problem. Keep distributed transactions short (single-digit milliseconds of work, few rows, no external calls inside), shard by the entity that defines the invariant, and reserve strict serializability for invariants that compensation cannot express. If read-only traffic dominates, exploit snapshot reads at a timestamp, which avoid locking entirely in both designs.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cloud.google.com/spanner/docs/">Google Cloud Spanner documentation</a></li>
+<li><a href="https://www.cockroachlabs.com/docs/">CockroachDB documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Percolator: snapshot isolation, timestamp oracle, lock columns, lazy cleanup.</li>
 <li>Spanner: Paxos shards + 2PC + TrueTime commit-wait = strict serializability.</li>
@@ -585,7 +617,7 @@ Cost: cross-shard write latency = Paxos round trips + 2PC phases + commit-wait
 <li>Alternatives: entity-group sharding, sagas, HLC-based designs (CockroachDB).</li>
 </ul></article><nav class='pager'><a href='0136-idempotent-consumers-and-dedupe-stores.html'>&larr; Idempotent consumers and dedupe stores</a><a class='next' href='0138-byzantine-faults-and-when-they-matter.html'>Byzantine faults and when they matter &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

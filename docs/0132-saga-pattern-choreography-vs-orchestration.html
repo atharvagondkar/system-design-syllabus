@@ -4,6 +4,9 @@
 <title>Saga pattern: choreography vs orchestration · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,47 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="saga-pattern-choreography-vs-orchestration">Saga pattern: choreography vs orchestration</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Saga pattern: choreography vs orchestration</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,571 words · ~8 min read</div><article><h1 id="saga-pattern-choreography-vs-orchestration">Saga pattern: choreography vs orchestration</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>The saga pattern implements a long-running business transaction spanning multiple services as a sequence of local transactions, each with a compensating transaction that semantically undoes it. If a step fails, compensations for completed steps run in reverse order. <strong>Choreography</strong>: services react to each other's events with no central controller. <strong>Orchestration</strong>: a central orchestrator tells each service what to do and tracks progress. Sagas give atomicity in effect — all steps or compensated — without distributed locks, at the price of intermediate states being visible and compensations being business logic, not rollback.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Booking a trip touches flights, hotels and payment, owned by different systems that will never join one ACID transaction. A saga accepts that each booking commits locally and visibly; if the hotel step fails after the flight booked, the system cancels the flight — a real-world compensation that may cost a cancellation fee, unlike a database rollback that erases history. Designing a saga means designing the undo for every step, including steps that cannot truly be undone (a sent email needs a follow-up correction, not an unsend).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Orchestration: Saga coordinator --&gt; step1 --&gt; step2 --&gt; step3
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="50" rx="10"/>
+<text class="dg-text" x="97" y="35" text-anchor="middle">Orchestration: Saga</text>
+<text class="dg-text" x="97" y="52" text-anchor="middle">coordinator</text>
+<line class="dg-arrow" x1="184" y1="39" x2="232" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="44" text-anchor="middle">step1</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="44" text-anchor="middle">step2</text>
+<line class="dg-arrow" x1="628" y1="39" x2="676" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="44" text-anchor="middle">step3</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">fail: compensations in reverse (refund, release)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="216" text-anchor="middle">Choreography: step1 --event</text>
+<line class="dg-arrow" x1="258" y1="212" x2="306" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">step2 --event</text>
+<line class="dg-arrow" x1="554" y1="212" x2="602" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="216" text-anchor="middle">step3 (no centre)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">No distributed lock; intermediate states visible; design compensations.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Orchestration: Saga coordinator --&gt; step1 --&gt; step2 --&gt; step3
                     | fail: compensations in reverse (refund, release)
 Choreography:  step1 --event--&gt; step2 --event--&gt; step3 (no centre)
-No distributed lock; intermediate states visible; design compensations.</code></pre>
+No distributed lock; intermediate states visible; design compensations.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Each step: local transaction plus event publication (via transactional outbox) in choreography, or command/response with the orchestrator in orchestration. The orchestrator persists saga state (step, status, compensation stack) so crashes resume rather than restart. Ordering of compensations is reverse of completion; compensations must be idempotent because they will be retried. Isolation is absent — concurrent transactions see intermediate states — so countermeasures include semantic locks (marking records "pending"), commutative updates, and re-reading state before finalising.</p>
 <pre><code>Orchestrated saga:
@@ -578,7 +611,19 @@ Choreographed: FlightReserved event -&gt; payment service charges -&gt; PaymentD
 <p><strong>Q: Where do pivot transactions fit?</strong> A: The pivot is the step after which the saga must go forward (compensations no longer possible); design so pre-pivot steps compensate and post-pivot steps retry until success.</p>
 <p><strong>Q: How test sagas?</strong> A: Fault injection per step, verifying compensations run in reverse, idempotently, and saga state survives orchestrator restarts.</p>
 <p>Saga observability deserves explicit design: a queryable saga log showing each instance's step, attempts, compensations and stuck duration, plus alerts on sagas exceeding their expected completion time. Without it, failed compensations accumulate silently until customers or finance notice. Idempotency keys per step, correlation IDs across services, and a manual-repair tool for operators to retry or force-compensate stuck sagas are part of the pattern in production, however rarely they appear in diagrams. Budget for them when estimating saga implementation cost; the happy path is the smallest part of the work.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A saga replaces one atomic decision with a sequence of local transactions \(T_1, \dots, T_k\), each paired with a compensation \(C_i\). The correctness condition is not rollback but semantic equivalence: after a failure at step \(j\), executing \(C_{j-1}, \dots, C_1\) should leave the business in a state indistinguishable from never having started, except for audit history and real-world side effects such as fees. The probability arithmetic is unforgiving. If step \(i\) succeeds with probability \(p_i\) independently, the saga completes without compensation with probability</p>
+<div class="math-display">\[P_{\text{clean}} = \prod_{i=1}^{k} p_i, \qquad P_{\text{compensate}} = 1 - \prod_{i=1}^{k} p_i\]</div>
+<p>so six steps at \(99\%\) each still send about \(5.9\%\) of instances down the compensation path. Compensation is therefore not an error path to bolt on; at scale it is a routine traffic class needing its own capacity, idempotency, and monitoring. The pivot transaction splits the saga: steps before it are compensatable, the pivot itself is the point of no return, and steps after it must be retriable until they succeed, because undo is no longer available.</p>
+<p>Isolation anomalies follow from visibility. A concurrent reader can observe the state after \(T_2\) but before \(T_3\), and act on it — the classic lost-update and dirty-read problems reappear at business level. Countermeasures are semantic: a status field acting as a semantic lock ("reservation pending"), commutative operations that tolerate reordering, and re-validation at the pivot step, where the saga re-reads state and aborts via compensation if the world changed underneath it.</p>
+<p><strong>Second worked example (hypothetical).</strong> A loan-disbursement saga has six orchestrated steps: verify KYC, reserve funds, create loan account, disburse to bank, schedule repayments, notify borrower. Suppose daily volume is \(40{,}000\) applications and per-step success rates are $0.98, 0.995, 0.999, 0.97, 0.999, 0.99$. Then \(P_{\text{clean}} \approx 0.925\), so roughly \(3{,}000\) sagas/day need at least one compensation or retry — mostly KYC rejection (a business outcome, cheap to compensate because nothing financial happened) and disbursement failure at the bank rail (expensive: funds reserved, account created). Reordering so disbursement is the pivot and notification sits after it as a retriable step means the \(3\%\) disbursement failures compensate only reservation and account creation, never a repayment schedule. Sensitivity: if bank-rail success drops to \(0.90\) during an outage, \(P_{\text{clean}}\) falls to about \(0.858\) and compensation traffic roughly doubles to \(5{,}700\)/day; if each compensation chain costs four service calls, that is about \(23{,}000\) extra calls/day, trivial for machines but not for the operations queue if even \(1\%\) of compensations need manual repair — \(57\) cases/day, a staffing number, not a rounding error.</p>
+<p>Edge cases: a compensation can itself fail permanently (the account to refund was closed), so sagas need a dead-letter state with human repair rather than infinite retry. Duplicate delivery of a step command must not double-disburse, so every step and compensation carries an idempotency key derived from saga ID plus step name. Choreography has a specific failure: cyclic event reactions, where service A's compensation event triggers service B to redo work. Orchestration has the mirror failure: orchestrator state loss or a buggy flow version stranding in-flight sagas written by the previous version, so flow definitions must be versioned and old instances drained or migrated.</p>
+<p>Decision rules: choreograph only when \(k \le 3\), the flow is stable, and nobody will ask "where is instance X stuck?" under incident pressure; orchestrate beyond that, or whenever timers, human approval, or branching appear. Place irreversible steps after the pivot, order cheap-to-compensate steps early, and budget compensation capacity from \(1 - \prod p_i\) using measured \(p_i\), not hopes. Alert when saga age exceeds, say, three times its p99 completion time, and treat any compensation failure rate above \(0.1\%\) of sagas as a paging defect.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://microservices.io/patterns/data/saga.html">Saga pattern reference</a></li>
+<li><a href="https://docs.temporal.io/">Temporal durable execution documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Local transactions + compensations; reverse-order undo on failure.</li>
 <li>Choreography: events, decoupled, hard to trace. Orchestration: central state, visible, needs durable orchestrator.</li>
@@ -586,7 +631,7 @@ Choreographed: FlightReserved event -&gt; payment service charges -&gt; PaymentD
 <li>Put irreversible steps last (after the pivot).</li>
 </ul></article><nav class='pager'><a href='0131-two-phase-commit-2pc-and-its-blocking-problem.html'>&larr; Two-phase commit (2PC) and its blocking problem</a><a class='next' href='0133-transactional-outbox-and-inbox-patterns.html'>Transactional outbox and inbox patterns &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

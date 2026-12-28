@@ -4,6 +4,9 @@
 <title>Queue semantics: visibility timeout, ack, redelivery, DLQ · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,45 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="queue-semantics-visibility-timeout-ack-redelivery-dlq">Queue semantics: visibility timeout, ack, redelivery, DLQ</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Queue semantics: visibility timeout, ack, redelivery, DLQ</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,577 words · ~8 min read</div><article><h1 id="queue-semantics-visibility-timeout-ack-redelivery-dlq">Queue semantics: visibility timeout, ack, redelivery, DLQ</h1>
 <blockquote>7.1 Queues &amp; pub-sub · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Queue semantics define what happens between a consumer receiving a message and finishing it. <strong>Visibility timeout</strong>: after delivery, the message is hidden from other consumers for a window; if not acknowledged/deleted within it, the message reappears for redelivery. <strong>Ack</strong> confirms processing and removes the message. <strong>Redelivery</strong> repeats delivery after timeout or nack, giving at-least-once semantics. A <strong>dead-letter queue (DLQ)</strong> receives messages that exceed a maximum receive count, isolating poison messages for inspection instead of infinite retry loops.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The visibility timeout is a lease on processing: long enough to finish the work, short enough that a crashed consumer's message returns promptly. Every parameter is a trade-off between duplicate processing (timeout too short, slow consumer still working when redelivery starts) and recovery latency (timeout too long, crashed consumer's work waits). The DLQ is the admission that some messages will never succeed — malformed payloads, deleted references — and must be quarantined rather than blocking or looping forever.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Producer --&gt; Queue --&gt; Consumer receives (visibility timeout starts)
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Producer</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">Queue</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">Consumer receives (visibility</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">timeout starts)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">success: ack/delete</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">crash/timeout: message reappears (redelivery)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="300" text-anchor="middle">poison: receive count &gt; max</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="300" text-anchor="middle">DLQ</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">SQS: visibility default 30s, max 12h. At-least-once: dedupe consumers.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Producer --&gt; Queue --&gt; Consumer receives (visibility timeout starts)
                           | success: ack/delete
                           | crash/timeout: message reappears (redelivery)
                           | poison: receive count &gt; max --&gt; DLQ
-SQS: visibility default 30s, max 12h. At-least-once: dedupe consumers.</code></pre>
+SQS: visibility default 30s, max 12h. At-least-once: dedupe consumers.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>SQS model: receive sets visibility timeout (default 30 s, max 12 hours — <a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/creating-sqs-standard-queues.html">AWS SQS queue docs</a>); consumer deletes on success, extends visibility via ChangeMessageVisibility for long work, or lets it expire for redelivery. Receive count increments per delivery; redrive policy moves messages to DLQ after maxReceiveCount (commonly 3–5). RabbitMQ model: manual ack/nack, prefetch limits unacked messages per consumer, dead-letter exchanges route nacked/expired messages. Kafka has no per-message visibility; offsets commit after processing, redelivery is replay from last committed offset, and poison messages need application-level DLQ topics.</p>
 <pre><code>Visibility timeout sizing: &gt; p99 processing time + margin
@@ -578,6 +608,19 @@ DLQ policy: maxReceiveCount 3-5, alarm on DLQ depth &gt; 0, replay tooling after
 <p>Operational metrics complete the semantics: queue depth, age of oldest message, receive-count distribution, DLQ depth and redelivery rate. Age of oldest message is usually the best user-facing SLO proxy, because depth alone says nothing about processing speed. Alerting should distinguish a growing backlog from a poison-message loop: the first needs capacity, the second needs quarantine. Redrive procedures deserve rehearsal — bulk-moving DLQ messages back after a fix can overwhelm downstream systems if done without rate limiting, recreating the incident that filled the DLQ.</p>
 <p>Visibility and ack choices should be reviewed whenever processing time distribution changes — a downstream dependency slowing down silently converts a correct timeout into a duplicate generator. Dashboards plotting processing p99 against configured timeout make that drift visible before it corrupts work.</p>
 <p>Queue configuration should be version-controlled and reviewed like code, because visibility timeouts, redrive policies and DLQ wiring are correctness parameters. Console-clicked queue settings drift silently and surprise teams during incidents.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Visibility timeout sizing is a tail-probability calculation. Let processing time \(X\) have distribution \(F\); a delivery duplicates work whenever \(X\) exceeds the visibility timeout \(V\) and the original consumer later succeeds, so the false-redelivery rate is approximately \(P(X &gt; V) = 1 - F(V)\), independent of queue depth. Expected deliveries per message follow a geometric series over failure modes: if each attempt independently fails transiently with probability \(p\), expected attempts are \(1/(1-p)\), and the probability a message reaches a DLQ with maxReceiveCount \(k\) is \(p^k\) for transient failures but \(1\) for poison. That asymmetry is how \(k\) should be chosen — large enough that \(p^k\) is negligible for realistic \(p\), small enough that poison messages stop consuming capacity quickly. Heartbeat extension changes the trade: with extension every \(h\) seconds, crash-recovery latency is bounded by roughly \(V\) while false redelivery requires the heartbeat mechanism itself to stall, so \(V\) can shrink toward a few multiples of \(h\) regardless of the processing-time tail:</p>
+<div class="math-display">\[P_{\text{duplicate}} \approx 1 - F(V), \qquad
+E[\text{attempts}] = \frac{1}{1-p}, \qquad
+P_{\text{DLQ} \mid \text{transient}} = p^{\,k}\]</div>
+<p>Second worked example (hypothetical): a payment-webhook consumer processes 2 million messages/day, processing time p50 2 s, p99 20 s, p99.9 60 s. Setting \(V = 30\) s puts roughly 0.4% of deliveries past the timeout — about 8,000 duplicate processings/day, each risking a double ledger post if idempotency is imperfect. Setting \(V = 300\) s makes duplicates negligible but a crashed consumer's message waits up to five minutes, breaching a 60-second processing SLO for the unlucky few. Heartbeats every 10 s with \(V = 30\) s get both: false redelivery needs a 30-second heartbeat stall, and crash recovery stays near 30 s. For the DLQ, if transient downstream failure probability per attempt is \(p = 0.05\) during an incident, \(k = 3\) sends \(0.05^3 = 0.0125\%\) of healthy messages to the DLQ — 250 messages/day of false quarantine — while \(k = 5\) reduces that to under one per day but lets a poison message burn five attempts; with backoff between attempts, five is usually the right side of the trade. Sensitivity: if \(p\) rises to 0.3 in a partial outage, even \(k = 5\) quarantines \(0.24\%\) of traffic, which argues for pausing consumption or extending backoff during known dependency outages rather than raising \(k\) indefinitely.</p>
+<p>Edge cases: the ack itself can be lost after successful processing, so duplicates occur even with perfect timeouts — idempotency keys are not optional. In FIFO queues, one poison message blocks its entire message group, so DLQ policy is also an ordering-unblocking policy. Visibility extension has a hard ceiling (12 hours from first receive in SQS), so jobs longer than that need checkpointing into a new message, not longer leases. Redriving a DLQ without fixing the root cause, or without rate limiting, replays the incident; and a DLQ whose retention is shorter than the main queue can silently delete quarantined messages before anyone looks.</p>
+<p>Decision rules: set \(V\) at or above p99.9 processing time plus margin when heartbeats are unavailable; with heartbeats, set \(V \approx 3h\) and heartbeat at \(V/3\). Choose \(k\) from measured transient failure rate so that \(p^k\) times daily volume is below your false-quarantine budget, typically \(k = 3\)–\(5\) with exponential backoff and jitter between attempts. Alarm on any DLQ depth above zero for payment-like flows, and on oldest-message age rather than depth for SLOs. If duplicate rate exceeds about 0.1% of deliveries, the timeout or heartbeat is mis-sized — treat it as a configuration bug, not background noise.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.amazonaws.cn/en_us/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html">Amazon SQS visibility timeout</a></li>
+<li><a href="https://www.rabbitmq.com/docs">RabbitMQ documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Visibility timeout = processing lease; size above p99 or extend by heartbeat.</li>
@@ -586,7 +629,7 @@ DLQ policy: maxReceiveCount 3-5, alarm on DLQ depth &gt; 0, replay tooling after
 <li>Kafka: offsets instead of visibility; poison handling is application logic.</li>
 </ul></article><nav class='pager'><a href='0143-message-queues-vs-pub-sub-vs-event-streams.html'>&larr; Message queues vs pub-sub vs event streams</a><a class='next' href='0145-task-queues-and-background-job-systems.html'>Task queues and background job systems &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

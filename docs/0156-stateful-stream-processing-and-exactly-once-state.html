@@ -4,6 +4,9 @@
 <title>Stateful stream processing and exactly-once state · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,36 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="stateful-stream-processing-and-exactly-once-state">Stateful stream processing and exactly-once state</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Stateful stream processing and exactly-once state</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,747 words · ~9 min read</div><article><h1 id="stateful-stream-processing-and-exactly-once-state">Stateful stream processing and exactly-once state</h1>
 <h2 id="definition">Definition</h2>
 <p>Stateful stream processing keeps per-key state (counts, joins, session data, ML features) inside the streaming job, updated as events flow through, instead of querying an external database per event. Exactly-once state means that after a failure and recovery, the state reflects each input event's effect exactly once — no lost updates, no double-counted aggregates — typically achieved by atomically checkpointing operator state together with input offsets.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A stateless filter can crash and restart anywhere; replaying a few events is harmless. A running total cannot: replay double-counts, skipping loses money. The trick is to make state and progress a single atomic snapshot. If the snapshot says "offset 1,000,000 consumed and total = 42", recovery resumes from exactly there, and events after the snapshot are reprocessed against the snapshotted state — each event's effect lands once even though it may be processed twice.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Stream --&gt; Operator state (keyed, RocksDB) --&gt; Output sink
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Stream</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Operator state (keyed, RocksDB)</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Output sink</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Checkpoint barriers (Flink): snapshot state + offsets consistently</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Restore: state snapshot + replay from checkpointed offsets</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Exactly-once state + transactional sink = effectively-once output.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Stream --&gt; Operator state (keyed, RocksDB) --&gt; Output sink
 Checkpoint barriers (Flink): snapshot state + offsets consistently
 Restore: state snapshot + replay from checkpointed offsets
-Exactly-once state + transactional sink = effectively-once output.</code></pre>
+Exactly-once state + transactional sink = effectively-once output.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Apache Flink uses Chandy–Lamport distributed snapshots: barriers flow through the stream; when an operator receives barriers from all inputs, it snapshots its state and forwards the barrier. Kafka Streams uses changelog topics: every state-store update is written to a compacted Kafka topic, and recovery replays the changelog; exactly-once processing (<code>exactly_once_v2</code> in Kafka Streams) wraps consume-process-produce in Kafka transactions so offsets, output records, and changelog writes commit atomically. State backends matter: heap state is fast but bounded by memory and checkpoint size; RocksDB state spills to disk, supports incremental checkpoints (only changed SST files upload), and is the default for large keyed state.</p>
 <pre><code>checkpoint cost ≈ state_size / snapshot_bandwidth   (full)
@@ -571,6 +594,18 @@ recovery time ≈ state_restore + replay of events since checkpoint</code></pre>
 <p><strong>Q2: Your job recovers but downstream sees duplicates. Why?</strong> State and offsets were exactly-once, but the sink was not transactional/idempotent; records emitted before the crash were re-emitted after restore.</p>
 <p><strong>Q3: Checkpoint duration keeps growing. Levers?</strong> Incremental checkpoints, state TTL, smaller state (avoid storing raw events), faster snapshot storage, longer interval balanced against replay time.</p>
 <p><strong>Q4: When is an external database the better state store?</strong> When state must be queried by other services, shared across jobs, or updated transactionally with other data — accept per-event latency and DB load.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Exactly-once state rests on making state and input position a single atomic fact. In Flink's Chandy–Lamport snapshot, barriers divide each input stream into "before" and "after"; an operator snapshots when it has received the barrier on all inputs, so the snapshot captures exactly the state produced by pre-barrier records, and the recorded offsets are the barrier positions. Recovery restores that pair, guaranteeing the post-recovery computation is a replay of precisely the records whose effects are not in the state. The derivation of checkpoint cost and recovery time then determines the checkpoint interval. Let a checkpoint cost \(C\) seconds of overhead (snapshot upload, alignment pause) and failures occur at rate \(f\) per second; with interval \(T\), overhead fraction is \(C/T\) while expected replay after a failure is proportional to \(T/2\) of input on average. Minimising total lost work gives an optimum scaling as \(\sqrt{C/f}\) — the same square-root law as in Young/Daly checkpointing analysis — meaning interval should grow only with the square root of checkpoint cost, and halving failure rate does not justify doubling the interval.</p>
+<div class="math-display">\[T^* \approx \sqrt{\frac{2C}{f}}, \qquad \text{RTO} \approx T_{\text{restore}} + \frac{\text{events since checkpoint}}{\text{catch-up rate} - \text{live rate}}, \qquad \text{state}(t) \approx \text{keys}(t) \times \text{bytes/key}\]</div>
+<p>The RTO formula hides the dangerous term: catch-up requires processing faster than live ingest, so if the job normally runs at 80% of capacity, replay proceeds at only 25% of live rate net, and a 60-second checkpoint interval can mean 4 minutes of lag after restore. State growth is the other slow variable: without TTL, keys accumulate at the rate new keys appear, and checkpoint size, restore time and RocksDB compaction load all scale with total keys ever seen rather than keys active now.</p>
+<p><strong>Second worked example (hypothetical).</strong> A hypothetical sessionisation job tracks 120 million users with 350 bytes of state each: 42 GB. Incremental checkpoints with 1.5% churn upload about 630 MB; at an effective 400 MB/s to object storage that is under 2 seconds, so a 30-second interval costs roughly 6% overhead in upload bandwidth. Failure analysis: restore of 42 GB at 500 MB/s takes ~84 s; input is 150,000 events/sec, so up to 4.5 million events (30 s worth) replay, and if the job's maximum throughput is 220,000/sec against live 150,000/sec, net catch-up is 70,000/sec and replay adds about 64 s — total RTO near 2.5 minutes, during which downstream sees a 2.5-minute gap followed by a burst. Sensitivity: stretching the interval to 5 minutes cuts checkpoint overhead tenfold but multiplies replay to 45 million events and RTO to roughly 12 minutes; shrinking to 10 seconds triples overhead for an RTO saving of only ~40 s, because restore time dominates. The optimum sits where marginal checkpoint cost equals marginal replay saving, and here restore bandwidth, not interval, is the lever worth buying. Adding a 7-day state TTL caps keys at users active within a week — say 55 million instead of 120 million — halving restore time outright.</p>
+<p>Edge cases break the atomicity story at its seams. Unaligned checkpoints snapshot in-flight buffers to avoid barrier-alignment stalls under backpressure, trading larger snapshots for lower latency; under severe backpressure the buffered data can exceed operator state. Kafka Streams' changelog approach has a dual failure: recovery replays the changelog, so a state store whose changelog topic has insufficient retention or a compacted-away tombstone restores wrong state silently; standby replicas mitigate replay time but double local disk. Exactly-once also assumes determinism: processing-time timers, wall-clock reads, random sampling, or external lookups that return different values on replay all make restored state diverge from the original, and no checkpoint protocol can detect it. State schema evolution is the deploy-time version of the same problem — a serializer change that cannot read old state turns a routine upgrade into a full state rebuild from retained input, if retention even permits it.</p>
+<p>Decision rules: choose checkpoint interval from the square-root trade-off with measured \(C\), targeting RTO explicitly (e.g. interval such that replay adds under 25% of restore time); keep normal utilisation below ~70% so catch-up headroom exists. Always set state TTL based on key activity horizon, and alert on state size growth rate, checkpoint duration exceeding ~50% of interval, and alignment time. Use incremental RocksDB checkpoints once state exceeds a few GB; rehearse savepoint-based upgrades and full restore quarterly, measuring actual RTO rather than trusting the formula. Treat any non-deterministic function in the processing path as a correctness bug unless its output is captured in state on first execution.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://nightlies.apache.org/flink/flink-docs-stable/">Apache Flink documentation</a></li>
+<li><a href="https://kafka.apache.org/documentation/streams/">Kafka Streams documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Exactly-once state = atomic snapshot of state + input offsets.</li>
@@ -581,7 +616,7 @@ recovery time ≈ state_restore + replay of events since checkpoint</code></pre>
 <li>Deterministic processing is required for replay to reproduce state.</li>
 </ul></article><nav class='pager'><a href='0155-stream-processing-windows-watermarks-late-data.html'>&larr; Stream processing: windows, watermarks, late data</a><a class='next' href='0157-change-data-capture-cdc-with-debezium.html'>Change data capture (CDC) with Debezium &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

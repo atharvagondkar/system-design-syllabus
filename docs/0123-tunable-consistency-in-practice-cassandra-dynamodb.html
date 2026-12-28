@@ -4,6 +4,9 @@
 <title>Tunable consistency in practice (Cassandra/DynamoDB) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="tunable-consistency-in-practice-cassandra-dynamodb">Tunable consistency in practice (Cassandra/DynamoDB)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Tunable consistency in practice (Cassandra/DynamoDB)</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,676 words · ~8 min read</div><article><h1 id="tunable-consistency-in-practice-cassandra-dynamodb">Tunable consistency in practice (Cassandra/DynamoDB)</h1>
 <blockquote>6.1 Consistency &amp; CAP · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Tunable consistency means a replicated store exposes consistency as a per-operation choice rather than a fixed system property. In Cassandra, each read/write carries a consistency level (ONE, QUORUM, ALL, LOCAL_QUORUM, EACH_QUORUM, and others) setting how many replicas must respond. In DynamoDB, reads choose eventual or strongly consistent, writes are acknowledged after replication to a quorum internally, and transactions add ACID semantics at extra cost. The same cluster can serve a latency-critical feed read at ONE and a checkout read at QUORUM.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Different data in one product has different staleness prices, and even the same data has different prices at different moments: browsing a price can tolerate seconds of staleness, charging that price cannot. Tunable consistency lets the application spend latency and availability only where the anomaly would hurt. The catch is that the knob is per operation, so correctness becomes an application-wide discipline: one careless ONE read in the checkout path silently downgrades the whole flow.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>N=3 replicas per region
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">N=3 replicas per region</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Read LOCAL_ONE: fast, may be stale (browse, counts)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Write/read QUORUM (2+2&gt;3): intersects (cart, profile)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">ALL: strongest, any replica down = unavailable</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Cassandra levels / DynamoDB strong read: choose per operation.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>N=3 replicas per region
 Read LOCAL_ONE:  fast, may be stale        (browse, counts)
 Write/read QUORUM (2+2&gt;3): intersects      (cart, profile)
 ALL: strongest, any replica down = unavailable
-Cassandra levels / DynamoDB strong read: choose per operation.</code></pre>
+Cassandra levels / DynamoDB strong read: choose per operation.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>With replication factor N=3, QUORUM = 2. Strong consistency for a read-modify-write needs R + W &gt; N, e.g. write QUORUM + read QUORUM. Cassandra levels map to R or W directly; LOCAL_QUORUM restricts the quorum to the local datacentre (low latency, remote regions converge async), EACH_QUORUM requires a quorum in every datacentre (strong globally, availability coupled to all regions). Lightweight transactions (Paxos-based compare-and-set, <code>IF NOT EXISTS</code>) provide linearizable single-partition operations at roughly 4 round trips. DynamoDB strongly consistent reads go to the leader replica; eventual reads may hit any replica, typically within a second. TTLs, read repair and hinted handoff operate underneath regardless of level.</p>
 <pre><code>N=3: ONE+ONE   -&gt; fastest, stale reads, conflicts possible
@@ -575,7 +595,22 @@ Cassandra levels / DynamoDB strong read: choose per operation.</code></pre>
 <p><strong>Q: DynamoDB equivalent knobs?</strong> A: Eventual vs strongly consistent reads, transactional writes, and global tables' multi-region eventual replication.</p>
 <p><strong>Q: How audit that apps use levels correctly?</strong> A: Log consistency level per query, alert on strong-path operations running at ONE, and test partition behaviour in staging.</p>
 <p>Governance is the unglamorous half of tunable consistency: default levels in drivers, code-review rules for strong paths, and metrics showing achieved consistency per operation. Teams also need a written mapping from data type to level — catalogue ONE, cart LOCAL_QUORUM, checkout LWT — so new features inherit deliberate choices instead of copying whichever call site was nearest. Without that mapping, tunable consistency degenerates into accidental consistency, and partition behaviour becomes whatever the least careful query decided.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="quorum-intersection-and-what-it-does-not-buy">Quorum intersection, and what it does not buy</h3>
+<p>The arithmetic behind tunable consistency is set intersection. With \(N\) replicas, a write acknowledged by \(W\) and a read contacting \(R\) must overlap whenever \(R + W &gt; N\), by the pigeonhole principle: two subsets of an \(N\)-element set whose sizes sum to more than \(N\) share at least one element. That shared replica holds a version at least as new as the acknowledged write, so a read that reconciles by timestamp or version can return it. The guarantee is narrower than it first appears in three ways. First, it covers the latest <em>acknowledged</em> write; a write still in flight, or acknowledged at a lower level by a different code path, may be missed. Second, intersection guarantees the read <em>sees</em> the new version among its responses, not that reconciliation picks it — with last-write-wins and a skewed clock on the older write, the stale value can win the comparison.</p>
+<div class="math-display">\[R + W &gt; N \;\Rightarrow\; |\text{read set} \cap \text{write set}| \ge R + W - N \ge 1, \qquad P(\text{stale read at ONE}) \approx \frac{N-W}{N}\]</div>
+<p>The stale-read probability at low levels is also derivable. If a write reached \(W\) of \(N=3\) replicas and a read picks one replica uniformly before anti-entropy or read repair propagates it, the chance of hitting a stale replica is \((N-W)/N\): about 67% after a ONE write, 33% after a QUORUM write.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-across-levels-for-a-session-store">Second worked example (hypothetical): sensitivity across levels for a session store</h3>
+<p>Hypothetical: a session store runs \(N=3\) in one region, handling 20,000 reads/sec and 2,000 writes/sec, with replica response times of p50 1 ms, p99 8 ms, and one replica degraded to p99 120 ms during a compaction. At ONE, read latency tracks a single replica: p99 near 8 ms unless the degraded replica is chosen, roughly one read in three. At QUORUM (\(R=2\)), latency is the second-fastest of three responses, so the degraded replica is almost never awaited and p99 stays near 8–10 ms — quorum reads are <em>more</em> tail-resistant than single-replica reads when exactly one replica is slow. At ALL, every read waits for the degraded replica and p99 jumps to about 120 ms. Availability sensitivity inverts the ranking: with each replica independently up 99.9% of the time, ONE succeeds with probability \(1-(0.001)^3 \approx 100\%\) if the coordinator can retry across replicas, QUORUM succeeds when at least two are up, about 99.9997%, and ALL succeeds only \(0.999^3 \approx 99.7\%\), roughly 26 hours of failed operations per year.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Hinted handoff and read repair create a subtle edge: a write acknowledged at QUORUM during a replica outage may physically sit on a hint holder, so a subsequent QUORUM read that contacts the recovered replica before hint delivery can still miss it if reconciliation is careless. Clock-based reconciliation is the second failure: Cassandra's last-write-wins uses client or coordinator timestamps, so a writer 5 seconds fast wins conflicts against genuinely later writes for 5 seconds of wall time. Third, lightweight transactions degrade non-linearly under contention: each Paxos round that loses to a concurrent proposer retries, so a hot partition can see throughput collapse by an order of magnitude rather than degrade gracefully.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Default to LOCAL_QUORUM for both reads and writes in multi-region Cassandra unless a measured latency budget forbids it; it is the cheapest level pair satisfying \(R+W&gt;N\) within a region. Permit ONE/eventual only for data whose staleness cost is stated in product terms (browse, counts, recommendations) and never on a path that charges money or grants access. Reserve EACH_QUORUM and ALL for compliance-style writes where failing during a partition is preferable to diverging, and require an explicit availability sign-off, since ALL at 99.9% per-replica uptime caps success near 99.7%. Cap lightweight transactions at low rates per partition — as a rule of thumb, sustained contention above roughly 100 CAS/sec on one key calls for a redesign such as queueing or a counter table. In DynamoDB, budget strongly consistent reads at double the read units and use them only where read-your-write is a correctness requirement, not a comfort.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cassandra.apache.org/doc/latest/">Apache Cassandra documentation</a></li>
+<li><a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html">Amazon DynamoDB read consistency documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Consistency is per operation; R+W&gt;N must hold across the write/read pair.</li>
 <li>N=3: QUORUM=2. LOCAL_QUORUM = strong in-DC, eventual across DCs.</li>
@@ -584,7 +619,7 @@ Cassandra levels / DynamoDB strong read: choose per operation.</code></pre>
 <li>Spend strong consistency where anomalies cost money.</li>
 </ul></article><nav class='pager'><a href='0122-crdts-counters-sets-lww-registers.html'>&larr; CRDTs: counters, sets, LWW registers</a><a class='next' href='0124-raft-leader-election-log-replication-safety.html'>Raft: leader election, log replication, safety &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#quorum-intersection-and-what-it-does-not-buy'>Quorum intersection, and what it does not buy</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-across-levels-for-a-session-store'>Second worked example (hypothetical): sensitivity across levels for a session store</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

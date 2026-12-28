@@ -4,6 +4,9 @@
 <title>Idempotent consumers and dedupe stores · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,41 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="idempotent-consumers-and-dedupe-stores">Idempotent consumers and dedupe stores</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Idempotent consumers and dedupe stores</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,608 words · ~8 min read</div><article><h1 id="idempotent-consumers-and-dedupe-stores">Idempotent consumers and dedupe stores</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>An idempotent consumer processes the same message multiple times with the same observable effect as processing it once. Because at-least-once delivery guarantees duplicates — retries, redeliveries after crashes, rebalancing — idempotency is the consumer-side obligation that turns at-least-once delivery into effectively-once processing. Implementations: a dedupe store recording processed message IDs transactionally with effects (inbox pattern), naturally idempotent operations (upserts keyed by deterministic IDs, setting absolute values), or version checks that reject stale/duplicate updates.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Duplicates are not an edge case; they are the delivery contract. A consumer that crashes after applying an effect but before acknowledging will see the message again. Designing for that replay from the start — asking "what happens if this runs twice, or ten times, possibly concurrently?" — is cheaper than auditing double-charges later. The strongest designs make the operation itself idempotent so no separate dedupe bookkeeping can drift from the effect.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Message (id=m) --&gt; Consumer --txn: [insert inbox m + apply effect]--&gt; DB
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Message (id=m)</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">Consumer --txn: [insert inbox m</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">+ apply effect]</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">DB</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="132" text-anchor="middle">Redelivery of m: inbox insert conflicts</text>
+<line class="dg-arrow" x1="406" y1="128" x2="454" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="132" text-anchor="middle">skip effect, ack</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">Natural idempotency: INSERT ON CONFLICT DO NOTHING, SET status='paid'</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Dedupe store retention must exceed redelivery window.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Message (id=m) --&gt; Consumer --txn: [insert inbox m + apply effect]--&gt; DB
 Redelivery of m: inbox insert conflicts -&gt; skip effect, ack
 Natural idempotency: INSERT ON CONFLICT DO NOTHING, SET status='paid'
-Dedupe store retention must exceed redelivery window.</code></pre>
+Dedupe store retention must exceed redelivery window.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Patterns in descending robustness: (1) natural idempotency — <code>INSERT ... ON CONFLICT DO NOTHING</code> with deterministic keys, <code>SET status='paid'</code> rather than increment; (2) inbox/dedupe table — message ID primary key inserted in the same transaction as effects, conflict means duplicate; (3) version/sequence checks — apply update only if its version exceeds the stored version (optimistic concurrency); (4) dedupe cache (Redis SET NX with TTL) — fast but the cache write and effect are not atomic, so a crash between them reopens duplicates.</p>
 <pre><code>Consumer transaction:
@@ -578,7 +605,19 @@ Concurrent duplicates: unique constraint serialises; loser must handle violation
 <p><strong>Q: External API side effect?</strong> A: Pass an idempotency key to that API; local dedupe alone cannot cover effects outside your transaction.</p>
 <p>Testing idempotency should be routine: replay production-shaped message streams twice, shuffle duplicates concurrently, and assert final state equals single-delivery state. Chaos exercises that kill consumers between effect and acknowledgement specifically hunt the dedupe window. Metrics matter too — duplicate rate, dedupe-hit rate and redelivery lag tell operators whether duplicates are a trickle from deploys or a flood from a misconfigured visibility timeout. A sudden dedupe-hit spike often signals an upstream retry storm or a consumer group rebalance loop, making idempotency telemetry double as pipeline health monitoring. Finally, document for each consumer which pattern it uses and its dedupe retention, so replay decisions during incidents are informed rather than guessed.</p>
 <p>Dedupe design should also specify behaviour when the dedupe store is unavailable: fail closed (pause consumption) for correctness-critical consumers, or fail open with alerting where duplicates are tolerable. Deciding during an incident invites the wrong default.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Idempotency is a property of the state transition, not of the transport. A consumer applying effect \(f\) for message \(m\) is safe under redelivery when \(f \circ f = f\) on reachable states, or when a dedupe record makes the second application a no-op. The dedupe-store version is a test-and-set that must be atomic with the effect: the unique constraint on message ID is the arbiter, and the transaction boundary is what converts "check then act" — racy under concurrent duplicates — into a serialisable decision. Two concurrent deliveries of the same message both attempt the insert; exactly one commits, the other receives a uniqueness violation and must treat it as success-already-done, not as an error to retry forever.</p>
+<p>Sizing follows from retention. With arrival rate \(\lambda\), retention window \(R\), and per-key storage \(s\) bytes including index overhead, dedupe storage is</p>
+<div class="math-display">\[S = \lambda R s\]</div>
+<p>and insert load adds \(\lambda\) indexed writes/sec to the database. This linear growth is the pattern's main cost, and it motivates the hierarchy: natural idempotency (deterministic keys, absolute-value sets, version-guarded updates) costs no extra storage; inbox tables cost \(S\); cache-based dedupe costs less durability and is not atomic with the effect, so its crash window must be priced in.</p>
+<p><strong>Second worked example (hypothetical).</strong> A subscription-billing consumer receives invoice-paid webhooks at \(800\)/sec average, \(3{,}000\)/sec at month-end peaks. Providers retry for up to \(3\) days, and the team wants a \(14\)-day dedupe window to cover manual replays. At average rate, \(S = 800 \times 14 \times 86{,}400 \approx 9.7 \times 10^8\) keys; at roughly \(80\) bytes per key with index, about \(78\) GB — possible but wasteful, and pruning that table competes with billing writes. The better design anchors dedupe in the business record: the invoice row has a unique constraint on provider event ID for the payment that settled it, so a duplicate webhook finds the invoice already paid by that event and returns the original result. Sensitivity: if a provider incident replays a full day of webhooks (\(69\) million) in an hour, duplicate lookups hit the invoice index at about \(19{,}000\)/sec; reads must be cheap and the duplicate path must not take row locks that block genuine payments, or the replay becomes a self-inflicted denial of service. A Bloom-filter pre-check could absorb most duplicate lookups, but its false positives would wrongly skip genuine first deliveries unless the filter only ever answers "definitely new" versus "check the database" — the safe direction for filtering duplicates.</p>
+<p>Edge cases: message IDs that change across producer retries defeat dedupe entirely, so ID stability is a contract to test, not assume. Version-check idempotency fails when versions are assigned by skewed clocks rather than a per-aggregate sequence. Side effects outside the transaction — sending a receipt email inside the handler before commit — fire on every redelivery unless deferred via outbox. Dedupe stores that fail open during their own outage convert an infrastructure incident into double effects; fail-closed pausing is correct for money-moving consumers. Partial effects, where the handler updates two aggregates in separate transactions, leave windows where dedupe says done but half the effect is missing.</p>
+<p>Decision rules: prefer natural idempotency whenever the operation can be reshaped; use an inbox table when it cannot, with retention exceeding broker retention plus replay policy, partitioned by time so pruning is a partition drop. Compute \(\lambda R s\) before launch and revisit when \(\lambda\) doubles. Make the duplicate path return the original outcome, keep it lock-light, and monitor dedupe-hit rate: a jump from \(0.1\%\) to \(5\%\) signals an upstream retry storm or rebalance loop, not a consumer bug. Test by replaying a production-shaped stream twice, concurrently, and diffing final state.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/sql-insert.html">PostgreSQL INSERT and ON CONFLICT documentation</a></li>
+<li><a href="https://redis.io/docs/">Redis documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>At-least-once delivery ⇒ duplicates are normal; consumers must be idempotent.</li>
 <li>Best: naturally idempotent writes; next: inbox table in the effect transaction.</li>
@@ -586,7 +625,7 @@ Concurrent duplicates: unique constraint serialises; loser must handle violation
 <li>Cache-based dedupe is not atomic with effects.</li>
 </ul></article><nav class='pager'><a href='0135-ordering-guarantees-per-key-causal-total-order.html'>&larr; Ordering guarantees: per-key, causal, total order</a><a class='next' href='0137-distributed-transactions-across-shards-percolator-spanner.html'>Distributed transactions across shards (Percolator/Spanner) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

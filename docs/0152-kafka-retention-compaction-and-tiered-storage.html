@@ -4,6 +4,9 @@
 <title>Kafka retention, compaction and tiered storage · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="kafka-retention-compaction-and-tiered-storage">Kafka retention, compaction and tiered storage</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Kafka retention, compaction and tiered storage</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,717 words · ~9 min read</div><article><h1 id="kafka-retention-compaction-and-tiered-storage">Kafka retention, compaction and tiered storage</h1>
 <blockquote>7.2 Kafka &amp; stream processing · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Kafka <strong>retention</strong> deletes log segments by age (<code>retention.ms</code>) or size (<code>retention.bytes</code>), bounding how far back consumers can replay. <strong>Log compaction</strong> instead retains at least the latest record per key indefinitely, deleting superseded values — turning a topic into a changelog of current state per key, with tombstones (null values) marking deletions. <strong>Tiered storage</strong> offloads older segments to object storage (S3/GCS/Azure Blob) while keeping them readable through Kafka, decoupling retention length from broker disk. Cleanup policy per topic: <code>delete</code>, <code>compact</code>, or both.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Retention answers "how much history do we keep?"; compaction answers "do we need history, or only latest state per key?". Event topics need time-bounded history for replay and recovery. State topics — user profiles, configuration, materialised view changelogs — need the latest value per key forever, without storing every intermediate update. Tiered storage changes the economics of long retention: months of history on cheap object storage instead of broker SSDs, at higher read latency for old data.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Partition log segments [old][...][active]
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Partition log segments [old][...][active]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Retention: delete segments past time/size (replay window bounded)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Compaction: keep latest record per key (changelog/table snapshot)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">Tiered storage: old segments</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">object storage, local disk for hot tail</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Partition log segments [old][...][active]
   Retention: delete segments past time/size (replay window bounded)
   Compaction: keep latest record per key (changelog/table snapshot)
-  Tiered storage: old segments -&gt; object storage, local disk for hot tail</code></pre>
+  Tiered storage: old segments -&gt; object storage, local disk for hot tail</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Segments roll by size/time; retention deletes whole closed segments past policy — deletion granularity is segment-level, so actual retention overshoots by up to a segment. Compaction: background log cleaner copies segments retaining the latest record per key, preserving original offsets (gaps appear); dirty ratio triggers cleaning; tombstones retained for <code>delete.retention.ms</code> (default 24 h) so consumers see deletions before tombstones vanish. Compacted topics underpin Kafka Streams state stores and ksqlDB tables, and consumer offsets/<code>__consumer_offsets</code> itself uses compaction.</p>
 <pre><code>Retention sizing: ingest rate x retention x RF / compression ratio
@@ -575,6 +595,18 @@ Tiered storage: local retention short (hours-days), remote retention long (weeks
 <p><strong>Q: Tombstone purpose and retention?</strong> A: Null-value record deletes a key in compacted topics; retained for delete.retention.ms so all consumers observe the deletion.</p>
 <p>Storage economics should be reviewed per topic: ingest rate, compression ratio, retention, replication and tiering together decide cost, and a single verbose topic can dominate cluster spend. Producer-side compression choice (lz4 for speed, zstd for ratio) and record format (Avro/Protobuf versus JSON) often save more than retention cuts. Compaction cleaner threads and I/O also need capacity headroom; an overloaded cleaner falls behind, dirty ratios climb, and compacted topics grow like uncompacted ones. Monitoring should cover cleaner lag, segment counts, disk usage per broker and remote-storage fetch latency where tiering is enabled.</p>
 <p>Retention changes are operationally sensitive: shortening retention deletes data immediately and irreversibly, so changes deserve review, gradual rollout and confirmation that no consumer still needs the history being removed.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Retention and compaction are two different deletion predicates over the same segment structure, and their costs derive differently. Time-based retention deletes a closed segment only when its newest record is older than <code>retention.ms</code>, so effective retention overshoots the configured value by up to one segment's time span: if segments roll every <code>segment.ms</code> \(= S\) and retention is \(R\), data actually lives between \(R\) and \(R + S\), and disk planning must use the upper bound. Storage for a delete-policy topic is ingest multiplied by retention, replication and the inverse of compression, summed over partitions — linear in every knob, which is why retention extensions are budget decisions, not config tweaks.</p>
+<div class="math-display">\[\text{bytes} \approx \frac{r_{\text{in}} \cdot R \cdot \text{RF}}{c}, \qquad R_{\text{effective}} \in [R,\; R + S], \qquad \text{dirty ratio} = \frac{\text{bytes in dirty (uncompacted) segments}}{\text{total log bytes}}\]</div>
+<p>Compaction cost is governed by the dirty ratio and the cleaner's throughput. The log cleaner rewrites dirty segments, keeping only the latest record per key; a segment becomes eligible when the dirty ratio exceeds <code>min.cleanable.dirty.ratio</code> (default 0.5). If updates arrive at rate \(u\) bytes/sec and the cleaner can rewrite \(k\) bytes/sec, compaction keeps up only if \(k\) exceeds the rate at which dirty bytes accumulate, which for a keyspace of size \(K\) bytes with random updates is roughly \(u\) itself — every update dirties its segment. The steady-state size of a compacted topic is approximately the live keyspace plus one dirty tail: \(K + u \cdot T_{\text{clean}}\), where \(T_{\text{clean}}\) is how long dirty data waits before cleaning. Tombstones add a third term: deleted keys occupy space for <code>delete.retention.ms</code>, so a topic with heavy churn carries tombstone bytes proportional to delete rate × that window.</p>
+<p><strong>Second worked example (hypothetical).</strong> Take a hypothetical device-registry changelog: 80 million devices, 400-byte records, so live state \(K \approx 32\) GB before replication; updates arrive at 25,000/sec (10 MB/sec). With <code>segment.ms</code> of 1 hour and dirty-ratio threshold 0.5, suppose cleaning effectively processes the tail every 2 hours, so the dirty tail is about \(10 \text{ MB/s} \times 7{,}200 \text{ s} = 72\) GB — more than double the live state. Tightening <code>segment.ms</code> to 15 minutes and the dirty ratio to 0.2 cuts the tail to roughly 18 GB but makes the cleaner rewrite segments far more often, raising broker I/O. Sensitivity on the delete-policy side: a hypothetical telemetry topic ingesting 30 MB/sec compressed, RF \(=3\), retention 14 days needs \(30 \times 86{,}400 \times 14 \times 3 \approx 109\) TB; extending retention to 60 days for an audit requirement multiplies that to about 466 TB locally, whereas tiered storage with 3 days local keeps roughly 23 TB on broker disk and pushes the remaining ~443 TB (pre-replication accounting aside) to object storage, where the dominant cost becomes retrieval requests during rare replays rather than provisioned SSD.</p>
+<p>Edge cases are mostly about timing guarantees compaction does <em>not</em> give. Compaction is asynchronous and best-effort: a superseded value can survive for hours, so compaction is never a privacy-erasure mechanism, and a consumer reading a compacted topic from the beginning may still see intermediate values in the dirty tail — it must apply last-write-wins itself. Keys that are updated once and never again still pin their segment's other records until cleaning; conversely, a hot key updated every second generates a long dirty tail of near-identical records. With <code>cleanup.policy=compact,delete</code>, a key not updated within the retention window disappears entirely, which silently breaks bootstrap-from-beginning for state stores. Tiered storage adds failure modes of its own: remote segment fetch latency turns a consumer replay into an object-store workload, and deleting the remote tier's bucket or misconfiguring credentials makes old offsets unreadable while metadata still claims they exist.</p>
+<p>Decision rules: set retention to at least maximum expected consumer downtime plus replay time plus a safety factor of 2, and alert when lag (in time) exceeds 50% of retention. Keep segment size small enough that retention overshoot \(S\) is under ~10% of \(R\). For compacted topics, size broker disk for live keyspace plus dirty tail at your measured update rate, not for live keyspace alone; set <code>delete.retention.ms</code> longer than the longest consumer outage (24 h default is a floor, not a target, if consumers can be down for a weekend). Choose tiered storage when required retention exceeds roughly 2–4 weeks at high ingest, and verify remote-fetch throughput with a test replay before relying on it for compliance.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://kafka.apache.org/documentation/#topicconfigs">Kafka topic configuration reference</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Delete policy: age/size-bounded history. Compact: latest per key forever.</li>
@@ -583,7 +615,7 @@ Tiered storage: local retention short (hours-days), remote retention long (weeks
 <li>Retention must exceed worst consumer outage plus replay needs.</li>
 </ul></article><nav class='pager'><a href='0151-kafka-consumer-groups-offsets-and-rebalancing.html'>&larr; Kafka consumer groups, offsets and rebalancing</a><a class='next' href='0153-partition-key-choice-and-ordering-skew.html'>Partition key choice and ordering/skew &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

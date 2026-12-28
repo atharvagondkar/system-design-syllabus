@@ -4,6 +4,9 @@
 <title>Gossip protocols and failure detectors · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,40 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="gossip-protocols-and-failure-detectors">Gossip protocols and failure detectors</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Gossip protocols and failure detectors</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,691 words · ~8 min read</div><article><h1 id="gossip-protocols-and-failure-detectors">Gossip protocols and failure detectors</h1>
 <blockquote>6.2 Consensus &amp; coordination · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A gossip (epidemic) protocol disseminates state by having each node periodically exchange information with a few randomly chosen peers, so updates spread exponentially like an infection until all nodes converge. Failure detectors built on gossip — notably SWIM and its phi-accrual variants — infer node liveness from heartbeat gossip rather than a central monitor. Cassandra, Consul/Serf, Dynamo-style stores and many peer-to-peer systems use gossip for membership, failure detection and metadata propagation.</p>
 <h2 id="intuition">Intuition</h2>
 <p>No node needs to talk to everyone. If each infected node tells two others per round, the informed set doubles each round: 1, 2, 4, 8 … reaching 1,000 nodes in about 10 rounds. Random peer selection makes the process robust — no single node's failure or slowness blocks dissemination — and load is spread evenly instead of hammering a coordinator. The price is probabilistic, eventually-consistent knowledge: at any instant nodes disagree slightly about membership and state.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Node A &lt;--gossip--&gt; Node B &lt;--gossip--&gt; Node C &lt;--gossip--&gt; Node D
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">Node A &lt;--gossip</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">Node B &lt;--gossip</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">Node C &lt;--gossip</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">Node D</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Each round: exchange membership + heartbeat counters with random peers</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Phi-accrual detector: suspicion from heartbeat arrival statistics</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Eventually consistent membership; no central registry to fail.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Node A &lt;--gossip--&gt; Node B &lt;--gossip--&gt; Node C &lt;--gossip--&gt; Node D
 Each round: exchange membership + heartbeat counters with random peers
 Phi-accrual detector: suspicion from heartbeat arrival statistics
-Eventually consistent membership; no central registry to fail.</code></pre>
+Eventually consistent membership; no central registry to fail.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Push gossip: node sends its state/digest to random peers. Pull gossip: node requests updates. Push-pull combines both and converges fastest. Anti-entropy gossip exchanges digests (e.g. version vectors or Merkle roots) and transfers only differing data; rumour-mongering spreads news with a time-to-live or feedback to stop.</p>
 <pre><code>Rounds to infect N nodes with fanout f:  O(log_{f+1} N)
@@ -577,7 +603,22 @@ Phi accrual: suspicion level phi = -log10(P(heartbeat later than observed)),
 <p><strong>Q: Gossip for data or only metadata?</strong> A: Primarily membership/metadata and anti-entropy digests; bulk data moves via targeted streaming/repair.</p>
 <p><strong>Q: How do nodes join a gossip cluster?</strong> A: Contact seed nodes, exchange membership state, then participate in regular gossip rounds.</p>
 <p>Gossip also carries the seeds of its own failure modes at very large scale: message sizes grow with membership state, and naive implementations exchange full member lists every round, turning O(fanout) messages into O(N) bytes. Production implementations exchange digests, deltas, or bounded-size summaries and accept slightly slower convergence. Security is another under-discussed aspect: gossip protocols that accept membership claims from any peer are vulnerable to spoofed joins and false death declarations, so authenticated, encrypted gossip (as in Consul's gossip encryption) matters once the cluster spans untrusted networks. Finally, gossip convergence time should be measured, not assumed: instrument how long a membership change takes to reach 99% of nodes, and alert when it degrades, because slow gossip silently stretches failure detection and configuration propagation with it.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="epidemic-spread-and-its-probabilistic-guarantee">Epidemic spread and its probabilistic guarantee</h3>
+<p>Gossip analysis borrows from epidemiology. In push gossip with fanout \(f\), let \(I_t\) be the number of informed nodes after round \(t\) in a cluster of \(N\). Each informed node contacts \(f\) random peers, so an uninformed node escapes contact in a round with probability approximately \(\exp(-f I_t / N)\), giving the recurrence \(I_{t+1} \approx N - (N - I_t) e^{-f I_t / N}\). Early on, when \(I_t \ll N\), growth is exponential with factor near \(1+f\) per round; late, when few uninformed nodes remain, the tail is the slow part — the last node is contacted with probability only about \(1 - e^{-f}\) per round, so full convergence takes \(O(\log N)\) rounds in expectation but with a probabilistic tail that design must tolerate. Pull gossip inverts the tail behaviour: uninformed nodes actively request updates, so the final stragglers find informed peers quickly, which is why push-pull converges fastest overall.</p>
+<div class="math-display">\[I_{t+1} \approx N - (N - I_t)\, e^{-f I_t / N}, \qquad \text{rounds to inform } N \text{ nodes} = O\!\left(\log_{f+1} N\right), \qquad \text{per-node load} = O(f)\]</div>
+<p>SWIM's failure detection has a matching derivation. Each node probes one random peer per period \(T\), so a given node's failure is probed by <em>someone</em> within about \(T\) in expectation regardless of \(N\), because \(N\) probes per period are spread over \(N\) targets. Indirect probing through \(k\) helpers then distinguishes node death from path failure: if the direct probe and all \(k\) indirect probes fail, either the target is dead or \(k+1\) independent paths failed simultaneously, an event whose probability multiplies down with \(k\).</p>
+<h3 id="second-worked-example-hypothetical-dissemination-budget-for-a-50-000-node-fleet">Second worked example (hypothetical): dissemination budget for a 50,000-node fleet</h3>
+<p>Hypothetical: a 50,000-node fleet gossips membership every 500 ms with fanout 3, each message carrying a 2 KB digest. Rounds to near-full dissemination: \(\log_4 50000 \approx 7.8\), so about 8 rounds or 4 seconds for a join or death declaration to reach essentially everyone. Per-node bandwidth is \(3 \times 2\) KB per 500 ms sent plus similar received, roughly 24 KB/sec — negligible. Sensitivity: raising fanout to 6 cuts rounds to \(\log_7 50000 \approx 5.6\), saving about 1.2 seconds, at double the bandwidth; halving the round interval to 250 ms also halves dissemination time to about 2 seconds but doubles message rate and CPU wakeups. The tail matters more than the mean: reaching 99% of nodes takes about 7 rounds, while the final 1% — 500 nodes — may need 2–3 extra rounds, so any consumer needing cluster-wide certainty (for example, "everyone knows node X is dead before its data is reassigned") must wait roughly 5–6 seconds or add an acknowledgement mechanism gossip does not provide.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Partition behaviour is gossip's sharpest edge: each side sees the other's heartbeat counters freeze, declares those nodes dead, and may trigger re-replication or leader changes; on healing, incarnation numbers and state reconciliation must sort out which declarations were false. Message-size creep is second: exchanging full membership state makes each message \(O(N)\) bytes, so at 50,000 nodes a naive implementation sends megabytes per round per node despite \(O(f)\) message count — digests, deltas, or bounded summaries are mandatory at scale. Unauthenticated gossip admits spoofed membership claims and false death declarations, which matters once gossip crosses untrusted networks; encrypted, authenticated gossip such as Consul's exists for this reason.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Choose gossip when membership or metadata must scale beyond a few hundred nodes and eventual, probabilistic knowledge is acceptable; choose consensus-backed membership when a single authoritative view is required and cluster size is small. Set fanout 3 as the default; raise it only when measured dissemination time, not intuition, demands it, since bandwidth scales linearly in \(f\) while rounds improve logarithmically. Budget dissemination explicitly: require measured time for a membership change to reach 99% of nodes to stay within the failure-handling budget, and alert when it degrades by more than about 50% from baseline. Use SWIM-style indirect probes with \(k=3\) helpers wherever false eviction triggers expensive remediation such as re-replication. Cap gossip payload size (for example 8–16 KB) and exchange digests or deltas beyond that.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cassandra.apache.org/doc/latest/">Apache Cassandra documentation (gossip and phi-accrual failure detection)</a></li>
+<li><a href="https://serf.io/docs/">HashiCorp Serf documentation (SWIM-based membership)</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Fanout f gossip: O(log N) rounds, O(f) load per node.</li>
 <li>Push-pull converges fastest; anti-entropy exchanges digests, transfers diffs.</li>
@@ -586,7 +627,7 @@ Phi accrual: suspicion level phi = -log10(P(heartbeat later than observed)),
 <li>Views are eventually consistent; false evictions are the costly error.</li>
 </ul></article><nav class='pager'><a href='0128-zookeeper-etcd-consul-coordination-services.html'>&larr; ZooKeeper/etcd/Consul: coordination services</a><a class='next' href='0130-membership-heartbeats-and-failure-detection-trade-offs.html'>Membership, heartbeats and failure detection trade-offs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#epidemic-spread-and-its-probabilistic-guarantee'>Epidemic spread and its probabilistic guarantee</a><a class='toc-3' href='#second-worked-example-hypothetical-dissemination-budget-for-a-50-000-node-fleet'>Second worked example (hypothetical): dissemination budget for a 50,000-node fleet</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

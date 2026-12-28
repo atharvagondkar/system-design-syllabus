@@ -4,6 +4,9 @@
 <title>Message queues vs pub-sub vs event streams · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,50 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="message-queues-vs-pub-sub-vs-event-streams">Message queues vs pub-sub vs event streams</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Message queues vs pub-sub vs event streams</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,621 words · ~8 min read</div><article><h1 id="message-queues-vs-pub-sub-vs-event-streams">Message queues vs pub-sub vs event streams</h1>
 <blockquote>7.1 Queues &amp; pub-sub · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A <strong>message queue</strong> delivers each message to exactly one consumer from a competing pool, removing it after acknowledgement — work distribution. <strong>Pub-sub</strong> delivers each message to every interested subscriber — event broadcast, typically without retention for offline subscribers. An <strong>event stream</strong> (log) retains messages in an ordered, replayable sequence that consumers read at their own pace with independent offsets — broadcast plus history. RabbitMQ/SQS exemplify queues, SNS/Redis pub-sub exemplify pub-sub, Kafka/Kinesis exemplify streams. Modern systems blur lines, but retention, delivery cardinality and replay remain the distinguishing axes.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Ask three questions. Should each message be processed once by one worker, or seen by everyone? Must a consumer that was offline catch up, or is stale news worthless? Must history be replayable for new consumers, debugging or reprocessing? A job queue answers once/one/no-replay. A notification fan-out answers everyone/now/no-history. An order-events backbone answers everyone/catch-up/replay. Choosing wrong shows up as lost events (pub-sub used as a queue), duplicated work (queue semantics expected from broadcast), or inability to rebuild state (no retained log).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Queue:    Producer --&gt; [queue] --&gt; one consumer of pool (work sharing)
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Queue: Producer</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">[queue]</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">one consumer of pool (work</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">sharing)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="132" text-anchor="middle">Pub-sub: Publisher</text>
+<line class="dg-arrow" x1="258" y1="128" x2="306" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">[topic]</text>
+<line class="dg-arrow" x1="554" y1="128" x2="602" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="132" text-anchor="middle">every subscriber gets a copy</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="216" text-anchor="middle">Stream: Producer</text>
+<line class="dg-arrow" x1="258" y1="212" x2="306" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">[retained log]</text>
+<line class="dg-arrow" x1="554" y1="212" x2="602" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="192" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="216" text-anchor="middle">consumers at own offset, replay</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Retention + replay is the stream difference; ack-delete is the queue one.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Queue:    Producer --&gt; [queue] --&gt; one consumer of pool (work sharing)
 Pub-sub:  Publisher --&gt; [topic] --&gt; every subscriber gets a copy
 Stream:   Producer --&gt; [retained log] --&gt; consumers at own offset, replay
-Retention + replay is the stream difference; ack-delete is the queue one.</code></pre>
+Retention + replay is the stream difference; ack-delete is the queue one.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Queue: producers enqueue, consumers compete, ack deletes, visibility timeout redelivers unacked messages. Ordering usually best-effort or per-group FIFO. Pub-sub: topic fan-out to subscriptions; delivery to connected subscribers, sometimes with short retention. Stream: partitioned append-only log; consumers track offsets, retention by time/size, replay by resetting offset; ordering per partition.</p>
 <pre><code>                Cardinality    Retention        Replay     Ordering
@@ -576,6 +612,18 @@ Event stream    All consumer groups Time/size-based Yes, via offset Per partitio
 <p><strong>Q: Ordering across the three?</strong> A: Streams per partition, FIFO queues per group, pub-sub generally unordered; design keys accordingly.</p>
 <p>Hybrid designs are common and legitimate: a stream as the durable backbone, with queue-like consumption per service, and pub-sub for ephemeral notifications derived from the stream. The architectural discipline is naming, for each flow, its cardinality, retention and replay requirements before choosing technology, because retrofitting retention onto a pub-sub flow after an incident is impossible — the events are gone. Schema governance grows with broadcast patterns too: queue payloads have one consumer to coordinate with, while stream events accumulate consumers over years, demanding backward-compatible schema evolution and a registry. Budget for that governance when choosing broadcast; it is the hidden cost behind the flexibility.</p>
 <p>A concise decision rule for interviews: one worker per message means queue; everyone, only now, means pub-sub; everyone, with history and replay, means stream. State retention and ordering scope alongside the choice, because those follow from the pattern and constrain downstream design.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The three patterns differ in two measurable quantities: delivery cardinality \(c\) (how many independent consumers receive each message) and retention \(T\) (how long a message survives after publication). Storage and bandwidth follow directly. A queue stores each message once until ack, so steady-state storage is \(\lambda s \bar{w}\) by Little's law, where \(\lambda\) is arrival rate, \(s\) message size and \(\bar{w}\) mean time in queue. Pub-sub stores nothing but multiplies egress: fan-out bandwidth is \(\lambda s c\), paid immediately, with loss for any subscriber whose connection drops. A retained stream stores \(\lambda s T\) times replication factor, independent of consumer count, and pays egress per consumer group as groups read. The crossover is therefore arithmetic: broadcast to \(c\) consumers over a retention window costs a stream \(\lambda s T r\) of storage once, whereas emulating broadcast with \(c\) separate queues costs \(c\) copies of storage and \(c\) producer writes. Consumer lag in a stream is also derivable: if a group consumes at rate \(\mu &lt; \lambda\), lag grows at \(\lambda - \mu\) messages/sec and time-to-catch-up after a burst is backlog divided by \(\mu - \lambda_{\text{steady}}\), which is why lag in seconds, not messages, is the alertable quantity:</p>
+<div class="math-display">\[\text{lag}_{\text{seconds}} \;=\; \frac{\text{head offset} - \text{consumer offset}}{\lambda}, \qquad
+\text{storage} \;=\; \lambda \, s \, T \, r\]</div>
+<p>Second worked example (hypothetical): a telemetry pipeline emits 80,000 events/sec at 300 bytes, i.e. 24 MB/sec, with twelve independent consumers (alerting, billing, warehouse, ML features, and eight others). As pub-sub, egress is \(24 \times 12 = 288\) MB/sec and any consumer down for ten minutes permanently loses 48 million events. As twelve queues fed by a fan-out writer, storage is duplicated twelve ways and the writer becomes the bottleneck and a partial-failure source. As a stream with 3-day retention and replication factor 3, storage is \(24 \text{ MB/s} \times 259{,}200 \text{ s} \times 3 \approx 18.7\) TB before compression — large but a single copy logically, and a new consumer can replay three days to bootstrap. Sensitivity: cutting retention to 12 hours drops storage to about 3.1 TB but means a consumer outage over a long weekend is unrecoverable; raising message size to 3 KB multiplies every figure by ten and makes schema discipline (send IDs, not blobs) the dominant cost lever. If only one consumer ever reads the data and it must process each item exactly once-ish with per-item retry, the queue wins on simplicity at any of these scales.</p>
+<p>Edge cases blur the categories in dangerous ways. A stream consumer group with one consumer per partition behaves like a queue until a poison record blocks a partition, because there is no per-message ack to skip it. Pub-sub with durable subscriptions (SNS-to-SQS, Redis Streams consumer groups, MQTT persistent sessions) is really a queue per subscriber wearing pub-sub clothing — price it as such. Ordering is per partition or per FIFO group in every pattern; none gives global order without serialising throughput to one lane. Exactly-once delivery does not exist in any of the three; the stream's replayability at least makes deduplication auditable via offsets.</p>
+<p>Decision rules: choose a queue when \(c = 1\) logical consumer, per-message retry/DLQ semantics matter, and replay has no value. Choose pub-sub only when messages are superseded by newer ones within seconds and loss during disconnect is acceptable — presence, live prices, cache-invalidation hints. Choose a stream when \(c \geq 2\) independent consumers, when a future consumer may need history, or when required catch-up after outage exceeds minutes; set retention \(T\) to at least the longest plausible consumer outage plus reprocessing time, commonly 3–7 days, and alert when consumer lag in seconds exceeds half of \(T\). If fan-out \(c\) exceeds roughly 50 ephemeral subscribers, pub-sub egress usually beats per-subscriber queues; if messages exceed ~100 KB, store payloads in object storage and pass references in all three patterns.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://redis.io/docs/">Redis documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Queue: one consumer, ack deletes, work distribution.</li>
@@ -584,7 +632,7 @@ Event stream    All consumer groups Time/size-based Yes, via offset Per partitio
 <li>Choose by cardinality, retention and replay needs per flow.</li>
 </ul></article><nav class='pager'><a href='0142-hinted-handoff-and-sloppy-quorum-availability.html'>&larr; Hinted handoff and sloppy quorum availability</a><a class='next' href='0144-queue-semantics-visibility-timeout-ack-redelivery-dlq.html'>Queue semantics: visibility timeout, ack, redelivery, DLQ &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
