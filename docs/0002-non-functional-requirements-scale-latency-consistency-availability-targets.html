@@ -4,6 +4,9 @@
 <title>Non-functional requirements: scale, latency, consistency, availability targets · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="non-functional-requirements-scale-latency-consistency-availability-targets">Non-functional requirements: scale, latency, consistency, availability targets</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 1 · Interview method &amp; communication &rsaquo; <span>Non-functional requirements: scale, latency, consistency, availability targets</span></nav><div class='page-meta'>1 · Interview method &amp; communication · 1,261 words · ~6 min read</div><article><h1 id="non-functional-requirements-scale-latency-consistency-availability-targets">Non-functional requirements: scale, latency, consistency, availability targets</h1>
 <blockquote>1.1 Framing the problem · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A non-functional requirement is a measurable bound on a system's behaviour under a stated workload: throughput (requests/second), latency distribution (p50/p95/p99), availability (fraction of successful requests or time), consistency model per operation, durability (probability of data loss), and cost. "Scalable and fast" is an aspiration; "30,000 read QPS, p99 &lt; 200 ms, 99.95% availability, read-your-writes for the author, stale-by-60s acceptable for followers" is a specification an architecture can be checked against.</p>
 <h2 id="intuition">Intuition</h2>
 <p>NFRs are the forces that bend an architecture. The same functional spec — store and fetch posts — yields a single Postgres instance at 100 QPS, a cached read-replica fleet at 50,000 QPS, and a multi-region eventually-consistent store at 50,000 QPS with a 99.99% target and users on three continents. If your design would be unchanged when the numbers move 100x, the numbers were decoration.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>                 NFR targets (per operation)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">NFR targets (per operation)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Throughput p99 latency Availability Consistency</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">(peak QPS) (budget/hop) (error budget) (per entity)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">fleet size cache / region replicas/failover quorum / async</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Cost ceiling checks every choice</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>NFR targets (per operation)
         +----------------+----------------+----------------+
         v                v                v                v
    Throughput        p99 latency     Availability     Consistency
@@ -549,7 +569,7 @@
         +----------------+----------------+----------------+
                          |
                          v
-              Cost ceiling checks every choice</code></pre>
+              Cost ceiling checks every choice</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>State four families, each with units:</p>
 <pre><code>Scale:        DAU, avg/peak QPS (read vs write separately), data volume, growth
@@ -602,6 +622,23 @@ feed   -&gt; API -&gt; cache -&gt; DB replicas</code></pre>
 <p>A: Cache aggressively, replicate reads, denormalise on write; write path can afford expensive fan-out because it is rare.</p>
 <p><strong>Q: How do NFRs interact with cost?</strong></p>
 <p>A: Express as cost per 1,000 requests or per DAU/month; a design 3x over budget is a failed design even if correct.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="error-budgets-quorum-latency-and-why-nines-multiply">Error budgets, quorum latency and why nines multiply</h3>
+<p>Availability targets become engineering only after conversion into an error budget over a window. For target \(A\) and \(N\) valid requests in 30 days, permitted failures are \((1-A)N\); at \(N = 10^9\) and \(A = 0.9995\), that is \(500{,}000\) failed requests, which sounds generous until a single bad deploy burns \(50{,}000\) per minute and exhausts the month in ten minutes. Burn rate, not the percentage, is the operational quantity: budget consumed per hour divided by the sustainable hourly rate tells you whether to freeze releases. Serial composition is equally unforgiving. If a request needs services with availabilities \(A_1, \dots, A_k\) independently, then</p>
+<div class="math-display">\[A_{\text{total}} = \prod_{i=1}^{k} A_i, \qquad
+1 - A_{\text{total}} \approx \sum_{i=1}^{k} (1 - A_i) \ \text{for small error rates.}\]</div>
+<p>Five dependencies at \(99.95\%\) each therefore give roughly \(99.75\%\) end to end, so a \(99.95\%\) product target forces either fewer synchronous dependencies, fallbacks that convert dependency failure into degraded success, or dependency targets near \(99.99\%\). Consistency has a parallel derivation. A quorum write with replication factor \(n\), write quorum \(w\) and read quorum \(r\) guarantees overlap when \(r + w &gt; n\), but its latency is set by the \(w\)-th fastest replica, not the fastest. Widening quorums across regions thus buys durability with tail latency priced in round trips, which is why "strongly consistent and 30 ms globally" fails arithmetic before it fails implementation.</p>
+<h3 id="second-worked-example-and-sensitivity-hypothetical">Second worked example and sensitivity (hypothetical)</h3>
+<p>Hypothetical payments API: 5,000 peak QPS, p99 under 400 ms, \(99.99\%\) availability, zero acknowledged-payment loss. The downtime allowance is about \(4.3\) minutes per month, so a single availability-zone loss must be absorbed automatically; manual failover with a 15-minute detection-plus-promotion path already overspends the budget by more than \(3\times\). Synchronous cross-region replication for zero loss adds one inter-region round trip, say \(80\) ms, to every write, still inside 400 ms, so the conjunction is feasible. Now tighten p99 to \(100\) ms while keeping zero loss and two continents: the replication round trip alone consumes most of the budget before TLS, queueing, or the payment processor, so something must yield — regional write ownership with asynchronous settlement, or an explicit acceptance that a region loss can lose seconds of acknowledged writes. Sensitivity check: relaxing availability to \(99.9\%\) multiplies the monthly budget tenfold to \(43\) minutes and makes tested manual failover viable, often saving more money than any code optimisation. Each nine should be bought deliberately, with its mechanism named.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Targets fail at their definitions. Availability measured as successful HTTP responses rewards returning a fast, wrong, cached answer; latency measured server-side hides mobile last-mile delay that dominates user experience; a p99 computed over all endpoints lets a high-volume health check dilute a broken checkout. Correlated failure breaks the independence assumption in the product formula: shared DNS, a common identity provider, one cloud control plane, or a bad config pushed everywhere makes dependencies fail together, so multiplied nines overstate reality. Durability has its own trap — replication protects against disk loss but faithfully replicates logical corruption and accidental deletion, which only versioning, backups, and restore drills address. Finally, an SLO without a stated window invites gaming: \(99.99\%\) over a year tolerates one 52-minute outage that a 30-day window would flag immediately.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Set latency targets from the slowest mandatory hop outward, and reject any target below one required round trip plus processing headroom. Choose the availability nine from failure cost and failover mechanism: if recovery is manual, do not promise beyond roughly \(99.9\%\); automated multi-zone failover supports \(99.95\%\); \(99.99\%\) and above demand multi-region thinking, error-budget policy, and rehearsed degradation. Apply strong consistency only where an invariant violation costs money, safety, or legal exposure, and give every other operation a staleness bound in seconds. Re-derive the budget whenever a synchronous dependency is added, because each one spends nines whether or not anyone approved the purchase.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Google, The Site Reliability Workbook, Implementing SLOs: https://sre.google/workbook/implementing-slos/</li>
+<li>Gilbert and Lynch, Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services, ACM SIGACT News 33(2), 2002; summary and citation at https://www.nosqlsummer.org/papers/cap-theorem/</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>NFR = number + unit + workload + measurement point, per operation.</li>
@@ -611,7 +648,7 @@ feed   -&gt; API -&gt; cache -&gt; DB replicas</code></pre>
 <li>Concurrency = QPS × latency (Little's Law) sizes pools and threads.</li>
 </ul></article><nav class='pager'><a href='0001-clarifying-requirements-functional-vs-non-functional.html'>&larr; Clarifying requirements: functional vs non-functional</a><a class='next' href='0003-assumptions-constraints-and-out-of-scope-narration.html'>Assumptions, constraints and out-of-scope narration &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#error-budgets-quorum-latency-and-why-nines-multiply'>Error budgets, quorum latency and why nines multiply</a><a class='toc-3' href='#second-worked-example-and-sensitivity-hypothetical'>Second worked example and sensitivity (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

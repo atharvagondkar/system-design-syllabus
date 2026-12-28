@@ -80,6 +80,39 @@ Hypothetical: a team wants its coding agent to follow house rules: run formatter
 
 **Q: How do these compose?** A: A plugin ships skills for knowledge, subagent definitions for delegation, and hooks for guarantees; each mechanism does its own job.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Where the tokens actually go
+
+Delegation is often sold as context saving, but the saving is in the parent window, not in total spend. If a parent would otherwise ingest $W$ tokens of raw exploration and keep a distilled brief of $B$ tokens, spawning $n$ subagents each with fixed overhead $O$ (system prompt, tool schemas, brief) and working set $W_i$ gives
+
+$$
+C_{\text{total}} = C_{\text{parent}} + \sum_{i=1}^{n} (O + W_i), \qquad \Delta_{\text{parent}} = W - B
+$$
+
+so total tokens usually rise while parent occupancy falls by $\Delta_{\text{parent}}$. That trade is worthwhile when parent context is the scarce resource — long sessions where every extra token is re-attended on each subsequent turn. If the parent will run $T$ more turns, keeping $W$ resident costs roughly $W \times T$ attended tokens, whereas the subagent path pays $W$ once inside the child plus $B \times T$ in the parent. Break-even arrives near $T^{*} \approx O/(W-B)$ turns; with $W=60{,}000$, $B=2{,}000$ and $O=8{,}000$, $T^{*}$ is below one turn, so isolation pays almost immediately. Skills invert the arithmetic: an index entry of $s$ tokens is always resident, the body of $L$ tokens loads only on match with probability $p$, so expected cost is $s + pL$ per session versus $L$ if pasted into the system prompt. Hooks cost no tokens at all but add wall-clock latency $h$ per matched tool call; over $m$ calls that is $mh$, which is why a 2-second test-running hook belongs on stop, not on every edit.
+
+### A second example: incident triage fan-out
+
+Hypothetical: an on-call agent investigates a latency incident by spawning four read-only subagents in parallel — logs, metrics, recent deploys, dependency status — each consuming about 45,000 tokens and returning a 600-token brief. Parent context grows by 2,400 tokens instead of roughly 180,000, and wall-clock time is set by the slowest child, say 90 seconds, rather than the serial sum near 300 seconds. Sensitivity: if the briefs balloon to 6,000 tokens each because the brief template did not cap output, parent growth becomes 24,000 tokens and the synthesis turn must reconcile four overlapping narratives; if instead only two children are spawned because deploys and dependencies are merged, token spend halves but the merged child needs write-capable deploy tooling, weakening least privilege. Varying the hook budget shows a different cliff: a post-tool audit hook at 15 ms across 400 tool calls adds 6 seconds, invisible; the same hook accidentally matching every file read and running a 400 ms linter adds 160 seconds and becomes the incident.
+
+### Failure edges worth naming
+
+Subagents fail by brief underspecification: the child optimises the literal brief, returns a confident summary of the wrong slice, and the parent cannot see the discarded evidence. Recursive spawning without a depth cap turns one task into a token bonfire. Skills fail by routing collision — two descriptions both match "deploy", the wrong body loads, and procedure-following becomes procedure-confusing; stale skill bodies are worse, because they are followed precisely after the underlying tool changed. Plugins fail at the trust seam: a version bump silently adds a network tool, or a hook script runs with the user's full credentials. Hooks fail by blocking without an actionable reason, producing retry loops, or by mutating inputs so the model's mental model of what it called diverges from what executed.
+
+### Decision rules
+
+- If a rule must hold on 100% of executions and can be checked by code, then implement it as a hook, never as skill prose.
+- If expected raw exploration $W$ exceeds roughly 15% of the parent window and the result compresses below $W/10$, then delegate to a subagent; if the work needs shared mutable state, then keep it in the parent.
+- If a procedure is used in under 20% of sessions and its body exceeds 2,000 tokens, then package it as a skill so $s+pL$ beats permanent residency.
+- If a hook's p95 latency exceeds 250 ms and it fires per tool call, then move it to a rarer lifecycle point or make it asynchronous.
+- If a plugin requests network access plus filesystem write, then pin its version, review the diff on upgrade, and sandbox it before enabling.
+
+### Sources
+
+- [Claude Code hooks reference](https://code.claude.com/docs/en/hooks)
+- [Claude Code subagents](https://code.claude.com/docs/en/sub-agents)
+
 ## Cheat sheet
 
 - Subagent = delegated loop; skill = loaded knowledge; plugin = bundle; hook = deterministic guarantee.

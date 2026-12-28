@@ -69,6 +69,38 @@ Hypothetical: a research agent's p95 latency doubles after a release. Trace anal
 **Q: Traces vs evals relationship?** A: Traces are the source: sampled production traces become eval cases; eval runs emit traces for failure analysis.
 **Q: Debugging a wrong answer with a trace?** A: Walk the tree: retrieval quality, tool results, model inputs at each step, subagent outputs — find the first span where reality diverged from expectation.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Trace volume is spans multiplied by payload discipline
+
+If a system handles $Q$ tasks daily, each producing $s$ spans with average stored size $b$ bytes, daily trace volume is
+
+$$
+V=Qsb.
+$$
+
+The equation looks trivial, yet each factor is a design lever. Span explosion raises $s$; prompt and tool-result capture raises $b$; sampling reduces effective $Q$ for retained traces. Tail sampling changes the retained mix rather than merely shrinking volume: keeping all errors and $1\%$ of successes preserves rare failures while discarding routine volume. Critical-path latency is not the sum of span durations when branches run in parallel. For a directed acyclic graph of spans, latency is the maximum path sum, so optimising a non-critical branch does not improve user-visible delay. Cost rollups behave differently: total cost sums across all branches, including parallel subagents whose work may be discarded. A trace system must therefore support both path queries for latency and subtree sums for cost. Cardinality is the hidden capacity constraint. Attributes such as raw user identifiers, full queries or document identifiers create unbounded label combinations in metrics derived from spans, even when trace storage itself can hold them.
+
+### Incident-response agents and retention economics
+
+Consider a hypothetical incident-response platform running 120,000 agent tasks daily. Each task emits 85 spans averaging 2.4 KB of metadata, giving $120{,}000\times85\times2.4$ KB $\approx24.5$ GB daily before payloads. Capturing prompts and tool outputs at an average 18 KB per model or tool span, across 30 such spans, adds about $64.8$ GB daily. Thirty days of full capture approaches $2.7$ TB, manageable as storage but risky as a privacy and access-control surface. Sensitivity to span count is linear and unforgiving: instrumenting every retrieved chunk as a span could raise $s$ from 85 to 400, multiplying metadata volume by $4.7\times$ while adding little diagnostic value beyond a retriever span with chunk identifiers as events. A tiered policy keeps metadata for 90 days, payloads for 7 days, and tail-samples payload retention for errors, slow tasks and high-cost tasks beyond that window. If errors are $2\%$ of tasks and slow or expensive tasks add another $3\%$, long-term payload volume falls by roughly $95\%$ while preserving the traces most likely to be investigated. The trade-off is that a subtle quality regression in ordinary successes may lack payloads after a week, so sampled success payloads and judge scores must be retained as a control set.
+
+### Trace integrity failures
+
+Broken context propagation creates orphan subagent spans that look like independent tasks, inflating task counts and hiding cost attribution. Clock skew can make child spans appear to start before parents, confusing timeline views even when parentage is correct. Retries may reuse span identifiers or create siblings without attempt numbers, making loop detection unreliable. Redaction applied only at export can leave secrets in collector buffers or dead-letter queues. Sampling decisions made at trace start cannot know that a task will become expensive, hence the need for tail-based retention. Attribute inconsistency, such as model names with and without version suffixes, fragments dashboards. Finally, traces can become an attractive target because they aggregate prompts, tool arguments and outcomes across users; access should be narrower than ordinary application logs.
+
+### Instrumentation rules
+
+- If average spans per task exceed 150, then audit span granularity before increasing trace-store capacity.
+- If payload capture would retain sensitive text beyond seven days, then require tail-sampling justification and stricter access control.
+- If orphan spans exceed $0.5\%$ of subagent spans, then treat context propagation as a release-blocking defect.
+- If a branch is not on the critical path, then do not claim latency improvement from optimising it.
+- If an attribute has unbounded cardinality, then store it on spans for lookup but exclude it from metric labels.
+
+### Sources
+- [OpenTelemetry trace specification](https://opentelemetry.io/docs/specs/otel/trace/)
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+
 ## Cheat sheet
 - Span tree: root task → model/tool/retriever/subagent/guardrail spans with parentage.
 - Attributes: versions, tokens, cost, status, args hash, scores; outcome labels attached later.

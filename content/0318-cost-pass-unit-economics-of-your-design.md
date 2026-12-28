@@ -59,6 +59,26 @@ Estimating compute and forgetting egress, requests, and third-party per-call pri
 **Q: Multi-region cost impact?** A: Replication transfer, duplicated fleets, egress; justify with latency/availability requirements per tier.
 **Q: How do you prevent cost incidents?** A: Budgets and anomaly alerts, quotas per tenant/endpoint, rate limits on expensive paths, load shedding.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Unit economics should expose the break-even point of an optimisation, not just rank line items. For a cache in front of an expensive model or database call, let $c_m$ be miss cost, $c_h$ hit cost, $F$ fixed monthly cache cost, $Q$ monthly requests, and $h$ hit ratio. Monthly saving is
+
+$$S=Q\left[h(c_m-c_h)\right]-F,\qquad h^*=\frac{F}{Q(c_m-c_h)}$$
+
+where $h^*$ is the minimum hit ratio that pays. This derivation separates traffic scale from cache quality: doubling $Q$ halves the required hit ratio, while a small difference between hit and miss cost makes caching theatre. The same form applies to precomputation, with storage and refresh replacing $F$, and to reserved capacity, where utilisation replaces hit ratio. Always state whether engineering time and incident risk sit inside $F$; excluding them systematically favours self-hosted complexity.
+
+Consider a hypothetical internal support assistant answering $2.4$ million questions monthly. An uncached retrieval-plus-model answer costs USD $0.018$ in variable infrastructure and API charges; a semantic-cache hit costs USD $0.0015$. The cache cluster, evaluation, and extra operations cost USD $6{,}000$ per month. Break-even is $6{,}000/[2.4\times10^6(0.018-0.0015)]\approx15.2\%$. At a measured $38\%$ hit ratio, gross variable saving is about USD $15{,}048$, leaving roughly USD $9{,}048$ monthly after fixed cost, or USD $0.0038$ per question. Sensitivity cuts both ways: if model prices fall $40\%$ while hit cost stays fixed, $c_m$ becomes USD $0.0108$ and break-even rises to $26.9\%$, still viable but much less compelling. If traffic halves during a product migration, break-even doubles to about $30\%$ and the same cache is marginal. Quality is a hidden price too: a stale cached policy answer that creates one avoidable escalation per $20{,}000$ hits can erase the saving, so hit rate must be reported beside wrong-answer rate.
+
+Edge cases include cache keys that accidentally include timestamps, personalised answers leaking across tenants, and invalidation storms after a policy update. Spot capacity can look cheap until checkpointing and rework consume the discount. Egress estimates fail when retries, cross-zone replication, or observability exports exceed user traffic. Per-tenant averages conceal a whale whose custom retention or model choice drives marginal cost, while free-tier abuse can turn a variable-cost feature into an unbounded liability. Currency, tax, committed-use expiry, and provider price changes also belong in sensitivity ranges for annual decisions.
+
+Apply decision rules tied to measured shares. If the dominant term is under $20\%$ of unit cost, then stop micro-optimising it and look for a product or architecture change. If utilisation is below the break-even implied by a commitment discount, then stay elastic even when the hourly rate looks worse. If a cache's hit ratio is within five points of $h^*$, then require quality and invalidation evidence before expanding it. If one tenant's marginal cost exceeds its price for two billing cycles, then reprice, quota, or isolate that workload. If forecast error can breach budget before the next review, then add per-endpoint quotas and anomaly alerts at design time.
+
+Validate the model against invoices and product telemetry monthly, then decompose variance into price, volume, mix, and efficiency effects. If the support assistant's cost per question rises, determine whether traffic grew, cache hit ratio fell, model mix shifted to a pricier tier, or answers lengthened. Each cause has a different owner and remedy. A compact sensitivity table helps: at hit ratios of $20\%$, $38\%$, and $55\%$, monthly net saving in the example is roughly USD $1{,}920$, USD $9{,}048$, and USD $15{,}768$ using the stated prices. That spread argues for investing in cache-key quality and invalidation before negotiating a small model discount. Include the cost of evaluation and incident review in $F$, because a cache that needs weekly manual purging is not the same product as one with reliable invalidation. Finally, express the result in a unit the business already manages, such as cost per resolved ticket, so a cheaper answer that creates repeat contacts is exposed.
+
+### Sources
+- [AWS cost optimisation](https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/welcome.html)
+- [Google Cloud cost framework](https://cloud.google.com/architecture/framework/cost-optimization)
+
 ## Cheat sheet
 - Unit cost = monthly total / MAU or per 1k requests; compare with revenue per unit.
 - Egress and third-party per-call fees are the usual hidden dominators.

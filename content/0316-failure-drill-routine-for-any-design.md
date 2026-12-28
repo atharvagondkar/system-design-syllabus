@@ -61,6 +61,26 @@ Retries without backoff/jitter or at multiple layers amplifying load onto a dyin
 **Q: Retry policy?** A: Idempotent only, exponential backoff with jitter, bounded attempts, retry budget, one layer owns retries.
 **Q: Prove backups work?** A: Scheduled restore drills into isolated environments with integrity checks; an untested backup is a hope.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A paper drill becomes engineering when each row carries a recovery-time budget rather than an adjective such as "brief". For a queued subsystem, let $B$ be messages accumulated during an outage, $\mu$ the healthy drain rate, and $\lambda$ the continuing arrival rate. Backlog clears only when spare capacity exists:
+
+$$\text{recovery time}=\frac{B}{\mu-\lambda}\qquad(\mu>\lambda)$$
+
+The denominator explains why a service running at $95\%$ utilisation recovers painfully: only $5\%$ of capacity attacks the backlog, so a ten-minute interruption can create hours of staleness. Detection and failover add serially, $T_{user}=T_{detect}+T_{promote}+T_{drain}$, whereas parallel mitigations help only if they do not contend for the same database, quota, or operator. Availability has the same serial trap. If request success needs a gateway, authorisation, inventory, and payment path with availabilities $a_i$, then $A=\prod a_i$ before retries; retries raise apparent success while multiplying downstream attempts, so the drill must budget both outcomes separately.
+
+Consider a different hypothetical: a railway disruption-alert service normally sends $18{,}000$ messages per minute, can dispatch $30{,}000$ per minute, and loses its primary region for $12$ minutes. Arrivals held at the edge create $B=216{,}000$ messages. After failover, spare capacity is $12{,}000$ per minute, giving an $18$-minute drain and a last alert roughly $30$ minutes old. If a storm simultaneously doubles arrivals to $36{,}000$ per minute, $\mu-\lambda$ turns negative and the queue never recovers without shedding, extra capacity, or expiring obsolete alerts. Sensitivity is sharp near saturation: raising dispatch capacity by only $20\%$, to $36{,}000$, halves drain time at normal arrivals; dropping stale messages older than five minutes could instead discard most of the backlog because a departed train's platform change has negative value. The correct mitigation therefore depends on message half-life, not merely queue depth.
+
+Edge cases hide in "successful" failover. A standby promoted with $90$ seconds of replication lag may resurrect cancelled alerts; clients retrying with fresh identifiers defeat deduplication; DNS clients ignore short TTLs; and a control plane needed to change traffic may be inside the failed region. Clock disagreement can make leases appear valid on both sides, while a backup restored into production can reintroduce deleted accounts or revoked tokens. Partial dependency failure is nastier still: authorisation returning in $8$ seconds rather than erroring consumes worker pools, so timeouts must be shorter than the caller's remaining deadline and bulkheads must reserve capacity for cancellation and health traffic.
+
+Decision rules follow from the arithmetic. If $\lambda/\mu>0.8$ for a queue whose contents age badly, then provision burst headroom or pre-authorise expiry-based shedding before launch. If failover can replay side effects, then require idempotency keys and a replay window longer than maximum client retry time. If two replicas share config, identity, or a single operator action, then classify them as one failure domain regardless of their zones. If recovery requires a human to edit DNS, keys, or quotas, then count that person's response time inside RTO and rehearse it out of hours. If restored data can violate deletions or payments, then restore into quarantine and reconcile before reopening writes.
+
+A useful drill artefact is a recovery budget table with one row per failure class and columns for detection, decision, traffic shift, data reconciliation, and backlog drain. Assign each column an owner and a measured time from the last exercise; unmeasured entries get a pessimistic placeholder rather than zero. For the alert service, suppose detection takes $90$ seconds, promotion $4$ minutes, and client reconnects add $2$ minutes of jittered delay. Those $7.5$ minutes precede the $18$-minute drain calculated earlier, so user-visible recovery is closer to $26$ minutes than to the database failover time quoted in isolation. Sensitivity analysis should vary two inputs together, because outages correlate with load: a region loss during the morning peak combines larger $B$ with larger $\lambda$, squeezing $\mu-\lambda$ from both sides. Record also what must never happen during recovery, such as duplicate payment capture or resurrection of deleted data, and make those invariants automated checks. A drill that ends with "failover worked" but no invariant evidence has tested plumbing, not safety.
+
+### Sources
+- [AWS reliability pillar](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html)
+- [Google SRE workbook](https://sre.google/workbook/table-of-contents/)
+
 ## Cheat sheet
 - Kill each component on paper: dies / slow / wrong / overloaded / bad replacement.
 - Serial availability multiplies; five 99.9% deps ≈ 99.5% system.

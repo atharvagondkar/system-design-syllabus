@@ -62,6 +62,26 @@ Cardinality explosion from a label with unbounded values (user ID) taking down t
 ## Rubric & closing
 Strong answers compute points/s and log volume separately, govern cardinality, tier retention with rollups, and protect alerting capacity. Closing: "Collectors push metrics, logs, and sampled traces through a buffered ingestion tier into stream processors that roll up, alert, and write hot time-series plus columnar archives. Cardinality quotas and priority shedding keep incidents from drowning the platform, queries are cost-capped and cached, and retention tiers match resolution to age. Cost is attributed per tenant so volume decisions stay honest."
 
+## Deep dive — derivations, edge cases and decision rules
+
+Sampling error must be derived before a sampled signal drives an alert. If errors occur with true rate $p$ and $n$ independent events are sampled, the standard error of the estimated rate is
+
+$$\sigma_{\hat p}=\sqrt{\frac{p(1-p)}{n}}$$
+
+Relative error is brutal for rare events: estimating a $0.1\%$ error rate from $10{,}000$ samples gives $\sigma\approx0.032$ percentage points, about $32\%$ relative error. Tail latency is worse because the $99$th percentile depends on the sparsest part of the distribution. Metrics that count every request cheaply should therefore carry alerting, while sampled traces explain causes. Rollups introduce a second approximation: averaging per-instance percentiles is mathematically wrong, whereas mergeable histograms preserve enough distribution to compute quantiles after aggregation.
+
+Consider a retail platform with $4{,}500$ stores sending point-of-sale telemetry. Each store emits $120$ metric series every $30$ seconds, giving $18{,}000$ points per second, modest for ingestion. The risk is label design: adding store ID is bounded at $4{,}500$ values, but adding terminal ID multiplies series by about $12$, and adding a promotion code with $30{,}000$ historical values can explode cardinality if old series are not expired. Query cost shows the same multiplication. A dashboard asking for p95 checkout latency by region over $24$ hours reads $2880$ raw points per series at $30$-second resolution; with $54{,}000$ terminal series that is about $156$ million points before filtering. A $5$-minute rollup cuts that to roughly $15.6$ million, and pre-aggregating by region cuts it far more. Sensitivity is driven by retention at raw resolution: extending raw storage from two days to thirty multiplies scan and storage fifteen-fold, while barely improving month-old incident analysis.
+
+Edge cases include stores reconnecting after an outage and backfilling hours of points with old timestamps, creating late-data storms. Clock drift can place sales in the wrong promotion window. A deploy that renames a label silently splits every dashboard and alert. Cardinality quotas that drop new series may hide exactly the failing store that just came online. Log sampling based on hash of request ID is stable, but sampling based on arrival order biases against bursts. Alert evaluation on rolled-up data can miss a two-minute outage that raw data would catch.
+
+Tie fidelity to the decision being made. If an alert protects revenue or safety, then base it on unsampled counters or histograms with known error. If a label's value count grows with users, orders, or devices, then keep it in logs or traces rather than metric labels. If dashboards scan more points than a set budget, then require rollups or pre-aggregation instead of larger query nodes. If late data can rewrite history, then define a lateness horizon and mark revised aggregates. If a schema change renames a signal, then dual-emit during migration and test alerts against both names.
+
+Cost attribution turns cardinality governance from policing into engineering feedback. Charge each team for active series, ingested log bytes, retained storage, and query scan volume, then show the top labels and services driving change. In the retail example, moving from store-level to terminal-level series multiplies active series by about twelve; if a team needs terminal diagnosis only during incidents, sampled or on-demand collection can provide it without permanent cardinality. Sensitivity to retention is similar: keeping raw $30$-second data for thirty days instead of two increases that tier fifteen-fold, while five-minute rollups answer most historical questions. Publish a budget per service with alerts at forecast breach, not after invoice arrival. When a quota drops data, emit a visible dropped-series metric and notify the owning team, because silent loss during an incident is worse than an explicit trade-off made in advance. Review the largest series and log producers weekly with their owners, since small label changes compound quietly across thousands of stores and services.
+
+### Sources
+- [Prometheus data model](https://prometheus.io/docs/concepts/data_model/)
+- [OpenTelemetry signals](https://opentelemetry.io/docs/concepts/signals/)
+
 ## Cheat sheet
 - Points/s = hosts × series / interval; logs dominate bytes, cardinality dominates risk.
 - Rollups: raw days, 1-min weeks, hourly months — 10-60× per tier.

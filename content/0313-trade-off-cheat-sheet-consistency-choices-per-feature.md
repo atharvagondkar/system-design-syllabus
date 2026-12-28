@@ -57,6 +57,30 @@ Declaring "strong consistency everywhere" without pricing latency and availabili
 **Q: Counter accuracy for billing?** A: Billing is a ledger, not a counter: append-only records, strong per account, aggregates derived.
 **Q: CAP in one sentence?** A: Under partition choose availability or consistency; PACELC adds the everyday latency-consistency trade when no partition exists.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Quorum latency and stale-read probability
+Quorum systems trade latency for overlap. With $N$ replicas, write quorum $W$, and read quorum $R$, overlap requires $R+W>N$. Latency is set by the $W$-th fastest replica for writes and the $R$-th fastest for reads, so larger quorums wait for slower replicas. If replica response times are independent and each exceeds $50$ ms with probability $0.05$, a write quorum of $2$ of $3$ exceeds $50$ ms only when at least two replicas are slow:
+
+$$P=\binom{3}{2}(0.05)^2(0.95)+(0.05)^3\approx0.00725$$
+
+That is $0.7\%$, far better than waiting for all three, which exceeds $50$ ms with probability $1-0.95^3\approx14.3\%$. Availability under replica failure follows binomial arithmetic too. With per-replica availability $0.99$ and quorums of $2$ of $3$, the system serves when at least two replicas are up, giving availability near $0.9997$. Stale reads remain possible when read and write quorums overlap on a replica that has not yet received the newest version during concurrent writes, which is why version vectors and read repair accompany quorum arithmetic. Consistency is a probability and latency budget, not a slogan.
+
+### Collaborative shopping list, varying conflict rate
+Imagine a hypothetical shared shopping list used by households, where two members edit simultaneously before a store trip. Eventual consistency with mergeable item sets fits because adding milk and adding eggs commute. Conflict arises only when both change the same item's quantity. Suppose each list receives $30$ edits/day concentrated in a $20$-minute planning window, and replication lag between regions is $2$ seconds. The chance a given edit collides with another edit to the same item within the lag window is small unless the list has few items. Sensitivity: if the household has only $5$ recurring items and edits cluster on them, same-item collisions become common, and last-writer-wins would silently drop quantity changes. A counter CRDT or additive merge then beats stronger consistency, because the semantics allow merging. Contrast a pharmacy refill quota in the same app: exceeding a legal limit cannot be merged away, so that feature needs strong per-account checks. Same product, opposite answers, decided by whether conflicts are semantically repairable.
+
+### Anomalies users actually encounter
+Read-your-writes failures appear as disappearing posts after redirect, often because reads route to a lagging replica. Monotonic-read violations make comments vanish and reappear as requests bounce between replicas. Causal violations show replies before the message they answer. Last-writer-wins with skewed clocks discards the genuinely later update. Session tokens that expire mid-flow silently downgrade guarantees. Strong consistency in one region can still produce stale cross-region reads if the client fails over without version checks. CRDT tombstones accumulate if deletions are never compacted, turning a correctness mechanism into storage growth. Finally, compensating transactions in sagas can fail themselves, leaving visible intermediate states that product copy must explain.
+
+### Per-feature selection rules
+If an anomaly can create money, oversell inventory, or violate law, then use linearizable or serialisable handling for that record. If conflicts merge semantically, as with sets, counters, and carts, then prefer CRDT-style eventual consistency over coordination. If users must see their own writes, then implement read-your-writes with version tokens before considering global strong consistency. If cross-region latency budget is under $50$ ms, then do not place synchronous quorum writes across continents for that feature. If replica lag p99 exceeds the staleness users tolerate, then add read repair, sticky routing, or freshness indicators. If a counter determines billing, then treat it as a ledger with append-only records, not an approximate tally. If a feature is read-mostly and cosmetic, then cache aggressively and spend consistency budget elsewhere.
+
+Operational visibility matters as much as the model chosen. Dashboards showing replication lag, conflict rate, and read-repair volume by feature let teams verify that the promised guarantee is the delivered one. Without those signals, eventual consistency can quietly become unbounded staleness during incidents while product copy still promises freshness.
+
+### Sources
+- [Amazon Dynamo paper](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf)
+- [Google Spanner paper](https://research.google/pubs/spanner-googles-globally-distributed-database/)
+
 ## Cheat sheet
 - Choose per feature by harm: invariant/money → strong; cosmetic/repairable → eventual.
 - Quorum R+W>N plus version checks; cross-region coordination costs 100-300 ms RTT.

@@ -66,6 +66,39 @@ Vendor management is a PII control: model, judge, annotation and observability p
 **Q: Memory design?** A: Opt-in, visible/editable, expiring, sensitivity-filtered; never silently persist sensitive disclosures.
 **Q: Deletion request execution?** A: Pseudonymous subject keys across stores, propagation to derived data and backups per policy, audit trail.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Copy multiplication and detector recall
+PII risk scales with copies and retention. If one conversation creates $c$ stored copies each retained $d$ days, exposure is proportional to $c\times d$ record-days. Cutting trace retention from $90$ to $7$ days reduces that store's exposure by $92\%$ even with identical access control. Detector recall compounds similarly: if redaction recall is $98\%$ per identifier and a prompt contains $20$ identifiers, probability all are caught is $0.98^{20}\approx67\%$, so one third of such prompts leak at least one identifier into downstream stores. Reporting precision alone hides this.
+
+$$
+P(\text{clean})=R^{n},\qquad
+\text{exposure}\propto\sum_{stores}\text{records}\times\text{retention days}
+$$
+
+Tokenisation changes the equation only if the mapping vault is separated, access-logged, and excluded from traces and eval exports. A placeholder that is stable across sessions is itself a pseudonymous identifier and can re-link behaviour.
+
+### A second example: retail banking chat
+Hypothetical: $80{,}000$ chats/day contain an average of $6$ identifiers. Input redaction recall is $97\%$ per identifier, so $P(\text{clean})=0.97^6\approx83\%$; about $13{,}600$ chats/day still carry at least one identifier into traces. If traces retain $30$ days, the exposed pool approaches $408{,}000$ chats before deletion, ignoring backups. Sensitivity: raising recall to $99.5\%$ makes clean probability $97\%$ and cuts daily leakage to about $2{,}400$ chats, a $5.7\times$ improvement from $2.5$ points of recall. Cutting retention to $3$ days reduces the standing pool another $10\times$ without any detector improvement. If eval mining samples $2\%$ of failed chats into a dataset retained for two years, that small sample becomes the longest-lived copy: $80{,}000\times0.02\times730\approx1.17$ million chat-days of exposure, potentially exceeding the trace store. Synthetic replacement for the highest-sensitivity slices attacks the tail that retention policy misses.
+
+Quality impact must be measured by slice. Redacting account numbers rarely harms intent classification, but redacting names and dates can harm dispute timelines; placeholders preserving type and relative order usually recover most utility.
+
+### Edge cases
+Free-text disclosures contain relatives' data, health details, and credentials that pattern detectors miss. Embeddings and nearest-neighbour search can surface memorised text. Annotation vendors may retain screenshots outside the main contract. Backups and warehouse snapshots outlive deletion jobs. Memory features merge facts across contexts, creating sensitive inferences no single prompt contained. Subject keys themselves become targets because they join every store.
+
+### Decision rules
+If detector recall per identifier is below $99\%$ for high-sensitivity fields, then combine redaction with short retention and restricted trace access; do not claim anonymisation. If a derived dataset retains data longer than its source, then require explicit approval and scrubbing evidence. If deletion cannot be demonstrated across traces, vectors, memory, and eval sets within policy time, then pause new PII collection features. If placeholders are stable across sessions, then treat them as personal data with vault controls. If synthetic data matches real-data eval conclusions within $2$ points, then prefer synthetic for routine regression sets.
+
+Privacy reviews should sample real traces under controlled access to verify redaction claims, because synthetic tests miss messy human disclosure. Measure detector recall by field type, language, and channel; names in one language or account formats from a new region can collapse recall silently. Data-subject rights need rehearsed workflows with owners and deadlines, including propagation to annotation vendors and model providers. Purpose limitation should be enforced technically where possible: datasets created for support quality should not be queryable for marketing or training without a new approval record. Retention jobs need success metrics and alarms, since a silently failing deletion pipeline creates indefinite storage.
+
+Privacy metrics belong beside quality metrics in release reviews, with recall, retention-job success, deletion-drill duration, and vendor-copy counts reported for every material model, prompt, trace, or dataset change.
+
+Exceptions should expire automatically unless owners renew them with fresh evidence.
+
+### Sources
+- [Regulation (EU) 2016/679, General Data Protection Regulation](https://eur-lex.europa.eu/eli/reg/2016/679/oj)
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework)
+
 ## Cheat sheet
 - Map every PII copy; each needs purpose, retention, access control, deletion path.
 - Tokenise/redact upstream; check provider retention/training/region terms.

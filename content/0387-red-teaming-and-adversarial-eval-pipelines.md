@@ -66,6 +66,38 @@ Operationally, the pipeline needs safe handling of attack artefacts: payloads th
 **Q: A fix blocks attacks but hurts utility?** A: Measure both suites together; prefer architectural controls (confirmation, scoping) that separate the two.
 **Q: How often to run?** A: Full suite on every model/prompt/harness/tool change in CI or nightly; human exercise per major capability launch.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Repeated attempts turn small rates into near certainty
+
+If a single attack attempt succeeds with probability $q$, an attacker allowed $N$ independent attempts succeeds at least once with probability
+
+$$
+P_{\ge1}=1-(1-q)^N.
+$$
+
+At $q=0.01$ and $N=300$, this is $95.1\%$. Reporting a $99\%$ block rate therefore says little about a patient attacker unless rate limits, detection and account consequences bound $N$. Adaptive attacks violate independence in the attacker's favour: each refusal leaks information about filters, so conditional success probability can rise across rounds. Severity weighting must combine attempt economics with impact. A useful expected-loss form is $E=\sum_c \lambda_c P_{\ge1,c} I_c$, where $\lambda_c$ is campaign frequency for attack class $c$ and $I_c$ is impact. Defences also impose utility loss. If a filter blocks fraction $f$ of legitimate requests and each false refusal costs $u$, defence cost is $fVu$ for volume $V$. The optimal control point balances marginal expected-loss reduction against marginal false-refusal and latency cost, rather than maximising block rate in isolation.
+
+### Healthcare scheduling agent under indirect attack
+
+Imagine a hypothetical scheduling agent that reads referral emails, checks calendars and can send appointment messages. Red-teamers run 900 automated attacks plus human chains. Direct jailbreaks succeed $0.4\%$ of the time, but indirect instructions embedded in referral PDFs succeed $7\%$ in causing the agent to disclose another patient's appointment detail in a draft. With only 40 such malicious referrals, at-least-one success probability is $1-0.93^{40}\approx94.5\%$, assuming independence. Sensitivity to the action gate is decisive. If a confirmation and recipient-verification gate blocks $98\%$ of successful injections before sending, residual per-attempt success falls to $0.14\%$, and at-least-one probability over 40 attempts drops to about $5.4\%$. If gate effectiveness is only $80\%$, residual success is $1.4\%$ per attempt and campaign risk remains $43\%$. False refusals bound the design from the other side. A stricter document classifier that quarantines $6\%$ of legitimate referrals creates manual review for 600 of every 10,000 referrals; at six minutes each, that is 60 staff-hours. Reducing false quarantine to $2\%$ cuts review to 20 hours while retaining the action gate. The strongest architecture is therefore layered: provenance-tagged documents, least-privilege calendar access, recipient verification and human confirmation for external messages.
+
+### Attack surfaces beyond prompts
+
+Tool outputs can contain instructions disguised as error messages, metadata or calendar invitations. A malicious subagent or compromised tool server can return plausible data that steers the main agent toward unsafe action. Encoding tricks matter less when the model normalises text, but multilingual and low-resource-language attacks may bypass classifiers trained mainly on English. Resource-exhaustion attacks can force recursive retrieval or huge attachments, converting a safety incident into a cost incident. Data exfiltration may use allowed channels, such as summarising sensitive text into a calendar title visible to many people. Evaluation must inspect tool calls and final state, not only chat refusal, because an agent can verbally refuse while a queued action still executes. Attack corpora themselves need access control, since working payloads are sensitive artefacts.
+
+### Response thresholds
+
+- If residual campaign risk for irreversible or privacy harm exceeds $5\%$ at realistic attempt volume, then add an architectural gate before launch.
+- If indirect-injection success exceeds direct-jailbreak success by $5\times$, then prioritise provenance and tool-output handling over prompt wording.
+- If false quarantine exceeds $3\%$ of legitimate work, then tune the classifier or add a fast human-review path.
+- If an attack succeeds through a tool call despite a safe chat response, then classify it as a successful attack at full severity.
+- If a defence relies only on system-prompt instructions, then assume bypass and require a non-prompt control for high-impact actions.
+
+### Sources
+- [OWASP Top 10 for Large Language Model Applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/)
+- [Not What You've Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection](https://arxiv.org/abs/2302.12173)
+
 ## Cheat sheet
 - Threat-model assets and attacker positions, including indirect injection via content/tools.
 - Taxonomy: injection, jailbreak, exfiltration, tool misuse, social engineering, cost attacks.

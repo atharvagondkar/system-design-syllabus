@@ -81,6 +81,38 @@ Preventive policies so broad they block incident response; exemptions without ex
 
 **Q: Auditor-ready evidence?** A: Continuous collection mapped to framework controls, coverage metrics, exception register, access-review records — generated, not assembled.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Findings queues and the arithmetic of remediation
+
+Detective controls (AWS Config/Security Hub, GCP Security Command Center, Azure Policy/Defender) generate findings at some rate $\lambda$; teams remediate at rate $\mu$. The backlog follows the same drain equation as any queue,
+
+$$\frac{dB}{dt} = \lambda - \mu, \qquad \text{coverage} = \frac{\text{resources evaluated}}{\text{resources in scope}}$$
+
+so a programme generating $900$ findings/month against remediation capacity of $700$/month grows its backlog by $200$ monthly regardless of dashboard quality, and mean age of findings rises until auditors or attackers find the oldest ones. Auto-remediation changes $\mu$ structurally for safe classes (enable logging, encrypt volume, remove public access), but each automated fix is itself a production change needing guardrails and rollback. Coverage is the second hidden variable: a control passing on $98\%$ of evaluated resources means little if only $60\%$ of accounts are enrolled, because effective protection is the product, about $59\%$. Preventive controls (SCPs, organisation policies, Azure Policy deny) reduce $\lambda$ at the source for the classes they cover, which is why shifting a finding class from detective to preventive is worth more than faster ticketing.
+
+### Second example: healthcare estate across two clouds
+
+Consider a hypothetical healthcare provider running $45$ AWS accounts and $60$ Azure subscriptions under HIPAA and SOC 2. Baseline scanning produces $2{,}600$ open findings; analysis shows $55\%$ belong to five repeatable classes (unencrypted snapshots, missing tags, public storage, overly broad security groups, disabled logging). Auto-remediating the three safe classes and adding preventive policies for public storage and logging cuts new-finding inflow from $900$ to about $380$/month, while a two-engineer remediation rota closes $500$/month, so the backlog now drains at $120$/month and clears in roughly $22$ months — still too slow. Sensitivity: a one-time remediation sprint closing $1{,}200$ low-risk findings by bulk fix cuts the horizon to about $12$ months, whereas enrolling the remaining $15\%$ of subscriptions first raises findings by an estimated $400$ (previously invisible resources) while genuinely improving coverage from $85\%$ to $100\%$; the honest sequence is enrol, accept the spike, then drain. Audit-log retention sizing is its own calculation: $45$ accounts generating $2$ GB/day of CloudTrail and Azure activity data each is $90$ GB/day, so seven-year immutable retention is about $230$ TB before compression, roughly $40$ TB compressed — cheap in archive storage, expensive if kept in hot SIEM indexes, which argues for tiered retention with rehydration procedures tested before an incident.
+
+### Where compliance automation misleads
+
+Compliance scores average away the one internet-exposed database among ten thousand compliant resources. Exemptions renewed by habit become permanent architecture with paperwork. Auto-remediation loops fight legitimate configurations, flapping resources and training owners to disable the control. Evidence collected from the same accounts workload admins control can be tampered with, undermining the audit it supports. Framework mappings claim coverage for controls that are only partially implemented technically, a gap auditors increasingly probe with their own tooling.
+
+### Decision rules
+
+- If finding inflow exceeds remediation capacity for two consecutive months, then convert the top finding class to preventive control or auto-remediation; exhortation will not close a queueing gap.
+- If control coverage is under $95\%$ of accounts or subscriptions, then report coverage before pass rate and enrol the remainder before celebrating scores.
+- If an exemption has been renewed twice, then require architecture review and a funded remediation date instead of a third renewal.
+- If audit logs are retained hot beyond $90$ days purely for forensics, then tier them to immutable archive with a tested rehydration runbook.
+
+Control testing should include negative tests: deliberately attempt the prohibited action in a sandbox account — disable logging, create public storage, deploy to a banned region — and verify the preventive control blocks it and the attempt itself is logged and alerted. Policies that have never been observed blocking anything may be mis-scoped in ways dashboards cannot show, because a control evaluating zero resources reports perfect compliance. Quarterly negative testing converts assumed guardrails into demonstrated ones, which is exactly the evidence auditors and incident reviewers ask for after something goes wrong.
+
+### Sources
+
+- [AWS Security Hub enabling a security standard](https://docs.aws.amazon.com/securityhub/latest/userguide/enable-standards.html)
+- [Microsoft Defender for Cloud regulatory compliance](https://learn.microsoft.com/hr-hr/azure/defender-for-cloud/concept-regulatory-compliance-standards)
+
 ## Cheat sheet
 
 - Prevent irreversible, detect the rest, evidence as by-product.

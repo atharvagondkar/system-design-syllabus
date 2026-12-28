@@ -79,6 +79,37 @@ OpenTelemetry and containers are cheap options with broad payoff. Kubernetes is 
 
 **Q: How do you prove an exit ramp works?** A: Rehearse it: restore exports into the target cloud, run the workload, measure time and gaps, and repeat on a cadence.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Pricing the exit option layer by layer
+
+Each portability layer is an option with its own premium and payoff, and they should not be bundled into one verdict. For layer $i$ with annual abstraction tax $t_i$, exit-cost reduction $\Delta E_i$ if a move happens, annual exit probability $p$, and horizon $H$:
+
+$$\text{adopt}_i \iff p \, H \, \Delta E_i > t_i \, H \iff p > \frac{t_i}{\Delta E_i}$$
+
+The horizon cancels, leaving a clean threshold: a layer pays if annual exit probability exceeds tax divided by saving. OpenTelemetry might cost USD 15k/yr in discipline and collector upkeep while saving USD 300k of re-instrumentation, threshold $p > 5\%$ — almost always worth it. A full Kubernetes platform team tax of USD 400k/yr saving USD 1.2M of exit rework needs $p > 33\%$ annually, a demanding bar unless a second-cloud deployment is already contracted. Data-layer portability dominates $\Delta E$ in most estates: egress of $D$ TB at price $c_e$ plus transformation and revalidation usually exceeds compute rework, so open data formats and tested exports buy more option per dollar than orchestration abstraction. Note also that layers interact: a model gateway only pays if eval suites exist to validate the replacement model, so its $\Delta E$ is conditional on eval investment.
+
+### Second example: a logistics SaaS choosing three layers
+
+Hypothetical: a logistics SaaS on one cloud faces a plausible customer-driven second-cloud deployment, estimating $p = 18\%$ per year. Layer costs and savings: OTel tax USD 20k/yr, saving USD 260k, threshold $7.7\%$ — adopt. Terraform module interfaces with dual implementations: tax USD 90k/yr (module design, testing both paths), saving USD 700k, threshold $12.9\%$ — adopt, marginally. Kubernetes instead of managed container service: tax USD 310k/yr in platform effort and lost managed features, saving USD 950k, threshold $32.6\%$ — reject at $p = 18\%$, revisit if a second-cloud contract signs. Sensitivity: if the customer requirement firms up and $p$ rises to $40\%$, Kubernetes flips to adopt; if the tax estimate for Terraform doubles because modules leak provider specifics, its threshold hits $25.7\%$ and it flips to reject. An OpenAI-compatible gateway at tax USD 45k/yr saving USD 180k of reintegration has threshold $25\%$, so it is rejected on exit maths but might still be justified by multi-model routing savings, a separate benefit that must be argued separately rather than smuggled into portability.
+
+### Where abstraction leaks
+
+Storage classes and CSI behaviour differ enough that stateful workloads need per-cloud tuning regardless of manifests. IAM-to-service-account bindings, workload identity and secret injection are reimplemented per cloud. Load-balancer annotations encode health-check and TLS behaviour that silently changes at the destination. Terraform state backends and provider version pinning become their own migration. Model APIs with identical request shapes differ in tokenisation, so cost and context limits shift under the same prompts. DNS, certificate issuance and observability backends are frequently the unlisted dependencies that dominate rehearsal findings. Secrets rotation is similar: a workload that cannot obtain fresh credentials at the destination cannot start, however portable its manifests are. Rehearsals should therefore begin from an empty account or subscription, not from one already warmed by earlier experiments.
+
+### Decision rules
+
+- If $p \le t_i/\Delta E_i$ for a layer, then skip that layer and spend the tax budget on data export quality instead.
+- If exit has never been rehearsed, then halve every claimed $\Delta E_i$ until a restore-and-run drill measures it.
+- If a customer contract makes second-cloud deployment probable above $30\%$ annually, then re-run thresholds; platform layers flip quickly.
+- If provider SDK calls appear outside adapter modules, then portability claims for that service are void until refactored.
+- If eval suites do not exist per model, then do not count model-gateway savings in $\Delta E$.
+
+### Sources
+
+- [HashiCorp Terraform language documentation](https://developer.hashicorp.com/terraform/language)
+- [OpenTelemetry documentation](https://opentelemetry.io/docs/)
+
 ## Cheat sheet
 
 - Portability is an option: pay tax only if exit probability x saving justifies it.

@@ -79,6 +79,28 @@ Single-pool spot fleets wiped out by one capacity reclaim; reserving last genera
 
 **Q: Measure fleet efficiency?** A: Cost per unit of work (per 1k requests, per training token), utilisation histograms, spot interruption loss — not raw instance count.
 
+## Deep dive — derivations, edge cases and decision rules
+
+For a second scenario, size a training fleet rather than the inference fleet above: a $14$-day run on $64$ GPU nodes, checkpointing to object storage, with spot capacity available at a $65\%$ discount but an interruption hazard of $\lambda=0.04$ per node-hour. Checkpointing itself takes $4$ minutes of partially lost throughput. The classic Young/Daly approximation balances checkpoint cost against expected lost work:
+
+$$\tau^{*}\approx\sqrt{2\,C\,M},\qquad M=1/\lambda=25\text{ h},\quad C=4\text{ min}$$
+
+Here $\tau^{*}\approx\sqrt{2\times0.0667\times25}\approx1.83$ hours between checkpoints. Checkpointing every $15$ minutes would waste $4/15\approx27\%$ of throughput on checkpoint overhead if fully synchronous; every $4$ hours risks losing an average of $2$ hours of work per interruption across the gang, because one node loss typically stalls or restarts the whole job. Sensitivity matters: if asynchronous checkpointing cuts effective cost $C$ to $30$ seconds, optimal interval falls to about $0.65$ hours. If interruption hazard doubles to $0.08$ per node-hour during a capacity crunch, $M$ halves and $\tau^{*}$ shrinks by $\sqrt{2}$, to roughly $1.3$ hours. The formula assumes independent failures; correlated spot reclamation violates that, which is why diversification across pools and AZs is a statistical necessity, not a nicety.
+
+Expected spot economics must include restart and re-warm time. Suppose each interruption costs $12$ minutes of fleet-wide progress including checkpoint reload and data-loader warm-up, and interruptions arrive as a Poisson process with fleet hazard $64\times0.04=2.56$ events/hour if any node loss restarts everyone. That is catastrophic: expected useful fraction collapses. Real systems avoid this through elastic training, spare nodes and partial restarts, or by using spot only for workers whose loss is absorbed. If instead $8$ spare nodes let the job continue at $64$ workers while replacements join, interruption cost becomes a capacity tax of $8/72\approx11\%$ extra nodes, still far below the $65\%$ discount. The architecture of failure absorption decides whether spot is brilliant or unusable.
+
+Reservations carry the opposite risk. Committing to $64$ nodes for three years at a $45\%$ discount looks attractive until a new GPU generation delivers $1.8\times$ throughput per dollar after $14$ months; the remaining commitment then overpays relative to market by roughly $(1.8-1)/1.8\approx44\%$ on the migrated share. Shorter capacity blocks for the $14$-day run, or one-year commitments only for the floor of inference demand, cap that obsolescence exposure. Quota and capacity reservations also interact: a discount without guaranteed capacity is a coupon, not a fleet.
+
+Rules: if checkpoint cost exceeds $5\%$ of the checkpoint interval, then make checkpointing asynchronous before shortening the interval. If one node loss restarts the whole gang, then use reserved or on-demand capacity, or redesign for elastic membership. If spot discount is under $40\%$ after restart overhead, then prefer committed capacity for predictability. If a new accelerator generation is expected within the commitment term, then shorten terms or negotiate exchange rights. If quota headroom is below $20\%$ for the chosen family and region, then secure capacity reservations before announcing launch dates.
+
+Placement topology can dominate purchase model. Sixty-four nodes spread across racks with oversubscribed network links may deliver less training throughput than $56$ nodes in a compact placement with full bisection bandwidth, because all-reduce time is set by the slowest link. Benchmark scaling efficiency at $8$, $16$, $32$ and $64$ nodes before committing; if efficiency at $64$ nodes is $62\%$ while at $32$ it is $85\%$, the larger fleet buys only $1.46\times$ throughput for $2\times$ cost. Sometimes two independent $32$-node runs exploring different hyperparameters produce more value than one $64$-node run, a scheduling insight no discount table captures.
+
+Data staging can strand the fleet similarly. If each training epoch reads $40$ TB from object storage and aggregate network throughput into the fleet is $200$ Gbps, staging alone needs about $27$ minutes per epoch unless data is cached on local NVMe or streamed with prefetch. GPU utilisation dashboards will show mysterious dips at epoch boundaries. Size storage throughput as part of fleet design, and prefer instance families whose local storage and network bandwidth match the accelerator count, rather than maximising GPU count per node in isolation.
+
+### Sources
+- [Amazon EC2 Spot Instances](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-instances.html)
+- [Google Cloud Spot VMs](https://cloud.google.com/compute/docs/instances/spot)
+
 ## Cheat sheet
 
 - Reserve the floor, spot the elastic, on-demand the burst.

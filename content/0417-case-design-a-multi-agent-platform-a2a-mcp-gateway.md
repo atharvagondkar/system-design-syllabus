@@ -80,3 +80,34 @@ Strong answers: clear trust model (identity, attenuated delegation), gateway-med
 - AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html
 - Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
 - Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference
+
+## Deep dive — derivations, edge cases and decision rules
+
+### Fan-out arithmetic and budget enforcement
+Multi-agent cost is a branching process. If each agent spawns $f$ children to depth $d$, worst-case node count is $(f^{d+1}-1)/(f-1)$. With $f=4$ and $d=3$, that is $85$ agent executions from one root task, before retries. Average fan-out hides the tail: a mean of $1.8$ children with occasional $12$-child bursts determines budget breaches and queue saturation. Platform limits must therefore bind nodes, depth, tool calls, tokens, wall time, and spend simultaneously; any single limit leaves another dimension to explode.
+
+$$
+N_{max}=\frac{f^{d+1}-1}{f-1},\qquad
+\text{task cost}=\sum_{nodes}(\text{model}+\text{tool}+\text{retrieval})
+$$
+
+Gateway latency also compounds. If a task makes $25$ tool calls and the gateway adds $20$ ms each serially, added latency is $500$ ms; parallel calls hide some of it, but policy checks on the critical path still accumulate. Budgeting gateway overhead per task, not per call, exposes designs that look cheap locally.
+
+### A second example: insurance underwriting platform
+Hypothetical: $60{,}000$ underwriting tasks/day delegate to document, risk, pricing, and compliance agents. Mean executions per task are $7$, model calls $11$, tool calls $16$, and average cost USD 0.42, giving USD $25{,}200$/day. The p99 task uses $38$ executions and costs USD 3.10 because ambiguous documents trigger repeated retrieval. Sensitivity: if document ambiguity rises from $8\%$ to $20\%$ after a new broker uploads scanned forms, mean cost rises to an estimated USD 0.58 and daily spend to USD $34{,}800$, a $38\%$ increase without any traffic growth. A per-task hard cap of USD 2 would truncate the p99 tail but also fail legitimately complex risks; tiered caps by premium band solve this better, with USD 0.75 for small policies and USD 6 for large commercial risks. If external partner agents add $300$ ms per delegation and tasks average five delegations, user-visible latency grows $1.5$ seconds unless calls parallelise or partners are reserved for high-value segments.
+
+Containment speed is measurable: revoking an agent identity should stop new delegations within seconds, while in-flight tasks need quarantine semantics that prevent further state-changing tools but preserve evidence.
+
+### Edge cases
+Circular delegation between two agents can satisfy depth limits while looping through fresh task IDs unless lineage is tracked. Capability search may reveal existence of sensitive agents to unauthorised tenants. Partner agents can return plausible but poisoned intermediate results that downstream agents treat as verified. Registry approval may lag emergency agent versions, encouraging direct connections. Cost attribution fails when shared retrieval or judge calls are booked to platform overhead instead of tasks.
+
+### Decision rules
+If worst-case branching can exceed $50$ executions, then enforce node and spend caps in runtime before launch. If p99 task cost exceeds $5\times$ mean cost, then tier budgets by task value rather than using one cap. If gateway overhead exceeds $10\%$ of p95 task latency, then cache policy and parallelise checks. If an agent cannot be revoked within $60$ seconds, then restrict it to read-only tools. If fewer than five agents share one trust boundary, then prefer a monolith and revisit platform investment later.
+
+Platform adoption needs migration economics. Teams will bypass shared identity, budgets, and tracing if onboarding takes weeks or latency penalties are unexplained. Provide templates, local development modes with production-like policy, and dashboards showing cost and failure by agent version from day one. Versioning contracts between agents matters as much as tool schemas: capability changes, input changes, and deprecation windows should be explicit, with compatibility tests in the registry. Regional cells should be rehearsed for data residency and blast-radius isolation, including whether delegations can cross cells. A platform that cannot explain a task's cost, authority, and outcome in one view has not finished its core job.
+
+Success metrics should include task completion, cost per successful outcome, delegation failure, containment time, and developer onboarding time, reviewed together so platform safety does not quietly destroy adoption.
+
+### Sources
+- [Agent2Agent Protocol specification](https://a2a-protocol.org/dev/specification/)
+- [Model Context Protocol architecture](https://modelcontextprotocol.io/docs/draft/learn/architecture)

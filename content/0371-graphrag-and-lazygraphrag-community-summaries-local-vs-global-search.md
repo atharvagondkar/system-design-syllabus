@@ -78,6 +78,39 @@ Hypothetical: 8,000 analyst reports, leadership asks both "what did reports say 
 
 **Q: How do you keep graph answers auditable?** A: Provenance from entities/claims/summaries back to source chunks, cited in answers.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Break-even between precomputed summaries and lazy work
+
+GraphRAG front-loads cost; LazyGraphRAG pays per query. Let indexing cost be $I_G$ for full GraphRAG and $I_L$ for the lazy variant, with per-query costs $q_G$ and $q_L$ for a given query class, and let the corpus be reindexed $r$ times over the planning horizon while serving $Q$ queries. Total costs are
+
+$$
+C_G = r I_G + Q q_G, \qquad C_L = r I_L + Q q_L, \qquad Q^{*} = \frac{r (I_G - I_L)}{q_L - q_G}
+$$
+
+where $Q^{*}$ is the query volume at which precomputation breaks even, assuming $q_L > q_G$ for that class. Microsoft's reported figures — lazy indexing near vector-RAG cost and a small fraction of full GraphRAG's — make $I_G - I_L$ large, so $Q^{*}$ is high unless global queries are frequent and reindexing rare. Churn enters through $r$: a corpus refreshed weekly multiplies the indexing term 52 times a year, while a static archive pays it once. Global search cost itself scales with community count at the chosen hierarchy level: map-reduce over $C$ summaries in batches of $B$ needs about $C/B$ map calls plus reduction, so choosing a coarser level (fewer, larger communities) cuts query cost while coarsening thematic resolution — a resolution-versus-price dial with no free setting.
+
+### A second example: pharmaceutical safety-signal review
+
+Hypothetical: a pharmacovigilance team holds 25,000 adverse-event narratives and asks weekly global questions ("which organ systems dominate reports for drug class X this quarter?") plus daily local ones about specific products. Full GraphRAG indexing over roughly 200,000 chunks, at a hypothetical USD 0.01 extraction cost per chunk, is about USD 2,000 per rebuild; quarterly rebuilds cost USD 8,000 a year. Global queries map-reduce over 400 community summaries, perhaps USD 6 each; at 50 global queries a year that is USD 300 — indexing dominates utterly. Sensitivity: if narratives arrive daily and regulators require fresh summaries, $r$ jumps and full GraphRAG becomes untenable, while LazyGraphRAG's cheap noun-phrase graph plus query-time summarisation of relevant subgraphs fits the churn. Conversely, if the same archive is frozen for a litigation hold and global questions arrive 20 times a day, $Q$ grows until precomputed summaries win on both cost and latency. The decision flips on $r$ and $Q$, not on model quality.
+
+### Graph-specific failure edges
+
+Entity extraction errors compound structurally: a hallucinated relationship creates edges that pull unrelated communities together, and Leiden clustering then summarises the contamination as if it were a theme. Entity resolution failures split one drug into three nodes under variant names, fragmenting its community and understating its signal in global answers. Community summaries freeze a point-in-time interpretation; incremental document additions without re-clustering leave summaries describing a corpus that no longer exists, and answers rarely disclose the vintage. Local search can over-traverse: expanding two hops from a hub entity floods context with weakly related claims, crowding out the specific evidence asked for. Provenance is fragile because summaries paraphrase; tracing a global claim back to source narratives requires stored claim-level links, not just community membership. Lazy variants trade these for query-time risks: relevance-test budgets that are too small prune the subgraph before the connecting entity appears.
+
+### Decision rules
+
+- If $Q$ over the horizon is below break-even $Q^{*}$ for global queries, then prefer lazy or vector approaches over full precomputation.
+- If corpus churn forces reindexing more often than roughly monthly, then require lazy indexing or incremental update paths before adopting GraphRAG.
+- If global questions are under about 5% of traffic, then route them to a batch synthesis process rather than maintaining community summaries for all queries.
+- If entity-resolution precision on sampled extractions is below roughly 90%, then fix extraction before trusting community-level answers.
+- If answers must be auditable to source text, then require claim-level provenance links from summaries; community membership alone is insufficient.
+
+### Sources
+
+- [From local to global: a Graph RAG approach to query-focused summarization](https://arxiv.org/abs/2404.16130)
+- [Microsoft Research: LazyGraphRAG](https://www.microsoft.com/en-us/research/blog/lazygraphrag-setting-a-new-standard-for-quality-and-cost/)
+
 ## Cheat sheet
 
 - GraphRAG: LLM-extracted graph + Leiden communities + community summaries.

@@ -79,6 +79,41 @@ Frameworks overlap; map controls once and reuse evidence across questionnaires i
 
 **Q: Why do AI vendors get extra scrutiny?** A: Prompt/data retention, model subprocessors, training-use terms, and output risks; evidence must cover the model supply chain explicitly.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Evidence ageing is quantifiable risk
+
+Reviewers discount stale evidence, and the discount can be modelled. Assign each control artifact an age $a$ days and a review period $r$ days; define freshness $f=\max(0,1-a/r)$ and weight controls by criticality $w_i$. A readiness score
+
+$$
+R=\frac{\sum_i w_i f_i}{\sum_i w_i}
+$$
+
+near $1$ means evidence is current across the board. A vendor with a pen test $300$ days old against an annual period has $f\approx0.18$ for that artifact; if pen testing carries $20\%$ of total weight and everything else is fresh, $R$ drops to about $0.84$, signalling exactly where renewal effort belongs. Finding risk compounds similarly: exposure grows with days open, so a high-severity finding open $90$ days should outrank a newer critical in a compensating-control-protected component when remediation capacity is scarce. Tracking $R$ monthly turns readiness from a pre-deal scramble into a managed metric, and the trend line predicts review friction better than any single certificate.
+
+### A second review: healthcare AI vendor
+
+Consider a vendor selling clinical documentation software to hospital groups. Each review averages $420$ questions; the answer bank covers $68\%$ verbatim, $22\%$ need tailoring, and $10\%$ need engineering input. At $25$ minutes per tailored answer and $3$ hours per engineering answer, one review consumes about $92\times0.42+42\times3\approx165$ staff-hours, roughly four engineer-weeks, before follow-up rounds. Sensitivity: raising verbatim coverage to $85\%$ by mapping answers to common healthcare frameworks cuts effort to about $70$ hours, saving nearly $100$ hours per review; across $14$ reviews yearly that is about $1{,}330$ hours, close to one full-time role. If instead a major architecture change invalidates $30\%$ of the bank, the next two reviews absorb the rewrite cost and cycle time doubles until the bank is refreshed. Pen-test scope is the other lever: testing only the SaaS surface while hospitals deploy a customer-cloud variant leaves the riskiest deployment unexamined, and reviewers who notice will restart the clock.
+
+### Where readiness programmes fail
+
+Compliance platforms generate green dashboards while scope quietly excludes the new AI feature, its model subprocessor, and its data flows. Policies copied from templates promise controls, such as quarterly access reviews, that nobody performs, converting a questionnaire answer into misrepresentation. Evidence collected for auditors may contain customer names, network diagrams, or vulnerability detail that needs redaction tiers for different audiences. Incident-response plans that have never been exercised fail their first real test during a customer review tabletop. Sales teams promising bespoke controls, such as customer-held keys or regional pinning, without engineering confirmation create contractual debt that surfaces at renewal.
+
+### Readiness thresholds
+
+- If readiness score $R$ falls below $0.9$, then assign owners and dates to the stalest weighted artifacts before the next enterprise review.
+- If any critical finding stays open beyond $14$ days or high beyond $45$ days, then escalate to leadership with compensating controls documented.
+- If answer-bank verbatim coverage is under $70\%$ for your dominant framework, then invest in mapping before hiring questionnaire writers.
+- If a new subprocessor or model provider is added, then update the public list and data-flow diagrams within $5$ business days.
+- If certification scope excludes a deployment model you sell, then state that plainly and commission scoped testing rather than implying coverage.
+
+AI-specific evidence deserves its own annex: model cards or provider attestations, training-data exclusion terms, prompt and output retention settings, evaluation results for harmful outputs, and the process for notifying customers when a model version changes materially. Reviewers increasingly ask these questions separately from infrastructure controls, and a prepared annex prevents each deal from inventing answers under deadline pressure. Keep the annex versioned alongside the answer bank so product changes trigger evidence updates automatically.
+
+### Sources
+
+- [AWS Key Management Service overview](https://docs.aws.amazon.com/kms/latest/developerguide/overview.html)
+- [Azure Key Vault overview](https://learn.microsoft.com/en-us/azure/key-vault/general/overview)
+
 ## Cheat sheet
 
 - Readiness = controls + fresh evidence + consistent answers + owners.

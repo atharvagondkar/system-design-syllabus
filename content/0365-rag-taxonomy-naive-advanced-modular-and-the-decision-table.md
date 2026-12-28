@@ -79,6 +79,39 @@ Hypothetical: an internal policy assistant over 40,000 documents. Naive RAG: rec
 
 **Q: What does modular buy over advanced?** A: Per-query-class pipelines, retrieval loops, and verification — at routing complexity and variable cost.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Quality is multiplicative, cost is additive
+
+A useful mental model treats end-to-end correctness as a product of stage survival probabilities. If retrieval surfaces sufficient evidence with probability $R$, the generator answers faithfully given that evidence with probability $G$, and any verifier passes good answers while catching bad ones with net factor $V$, then
+
+$$
+P_{\text{correct}} \approx R \times G \times V, \qquad C_{\text{query}} = \sum_{\text{stages}} c_i
+$$
+
+The asymmetry drives taxonomy choices: adding a stage adds its cost $c_i$ unconditionally but only helps if it raises the weakest factor. Raising $R$ from 0.70 to 0.90 lifts the product by 29% relative; raising $G$ from 0.95 to 0.97 lifts it by 2%. Cost-effectiveness should therefore be measured as $\Delta P_{\text{correct}} / \Delta C$ per stage on a labelled eval set, not as stage sophistication. Latency behaves like cost — additive across serial stages, reducible only by parallelising independent retrievals or routing queries around stages they do not need. Routing is the modular move that changes the equation: if only a fraction $q$ of queries need the expensive path, expected cost becomes $C_{\text{base}} + qC_{\text{heavy}}$, so a router with 90% accuracy can capture most of the heavy path's quality at a tenth of its fleet-wide cost, minus misrouted queries that lose quality entirely.
+
+### A second example: multilingual product-manual assistant
+
+Hypothetical: a manufacturer supports manuals in nine languages, 1.2 million chunks, 8,000 queries a day. Naive dense retrieval gives $R=0.68$ overall but only $0.51$ on queries containing part numbers, which are 30% of traffic. Adding BM25 hybrid retrieval and a reranker — advanced RAG — lifts overall $R$ to 0.86 and part-number $R$ to 0.88, at 140 ms extra latency and a hypothetical USD 0.004 per query in reranker compute, about USD 32 a day. Sensitivity: if part-number share were 5% instead of 30%, the same spend buys far less aggregate correctness, and a cheaper fix — exact-match boosting only when a part-number pattern is detected — captures most of the gain. Going modular with a router that sends troubleshooting questions (25% of traffic) through decomposition adds another 6 points of correctness on that slice; if the router misclassifies 15% of simple lookups into the heavy path, latency complaints rise while correctness barely moves, showing router precision matters as much as pipeline power.
+
+### Taxonomy failure edges
+
+Naive RAG fails silently: fluent answers grounded in the wrong chunk look identical to correct ones without citations or evals. Advanced pipelines fail by stage interaction — a query rewriter that expands abbreviations wrongly can poison hybrid retrieval that was previously fine, so stages must be ablated individually. Modular systems fail at the router and at composition boundaries: two modules each assuming the other handled ACL filtering produce a leak neither owns. All three share corpus-side traps: stale chunks outranking fresh ones, near-duplicate versions flooding top-k, and embedding-model upgrades silently invalidating index comparability mid-migration. Evaluation itself is an edge case — an eval set drawn from easy factoid questions will certify a pipeline that collapses on comparisons, so slice metrics by query type before trusting aggregate gains.
+
+### Decision rules
+
+- If measured $R$ is the smallest factor and below roughly 0.85, then invest in retrieval stages before generator or verifier upgrades.
+- If a stage's $\Delta P_{\text{correct}} / \Delta C$ is under half that of the next candidate stage, then defer it regardless of fashion.
+- If a query class needing heavy processing is under 40% of traffic, then route to it modularly rather than taxing every query.
+- If router accuracy on the heavy class is below 85%, then fix routing before adding modules behind it.
+- If the corpus fits in context with room to spare and changes rarely, then evaluate cache-augmented generation before building retrieval at all.
+
+### Sources
+
+- [Retrieval-augmented generation for knowledge-intensive NLP tasks](https://arxiv.org/abs/2005.11401)
+- [Retrieval-augmented generation for large language models: a survey](https://arxiv.org/abs/2312.10997)
+
 ## Cheat sheet
 
 - Naive: chunk → embed → top-k → generate. Advanced: patch each stage. Modular: compose per query.

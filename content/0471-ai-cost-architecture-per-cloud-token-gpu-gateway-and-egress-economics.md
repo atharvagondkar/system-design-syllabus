@@ -81,6 +81,41 @@ Every lever trades against quality or latency; eval gates decide whether the tra
 
 **Q: Where does egress hide in AI systems?** A: Cross-region document and embedding movement, multi-cloud model calls, and log/trace export; price bytes in the architecture.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Retries multiply, they do not add
+
+Agent cost models often price one successful pass and forget that failures repeat work. If each attempt succeeds with probability $p$ and attempts are independent with a cap of $k$ tries, expected attempts are
+
+$$
+E[A]=\sum_{i=0}^{k-1}(1-p)^i=\frac{1-(1-p)^k}{p}
+$$
+
+so cost per completed task is attempt cost times $E[A]$, divided further by the probability of eventual success if abandoned tasks still consumed spend. At $p=0.8$ and $k=3$, $E[A]=1.24$; at $p=0.5$, $E[A]=1.75$ and $12.5\%$ of tasks fail outright after three tries. A cheaper model with half the token price but $p$ falling from $0.8$ to $0.5$ therefore costs $0.5\times1.75/1.24\approx0.71$ of the original per attempted task, yet delivers fewer completions and more human escalations, which can erase the saving entirely. Context growth compounds this: if each retry resends a history growing by $g$ tokens per step, input cost across $n$ steps is quadratic in $n$, roughly $p_{in}\,g\,n^2/2$, which is why summarisation checkpoints pay for themselves on long tasks even though they add a model call.
+
+### A second bill: voice support minutes
+
+Consider a voice agent handling $400{,}000$ calls monthly, mean duration $4.5$ minutes, with speech recognition, model tokens, and synthesis bundled hypothetically at USD $0.09$ per minute plus USD $0.02$ per call in telephony and gateway charges. Monthly cost is $400{,}000\times(4.5\times0.09+0.02)=$ USD $170{,}000$. If containment is $62\%$ and the rest escalate to humans costing USD $6$ per escalated call, escalation adds $152{,}000\times6=$ USD $912{,}000$, dwarfing the AI line item; raising containment by $3$ points saves about USD $72{,}000$ monthly, far more than negotiating a $10\%$ model discount worth USD $17{,}000$. Sensitivity runs the other way for duration: if a chattier prompt stretches calls to $6$ minutes without improving containment, AI cost rises to about USD $224{,}000$ and customer effort worsens, a double loss. Egress appears when recordings and transcripts move between clouds for analytics: $400{,}000$ calls at $2$ MB of audio is $800$ GB monthly, small in fees but large in compliance review if the destination region differs.
+
+### Hidden line items and traps
+
+Eval and judge traffic commonly reaches $3$--$8\%$ of serving spend once online scoring is serious; budget it explicitly or teams will quietly disable quality checks to hit cost targets. Prompt-cache savings depend on prefix stability, and a timestamp or user name injected near the start of the system prompt can invalidate the entire cached prefix. Provisioned throughput priced per hour punishes diurnal traffic: capacity bought for the noon peak idles at night, so compare against on-demand using the load factor, not peak rate. Gateway per-request fees look trivial until agent fan-out turns one user task into $40$ internal calls. Currency and tax treatment matter for multi-region bills, as do minimum commitments that survive after a product pivot.
+
+### Spend thresholds
+
+- If escalation cost exceeds model spend, then optimise containment and success probability before token price.
+- If retry multiplier $E[A]$ exceeds $1.3$, then fix failure causes or add verification steps instead of raising attempt caps.
+- If load factor on provisioned capacity falls below $0.45$, then move the variable portion back to on-demand pricing.
+- If cache hit rate on shared prefixes is under $50\%$, then audit prompt construction for volatile fields before forecasting savings.
+- If a team's cost per successful task rises $25\%$ week over week without volume change, then freeze new model rollouts for that team pending review.
+
+Forecasting should therefore present three numbers per feature: marginal cost at current volume, fully loaded cost including evals and platform share, and cost under a tenfold volume scenario where commitments, quotas, and egress tiers change; decisions made on the first number alone routinely reverse under the third.
+
+### Sources
+
+- [Amazon Bedrock Provisioned Throughput](https://docs.aws.amazon.com/bedrock/latest/userguide/prov-thru-use.html)
+- [Azure Private Link overview](https://learn.microsoft.com/en-us/azure/private-link/private-link-overview)
+
 ## Cheat sheet
 
 - Optimise cost per successful task, not per token.

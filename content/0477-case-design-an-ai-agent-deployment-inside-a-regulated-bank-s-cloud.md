@@ -100,3 +100,38 @@ The agent lives inside the bank's account, reaches the model through private end
 - Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/
 - Agent2Agent Protocol Specification (latest released 1.0.0; Agent Card, operations, bindings, task states): https://a2a-protocol.org/dev/specification/
 - Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/
+
+## Deep dive — derivations, edge cases and decision rules
+
+### Approval capacity, not model speed, sets throughput
+
+The binding resource in this design is human approvers. If cases arrive at rate $\lambda$, fraction $f$ need approval, and one approver completes $\mu$ approvals per hour, required approvers for target utilisation $\rho$ are
+
+$$
+c \ge \frac{\lambda f}{\mu \rho},\qquad L_q \approx \frac{\rho}{1-\rho}\cdot\frac{1}{\mu}
+$$
+
+as a rough queue-wait approximation per approver pool. Take a second scenario distinct from payment exceptions: trade-finance document checking with $3{,}200$ cases daily concentrated in a $6$-hour window, so $\lambda\approx533$ per hour. If $35\%$ need human approval and an approver handles $14$ cases hourly, offered load is $533\times0.35/14\approx13.3$ Erlangs; staffing for $\rho=0.75$ needs about $18$ approvers, not the $14$ a naive average suggests. Sensitivity: if agent quality improvements cut approval fraction to $20\%$, required approvers fall to about $11$, releasing seven staff for complex work. If instead arrival concentration sharpens so the same daily volume lands in $3$ hours, $\lambda$ doubles and approver need roughly doubles to $36$, while model and tool capacity barely change. Staffing plans derived from daily averages therefore fail exactly at cut-off peaks.
+
+### Audit storage and evidence sizing
+
+Regulatory inspection implies retaining prompts, retrieved evidence, tool calls, proposals, and approvals per case. At $180$ KB of compressed audit record per case and $3{,}200$ cases daily, growth is about $576$ MB daily, roughly $210$ GB yearly before replication. Seven-year retention with three copies approaches $4.4$ TB, inexpensive in object storage but demanding in indexing, legal hold, and retrieval drills. Sensitivity: storing full document images rather than references multiplies record size by $40$, pushing seven-year replicated storage toward $176$ TB and making retention policy a board-level cost decision. Hash-chaining daily audit batches adds negligible bytes while giving tamper evidence that plain immutable storage alone does not prove to an inspector. Model-version pinning matters similarly: replaying a disputed case requires the exact prompt template, model identifier, and tool schema versions, so those artifacts join the retention set.
+
+### Edge cases under regulatory pressure
+
+Approvers rubber-stamp when proposals are usually right; track approval latency and override rates, and inject seeded incorrect proposals in training to measure vigilance. Segregation of duties breaks during staff shortages if the system permits self-approval under pressure; the control must hold technically, not procedurally. Sanctions or watchlist data updates mid-investigation can invalidate earlier tool results, so evidence needs timestamps and re-checks before execution. Model provider deprecation of a pinned version forces revalidation on the golden set before migration, with parallel running for high-value case types. Incident disclosure obligations to the regulator need predefined triggers, because an agent defect affecting many cases is an operational incident, not merely a software bug.
+
+### Control thresholds for go-live
+
+- If approver utilisation at peak exceeds $\rho=0.8$, then add approvers or narrow approval scope by amount before expanding case volume.
+- If median approval time falls below $20$ seconds on complex cases, then investigate rubber-stamping and require evidence-view confirmation.
+- If override rate drops under $1\%$ while seeded-error detection also falls, then retrain approvers and redesign the proposal interface.
+- If audit retrieval for a sampled case exceeds $1$ business day, then fix indexing before regulator inspection finds the gap.
+- If a model or prompt change drops golden-set accuracy by more than $2$ points, then block promotion regardless of latency or cost gains.
+
+Capacity planning also covers the gateway and tool backends during the same peak: if each case makes $8$ tool calls, the trade-finance peak implies roughly $4{,}264$ tool calls hourly, and downstream systems with per-minute quotas must be checked against that burst rather than the daily mean. Circuit breakers should queue low-value rechecks before they delay high-value approvals.
+
+### Sources
+
+- [AWS PrivateLink VPC endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints.html)
+- [Amazon Bedrock Guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html)

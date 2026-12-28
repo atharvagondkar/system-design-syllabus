@@ -59,6 +59,26 @@ Transcoding queue backlog during viral upload events delaying time-to-playable �
 ## Rubric & closing
 Strong answers quantify egress dominance, chunk-parallel transcoding, ladder economics, and CDN behaviour under skew. Closing: "Uploads land resumably in object storage and are transcoded in parallel chunks into an adaptive ladder, published behind a CDN. Playback is manifest-driven ABR from edge caches, metadata and counts are asynchronous, and cold renditions tier or regenerate on demand. The design's centre of gravity is egress cost, managed through cache hit ratio, per-title encoding, and modern codecs where devices allow."
 
+## Deep dive — derivations, edge cases and decision rules
+
+Live streaming changes the cache equation because every viewer wants the same few newest segments. For segment duration $d$, rendition bitrate $b$, and $V$ concurrent viewers, delivered bandwidth is approximately $Vb$, while origin fill for one rendition is only one segment every $d$ seconds if edges coalesce requests. Cache efficiency therefore depends on segment popularity and request synchrony:
+
+$$\text{origin requests per segment}\approx E\left[1-(1-p)^V\right]$$
+
+for $E$ edge locations each seeing a viewer with probability $p$. Once $V$ is large, nearly every edge needs each segment once, but that is still tiny beside viewer traffic. Shorter segments reduce live latency yet increase manifest updates, request overhead, encoding inefficiency, and the chance that a viewer requests a segment before all edges have it. The optimum is a latency-versus-overhead choice, not "shortest possible".
+
+Consider a live football final with $3$ million concurrent viewers and an average delivered bitrate of $4.5$ Mbps after adaptive switching. Egress is $13.5$ Tbps, or about $6.1$ PB over a $100$-minute match. At a hypothetical blended CDN price of USD $0.012$ per GB, delivery costs roughly USD $73{,}000$ for the event. If better per-title encoding and a leaner ladder reduce average bitrate by $18\%$ without raising rebuffering, the saving is about USD $13{,}000$ per match. Sensitivity is dominated by concurrency and bitrate, not storage: a $20\%$ audience surge adds about USD $14{,}600$, whereas halving segment duration from $6$ to $3$ seconds might add only a few percent in request and encoding overhead while cutting glass-to-glass latency materially. Conversely, forcing a premium $12$ Mbps rendition to capable televisions could raise egress far more than any origin optimisation can recover.
+
+Edge cases appear at kickoff and after goals, when millions join or seek simultaneously and request the same manifest. Signed URLs with per-user query strings can fragment cache keys and destroy hit ratio. A rendition ladder missing an intermediate bitrate causes oscillation between blurry and buffering. DRM licence failure can look like a CDN outage, while regional blackout rules must apply before segment delivery, not merely hide the play button. Live captions, alternate audio, and accessibility tracks multiply segment variants. If the encoder falls behind, players drain buffers together and then hammer the edge for the next segment in synchrony, creating a self-made thundering herd.
+
+Decide from measured player outcomes. If rebuffering rises while average bitrate also rises, then cap the top rendition or add an intermediate rung rather than buying more egress. If live latency matters for betting or interaction, then use shorter segments and accept overhead; if it does not, prefer longer segments and cheaper encoding. If cache hit ratio drops during a spike, then inspect cache-key fragmentation and request coalescing before scaling origin. If one device class causes disproportionate licence or decode failures, then serve it a constrained ladder instead of degrading everyone. If a match is regionally restricted, then enforce entitlement at manifest and segment layers with purgeable tokens.
+
+Player telemetry closes the loop between encoding choices and viewer experience. Track startup time, rebuffer ratio, average delivered bitrate, rendition switches per minute, and abandonment, segmented by device, network, and region. A ladder change that saves $18\%$ of bytes but raises rebuffering from $0.4\%$ to $0.9\%$ of watch time may lose more advertising or subscription value than it saves in CDN charges. For the football final, $3$ million viewers watching $100$ minutes produce $300$ million viewer-minutes; an extra $0.5$ percentage point of rebuffering equals $1.5$ million minutes of spinning player. That framing lets product and infrastructure compare unlike quantities honestly. Experiments during live events are risky because audiences and network conditions differ by match, so use shadow encoding, historical replay, and gradual rollout by region. Keep a rollback ladder ready, and ensure manifests can switch without forcing every player to restart.
+
+### Sources
+- [RFC 8216 HLS](https://www.rfc-editor.org/rfc/rfc8216)
+- [Apple HTTP Live Streaming](https://developer.apple.com/documentation/http-live-streaming)
+
 ## Cheat sheet
 - Egress dominates: views × minutes × bitrate; price it first.
 - Chunked resumable upload; chunk-parallel transcode; playable low rendition first.

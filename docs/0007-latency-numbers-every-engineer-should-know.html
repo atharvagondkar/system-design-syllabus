@@ -4,6 +4,9 @@
 <title>Latency numbers every engineer should know · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,19 +534,33 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="latency-numbers-every-engineer-should-know">Latency numbers every engineer should know</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 1 · Interview method &amp; communication &rsaquo; <span>Latency numbers every engineer should know</span></nav><div class='page-meta'>1 · Interview method &amp; communication · 1,737 words · ~9 min read</div><article><h1 id="latency-numbers-every-engineer-should-know">Latency numbers every engineer should know</h1>
 <blockquote>1.2 Estimation &amp; API design · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Latency numbers are the order-of-magnitude costs of common operations — memory access, disk I/O, network round trips — used to judge whether a design's latency budget is physically plausible. They are not benchmarks to quote to three digits; they are a mental ruler spanning nine orders of magnitude, from ~1 ns (CPU cycle) to ~150 ms (intercontinental round trip).</p>
 <h2 id="intuition">Intuition</h2>
 <p>Most latency arguments reduce to counting hops across this ruler. A design making five sequential database calls at 1 ms each cannot meet a 3 ms budget; a design requiring a cross-region round trip cannot meet a 20 ms budget, because light in fibre needs roughly 5 µs per kilometre one-way, so 10,000 km is ~50 ms before any software runs. Knowing the ruler lets you reject impossible designs instantly and place caches where they actually help.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Fast                                                        Slow
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Fast Slow</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">L1 ~1ns RAM ~100ns SSD ~100us in-DC RTT ~0.5ms HDD ~10ms</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">cross-region RTT ~70-200ms</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Budget check: sum serial hops; parallel hops cost the max, not sum.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Fast                                                        Slow
  |                                                            |
  L1 ~1ns   RAM ~100ns   SSD ~100us   in-DC RTT ~0.5ms   HDD ~10ms
                                                             |
                               cross-region RTT ~70-200ms ---+
-Budget check: sum serial hops; parallel hops cost the max, not sum.</code></pre>
+Budget check: sum serial hops; parallel hops cost the max, not sum.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Canonical figures (Jeff Dean's list, modernised approximations):</p>
 <pre><code>L1 cache reference                 ~1 ns
@@ -606,6 +623,22 @@ total p99                  ~180-280 ms  -&gt; feasible, payment dominates</code>
 <p>A: RAM random access ~100 ns vs SSD ~100 µs is still 1000x, and RAM avoids I/O queueing under load.</p>
 <p><strong>Q: Where does queueing enter latency?</strong></p>
 <p>A: Near saturation, waiting dominates service time; a 2 ms query at 95% utilisation can queue for tens of ms.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="propagation-serialisation-and-queueing-the-three-additive-terms">Propagation, serialisation and queueing: the three additive terms</h3>
+<p>Every latency figure decomposes into propagation, serialisation, processing, and queueing, and each term has a different cure. Propagation is distance over signal speed: light in fibre travels about \(2 \times 10^8\) m/s, so one-way delay is roughly \(5\) µs per kilometre and a round trip over distance \(d\) kilometres cannot beat \(10d\) µs. A \(7{,}500\) km path therefore has a \(75\) ms round-trip floor before routers, queues, or software add anything. Serialisation is payload over bandwidth, \(8S/B\) for \(S\) bytes on a \(B\) bit/s link: \(1\) MB on \(100\) Mbit/s costs \(80\) ms of pure transmission, which is why a fat response on a slow mobile link dwarfs server processing. Queueing is the treacherous term because it is non-linear in utilisation \(\rho\); for a simple M/M/1 model mean response time inflates by \(1/(1-\rho)\) over service time, so \(\rho = 0.5\) doubles latency, \(\rho = 0.9\) multiplies it tenfold, and \(\rho = 0.99\) a hundredfold.</p>
+<div class="math-display">\[L = \underbrace{\frac{2d}{v}}_{\text{propagation}} + \underbrace{\frac{8S}{B}}_{\text{serialisation}} + L_{\text{processing}} + \underbrace{\frac{\rho}{1-\rho} L_{\text{service}}}_{\text{queueing, M/M/1 mean}}\]</div>
+<p>Tail latency compounds across fan-out: if a request waits on \(n\) independent parallel calls each with p99 latency \(t\), the probability that at least one exceeds \(t\) is \(1 - 0.99^n\), reaching about \(18\%\) at \(n = 20\) and \(63\%\) at \(n = 100\). The aggregate p99 is therefore governed by the slowest of many, which is why hedged requests, deadlines, and partial results exist.</p>
+<h3 id="second-worked-example-and-sensitivity-hypothetical">Second worked example and sensitivity (hypothetical)</h3>
+<p>Hypothetical collaborative editor: keystrokes must appear on a collaborator's screen within \(150\) ms at p95, with authors in Mumbai and Frankfurt, roughly \(6{,}500\) km apart. Propagation alone gives a one-way floor near \(33\) ms and a realistic routed path perhaps \(55\) ms. Add client processing and rendering \(20\) ms, server sequencing \(10\) ms, and mobile or Wi-Fi last-mile jitter that can add \(30\) ms at the tail, and the budget is already near \(115\) ms with no retransmission. Sensitivity shows which levers matter: moving the sequencing server to a midpoint region can shave perhaps \(15\) ms of detour; compressing each keystroke payload from \(2\) KB to \(200\) bytes saves almost nothing on broadband but about \(14\) ms on a \(1\) Mbit/s link; removing one synchronous database write from the broadcast path, persisting asynchronously instead, saves a full in-region round trip plus queueing, often \(5\)–\(20\) ms at the tail. The impossible variant is instructive too: demanding \(50\) ms end-to-end between those cities is below the propagation-plus-processing floor, so the honest answer is local echo with optimistic rendering and later reconciliation, not faster servers.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Latency numbers mislead when treated as constants. SSD reads degrade under write pressure and garbage collection, so a \(100\) µs device can deliver millisecond tails during compaction. Contended locks invert the table entirely: an uncontended mutex is tens of nanoseconds, while a lock held across a network call serialises every waiter behind a round trip. Garbage-collection pauses, CPU throttling in containers, and noisy neighbours inject pauses orders of magnitude above median service time, which is exactly the mass that p99 measures. Retries convert latency into load: a client timeout set below the server's p99 guarantees duplicate work on the slowest requests, raising utilisation, raising queueing, and pushing more requests past the timeout — the metastable failure loop. Clock-based measurement adds its own trap when client and server clocks differ, manufacturing negative or inflated hop latencies in traces.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Budget from physics upward: propagation floor first, then serialisation, then processing, then a queueing allowance that assumes peak utilisation stays below about \(0.7\) on latency-critical tiers. If the target is below twice the propagation floor for the farthest user pair, move compute or data closer, or render optimistically; do not promise tuning. Parallelise independent hops, cap fan-out width, and set per-call deadlines whose sum respects the overall budget, with hedges only where spare capacity exists. Optimise the dominant term only: halving a \(2\) ms query inside a \(200\) ms budget is invisible, while removing one cross-region round trip is transformative. Quote every figure with its percentile and measurement point, or it is not a latency claim at all.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Dean, Latency Numbers Every Programmer Should Know (canonical list): https://gist.github.com/jboner/2841832/82fe487e68d6fcc354eac5cec5c72975b32493d0</li>
+<li>Dean and Barroso, The Tail at Scale, Communications of the ACM 56(2), 2013: https://research.google/pubs/the-tail-at-scale/</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>RAM ~100 ns; SSD random ~100 µs; HDD seek ~10 ms; in-DC RTT ~0.5 ms.</li>
@@ -615,7 +648,7 @@ total p99                  ~180-280 ms  -&gt; feasible, payment dominates</code>
 <li>Optimise the dominant hop; parallelise independent calls.</li>
 </ul></article><nav class='pager'><a href='0006-back-of-the-envelope-estimation-qps-storage-bandwidth.html'>&larr; Back-of-the-envelope estimation: QPS, storage, bandwidth</a><a class='next' href='0008-powers-of-two-and-data-size-fluency.html'>Powers of two and data-size fluency &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#propagation-serialisation-and-queueing-the-three-additive-terms'>Propagation, serialisation and queueing: the three additive terms</a><a class='toc-3' href='#second-worked-example-and-sensitivity-hypothetical'>Second worked example and sensitivity (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

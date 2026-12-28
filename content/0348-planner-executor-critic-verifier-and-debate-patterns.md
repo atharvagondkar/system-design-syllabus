@@ -74,6 +74,47 @@ Hypothetical: a code-change agent. Single pass succeeds (tests green) 55% of the
 
 **Q: Who verifies the verifier?** A: Labelled eval sets for judge accuracy, agreement with human ratings, and periodic audits; a judge below human agreement thresholds gates nothing.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### What a critic can and cannot buy, in Bayes terms
+
+Let a draft be correct with prior probability $p$. A verifier with sensitivity $Se$ (approves correct drafts) and specificity $Sp$ (rejects incorrect ones) changes the odds after approval to
+
+$$P(\text{correct} \mid \text{approved}) = \frac{p \cdot Se}{p \cdot Se + (1-p)(1-Sp)}$$
+
+The uncomfortable term is $(1-Sp)$: a sycophantic critic with $Sp = 0.3$ barely moves a $p = 0.7$ draft, approving it to about 0.77 posterior, while a grounded checker with $Sp = 0.95$ lifts it above 0.98. Measuring a critic therefore means measuring specificity on known-bad drafts, not agreement rate on ordinary traffic, where most drafts are fine and any rubber stamp looks accurate.
+
+Debate has a parallel correction. Averaging $n$ agents whose errors correlate with coefficient $\rho$ gives an effective sample size near $n_{\text{eff}} = n / (1 + (n-1)\rho)$. Five debaters at $\rho = 0.6$ — plausible for same-family models with similar prompts — behave like $5/3.4 \approx 1.5$ independent opinions. Diversity of information (different sources, tools, or model families) reduces $\rho$; extra rounds of persuasion mostly do not.
+
+Planning cost obeys a break-even: a plan costing $C_p$ tokens pays if it prevents rework with probability above $C_p / C_{\text{rework}}$. Cheap plans for expensive executions clear this easily; elaborate plans for three-step tasks almost never do.
+
+### Second example: analytics answers with a SQL verifier
+
+Hypothetical: a business-analytics agent answers questions by generating SQL. Single-pass correctness is 72%. A verifier executes the query in a sandbox, checks row-count sanity, recomputes one headline number by an independent aggregation, and rejects queries touching tables outside the allowlist. On labelled bad queries it catches 85% ($Sp = 0.85$) and wrongly rejects 8% of good ones. Approved answers are then correct with probability $0.72 \times 0.92 / (0.72 \times 0.92 + 0.28 \times 0.15) \approx 94\%$. Rejected drafts get one revision round that fixes half of remaining errors, pushing end-to-end correctness toward 96% at about 1.6 times the single-pass cost, because most queries pass immediately.
+
+Sensitivity: replace execution checks with a same-model critic asked to eyeball the SQL, and suppose specificity falls to 0.35. Approved-answer correctness drops to roughly 79% — barely above the 72% baseline — while cost still rises by the critic call. Alternatively keep the grounded verifier but let base correctness fall to 50% on a harder question mix: posterior after approval is $0.46/(0.46 + 0.075) \approx 86\%$, showing the same verifier buys less absolute safety exactly when the generator struggles, which argues for routing hard questions to a stronger generator rather than stacking critics.
+
+### Edge cases
+
+- **Verifier gaming:** the generator learns to produce queries that pass row-count checks while answering a subtly different question; rotate checks and audit approved answers against human labels.
+- **Plan invalidation by data:** step two reveals the table was deprecated; executors need authority to trigger replanning, with the trigger condition written into the plan.
+- **Debate anchoring:** showing agents each other's first answers before they commit destroys independence; collect sealed first positions.
+- **Revision oscillation:** round two fixes the critic's complaint and reintroduces round one's error; keep best-so-far scored by the verifier, not the latest draft.
+- **Judge position bias:** pairwise judges favour the first or longer answer; randomise order and penalise verbosity in rubrics.
+
+### Decision rules
+
+- If verifier specificity on seeded bad drafts is below 0.7, then do not gate releases on it; use it only as advisory feedback.
+- If error correlation between debaters is plausibly above 0.5, then spend the budget on diverse retrieval or a stronger single model before adding debaters.
+- If execution steps are irreversible or each costs more than about twenty times the planning call, then require an inspectable plan with approval; otherwise interleave reasoning and acting.
+- If two revision rounds have not passed verification, then escalate or return best-so-far with the failing criteria named; a third identical round rarely changes the outcome.
+- If marginal accuracy per extra call falls below the value of latency it adds on evals, then remove the pattern, however rigorous it feels.
+
+### Sources
+
+- [Plan-and-Solve Prompting (original paper)](https://arxiv.org/abs/2305.04091)
+- [Improving Factuality and Reasoning through Multiagent Debate (original paper)](https://arxiv.org/abs/2305.14325)
+
 ## Cheat sheet
 
 - Planner–executor: plan as artefact; replan on failure; parallelise independent steps.

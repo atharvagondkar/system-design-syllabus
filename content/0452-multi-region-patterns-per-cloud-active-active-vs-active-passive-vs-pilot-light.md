@@ -81,6 +81,37 @@ Failover never tested under real load; secondary region lacking quota/capacity w
 
 **Q: Multi-region vs multi-cloud for resilience?** A: Multi-region covers most failures; multi-cloud adds provider-exit insurance at large complexity cost — justify separately.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Replication lag is a queue, and RPO follows from it
+
+Cross-region replication lag is governed by a simple balance: if the primary generates redo/WAL at rate $g$ bytes per second and the replication link plus apply process sustains $b$ bytes per second, backlog $B$ evolves as $dB/dt = g - b$ whenever $B > 0$. Lag in time is $B/b$, so a write burst that pushes $g$ above $b$ for $T$ seconds creates peak lag of roughly
+
+$$\text{lag}_{\max} \approx \frac{(g - b)\,T}{b}, \qquad \text{RPO}_{\text{realised}} \approx \text{lag at failure} + \text{detection delay}$$
+
+This is why quoted "typical lag of one second" is not an RPO guarantee: RPO is whatever lag happens to be during the failure, and failures correlate with load spikes, deploys and the network event itself. Sizing follows directly — to hold lag under $L$ seconds through a burst of factor $k = g/b$ lasting $T$, you need $b \ge gT/(T+L)$, i.e. apply throughput must be provisioned for burst write rates, not averages. The same queueing view prices warm standby scale-up: if the secondary runs at fraction $f$ of primary capacity and autoscaling adds capacity at rate $r$ per minute, time to full capacity is $(1-f)/r$ minutes, during which error rates or queueing absorb the difference.
+
+### Second example: a logistics API choosing pilot light versus warm standby
+
+Hypothetical: a shipment-tracking API earns USD 18k per hour at peak, runs USD 42k per month single-region, and faces an estimated $0.4$ region-impairing events per year averaging $3$ hours. Expected annual loss unmitigated is $0.4 \times 3 \times 18\text{k} = $ USD 21.6k — small, because the revenue rate, not the technology, is modest. Pilot light adds USD 6k per month (USD 72k per year) and cuts effective outage to $40$ minutes, avoiding roughly USD 17k of expected loss; warm standby at USD 16k per month avoids about USD 20k. Neither clears a pure expected-value test, so the honest justification must come from contract penalties or churn: if one customer contract imposes USD 250k credits per region-loss event, expected penalty exposure is USD 100k per year and pilot light suddenly pays. Sensitivity on revenue rate: at USD 90k per hour, expected loss rises to USD 108k and warm standby's extra USD 120k per year over pilot light still fails unless its RTO advantage ($8$ versus $40$ minutes) is valued — that gap is worth $0.4 \times (32/60) \times 90\text{k} \approx $ USD 19k per year. The ladder is climbed by penalties and reputation terms, rarely by raw revenue arithmetic at this scale.
+
+### Failure modes the ladder hides
+
+Health-check steering can flap traffic between regions during partial network partitions, doubling write load on both. Promotion runbooks that assume the primary is dead fail when it is merely unreachable, producing two writers. Secondary-region quotas and instance capacity are consumed by every customer failing over simultaneously, so unreserved scale-up is a lottery. Certificate renewal, DNS registrar access and identity federation often sit outside the replicated set and surface mid-incident. Replication of a logical corruption — a bad migration, a mass delete — arrives in the secondary within seconds, which is why point-in-time backups remain necessary beside any standby. Failback is routinely harder than failover because the old primary now holds divergent writes.
+
+### Decision rules
+
+- If contractual or regulatory loss per event exceeds five times the annual pattern premium, then buy the pattern even when expected-value maths says no.
+- If burst write rate $g$ exceeds $0.7\,b$ for more than $10$ minutes daily, then upgrade replication throughput before promising any RPO under a minute.
+- If secondary scale-up time $(1-f)/r$ exceeds the RTO, then raise $f$ or reserve capacity; autoscaling hope is not an RTO.
+- If failover has not carried production traffic within the last quarter, then report the pattern as unproven regardless of its diagram.
+- If writes cannot be partitioned by geography or tenant, then prefer single-writer active-passive over multi-writer active-active.
+
+### Sources
+
+- [AWS disaster recovery options in the cloud whitepaper](https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html)
+- [Microsoft Azure Front Door overview](https://learn.microsoft.com/en-us/azure/frontdoor/front-door-overview)
+
 ## Cheat sheet
 
 - Ladder: backup-restore → pilot light → warm standby → active-active.

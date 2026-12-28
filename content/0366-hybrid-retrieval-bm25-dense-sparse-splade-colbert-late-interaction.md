@@ -78,6 +78,39 @@ Hypothetical: support search over 2M articles. Queries split: 40% contain exact 
 
 **Q: How deep do you retrieve before fusion/reranking?** A: Top-50–200 per method, fuse, cross-encoder rerank to the 5–10 chunks that enter the prompt.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Why rank fusion works, and what depth buys
+
+Reciprocal rank fusion scores a document $d$ across retrievers $i$ as
+
+$$
+\mathrm{RRF}(d) = \sum_i \frac{1}{k + \mathrm{rank}_i(d)}, \qquad k \approx 60
+$$
+
+The constant $k$ is a damping knob: with $k=60$, rank 1 contributes $1/61 \approx 0.0164$ and rank 10 contributes $1/70 \approx 0.0143$, so being first rather than tenth in one list matters less than appearing respectably in both lists — exactly the consensus behaviour hybrid retrieval wants. Lower $k$ toward 10 sharpens top-rank dominance; raise it and fusion approaches counting appearances. Depth interacts multiplicatively with recall: if BM25 and dense each retrieve $N$ candidates with per-method recall $R_B(N)$ and $R_D(N)$, fused recall is bounded by the union, roughly $R_B + R_D - R_{B \cap D}$, and no fusion rule can exceed that union. Doubling $N$ from 50 to 100 typically buys a few recall points at near-linear reranking cost, which is why depth is set by the reranker's latency budget, not by retrieval itself. SPLADE changes the cost shape rather than the fusion maths: learned expansion inflates posting lists, so query latency scales with total activated terms, while ColBERT's late interaction moves cost into storage, $S = N_{\text{chunks}} \times \bar{t} \times d \times b$ bytes for average tokens $\bar{t}$, dimension $d$, and $b$ bytes per component.
+
+### A second example: marketplace catalogue search
+
+Hypothetical: a marketplace indexes 4 million product listings; queries mix exact model numbers, brand-plus-attribute phrases, and vague intent ("gift for a runner"). Dense-only recall@20 is 0.58 on model-number queries; BM25-only is 0.93 there but 0.61 on vague intent. Hybrid RRF over top-100 from each reaches 0.91 and 0.84 respectively, then a cross-encoder reranks to the displayed 20. Sensitivity: cutting per-method depth to 25 saves reranker time but drops fused union recall on vague queries to about 0.76, because the right listing often sits at dense rank 40–80; raising depth to 200 gains under one further point while doubling rerank latency, a poor trade at marketplace query volumes. Storage sensitivity is starker for ColBERT: 4 million listings averaging 120 tokens at 128 dimensions int8 need $4\times10^6 \times 120 \times 128 \approx 61$ GB before index overhead, versus about 4 GB for single 1024-dim int8 vectors — justifiable only if late interaction demonstrably lifts conversion on the vague slice.
+
+### Edges in the seams between retrievers
+
+Tokenisation mismatch quietly sabotages lexical arms: if indexing splits model numbers on hyphens but queries do not, exact match evaporates. Dense arms degrade on negation and numeric constraints ("under 500 grams", "not refurbished"), returning semantically near but constraint-violating items that fusion may promote. SPLADE expansion can drift into neighbouring brands, an error that looks like relevance until measured per slice. Learned retrievers couple index to model version, so an embedding upgrade forces re-embedding the corpus while BM25 keeps serving — plan dual-index migration. Fusion itself hides failure: aggregate recall can rise while one slice collapses, and RRF's rank-only view cannot express "BM25 is certain, dense is guessing" without weighted variants. Finally, deduplication matters more in hybrid systems, because the same listing surfacing from both arms is consensus, while five near-identical listings from one arm is flooding.
+
+### Decision rules
+
+- If exact-token queries exceed roughly 10% of traffic or carry disproportionate value, then keep a lexical arm; dense-only is a known loss there.
+- If fused union recall at depth $N$ is within one point of depth $2N$ on evals, then keep $N$ and spend the latency elsewhere.
+- If one retriever's top-1 precision dwarfs the other's on a slice, then use weighted RRF for that slice rather than equal weights.
+- If ColBERT storage $S$ exceeds the memory budget by more than the measured quality gain justifies, then restrict late interaction to reranking fused candidates.
+- If an embedding or SPLADE model upgrade is planned, then budget full reindexing and run old and new indexes in shadow before cutover.
+
+### Sources
+
+- [SPLADE: sparse lexical and expansion model for first stage ranking](https://arxiv.org/abs/2107.05720)
+- [ColBERT: efficient and effective passage search via contextualized late interaction](https://arxiv.org/abs/2004.12832)
+
 ## Cheat sheet
 
 - BM25: exact terms, k1≈1.2–2.0, b≈0.75. Dense: semantics, weak on codes.

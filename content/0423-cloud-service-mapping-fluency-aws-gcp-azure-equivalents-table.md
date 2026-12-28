@@ -87,6 +87,28 @@ Assuming SQS FIFO ≈ Pub/Sub ordering ≈ Service Bus sessions; assuming IAM po
 
 **Q: Estimate migration effort from the table?** A: Stateless tiers translate in days; data services with different consistency/partitioning dominate — budget by stateful rows, not service count.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A sharper translation exercise is an order-event platform moving from AWS to GCP, distinct from the DynamoDB example above. Assume $12{,}000$ events/s, each $1.5$ KB, retained for seven days, with per-order ordering and replay for fraud models. Ingest volume is $18$ MB/s, or about $1.56$ TB/day before replication and indexing. On AWS this might be Kinesis shards plus S3 and Athena; on GCP, Pub/Sub plus BigQuery; on Azure, Event Hubs plus Fabric or Synapse. The names align neatly in a table, yet ordering, replay and scan pricing pull the design apart.
+
+Capacity translation starts from the unit each service meters:
+
+$$U=\left\lceil\frac{\lambda}{\lambda_{\text{unit}}}\right\rceil,\qquad C_{\text{scan}}=Q\cdot D_{\text{scanned}}\cdot r_{\text{scan}}$$
+
+If a hypothetical shard or throughput unit absorbs $1{,}000$ events/s, ingest needs at least $12$ units, and $18$ after $50\%$ burst headroom. Ordering is the semantic trap: partition-key ordering preserves sequence per order, while a global FIFO assumption would serialise unrelated orders and collapse throughput. Sensitivity runs through analytics rather than ingest. Suppose fraud queries scan $40$ TB/day after partition pruning; at an illustrative USD 5 per TB scanned, that is USD 200/day. If analysts forget date filters and scan historical tables totalling $300$ TB, one careless query costs about USD 1,500. Provisioned warehouse capacity would smooth that spike into a fixed hourly bill, which may be preferable for finance even when average cost is higher.
+
+Identity translation has similar hidden multipliers. A policy granting read access to one bucket prefix does not map cleanly onto dataset-level grants, column-level security and row filters; the translated design may need separate datasets per tenant class. Networking differs too: a single global VPC can make multi-region ingest look free of routing work, while regional VPCs force explicit transit design, yet data-residency rules may still forbid the global topology that the network permits. Encryption keys, audit log retention and support escalation paths are also part of equivalence, because a regulator asks about those, not about service names.
+
+Edge cases appear during cutover rather than steady state. Dual-writing events to both clouds doubles egress if producers sit in the old cloud: $1.56$ TB/day at an illustrative USD 0.05/GB is roughly USD 78/day, small beside engineering time, but replaying a $90$-day backfill of $140$ TB costs about USD 7,000 and, at $2$ Gbps effective throughput, takes $6.5$ days. Clock skew and duplicate delivery during dual-write can corrupt per-order sequences unless event IDs and sequence numbers are carried end to end. A mapping table that omits these migration mechanics understates the project.
+
+Decision rules: if ordering is required only per key, then choose partition-key streaming and reject global FIFO designs. If scan volume varies by more than $5\times$ between quiet and peak days, then compare on-demand scanning against provisioned capacity using p95 query days, not averages. If a service has no counterpart for a relied-upon feature such as sessions or transactions, then redesign that component explicitly instead of emulating it with glue. If dual-write egress plus backfill time exceeds the cutover window, then move producers first or stage data through regional storage. If residency forbids global replication, then treat global-network convenience as irrelevant.
+
+A translation scorecard should record, for every mapped row, the metering unit, the consistency model, the failure semantics and the quota that binds first. Those four fields predict migration pain better than feature lists. In this event platform, metering moved from shard-hours and scanned bytes to message operations and scanned bytes, consistency moved from per-shard sequence to per-key ordering with at-least-once delivery, and the first binding quota was subscriber throughput during replay rather than ingest. Replaying seven days of events, about $10.9$ TB, into a rebuilt fraud model must not throttle live subscribers; separate replay subscriptions with their own quotas are a design requirement that no service-name table reveals.
+
+### Sources
+- [Google Cloud service comparison](https://cloud.google.com/free/docs/aws-azure-gcp-service-comparison)
+- [Azure for AWS professionals](https://learn.microsoft.com/en-us/azure/architecture/aws-professional/services)
+
 ## Cheat sheet
 
 - Account ≈ project ≈ subscription; resource groups are Azure-only lifecycle units.

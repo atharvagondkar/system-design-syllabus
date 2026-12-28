@@ -81,6 +81,39 @@ Hypothetical: a legal-research assistant. Query: "Can we terminate for convenien
 
 **Q: What is the latency cost?** A: One small-model call for rewrite/HyDE, parallel retrievals for multi/decompose; budget it against the quality lift per slice.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Recall unions, drift risks, and the price of extra probes
+
+Multi-query retrieval is a union operation: with $m$ phrasings each retrieving the target chunk with probability $r$ and pairwise overlap, union recall is bounded by
+
+$$
+R_{\text{union}} = 1 - \prod_{j=1}^{m} (1 - r_j) \quad \text{(independence upper bound)}
+$$
+
+Real phrasings correlate strongly, so the realised gain is far below the bound: five variants at $r=0.6$ promise 0.99 under independence but typically deliver 0.75–0.85, with diminishing returns after three or four variants. HyDE attacks a different term: embedding-space distance between question and passage. Its benefit scales with vocabulary mismatch, which is why it shines on terse queries against verbose documents and adds little when queries already resemble document text. Decomposition changes the structure of the problem: a two-hop question succeeds only if both sub-retrievals succeed, so $P \approx r_1 r_2$; at $r=0.85$ per hop that is 0.72, and three hops give 0.61 — decomposition without strong per-hop retrieval compounds weakness, which argues for verifying intermediate answers before chaining. Every transformation also inserts a drift probability $\epsilon$ that the rewritten intent no longer matches the user's; keeping the original query in the fusion set caps the damage, because original-query results anchor at least baseline recall.
+
+### A second example: clinical-trial eligibility search
+
+Hypothetical: researchers search 90,000 trial protocol documents with questions like "trials excluding patients on prior checkpoint inhibitors?" Raw dense retrieval recall@10 is 0.63, hurt by negation and jargon. Rewriting that expands drug-class synonyms and makes exclusion criteria explicit lifts recall to 0.74. HyDE, drafting a hypothetical eligibility paragraph, reaches 0.78 because protocol text is formulaic and the hypothetical passage mimics its register. Sensitivity: for rare-disease trials where the model knows little, HyDE passages invent plausible-but-wrong criteria and recall falls to 0.55, below raw — the technique's value inverts exactly where knowledge is thin. Multi-query with four phrasings reaches 0.80 but quadruples retrieval calls; at 2,000 queries a day that is trivial, while at consumer scale it would dominate cost. Decomposition helps the comparison slice ("how do eligibility rules differ between phase II and III studies of X?") but only when sub-queries carry the drug name forward; dropping it in one branch retrieves generic phase criteria and pollutes synthesis.
+
+### Where transformations mislead
+
+Rewrites resolve pronouns wrongly in long conversations, attaching the question to a stale entity. HyDE passages leak into generation if pipeline plumbing confuses probe with evidence, producing citations to text that never existed. Multi-query variants generated from a misunderstood query amplify the misunderstanding fivefold, and fusion then confidently ranks the wrong neighbourhood. Decomposition splits along surface conjunctions rather than logical dependencies, creating sub-questions that are individually meaningless. Routing errors compound all of it: sending factoid lookups through HyDE adds latency and drift for zero gain, while sending multi-hop questions raw guarantees the second hop is never retrieved. Transformation prompts themselves become a maintenance surface — a model upgrade changes rewrite style and silently shifts recall until evals catch it.
+
+### Decision rules
+
+- If a query class shows vocabulary mismatch (low recall, high term divergence from documents), then trial HyDE on that slice and keep it only with measured lift.
+- If multi-query variants beyond the third add under one recall point on evals, then cap variants there and reclaim the latency.
+- If a question needs two or more evidence pieces no single chunk holds, then decompose, but verify each hop before chaining dependent sub-queries.
+- If rewrite drift $\epsilon$ measured on labelled data exceeds the recall gain, then fuse original-query results with higher weight or disable rewriting for that class.
+- If transformation latency exceeds about 30% of the total budget, then route selectively by query class instead of transforming everything.
+
+### Sources
+
+- [Precise zero-shot dense retrieval without relevance labels (HyDE)](https://arxiv.org/abs/2212.10496)
+- [Least-to-most prompting enables complex reasoning in large language models](https://arxiv.org/abs/2205.10625)
+
 ## Cheat sheet
 
 - Rewrite: standalone, expanded query; keep original in fusion.

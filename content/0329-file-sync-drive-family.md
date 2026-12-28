@@ -62,6 +62,26 @@ Metadata/content divergence: manifest points to missing chunks — write chunks 
 ## Rubric & closing
 Strong answers chunk with content-defined boundaries, negotiate missing chunks, separate metadata from content, and define conflict policy. Closing: "Files are split into content-addressed chunks; clients upload only chunks the server lacks, and a versioned manifest commits atomically after content lands. Metadata — tree, versions, permissions — lives in a sharded store checked on every access, while sync streams changes by cursor and conflicts keep both copies. Dedupe and tiering control storage cost, and sharing tokens are expiring and revocable."
 
+## Deep dive — derivations, edge cases and decision rules
+
+Chunk size balances delta efficiency against manifest and request overhead. For a file of size $F$ split into chunks of average size $c$, the manifest holds about $F/c$ hashes. With $32$-byte hashes plus metadata, say $48$ bytes per entry, manifest size is roughly $48F/c$. Smaller chunks localise edits and improve deduplication, but increase hash computation, metadata operations, and per-chunk request overhead:
+
+$$\text{overhead ratio}\approx\frac{48}{c}+\frac{\text{fixed cost per chunk}}{c}$$
+
+Content-defined boundaries add another effect: after an insertion, boundaries resynchronise, so only nearby chunks change. Fixed-size blocks do not resynchronise, and one inserted byte can shift every later block, destroying dedupe for the rest of the file. The optimum chunk size therefore depends on edit pattern and file type, not just total storage.
+
+Take an architecture studio syncing $2{,}000$ project files averaging $800$ MB, mostly CAD and rendered images. At $4$ MB average chunks, each file has about $200$ chunks and a manifest near $9.6$ KB, trivial beside the content. Dropping to $256$ KB chunks gives about $3{,}200$ chunks and a $154$ KB manifest; still small, but a full verification pass now makes sixteen times as many metadata checks. If a typical save changes $3$ MB scattered across the file, $4$ MB content-defined chunks might re-upload $8$ to $16$ MB, while $256$ KB chunks might re-upload $3$ to $5$ MB. Sensitivity depends on link speed: on a $20$ Mbps site connection, saving $10$ MB saves four seconds per save, worthwhile across hundreds of daily saves; on gigabit fibre, metadata latency and client CPU dominate. Already-compressed renders gain little from smaller chunks because tiny edits rewrite large compressed regions, whereas uncompressed project files benefit greatly.
+
+Edge cases include a file being written while it is chunked, producing a manifest that never existed as a coherent version. Ransomware can encrypt files faster than version retention notices, and sync faithfully propagates the damage. A shared folder member may delete content for everyone if permissions conflate edit and administer rights. Hash collisions are negligible with a strong hash, but a malicious client can claim to possess chunks it does not, poisoning dedupe unless possession is proven or content is verified on first upload. Placeholder files can trigger mass downloads when antivirus or backup software touches every path.
+
+Choose parameters by workload evidence. If files are large and edits are localised, then use content-defined chunking with sub-megabyte targets despite manifest growth. If content is already compressed or encrypted, then use larger chunks because delta locality is poor. If a save is in progress, then snapshot or wait for quiescence before committing a manifest. If mass-change velocity exceeds a threshold, then pause propagation and offer point-in-time rollback before overwriting history. If dedupe crosses trust boundaries, then require proof of possession or accept the existence-leak trade-off explicitly.
+
+Sync correctness can be tested with property-based simulations that generate random edits, renames, deletions, offline periods, and device restores, then assert that no acknowledged version disappears. The studio workload is a good stress case because large files make naive retries expensive and shared folders multiply actors. A simulation with $50$ simulated devices editing overlapping project trees can reveal cursor bugs that unit tests miss, such as a rename racing a delete or a restored laptop re-uploading stale chunks as a new version. Measure convergence time, conflicted-copy rate, bytes transferred per edit, and manifest commits rejected due to missing chunks. Sensitivity to clock skew should be tested explicitly by offsetting device clocks by hours; version vectors and server sequence numbers must make the outcome independent of wall time. Keep an audit trail of manifest lineage so support can explain which device created a conflict and when.
+
+### Sources
+- [Amazon S3 multipart upload](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)
+- [IPFS content addressing](https://docs.ipfs.tech/concepts/content-addressing/)
+
 ## Cheat sheet
 - Content-defined chunks ~4 MB, SHA-256 addressed; upload missing only.
 - Manifest commits after chunks durable; orphan GC cleans failures.

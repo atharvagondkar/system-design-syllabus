@@ -76,6 +76,45 @@ Hypothetical: an incident-investigation system with agents for logs, metrics, de
 
 **Q: Is LangGraph state a blackboard?** A: Close cousin: typed shared state with reducers for merging node updates, but control flow is an explicit graph rather than opportunistic activation.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Stability condition for opportunistic activation
+
+A blackboard is a feedback system: entries trigger agents, agents write entries. Let each activation write on average $w$ entries, and each entry trigger on average $t$ further activations. The branching factor is $R = wt$, and total activations from one seed entry follow a geometric series,
+
+$$A = 1 + R + R^2 + \cdots = \frac{1}{1-R} \quad (R<1)$$
+
+At $R = 0.5$ one seed causes about 2 activations; at $R = 0.9$, about 10; at $R \ge 1$ the board never quiesces without budgets. Subscription filters, deduplication, and write throttles are really mechanisms for keeping $R$ comfortably below 1. Read cost multiplies the pain: if the board holds $B$ tokens in sections an agent subscribes to, and it activates $A$ times, it re-reads roughly $A \times B$ tokens unless it receives deltas. Delta delivery changes the term to the size of new entries only, which is why change feeds beat snapshot reads once boards grow past a few thousand tokens.
+
+Write conflicts follow a birthday-style calculation. If $m$ agents write concurrently into $K$ independently versioned keys, expected colliding pairs are near $\binom{m}{2}/K$. Fine-grained keys (per entity, per hypothesis) raise $K$ and make optimistic locking almost free; a single shared summary key makes collisions routine.
+
+### Second example: catalogue enrichment for a marketplace
+
+Hypothetical: seller listings are enriched by agents for attributes, pricing anomalies, image quality, and policy risk, all writing to a shared listing board. Each listing starts with one seed entry. Per activation, agents write on average $w \approx 2.5$ entries and each entry triggers $t \approx 0.25$ further activations, giving $R \approx 0.63$ and about $1/(1-0.63) \approx 2.7$ activations per seed — healthy. Board size per listing reaches 14k tokens; with delta reads each activation sees about 1.2k new tokens, so read cost per listing stays near 3–4k tokens. Snapshot reads would cost $2.7 \times 14\text{k} \approx 38$k, ten times more, for identical decisions.
+
+Sensitivity: add a "similar listings" agent that writes a comparison entry whenever any price entry changes, and let price entries retrigger it. If that raises $t$ to 0.45, then $R \approx 1.13$ and the board oscillates: price comparisons spawn re-pricing checks that spawn new comparisons. Nothing in any single agent is wrong; the system-level fix is a write budget per listing and a rule that comparison entries do not trigger their own author class, bringing $R$ back under 0.8.
+
+### Where boards quietly go wrong
+
+- **Tombstone blindness:** an entry is superseded, but an agent that read the old version acts minutes later; actions must re-check version at commit time.
+- **Confidence laundering:** a hypothesis posted at 0.4 confidence is quoted by another agent as a fact, then reposted at 0.8; confidence must be computed from provenance, not copied.
+- **Hot-key contention:** every agent updates one status field, serialising the system through compare-and-swap retries; split status by section.
+- **Subscription creep:** each team adds triggers "just in case", raising $t$ until trigger storms appear in production rather than in tests.
+- **Board as audit log:** using the operational board for compliance history mixes retention needs; archive events separately with immutable storage.
+
+### Decision rules
+
+- If measured $R$ exceeds 0.8 sustained, then tighten subscriptions or add per-entity activation budgets before adding agents; the system is near non-quiescence.
+- If subscribed sections exceed about 8k tokens, then deliver deltas with version cursors instead of snapshots.
+- If two agents must agree on exactly one value before acting, then use a transactional claim on that key rather than hoping board convergence happens first.
+- If an entry can trigger its own author, then require a progress measure (new evidence, changed value) or suppress self-triggering explicitly.
+- If completion matters commercially, then name a finisher that evaluates explicit criteria; emergence is not a deadline.
+
+### Sources
+
+- [Erman et al. — The Hearsay-II speech-understanding system (original paper)](https://dl.acm.org/doi/10.1145/356810.356816)
+- [PostgreSQL documentation — SELECT locking clause](https://www.postgresql.org/docs/current/sql-select.html)
+
 ## Cheat sheet
 
 - Blackboard = shared typed state, opportunistic activation; message passing = directed, accountable.

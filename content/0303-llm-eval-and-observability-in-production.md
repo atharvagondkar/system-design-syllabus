@@ -76,6 +76,30 @@ Hypothetical: support-answer feature, model upgrade candidate. Offline suite: 1,
 
 Sampling strategy balances insight against cost and privacy: capture full traces for errors, low-confidence outputs, and user-flagged interactions; sample successes at a rate that yields statistically useful slice sizes; and retain aggregates indefinitely while raw traces expire. Eval datasets need the same lifecycle care — versioned, deduplicated, refreshed from production failures, and split so prompt tuning does not overfit the exact cases used for release gating. Report eval results with confidence intervals where sample sizes are small, and track judge-human agreement over time so a drifting judge is caught before it blesses a regression.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### How large must an eval be to see a regression?
+For a binary quality metric with true rate $p$, the standard error from $n$ independent cases is $\sqrt{p(1-p)/n}$. Comparing two model versions on independent samples roughly doubles variance, so the detectable difference at about $95\%$ confidence is:
+
+$$\Delta_{\min}\approx1.96\sqrt{\frac{2p(1-p)}{n}}$$
+
+At $p=0.8$ and $n=400$ per version, $\Delta_{\min}\approx5.5$ percentage points: a suite that size cannot certify a $2$-point improvement. At $n=2{,}500$, it falls to about $2.2$ points. Paired evaluation on identical cases is more powerful because shared case difficulty cancels; McNemar-style analysis uses only discordant cases where versions disagree. If versions disagree on $12\%$ of $1{,}000$ cases, the comparison rests on roughly $120$ informative cases, not $1{,}000$. Judge noise adds another variance term. If judge labels flip with probability $e$ independently, observed differences shrink by factor $(1-2e)$; at $e=0.1$, a real $5$-point gain appears as $4$ points. Sampling production traces follows the same maths per slice, which is why rare intents need stratified oversampling rather than uniform sampling.
+
+### A translation feature, varying slice prevalence
+Imagine a hypothetical document-translation feature handling $300{,}000$ requests/day. The team samples $1\%$ for judge scoring, yielding $3{,}000$ scored traces/day, ample for overall quality. A legal-contract slice is only $0.4\%$ of traffic, however, contributing about $12$ sampled traces/day. Estimating its failure rate near $p=0.1$ gives standard error $\sqrt{0.09/12}\approx8.7$ percentage points, useless for detecting a $3$-point regression. Sensitivity to sampling design is stark: raising uniform sampling to $5\%$ gives $60$ legal traces/day and standard error $3.9$ points, while multiplying judge cost fivefold. Stratified sampling that scores $20\%$ of legal traces but $0.5\%$ of general traffic yields $240$ legal and about $1{,}494$ general traces daily, reducing legal standard error to $1.9$ points at lower total cost. If legal prevalence later rises to $2\%$ during a product launch, the same strata produce $1{,}200$ legal scores/day, so caps per slice should rebalance weekly.
+
+### Blind spots in otherwise sound dashboards
+Golden sets decay: once prompts are tuned against them repeatedly, scores measure memorisation of the suite rather than generalisation, so a held-out rotating set is essential. Judge models can prefer their own family's phrasing, longer answers, or confident tone, and a judge upgrade silently changes the metric definition. Trace sampling biased toward completed requests hides timeouts and abandonment, precisely where quality may be worst. User feedback is self-selected; angry users over-report, making thumbs-down rate a biased estimator unless calibrated against sampled review. Redaction can also destroy evaluability if it removes the numbers or names needed to check faithfulness, while retaining them creates privacy risk. Finally, offline gains may not transfer when retrieval, tools, or latency change user behaviour in production.
+
+### Gating rules tied to evidence strength
+If the confidence interval for a release metric includes a regression larger than the predeclared tolerance, then do not ship on point estimates alone. If a critical slice has fewer than $200$ scored cases in the evaluation window, then oversample that slice or block automated promotion. If judge-human agreement falls below Cohen's $\kappa=0.6$ on a fresh calibration set, then suspend judge-based gating for that rubric. If production judge scores move more than three standard errors for two consecutive windows, then page the owner and compare model, prompt, retrieval, and judge versions before tuning anything. If error or flagged traces are sampled at $100\%$ but successes below $0.1\%$, then report slice metrics with explicit denominators. If a prompt change touches refusal or safety behaviour, then require the adversarial suite to pass with zero critical failures, regardless of aggregate gain.
+
+Cost accounting should follow the same slice logic. Judge calls, human review, and trace storage are cheapest when concentrated where uncertainty or harm is highest, rather than spread uniformly. Reporting cost per detected regression, alongside score movement, helps teams defend sampling budgets when finance asks why evaluation appears on the inference bill.
+
+### Sources
+- [OpenTelemetry documentation](https://opentelemetry.io/docs/)
+- [OpenAI evaluation guide](https://platform.openai.com/docs/guides/evals)
+
 ## Cheat sheet
 
 - Traces: model/prompt versions, context IDs, tokens, latency, cost, feedback.

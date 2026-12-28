@@ -68,6 +68,32 @@ Hypothetical: TTFT p95 for a chat API rises from 0.9s to 3.4s at peak while TPOT
 **Q: Why is GPU utilisation a weak signal?** A: Decode is memory-bandwidth-bound; SM activity does not capture bandwidth or KV limits.
 **Q: Protect short requests from long prefills?** A: Chunked prefill, priority/length-aware scheduling, separate pools by length class.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Capacity from KV arithmetic, not utilisation
+
+A serving GPU admits concurrency until one of three ceilings binds: compute, memory bandwidth, or KV space. The KV ceiling is derivable from model geometry. Bytes per token equal $2\,L\,H_{kv}\,d\,b$ for $L$ layers, $H_{kv}$ KV heads, head dimension $d$ and $b$ bytes per element. Dividing usable KV memory by that figure gives resident tokens; dividing again by mean context length gives the concurrency the memory system can actually hold:
+
+$$
+C_{\text{KV}}=\frac{M_{\text{KV}}}{2\,L\,H_{kv}\,d\,b\;\bar n_{\text{ctx}}}.
+$$
+
+Queueing then converts headroom into latency. In the simplest $M/M/1$ intuition, mean wait scales as $\rho/(1-\rho)$ times service time, so moving utilisation $\rho$ from 0.80 to 0.90 raises the multiplier from 4 to 9, and 0.95 gives 19. Real schedulers with continuous batching soften this, but the convexity is real: the last increment of throughput is bought with disproportionate queue wait, which is why tokens per second must always be quoted at a latency SLO.
+
+Take a hypothetical advertising-copy generator running a 32-layer model with 8 KV heads, head dimension 128 and FP16 KV. Bytes per token are $2\times32\times8\times128\times2=131{,}072$, about 128 KiB. With 38 GB reserved for KV on each GPU, resident capacity is roughly 290,000 tokens. At a mean live context of 2,400 tokens, that is about 121 concurrent requests, before prefix sharing. If a product change adds brand-guideline documents and mean context rises to 4,800 tokens, concurrency halves to about 60 even though request rate and output length are unchanged. Sensitivity runs the other way with FP8 KV: bytes per token halve, resident tokens double, and the binding constraint may move to decode bandwidth, at which point TPOT rather than preemption becomes the signal to watch. Prefix sharing complicates the division because shared blocks count once; effective capacity is resident tokens divided by unshared tokens per request, so hit rate belongs inside the capacity formula, not beside it.
+
+Preemption waste can be priced similarly. If 3% of requests are preempted after generating an average of 40% of a 500-token output, recomputed decode work is roughly $0.03\times200=6$ tokens per admitted request on average, plus repeated prefill of their contexts, which usually dominates. A fleet can therefore show healthy output throughput while burning several percent of capacity on work that is thrown away, and tail latency suffers because preempted requests restart behind newer arrivals unless priority is preserved.
+
+Telemetry blind spots follow. Scrape intervals of 15 seconds average away bursts that queue users for two seconds. Per-GPU gauges hide a single hot replica behind fleet means, so percentiles across replicas matter. Power or thermal throttling presents as mysteriously worse TPOT at identical batch size. Fragmentation can leave free blocks scattered so that a long request cannot allocate despite apparently sufficient total space.
+
+Rules: if KV usage is pinned high and preemptions exceed about 1% of requests, then treat the fleet as memory-bound and add capacity, shorten contexts, quantise KV or tighten admission before tuning kernels. If queue wait rises while KV usage is moderate, then prefill throughput or routing imbalance is the suspect. If TPOT degrades at fixed batch size on some replicas only, then check throttling and noisy neighbours. If mean context grows by more than 20% after a prompt change, then recompute $C_{\text{KV}}$ and re-derive fleet size before the next peak rather than discovering the new ceiling in production.
+
+Autoscaling signals should anticipate KV exhaustion rather than react to queueing alone. Projected minutes until KV saturation can be estimated from net block allocation rate: free blocks divided by allocation minus release per second. If that projection falls below replica startup time, scale-out must already be under way, because a cold replica also needs model loading and prefix warming before it relieves pressure. If allocation rate spikes from a prompt-length shift rather than request growth, then admission limits or length-based routing may restore headroom faster than new capacity can arrive.
+
+### Sources
+- [vLLM production metrics documentation](https://docs.vllm.ai/en/latest/design/metrics/)
+- [Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180)
+
 ## Cheat sheet
 - Watch queue wait, running/waiting, KV usage, preemptions, prefix hit rate, tokens/sec/GPU at SLO.
 - Wait time explodes as utilisation → 1; length variance causes head-of-line blocking.

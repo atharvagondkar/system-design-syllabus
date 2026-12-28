@@ -78,6 +78,39 @@ Hypothetical: a customer-support agent drafts replies and can issue refunds. Pol
 
 **Q: How do HITL decisions improve the system?** A: Overrides are labelled data: they retune thresholds, reveal weak flows, and build eval sets.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Approvals are a queue, so size them like one
+
+Human review capacity is a service rate, and agent fleets generate arrivals. With approval requests arriving at rate $\lambda$ per hour and each review taking mean time $1/\mu$, utilisation is $\rho = \lambda/\mu$; as $\rho$ approaches 1, waiting time explodes roughly like $1/(1-\rho)$ even before queueing subtleties. Little's law, $L = \lambda W$, then converts delay into stuck work: if 120 approvals arrive hourly and each waits $W=0.5$ hours, an average of 60 agent runs sit parked holding state, budget reservations, and user expectations. The economic gate criterion is equally explicit. Approve-before-execute is worth its friction when
+
+$$
+P(\text{error}) \times C_{\text{harm}} \;>\; C_{\text{review}} + C_{\text{delay}}
+$$
+
+where $C_{\text{delay}}$ includes the parked-run cost and the user's waiting. This inequality explains why the same action flips categories as volume grows: at low volume $C_{\text{delay}}$ is trivial and gating is cheap insurance; at high volume the queue term dominates and the correct response is sampling, better automation, or narrower gates — not more reviewers staring faster. Escalation triggers obey a similar accounting: a confidence threshold $\tau$ trades missed escalations against rescue load, and only a calibration curve of actual error versus stated confidence can place $\tau$ sensibly.
+
+### A second example: production change agent
+
+Hypothetical: an infrastructure agent proposes configuration changes; low-risk changes auto-apply, anything touching production traffic shaping needs an engineer's approval. The fleet proposes 300 changes a day, 18% gated, so 54 approvals daily at a median 6 minutes each — 5.4 reviewer-hours, split across three engineers, $\rho$ comfortable. Sensitivity: a noisy new detector doubles proposals to 600 and the gated share rises to 30% because the detector flags traffic-adjacent resources; arrivals become 180 approvals, 18 reviewer-hours, and the queue saturates. Median wait stretches from 20 minutes to over 4 hours, agents time out and re-propose, adding duplicate arrivals — a retry-driven feedback loop. The fix that restores stability is not exhortation but gate redesign: auto-apply changes whose blast radius is one canary cell with automatic rollback, reserving humans for multi-cell changes, which cuts gated share back under 10% while keeping expected harm roughly flat because rollback caps $C_{\text{harm}}$.
+
+### Edges: fatigue, staleness, and split-brain resume
+
+Approval fatigue shows up measurably as decision time collapsing toward two seconds and override rates near zero; at that point the gate is theatre with latency. Approvals also go stale: an action approved against state $S$ may execute against state $S'$ after a long wait, so the package needs a validity window and revalidation of preconditions at execution. Interrupts create split-brain risk when the human edits the underlying artefact directly while the agent's checkpoint still holds the old version; resume must reconcile or explicitly overwrite with consent. Escalation without a handover package burns the rescuer's first minutes reconstructing context, and escalation to a queue nobody staffs at night converts a stuck agent into a silently dead one. Finally, sticky always-approve decisions, convenient in SDKs, quietly widen authority beyond the single action the human thought they were blessing.
+
+### Decision rules
+
+- If forecast $\rho > 0.7$ for the reviewer pool at peak arrivals, then narrow gates, add sampling, or staff up before launch; queues do not forgive optimism.
+- If $P(\text{error}) \times C_{\text{harm}}$ is below review-plus-delay cost for a class, then auto-allow it with audit sampling instead of gating.
+- If median decision time falls under 10 seconds on complex packages, then treat the gate as failed and redesign the package or the gate.
+- If approval wait can exceed the state-validity window, then revalidate preconditions at execution and expire stale approvals to cancel.
+- If an interrupt lets humans edit shared artefacts, then version-check on resume and surface conflicts rather than overwriting silently.
+
+### Sources
+
+- [OpenAI Agents SDK human-in-the-loop](https://openai.github.io/openai-agents-python/beta/human_in_the_loop/)
+- [LangChain human-in-the-loop middleware](https://docs.langchain.com/oss/python/langchain/human-in-the-loop)
+
 ## Cheat sheet
 
 - Gate by irreversibility × impact; spend human attention where it buys risk reduction.

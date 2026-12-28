@@ -81,6 +81,38 @@ Non-idempotent consumers double-charging on redelivery; visibility timeout short
 
 **Q: Backpressure strategy?** A: Scale consumers on lag age, shed low-priority traffic, producer rate limits, load-level with queue depth budgets.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Visibility timeouts and drain-time arithmetic
+
+Queue-based systems (SQS, Service Bus, Pub/Sub subscriptions) redeliver a message when its visibility or ack deadline expires before acknowledgement. If processing time $P$ has a heavy tail, the redelivery probability is simply $\Pr[P > V]$ for timeout $V$, and each redelivery multiplies work: expected executions per message approach $1/(1-\Pr[P>V])$ when redeliveries are independent. Setting $V$ at p99 processing time therefore still redelivers $1\%$ of messages, which at $50$ million messages/day is $500{,}000$ duplicate executions daily — harmless only if consumers are idempotent. Backlog recovery obeys separate arithmetic:
+
+$$T_{drain} = \frac{B}{\mu - \lambda}, \qquad \mu = n_{consumers} \times \mu_{each}$$
+
+where $B$ is backlog, $\lambda$ arrival rate, and $\mu$ total consume rate. The denominator is the lesson: running consumers at $95\%$ of arrival rate makes drain time after any incident enormous, because only the $5\%$ surplus clears the backlog.
+
+### Second example: courier location ingestion
+
+Consider a hypothetical delivery platform ingesting location pings from $60{,}000$ couriers every $10$ seconds: $6{,}000$ messages/second, each $600$ bytes, keyed by courier for ordering into a partitioned stream (Kinesis/MSK, Pub/Sub ordering keys, Event Hubs). A downstream ETA consumer processes $400$ messages/second per instance, so $15$ instances match arrival rate exactly and $20$ give $\mu=8{,}000$/second. When a deploy stalls consumers for $10$ minutes, backlog reaches $6{,}000 \times 600 = 3.6$ million messages; with $20$ instances the surplus is $2{,}000$/second and drain takes $1{,}800$ seconds, during which ETAs are computed from stale positions. Sensitivity: autoscaling to $40$ instances on lag age raises surplus to $10{,}000$/second and cuts drain to $6$ minutes, while merely doubling partition count without adding consumers changes nothing because $\mu$ is consumer-bound. If ping interval halves to $5$ seconds during peak, $\lambda$ doubles to $12{,}000$/second and the $20$-instance fleet never drains at all; the correct response is sampling pings under load, since location data loses value with age and dropping stale pings beats processing them late.
+
+### Failure modes with sharp edges
+
+Ordering keys with skewed activity (one courier, one celebrity account, one hot device) cap throughput at a single partition while dashboards show idle capacity elsewhere. Dead-letter queues that receive poison messages also receive the messages behind them in FIFO/session designs, stalling an entire key. Exactly-once delivery options still cannot make a non-transactional downstream write exactly-once. Schema evolution that adds a required field breaks old consumers during rolling deploys, filling DLQs with valid new messages. Retention shorter than the longest plausible consumer outage converts a recoverable lag into permanent data loss.
+
+### Decision rules
+
+- If $\Pr[P>V]$ exceeds $0.1\%$ at production volume, then raise $V$ or heartbeat-extend deadlines, and verify idempotency before either.
+- If consumer headroom $\mu/\lambda$ is under $1.3$ at peak, then autoscale on lag age or shed load; incident drain time will otherwise exceed retention.
+- If data value decays with age (telemetry, locations), then drop or sample stale messages instead of guaranteeing delivery of obsolete facts.
+- If one ordering key can exceed a partition's throughput, then split the key or relax ordering for that entity class by design, not by accident.
+
+Payload design interacts with all of these limits. Messages carrying full aggregates duplicate state that consumers could fetch, inflate broker storage and network cost, and create versioning coupling between producer schema and every consumer. The claim-check pattern — store the payload in object storage, send a reference plus identifiers — keeps messages small and lets consumers fetch current state, at the price of an extra read and a consistency question about which version they fetched. For events that are facts about the past, embedding the relevant fields is correct; for notifications that something changed, references age better.
+
+### Sources
+
+- [Amazon SQS visibility timeout](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html)
+- [Google Cloud Pub/Sub message ordering](https://cloud.google.com/pubsub/docs/ordering)
+
 ## Cheat sheet
 
 - SQS/Pub/Sub/Service Bus for queues; Kinesis/MSK/Event Hubs for replayable logs; EventBridge/Eventarc/Event Grid for routing facts.

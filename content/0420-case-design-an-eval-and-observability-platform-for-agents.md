@@ -83,3 +83,32 @@ Strong answers join traces, versions and evals on one ID, tier scorers with judg
 - Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks
 - Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
 - Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq
+
+## Deep dive — derivations, edge cases and decision rules
+
+### Statistical power and sampling economics
+Eval gates fail quietly when sample sizes cannot detect the regressions they claim to block. For success rate near $p=0.8$, standard error is $\sqrt{p(1-p)/n}$. At $n=200$, that is $2.8$ percentage points; at $n=1{,}000$, $1.26$ points; at $n=5{,}000$, $0.57$ points. A gate that blocks on a $2$-point drop with $200$ cases mostly blocks noise or misses real harm. Paired comparisons on identical cases reduce variance, but only if case-level outcomes are stored and analysed as pairs.
+
+$$
+SE=\sqrt{\frac{p(1-p)}{n}},\qquad
+\text{judge cost}= \text{runs}\times\text{sample rate}\times\text{cost per judged run}
+$$
+
+Online sampling has the same economics. Judging $5\%$ of $1$ million daily runs at USD 0.01 per run costs USD 500/day; judging $50\%$ costs USD $5{,}000$/day and may still miss rare safety failures unless errors and guardrail trips are sampled at $100\%$.
+
+### A second example: travel-booking agent fleet
+Hypothetical: $18$ agents handle $650{,}000$ runs/day, averaging $9$ steps. Metadata spans total $5.85$ million/day; at $1.2$ KB each, raw volume is about $7$ GB/day, or $210$ GB for $30$ days before compression. Payloads average $28$ KB per run, adding $18.2$ GB/day to object storage. Offline golden sets contain $600$ cases per agent. Sensitivity: at $p=0.85$ success, standard error for $600$ cases is $1.46$ points, so a release gate at $2$ points is only about $1.4$ standard errors and will false-block regularly; expanding critical agents to $2{,}500$ cases cuts standard error to $0.71$ points and makes the same gate meaningful. If judge cost rises from USD 0.008 to USD 0.03 per run because longer traces are judged, scoring $8\%$ online rises from USD 416 to USD $1{,}560$ daily; deterministic checks and smaller judges for routine slices reclaim budget for human review of disagreements. If sampling drops from $8\%$ to $2\%$, detection delay for a failure affecting $0.1\%$ of runs grows roughly fourfold, from hours to most of a day, unless error-triggered retention compensates.
+
+Replay fidelity determines whether failures become assets. Recorded tool responses make replay deterministic but can hide live-tool drift; exploratory replay catches drift but cannot prove a fix caused improvement.
+
+### Edge cases
+Judge models favour verbose answers and their own phrasing. Golden sets age as products, policies, and tools change. Trace redaction can remove the exact payload needed to diagnose failure. Canary traffic may differ by region, tenant, or time of day, confounding comparisons. Alerts on aggregate success hide a collapsed slice for one language or customer tier. Human labels drift when rubric guidance changes without versioning.
+
+### Decision rules
+If a gate threshold is under two standard errors, then enlarge the eval set or widen the threshold; do not pretend precision exists. If judge-human agreement falls below Cohen's $\kappa$ of $0.7$ on a slice, then use judges for triage only on that slice. If online scoring exceeds $5\%$ of generation spend, then tier scorers and sample by risk. If a failure class appears in production but not in golden sets, then add replayed cases before the next release. If canary slices differ materially from production mix, then stratify traffic or delay promotion decisions.
+
+Platform trust depends on label quality. Human reviewers need rubrics with examples, calibration sessions, and disagreement analysis; otherwise golden sets encode individual taste. Judge prompts and models should be versioned and revalidated whenever either changes, with agreement reported per slice rather than globally. Cost dashboards should join quality, latency, and spend per agent version so teams see whether a quality gain was bought with unsustainable judging or generation cost. Retention policy must balance replay value against PII risk, with redacted traces retained longer than raw payloads. Alerts should route to named owners with runbooks and rollback authority, or observability becomes decorative.
+
+### Sources
+- [OpenTelemetry traces concepts](https://opentelemetry.io/docs/concepts/signals/traces/)
+- [Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena](https://arxiv.org/abs/2306.05685)

@@ -57,6 +57,30 @@ Pure push fan-out without a celebrity plan melts on the first viral account. Cac
 **Q: Where do counters live?** A: Sharded counters in cache/KV with periodic flush; billing-grade counts in a ledger instead.
 **Q: How many stores is too many?** A: Each needs an owner, backup, and consistency story; add only when access pattern clearly mismatches existing stores.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Cache hit ratio under skewed access
+Caching pays when access is skewed. Under Zipf-like popularity where the $i$-th most popular item receives share proportional to $i^{-\alpha}$, caching the top $K$ of $N$ items captures approximately:
+
+$$h(K)\approx\frac{\sum_{i=1}^{K} i^{-\alpha}}{\sum_{i=1}^{N} i^{-\alpha}}$$
+
+For $\alpha=1$, $N=10$ million, and $K=100{,}000$ (top $1\%$), hit ratio is roughly $\ln(100{,}000)/\ln(10{,}000{,}000)\approx11.5/16.1\approx71\%$. Doubling cache to $200{,}000$ items raises it only to about $76\%$, showing diminishing returns. Database load after caching is $(1-h)\lambda$, so moving hit ratio from $90\%$ to $95\%$ halves database traffic, while moving from $50\%$ to $55\%$ barely matters. Fan-out has the same skew structure: total timeline inserts equal posts multiplied by follower counts, and a power-law follower distribution means a tiny fraction of authors generate most inserts. Storage picks follow access shape similarly; point lookups reward key-value stores, range scans reward ordered indexes, and full scans reward columnar layout because each avoids reading irrelevant bytes.
+
+### News aggregator, varying read-to-write ratio
+Consider a hypothetical news aggregator with $40$ million daily readers, $200{,}000$ articles/day, and each reader opening $25$ articles. Reads total $1$ billion/day, about $11{,}574$ QPS average and perhaps $35{,}000$ QPS at peak. Writes are negligible by comparison. If the top $20{,}000$ articles attract $80\%$ of reads, caching those article bodies at $50$ KB each needs only $1$ GB, yet removes most origin load. Sensitivity to skew is decisive: if personalisation fragments attention so the top $20{,}000$ articles attract only $25\%$ of reads, the same cache leaves $75\%$ of peak traffic, about $26{,}000$ QPS, hitting the origin. Fan-out choice flips with ratio too. Precomputing personalised front pages for $40$ million users at $2$ KB each writes $80$ GB per refresh cycle; refreshing hourly is $1.92$ TB/day of writes to serve reads that might be cached more cheaply. If only $10\%$ of users open the app on a given day, pull-on-read with caching wins; if $90\%$ open it repeatedly, precomputation becomes attractive.
+
+### Operational traps behind tidy picks
+Cache stampedes occur when a hot key expires and thousands of requests rebuild it simultaneously. Negative caching without short TTLs hides newly created content. Write-through caches can become the bottleneck if every write updates cache and database serially. Fan-out on write creates write bursts during viral events exactly when the system is busiest. Hybrid fan-out needs a merge path that deduplicates celebrity posts already pushed to some followers. Storage engines chosen for peak scale impose operational costs at ordinary scale: compaction, rebalancing, and backup expertise. Object storage is cheap for blobs but poor for mutable metadata. Search indexes lag primary stores, so recently deleted content may remain discoverable. Each additional store also needs deletion propagation for privacy compliance.
+
+### Flip conditions stated as thresholds
+If the top $1\%$ of keys attract over $70\%$ of reads, then cache-first design is justified; if they attract under $30\%$, then invest in origin scaling or precomputation instead. If hit ratio improvement from $90\%$ to $95\%$ halves database load, then fund cache memory before database replicas. If an author has more followers than the system can insert within the freshness SLO, then pull-merge that author at read time. If reads per precomputed artefact fall below one before it expires, then stop precomputing it. If a query pattern needs joins or ad-hoc filters weekly, then keep a relational store in the architecture even at large scale. If blobs exceed roughly $1$ MB or dominate database size, then move them to object storage behind a CDN. If a second store cannot name its owner, backup, and deletion story, then do not add it yet.
+
+Cache warming after deploys or failovers deserves explicit planning. A cold cache can send peak traffic straight to the origin, recreating the outage the cache was meant to prevent. Gradual traffic shifting, prewarming hot keys, and request coalescing during warmup keep hit ratio recovery from becoming a second incident.
+
+### Sources
+- [Redis documentation](https://redis.io/docs/latest/)
+- [Apache Cassandra documentation](https://cassandra.apache.org/doc/latest/)
+
 ## Cheat sheet
 - Push vs pull: compare posts×followers against reads×followees; hybrid for celebrity tail.
 - Cache-aside default; TTL = staleness budget; coalesce hot-key refreshes.

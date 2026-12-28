@@ -71,6 +71,27 @@ Hypothetical: product analytics, 3B events/day raw (~1.5 TB/day columnar). Dashb
 
 Operationally, rollup freshness and correctness need the same monitoring as raw pipelines: compare rollup totals against raw control totals per partition, alert when a cuboid stops refreshing, and version rollup definitions so a changed dimension mapping does not silently rewrite history. When a new dimension becomes popular in query logs, backfilling its cuboid from retained raw data is possible only if raw retention covers the dashboard range — another reason retention policy and rollup design are decided together, not by separate teams.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Cuboid size is not simply the product of dimension cardinalities; it is the number of occupied cells, which saturates at the fact-row count. If $N$ fact rows land roughly uniformly over $M$ possible cells, the expected occupied count is $M(1 - e^{-N/M})$: when $N \ll M$ almost every row occupies its own cell and the rollup saves nothing, and only when $N \gg M$ does the cuboid compress toward $M$ rows. Real dimension distributions are skewed, which helps — hot combinations absorb many rows — but skew also means the long tail of cells holds single rows, so storage is dominated by rare combinations that queries rarely touch. The design quantity is therefore the compression ratio $N / \text{occupied}$, and a cuboid whose ratio is near one is raw data wearing a rollup costume.
+
+$$
+\text{occupied cells} \approx M\left(1 - e^{-N/M}\right), \qquad \text{compression} = \frac{N}{\text{occupied}}, \qquad M = \prod_i d_i
+$$
+
+Sketch-based measures add a second calculus. HyperLogLog relative error is about $1.04/\sqrt{m}$ for $m$ registers, independent of cardinality, and sketches merge exactly only when register count, hash function, and seed match across every partial. Quantile sketches such as t-digest have error concentrated in the tails by design, which suits p95 latency but makes median estimates from merged digests less trustworthy than users assume.
+
+**Second example (hypothetical).** A retail chain records 900 million line items per day and considers an hourly cuboid over hour (24) × store (4,000) × category (120) × channel (3), giving $M = 34.56$ million possible cells. With $N = 900$ million, $N/M \approx 26$, so occupancy saturates near $M$: about 34.6 million rows per day, a compression ratio near 26 — worthwhile. Dropping store to region (40) gives $M = 345{,}600$ cells and compression above 2,600, at the cost of losing store-level drill-down. Sensitivity check: doubling stores to 8,000 doubles $M$ to about 69 million rows daily while query value barely changes, because most added cells are sparse; halving fact volume to 450 million leaves occupancy still near saturation, so rollup size barely shrinks — rollup cost is set by dimension cardinality once $N \gg M$, not by traffic. Adding one high-cardinality dimension such as SKU (200,000 values) explodes $M$ by five orders of magnitude and occupancy collapses to nearly $N$, which is the quantitative signature of a dimension that belongs in raw scans or sketches, not cuboids.
+
+Edge cases beyond cube explosion: slowly changing dimensions, where a store moves region mid-month and restating history under the new mapping rewrites published rollups unless dimension versions are pinned; deletions and corrections against min/max aggregates, which are not invertible, so a retracted extreme value forces bucket recompute from raw; unknown or null dimension values forming a giant catch-all bucket that hides data-quality failures inside a legitimate-looking cell; sketch merges across pipelines built with different hash seeds, producing silently wrong distinct counts; daylight-saving days where hourly buckets number 23 or 25, breaking naive daily rollups that assume 24; and ratio metrics whose denominator bucket is zero or tiny, yielding infinities or wild percentages that dashboards render as real spikes.
+
+Decision rules: if $N/M$ is below about 3 for a proposed cuboid, then do not materialise it, because occupancy maths says compression is too weak to pay refresh cost. If a dimension's cardinality grows with the business (stores, campaigns, SKUs), then budget cuboid growth at that rate or exclude the dimension, because rollup size will track cardinality, not traffic. If distinct counts must reconcile exactly with finance, then keep exact sets for that measure or scan raw, because sketch error, however small, will not tie out. If late corrections include deletions, then store mergeable partials plus a raw recompute path for affected buckets, because non-invertible aggregates cannot be patched. If query logs show a cuboid untouched for a quarter, then drop it, because refresh cost without reads is pure waste.
+
+### Sources
+
+- [ClickHouse documentation — materialized views and aggregation](https://clickhouse.com/docs/en/materialized-view)
+- [Apache Druid documentation — rollup at ingestion](https://druid.apache.org/docs/latest/ingestion/rollup/)
+
 ## Cheat sheet
 
 - Precompute hot query shapes; route queries to smallest covering cuboid, raw as fallback.

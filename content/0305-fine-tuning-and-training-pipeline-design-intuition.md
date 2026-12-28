@@ -58,6 +58,30 @@ Training on eval data (contamination) inflates scores and ships a model that fai
 **Q: Only 500 examples — what do you do?** A: Prompting or light LoRA with augmentation and cross-validation; 500 examples rarely justify full FT and eval variance dominates.
 **Q: Reproduce a run six months later?** A: Dataset hash, code commit, seed, config, and base-model revision stored in the registry with the artefact.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Adapter rank, memory, and the real bottleneck
+For a weight matrix $W\in\mathbb{R}^{d\times k}$, LoRA learns $\Delta W=BA$ with $B\in\mathbb{R}^{d\times r}$ and $A\in\mathbb{R}^{r\times k}$. Trainable parameters per adapted matrix are:
+
+$$P_{\text{LoRA}}=r(d+k)\quad\text{versus}\quad P_{\text{full}}=dk$$
+
+For $d=k=4096$ and $r=16$, that is $131{,}072$ parameters instead of $16.8$ million, a $128\times$ reduction for that matrix. Across attention and MLP projections, adapters remain small, yet training memory does not fall by the same factor because frozen base weights, activations, and gradients for adapter paths still reside on GPU. Activation memory grows with batch tokens and hidden size; gradient checkpointing cuts stored activations by recomputing them, typically adding roughly one extra forward pass over checkpointed segments. Throughput therefore depends on sequence packing and kernel efficiency as much as parameter count. Effective tokens also matter: if prompt masking means only $25\%$ of tokens carry loss, a dataset advertised as $100$ million tokens provides $25$ million supervised tokens.
+
+### Clinical note summariser, varying supervised fraction
+Suppose a hypothetical clinical summariser fine-tunes a $13$B model on $60{,}000$ notes averaging $900$ tokens, for $54$ million tokens per epoch and three epochs. Training compute approximates $6NT=6\times13\times10^9\times162\times10^6\approx1.26\times10^{19}$ FLOPs. At a sustained $350$ TFLOPS per GPU, pure maths needs about $10$ GPU-hours; at $45\%$ end-to-end efficiency, budget roughly $22$ GPU-hours. Now vary data shape: if notes are padded to $2{,}048$ tokens instead of packed near their true length, processed tokens rise by about $2.28\times$, pushing the budget toward $50$ GPU-hours without adding supervision. If completions are only $180$ of $900$ tokens, supervised tokens per epoch are $10.8$ million, so loss curves should be interpreted against that denominator. Doubling rank from $16$ to $32$ doubles adapter size, perhaps from $160$ MB to $320$ MB, but barely changes step time; the binding constraint remains base-model forward and backward compute.
+
+### Ways training runs mislead their owners
+Near-duplicates between training and evaluation notes inflate scores, especially when templates repeat across patients. Label leakage can hide in metadata, such as discharge codes present in input that would not exist at prediction time. Class imbalance lets a model excel on routine notes while failing rare but consequential presentations. Aggressive deduplication may remove legitimately repeated clinical phrases and distort natural frequency. Spot preemption during checkpoint writing can corrupt the newest checkpoint unless writes are atomic and checksummed. Adapter merging introduces another trap: merging $BA$ into a quantised base, then requantising, can shift outputs more than serving the adapter separately. Finally, a fine-tune that improves format compliance may quietly worsen calibration, producing fluent summaries with unwarranted certainty.
+
+### Promotion and recipe thresholds
+If supervised examples number under $2{,}000$, then start with prompting or low-rank adapters and cross-validation rather than full fine-tuning. If padding waste exceeds $30\%$ of processed tokens, then implement packing or length bucketing before buying more GPUs. If validation loss rises for two consecutive evaluations while training loss falls, then stop and inspect duplication, label noise, and learning rate instead of adding epochs. If a protected or rare slice regresses by more than $1$ percentage point, then block promotion even when aggregate accuracy improves. If adapter rank doubling yields under $0.3$ points on held-out data, then keep the smaller adapter for serving flexibility. If facts change weekly, then put them in retrieval and reserve fine-tuning for stable behaviour, format, and vocabulary. If checkpoint restore has not been tested, then treat the run as unprotected regardless of checkpoint frequency.
+
+Dataset versioning should include the sampling weights actually used, not merely the source files. Oversampling rare classes, filtering by length, and curriculum ordering all change what the model sees. Recording those choices beside the checkpoint lets a later team distinguish a data-mixture effect from a learning-rate effect when quality shifts.
+
+### Sources
+- [LoRA paper](https://arxiv.org/abs/2106.09685)
+- [PyTorch FSDP documentation](https://pytorch.org/docs/stable/fsdp.html)
+
 ## Cheat sheet
 - FLOPs ≈ 6·N·tokens; Adam full FT ≈ 14-16 bytes/param; 7B ≈ 112 GB before activations.
 - LoRA: W' = W + (α/r)BA; r 8-64; LR ~1e-4 vs full FT ~1e-5; 1-3 epochs.

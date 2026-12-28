@@ -73,6 +73,30 @@ Hypothetical: 40M chunks, embedding upgrade promises +4 points recall@10 and hal
 
 Pipeline observability should track embedding lag per source, chunks embedded per minute, hash-skip rate, index write errors, and freshness of the oldest unprocessed change. Those signals distinguish a healthy quiet corpus from a silently stalled connector. Cost reporting per source also matters: one noisy source re-embedding its entire corpus hourly can dominate spend, and hash-skip effectiveness is the metric that exposes it.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Why catch-up, not inference, sets migration duration
+Let $N$ be snapshot chunks, $R$ sustained embedding-plus-indexing throughput, and $\lambda$ live chunk changes per second arriving during the build. If changes are replayed only after the snapshot finishes, backlog grows as $\lambda N/R$, and replay itself creates more backlog. Total time is therefore a geometric series rather than a simple quotient:
+
+$$T=\frac{N}{R}+\frac{\lambda N}{R^2}+\frac{\lambda^2 N}{R^3}+\cdots=\frac{N}{R-\lambda},\qquad \lambda<R$$
+
+The denominator is the lesson. At $\lambda/R=0.1$, migration takes $11\%$ longer than the naive estimate; at $0.5$ it doubles; at $0.9$ it takes ten times longer, and at $\lambda\ge R$ it never converges. Dual-writing live changes from the start removes the series, but only if dual-write capacity is provisioned separately and ordering by document version prevents an older replay overwriting a newer edit. Index memory follows $M=N d b(1+o)$, where $d$ is dimension, $b$ bytes per component, and $o$ graph overhead. For HNSW, neighbour lists often add $32$--$128$ bytes per vector before metadata, so halving $d$ rarely halves resident memory.
+
+### A legal archive, with sensitivity to churn
+Consider a hypothetical legal archive of $12$ million chunks migrating from $768$ to $384$ dimensions, distinct from a general support corpus because deletions carry compliance deadlines. Measured end-to-end throughput is $R=4{,}000$ chunks/s, including tokenisation, GPU inference, HNSW insertion, and object-store reads. Snapshot time alone is $12{,}000{,}000/4{,}000=3{,}000$ s, or $50$ minutes. Live churn is $\lambda=300$ chunks/s, so replay-after-snapshot gives $T=12{,}000{,}000/3{,}700\approx54$ minutes, a modest penalty. Sensitivity is nonlinear: if a litigation hold release raises churn to $2{,}000$ chunks/s, $T$ becomes $100$ minutes; at $3{,}600$ chunks/s it becomes $8.3$ hours. Memory at fp16 falls from $12\mathrm{M}\times768\times2=18.4$ GB of raw vectors to $9.2$ GB, but with $96$ bytes/vector of graph and metadata overhead, totals move only from $19.6$ GB to $10.4$ GB. If recall@20 drops from $0.91$ to $0.895$ under truncation, the saving buys roughly one fewer index node, not a new architecture.
+
+### Where migrations quietly corrupt results
+Tombstones are the sharpest edge: a document deleted after snapshot but before cutover must not reappear, so deletion events need sequence numbers and must be applied after any older snapshot record. Permission changes behave similarly; re-embedding text while copying stale ACL metadata can widen access even though vectors are correct. Chunk-boundary changes invalidate hash-skip logic because identical source text yields different chunk hashes, causing an unexpected full rebuild. Partial shard cutover is another failure: if some shards serve model $v_{2}$ while query embedding still emits $v_{1}$, recall collapses on only part of traffic and aggregate dashboards may look merely noisy. Finally, quantised indexes built during migration need their own validation, since product-quantiser codebooks trained on a biased early slice can distort rare legal terminology.
+
+### Thresholds for choosing the migration shape
+If $\lambda/R<0.2$ and the corpus rebuilds within one maintenance window, then snapshot plus ordered replay is acceptable. If $\lambda/R\ge0.2$, then dual-write from the first minute and reserve at least $2\lambda$ replay capacity. If deletion or ACL propagation has a deadline under one hour, then tombstones and metadata must stream independently of vector backfill, with reconciliation counts per tenant. If projected memory saving is under $25\%$ after graph overhead, then do not accept any recall loss above $0.5$ percentage points for dimension reduction alone. If shadow recall@k on labelled queries is not at least equal within its confidence interval, then keep the old index authoritative regardless of build completion. Cut over only when shard-level version assertions pass for $100\%$ of replicas.
+
+Reconciliation deserves its own budget line: comparing chunk counts, tenant totals, and sampled hashes between indexes catches silent drops that recall sampling may miss. A mismatch rate above $0.01\%$ should pause cutover, because at twelve million chunks that already represents roughly $1{,}200$ missing or duplicated passages requiring investigation before users encounter gaps.
+
+### Sources
+- [OpenAI embeddings guide](https://platform.openai.com/docs/guides/embeddings)
+- [pgvector project](https://github.com/pgvector/pgvector)
+
 ## Cheat sheet
 
 - Embedding model version is schema; vectors from different models never mix.

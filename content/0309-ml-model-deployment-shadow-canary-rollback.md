@@ -57,6 +57,30 @@ Training-serving skew from a feature reimplemented in serving code is the classi
 **Q: Accurate but too slow?** A: Quantise, distil, prune features, cache predictions, score offline, or tier: cheap model first, expensive on uncertain cases.
 **Q: When retrain?** A: On schedule plus drift/outcome triggers, whichever fires first, through the same gates.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Canary duration is a power calculation
+Detecting a change in a binary metric from $p$ to $p+\delta$ with two-sided $\alpha=0.05$ and $80\%$ power requires approximately, per arm:
+
+$$n\approx\frac{(1.96+0.84)^2\,2p(1-p)}{\delta^2}$$
+
+The inverse-square dependence on $\delta$ is unforgiving. For conversion $p=0.10$ and $\delta=0.002$ (a $2\%$ relative change), $n\approx353{,}000$ users per arm. Halving the detectable effect to $\delta=0.001$ quadruples the requirement to about $1.41$ million per arm. A $1\%$ canary on a service with $2$ million eligible users/day therefore needs roughly $18$ days to power that comparison if the control is similarly sized, far beyond typical dwell times. Teams consequently gate early canary steps on high-frequency guardrails — errors, latency, score distribution, obvious business harm — and reserve subtle outcome detection for larger ramps or longer experiments. Sequential monitoring also inflates false alarms if dashboards are checked continuously without alpha spending or always-valid intervals.
+
+### Credit-limit model, varying traffic share
+Suppose a hypothetical lender tests a new credit-limit model affecting approval rate $p=0.62$. It wants to detect $\delta=0.005$, half a percentage point, because small approval shifts change revenue materially. Required sample per arm is about $(2.8)^2\times2\times0.62\times0.38/0.005^2\approx148{,}000$ applicants. With $90{,}000$ applications/day, a $5\%$ canary yields $4{,}500$ treated applicants/day, needing roughly $33$ days for that sensitivity, while a $25\%$ ramp yields $22{,}500$/day and reaches the sample in about $6.6$ days. Sensitivity cuts the other way for harm detection: a catastrophic $5$-point approval collapse, $\delta=0.05$, needs only about $1{,}480$ per arm, detectable within hours at $5\%$. The rational schedule is therefore asymmetric — move quickly past tiny shares once gross harm is excluded, then dwell at a share large enough to measure the effect that matters. Shadow mode cannot substitute here because applicants respond to actual limits, changing utilisation and repayment behaviour.
+
+### Promotion failures beyond model quality
+A canary may receive unrepresentative traffic if routing hashes on user ID but the model affects sessions, devices, or households. Feature backfills can leak future information into offline validation while online features remain sparse. Quantisation can flip decisions near thresholds even when average score error looks tiny, concentrating harm on borderline applicants. Rollback may fail if the new model wrote features, embeddings, or state in a format the old model misreads. Shadow traffic doubles inference cost and can itself overload shared GPU capacity, degrading the production model it is meant to protect. Delayed outcomes create false confidence: fraud, churn, or repayment effects may appear weeks after full rollout. Alert fatigue matters too; if drift alarms fire weekly without action, a real regression will be ignored.
+
+### Ramp rules based on detectable harm
+If a canary step cannot detect the minimum important effect within its dwell time, then label it a safety check, not evidence of improvement. If error rate or p99 latency breaches its guardrail for two consecutive windows, then roll back automatically without waiting for outcome metrics. If score PSI exceeds $0.2$ or a key feature missing-rate doubles, then pause the ramp and diagnose before increasing share. If decisions near a threshold flip for more than $1\%$ of users after quantisation, then require parity analysis on that borderline band. If rollback has not been rehearsed with current feature and state formats, then do not exceed $5\%$ traffic. If outcomes mature after $30$ days, then keep a long-term holdout or staggered regional rollout so delayed harm remains measurable. If shadow inference would consume over $30\%$ of serving headroom, then sample shadow traffic instead of mirroring all of it.
+
+Experiment assignment must remain stable through the outcome window. Re-randomising users daily dilutes treatment effects and can expose the same person to conflicting limits, prices, or recommendations. Consistent hashing on the unit of analysis, with assignment logged beside outcomes, preserves interpretability when delayed metrics finally arrive for review.
+
+### Sources
+- [Argo Rollouts documentation](https://argoproj.github.io/rollouts/)
+- [TensorFlow Serving guide](https://www.tensorflow.org/tfx/guide/serving)
+
 ## Cheat sheet
 - Shadow (act 0%) → canary 1/5/25/50/100% with dwell + power-based sample sizes.
 - PSI > 0.2 on scores/features = investigate; rollback is a rehearsed config flip.

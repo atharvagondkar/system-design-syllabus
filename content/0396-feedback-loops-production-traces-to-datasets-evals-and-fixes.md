@@ -62,6 +62,28 @@ Hypothetical: a travel-planning assistant receives 300k sessions/week. Judge gra
 **Q: Feedback is sparse and biased?** A: Lean on implicit outcomes and sampled judging; use explicit feedback for discovery, not rate estimation.
 **Q: Preventing Goodhart drift?** A: Sealed holdout sets, random-trace human review, outcome metrics alongside judge metrics.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### The loop is a funnel with yields
+
+Each stage of a feedback loop discards most of what enters it, and the yields multiply. If production produces $F$ failures weekly, mining surfaces a fraction $m$ as candidates, clustering and review confirm a fraction $c$, and each confirmed class becomes regression cases at rate $g$, then new protective coverage per week is proportional to $F\cdot m\cdot c\cdot g$. Improving the weakest yield beats polishing the strongest: doubling judge sampling cannot help if triage review is the bottleneck and candidates expire unexamined. Labelling budget allocation has a similar derivation. To estimate failure-class rates across strata with different variances and review costs, Neyman-style allocation sends reviewers where $\sigma_h/\sqrt{\text{cost}_h}$ is largest, not evenly across clusters.
+
+$$n_h \propto \frac{N_h\,\sigma_h}{\sqrt{\text{cost}_h}},\qquad \text{coverage}=\frac{\text{failure volume in known classes}}{\text{total failure volume}}.$$
+
+Consider a hypothetical shopping assistant with 2.4 million sessions weekly and a 7% failure rate, about 168,000 failures. Explicit thumbs-down arrive on 0.6% of sessions, roughly 14,400 signals, skewed toward price complaints. Judge grading on a 1% stratified sample yields 24,000 grades and about 1,680 detected failures. Clustering those finds that wrong-size recommendations form 22% of sampled failures, while stale inventory forms 9% but carries higher severity because users reach checkout before discovering it. Reviewing 40 representatives per top cluster confirms both classes; 120 regression cases are built, half deterministic checks on size attributes and stock timestamps. After fixes, wrong-size rate falls from 1.54% to 0.61% of sessions over three weeks. Sensitivity matters in interpretation: at 24,000 weekly grades, a class comprising 1% of failures appears about 17 times, so its estimated share carries roughly $\pm24\%$ relative uncertainty; ranking small classes week to week is mostly noise-chasing.
+
+Recurrence verification needs its own sample maths. To confirm a class dropped from 0.9% to 0.6% of sessions using judged samples, each period needs on the order of 13,000 graded sessions for conventional power, which the 1% sample supplies in under a week; confirming a drop from 0.20% to 0.15% needs roughly 110,000 grades per period, over a month. Rare-class fixes therefore verify slowly unless deterministic detectors replace judging for that class.
+
+Pathologies are structural. Mining only negative feedback teaches the system to appease complainers while silent abandonment grows. Adding mined cases to fine-tuning data contaminates the regression suite. Clusters formed on embeddings merge distinct causes with similar wording, assigning one owner to three bugs. Fixes verified on the same cases that motivated them overfit; a sealed holdout drawn from later production traffic is the honest check. Taxonomy classes defined by symptoms rather than causes cannot be closed, because no single change moves them.
+
+Decision rules keep the funnel honest. If candidate volume exceeds review capacity for two consecutive cycles, then raise mining precision thresholds instead of letting the queue age. If a class is high severity but rare, then build a deterministic detector or oversample its stratum rather than waiting for random grades. If eval pass rate improves while the production class rate does not move within its verification window, then reopen the class and suspect case overfitting. If a cluster's representatives disagree on root cause during review, then split the class before writing cases. If loop coverage stalls below half of failure volume, then invest in signal breadth, such as implicit outcomes, before adding more judges.
+
+Ownership latency often dominates technical latency in the loop. A class detected in one day but waiting three weeks for an owner has a detection-to-fix time set by org design, not tooling. Measure queue age per class alongside volume, and cap work in progress so triage assigns a named owner or explicitly parks a class with a review date. If parked classes accumulate beyond a set fraction of failure volume, then the taxonomy is documenting neglect rather than driving improvement, and leadership should either staff the fixes or narrow the product promise.
+
+### Sources
+- [OpenAI Evals framework repository](https://github.com/openai/evals)
+- [OpenTelemetry GenAI semantic conventions repository](https://github.com/open-telemetry/semantic-conventions-genai)
+
 ## Cheat sheet
 - Loop: capture → mine → cluster → label → regression cases → fix → gate → verify in production.
 - Combine explicit, implicit, judge and ticket signals; each covers different blindness.

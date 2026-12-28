@@ -67,6 +67,27 @@ Hypothetical: a B2B SaaS computes product-usage health scores nightly for 200k a
 **Q: Freshness requirement is 5 minutes. Design change?** A: Streaming/micro-batch source model, change-data-capture triggers, destination webhook/API limits become the constraint — negotiate SLA against them honestly.
 **Q: Privacy controls?** A: Field-level minimisation per destination, consent checks in source model, erasure propagation list, audit log of every sync.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Reverse ETL throughput is bounded by the destination, so sync duration is a rate-limit division, not a warehouse query problem. If $\Delta$ rows changed, the destination accepts batches of $b$ rows at $r$ requests per second, and a fraction $\phi$ of calls fail or throttle and must retry, effective throughput is $rb(1-\phi)$ rows per second and sync time is $\Delta$ divided by that. Freshness is then sync interval plus sync duration plus source-model lag, and any SLA tighter than that sum is fiction regardless of scheduling. Diffing has its own cost: comparing current and previous model outputs is a hash join over $N$ rows, cheap in the warehouse but requiring a stored snapshot or hash per row, so state grows linearly with audience size even when changes are few.
+
+$$
+T_{\text{sync}} = \frac{\Delta}{r \, b \, (1-\phi)}, \qquad \text{freshness lag} = T_{\text{model}} + T_{\text{interval}} + T_{\text{sync}}
+$$
+
+Identity match rate deserves the same treatment as a correctness metric with a denominator. If match rate falls from 98.8% to 97%, the unmatched 1.8% of a large audience is not a rounding error but thousands of people receiving stale or no activation, and if unmatched rows correlate with a segment — new signups, a region, a merged account type — the bias lands exactly where campaigns act.
+
+**Second example (hypothetical).** A support platform syncs health tiers for 1.4 million contacts into a helpdesk tool whose API allows 50 requests per second with batches of 100, and 2.5% of contacts change tier daily, so $\Delta = 35{,}000$ rows. Ideal sync time is $35{,}000 / (50 \times 100) = 7$ seconds; with a realistic 20% throttle-and-retry overhead it is under 9 seconds, so an hourly sync is easily fresh enough. A full refresh of 1.4 million rows would take about 280 seconds ideal and, worse, would burn the destination's daily API quota shared with support agents' own integrations. Sensitivity check: if the change rate doubles to 5% during a pricing migration, incremental sync time merely doubles to about 18 seconds and stays viable, while full refresh cost is unchanged and still quota-hostile; if the destination halves its rate limit to 25 requests per second, incremental sync still finishes in about 18 seconds, but a full-refresh design crosses from minutes into quota exhaustion. The robust design is the one whose cost scales with $\Delta$, because $\Delta$ is the variable the business controls least during incidents.
+
+Edge cases beyond identity and rate limits: destination picklist fields rejecting values that were valid when the model was built, so syncs fail on a handful of rows while reporting success overall; watermark ties, where many rows share one `updated_at` timestamp and a strict greater-than filter skips the tail of the tie group forever; ordering hazards in audience syncs, where adding before removing briefly targets people who just opted out; CRM record merges that retire the external ID the warehouse keys on, orphaning future updates; consent revocation racing an in-flight sync, so suppression must be checked at send time in the destination, not only at model build time; sandbox credentials accidentally pointed at production, or the reverse, silently activating test data; and email identity subtleties — case, plus-addressing, corporate aliases — that make deterministic matching less deterministic than it looks.
+
+Decision rules: if $\Delta$ is a small fraction of $N$, then use diff-based incremental sync with periodic full reconciliation, because cost should scale with change, not audience size. If the destination cannot delete, then write an explicit inactive flag and filter on it in every downstream use, because additive-only audiences accumulate the churned and the opted-out. If match rate drops beyond a set threshold, then halt activation and alert rather than syncing the matched subset, because partial activation is biased activation. If freshness demand is tighter than model lag plus sync duration, then fix the source model's cadence first, because scheduling syncs more often cannot recover staleness baked into the model. If a field could harm a customer when wrong — credit status, suppression, eligibility — then require validation gates and human-visible diffs before activation, because reverse ETL publishes warehouse errors into customer-facing systems.
+
+### Sources
+
+- [Hightouch documentation — data activation concepts](https://docs.hightouch.com/getting-started/concepts)
+- [Salesforce Bulk API developer guide](https://developer.salesforce.com/docs/atlas.en-us.api_asynch.meta/api_asynch/)
+
 ## Cheat sheet
 
 - Warehouse truth → operational tools via governed, incremental, idempotent syncs.

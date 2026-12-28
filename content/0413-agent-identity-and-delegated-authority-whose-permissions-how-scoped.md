@@ -68,6 +68,36 @@ Consent UX is part of the security design: grant requests must state scope, dura
 **Q: Standing vs per-task grants?** A: Per-task by default; standing grants explicit, visible, revocable, monitored.
 **Q: Revocation speed?** A: Gateway-enforced checks so revocation takes effect immediately, not at token expiry.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Intersection maths and grant lifetime
+Effective authority is an intersection, so adding a principal can only narrow it when checks are implemented correctly: $P_{eff}=P_{agent}\cap P_{grant}\cap P_{resource}$. The failure mode is union by accident, where any one credential suffices. Lifetime multiplies exposure similarly to call rate: a stolen or misused grant usable for $T$ hours at $r$ actions/hour permits up to $rT$ actions. Shortening expiry from $24$ hours to $30$ minutes cuts that bound $48\times$ without changing scopes. Refresh should require fresh task context, not silent extension.
+
+$$
+\text{max actions}\le rT,\qquad
+P_{child}\subseteq P_{parent},\qquad
+\text{scope area}\approx \text{resources}\times\text{verbs}\times T
+$$
+
+Scope area is a useful review heuristic. A grant covering $10{,}000$ records, four verbs, and $24$ hours is not comparable to one covering $20$ records, one verb, and one hour, even if both are described as email access. Quantifying scope area lets reviewers rank grants and spot maximal defaults.
+
+### A second example: clinical trial document agent
+Hypothetical: an agent assembles regulatory packets from trial folders. A coordinator grants read access to one study's $1{,}800$ documents, draft creation in a submission workspace, and no external sending, for $3$ hours. A subagent checking signatures receives read access to $240$ signature pages for $30$ minutes. Scope-area ratio is roughly $(1800\times2\times3)/(240\times1\times0.5)=90$, so the child grant is ninety times narrower by this heuristic. Sensitivity: if the parent grant is standing for $30$ days instead of $3$ hours, time factor rises $240\times$ and dominates every other scoping decision; convenience has quietly converted a task grant into ambient authority. If external sending is added for one regulator address, verb risk changes qualitatively despite tiny scope area, because irreversible disclosure is not linear in record count. Decision design must therefore combine quantitative scope with verb severity tiers. If revocation propagates in $5$ seconds versus token expiry of $3$ hours, incident exposure falls from up to $10{,}800$ seconds of action to $5$, provided gateways check revocation rather than trusting cached tokens.
+
+Cross-org delegation adds chain length: each hop should attenuate and be independently verifiable, otherwise the final server sees only the last agent and cannot judge original authority.
+
+### Edge cases
+Group membership changes can widen resource policy after grant issuance. Clock skew extends token validity. Audience confusion lets a token minted for a read API be replayed at a write API. Consent screens that bundle unrelated scopes manufacture over-privilege. Break-glass access without expiry becomes the normal path. Service accounts shared across agent versions destroy attribution even when grants are narrow.
+
+### Decision rules
+If a grant lifetime exceeds task duration by more than $2\times$, then shorten it or require renewal with context. If a verb is irreversible or external-facing, then require per-action approval regardless of scope area. If child scope is not a strict subset of parent scope, then reject delegation automatically. If revocation cannot take effect within $60$ seconds at gateways, then treat tokens as standing credentials and scope them accordingly. If more than $25\%$ of grants use maximal scope, then fix consent defaults and scope options before blaming users.
+
+Consent quality can be measured. Track how often users narrow requested scopes, how long grant screens are read, revocation frequency, and whether standing grants accumulate unused. If nobody ever narrows a grant, choices are probably incomprehensible or defaults are doing the deciding. Delegation receipts should be user-visible: who granted what, to which agent, for which task, and what actions followed. That receipt supports disputes and teaches users the real authority they confer. Emergency access should be rare, time-boxed, independently approved, and reviewed after use; if break-glass exceeds a small fraction of actions, normal grant design is failing.
+
+### Sources
+- [RFC 8693: OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693)
+- [RFC 6749: The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749)
+
 ## Cheat sheet
 - Agent has own identity; acts under scoped, expiring, revocable user grants.
 - Effective permission = agent ∩ grant ∩ resource policy.

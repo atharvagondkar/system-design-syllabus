@@ -81,6 +81,41 @@ Moving right buys isolation and control with operational cost; the product must 
 
 Data residency and deletion cut across every model: shared tenants need provable per-tenant export and erasure from shared tables, indexes, and backups, while dedicated and customer-cloud tiers need the same proof within their boundary. Designing tenant-scoped deletion from the first schema decision is far cheaper than retrofitting it when the first enterprise customer or regulator asks for evidence.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Shuffle sharding bounds shared fate
+
+Cell partitioning limits blast radius coarsely; shuffle sharding refines it. With $W$ shared workers and each tenant assigned a random subset of $k$ workers, the probability that two given tenants share exactly the same subset is
+
+$$
+P_{same}=\frac{1}{\binom{W}{k}},\qquad E[\text{shared workers}]=\frac{k^2}{W}
+$$
+
+For $W=64$ workers and $k=4$, there are $\binom{64}{4}=635{,}376$ possible subsets, so identical assignment is negligible, and expected overlap is only $0.25$ workers. A single abusive tenant saturating its $4$ workers can still affect tenants sharing those workers, but each victim retains $3$ unaffected workers on average, degrading capacity rather than denying service. Contrast plain pooling, where one tenant can saturate the whole fleet, and full siloing, where cost per tenant is highest. The derivation also warns against small $W$: with $W=12$ and $k=4$, expected overlap rises to $1.33$ workers and subset diversity falls to $495$, so noisy-neighbour protection weakens sharply at small scale.
+
+### A second market: accounting software for firms
+
+Consider accounting software serving $6{,}500$ small firms on pooled infrastructure and $90$ larger practices demanding dedicated databases. Pooled platform cost is hypothetically USD $48{,}000$ monthly, about USD $7.40 per small firm before usage. Dedicated database tenants cost USD $310$ monthly each in infrastructure plus roughly $2$ hours of fleet operations monthly at USD $90$ per hour, totalling about USD $490$ per practice, sixty-six times the pooled unit cost. Sensitivity: if dedicated tenants grow from $90$ to $400$ without automation, operations time reaches $800$ hours monthly, about five engineers doing nothing but fleet care, and patch rollout across $400$ databases at $20$ per day takes $20$ working days. Automating provisioning, backup verification, and patching to $15$ minutes of human time per tenant monthly cuts that to $100$ hours and makes the tier viable. If instead pooled tenants double to $13{,}000$, unit cost roughly halves until database write contention forces cell splitting, at which point cost steps up discretely rather than smoothly.
+
+### Isolation failures beyond the database
+
+Search indexes, caches, and analytics pipelines often lag the primary store in tenant scoping, leaking through autocomplete or aggregate reports. Background jobs that iterate all tenants with a single privileged credential turn one bug into a cross-tenant incident. Model fine-tuning or prompt caches shared across tenants can memorise and regurgitate another tenant's data. Deletion requests expose copies in backups, replicas, and eval datasets that shared-schema designs struggle to erase provably. Pricing fails quietly too: enterprise tenants consuming pooled model quota at flat rates subsidise themselves from small tenants until margins invert.
+
+### Tenancy thresholds
+
+- If a tenant regularly exceeds $10\%$ of shared database or model quota, then move it to a dedicated cell or price the consumption explicitly.
+- If dedicated-tenant operations exceed $30$ human minutes per tenant monthly, then automate fleet tasks before selling more siloed deals.
+- If patch rollout across dedicated installs exceeds $10$ working days, then invest in fleet automation or reduce supported versions.
+- If isolation tests cannot prove tenant scoping in caches, indexes, jobs, and logs, then block enterprise onboarding until they can.
+- If customer-cloud operating cost exceeds $3\times$ the pooled unit cost, then require contract pricing that names that premium explicitly.
+
+Migration between tiers must be designed before it is needed: moving a tenant from pooled to dedicated storage requires export, transformation, verification, and cutover with rollback, ideally rehearsed on a synthetic tenant quarterly. Without that path, the first enterprise customer demanding isolation triggers a bespoke project under contract deadline, and the resulting one-off tooling becomes permanent operational debt for every later migration. Tier movement is a product feature, not a professional-services favour.
+
+### Sources
+
+- [AWS SaaS tenant isolation](https://docs.aws.amazon.com/whitepapers/latest/saas-architecture-fundamentals/tenant-isolation.html)
+- [Azure multitenant storage and data approaches](https://learn.microsoft.com/en-us/azure/architecture/guide/multitenant/approaches/storage-data)
+
 ## Cheat sheet
 
 - Tenancy = what customers share: compute, data, failure, fate.

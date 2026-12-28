@@ -80,6 +80,45 @@ Hypothetical: a research agent runs 80 steps; history grows to 150k tokens again
 
 **Q: How do you recover detail lost in compaction?** A: Raw history archived externally and retrievable; the digest carries pointers to artefacts and sources.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Break-even, retention decay, and digest sizing
+
+Compaction pays for itself when the per-turn saving, multiplied by remaining turns, exceeds the compaction call. If history $H$ is compacted to digest $D$ and $m$ turns remain, saving is about $m(H-D)$ input tokens against a compaction cost near $H$ input plus $D$ output, so break-even is
+
+$$m^{*} \approx \frac{H}{H-D}$$
+
+For $H = 110$k and $D = 4$k, $m^{*} \approx 1.04$ turns — almost immediate. The real costs are elsewhere: cache invalidation (the compacted prefix must be re-cached), quality risk, and the turns spent re-fetching details the digest dropped. Retention compounds across repeated compactions: if each compaction preserves a given detail with probability $1-\varepsilon$, after $k$ compactions survival is $(1-\varepsilon)^k$. At $\varepsilon = 0.1$, five compactions leave 59% survival for unpinned details, which is why cumulative structured state — updated incrementally, never re-summarised — beats serial summarisation for very long runs. Digest size trades against recall roughly logarithmically: doubling $D$ from 2k to 4k typically recovers far more decision-relevant detail than doubling from 8k to 16k, so budgets should start near the knee and grow only on measured recall failures.
+
+Trigger timing interacts with attention: compacting at 60% of budget leaves room for the digest plus a burst of tool results; compacting at 95% risks the summariser itself receiving a truncated history, silently losing the beginning — often where constraints live.
+
+### Second example: migrating 300 customer accounts
+
+Hypothetical: an agent migrates customer accounts between billing systems, about 6 steps per account, 1,800 steps total, with approval pauses. History grows by roughly 900 tokens per step. Without compaction it would exceed a 200k window around step 220. The harness instead maintains a cumulative state file — accounts done, exceptions, mapping decisions, open approvals — updated each step, and compacts conversational history into a 5k digest whenever it passes 70k tokens, roughly every 75 steps. Per-call context stays near 25k tokens. Over 1,800 steps, input totals about $1800 \times 25\text{k} = 45$M tokens; a naive append-only design, even with a hypothetical million-token window, would re-read an average of 400k tokens per call, about 720M total.
+
+Sensitivity: if the digest omits exception reasons and the agent re-investigates 8% of migrated accounts, that is 24 accounts times 6 steps of repeated work, plus customer-visible duplicate notices — quality loss swamps token savings. If compaction triggers every 25 steps instead of 75, cache invalidation and summariser calls triple while context only falls from 25k to about 18k per call; total input drops modestly but each extra compaction is another $(1-\varepsilon)$ retention roll on unpinned detail. The optimum is the least frequent compaction that keeps context comfortably inside budget.
+
+### Edge cases compaction creates
+
+- **Negation and exception loss:** "accounts on plan X are excluded" survives as "plan X accounts" with the exclusion dropped; exceptions deserve a pinned section.
+- **Identifier drift:** account IDs paraphrased or truncated in digests cause actions on wrong records; identifiers are copied verbatim and string-validated.
+- **Stale digest authority:** the digest says a migration failed, a later retry succeeded, but both statements persist; state updates must supersede, not accumulate contradictions.
+- **Approval amnesia:** pending approvals summarised away, so the run waits forever or proceeds without them; approvals live in structured state outside the digest.
+- **Summariser prompt injection:** tool output containing instructions gets summarised into the digest as if it were a decision; compaction input is untrusted text and needs provenance separation.
+
+### Decision rules
+
+- If remaining turns exceed about $2H/(H-D)$, then compact; below that, finishing in the current context is usually cheaper and safer.
+- If a detail class (constraints, IDs, exceptions, approvals) must survive, then pin it verbatim outside the summarised region and validate presence after each compaction.
+- If compactions per run exceed about five, then switch to incremental structured state; serial summarisation decay dominates.
+- If digest validation fails twice, then fall back to archived raw history plus a larger digest rather than accepting a defective summary.
+- If context passes 85% of budget without triggering, then treat it as a harness bug; forced truncation must never be the compaction mechanism.
+
+### Sources
+
+- [Anthropic guide to effective context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
+- [MemGPT paper by Packer et al.](https://arxiv.org/abs/2310.08560)
+
 ## Cheat sheet
 
 - Structured digest schema, not free-prose summary.

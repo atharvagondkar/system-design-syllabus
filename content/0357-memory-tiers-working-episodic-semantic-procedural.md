@@ -78,6 +78,45 @@ Hypothetical: a personal work assistant across 200 sessions. Working memory hold
 
 **Q: Where does procedural memory live?** A: Reviewed skill files and templates, versioned like code — not auto-extracted from chats.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Retrieval scoring and the write-precision problem
+
+A practical memory read scores candidates by combining similarity, recency, and importance, for example
+
+$$\text{score} = \beta_1 \cdot \text{sim}(q, m) + \beta_2 \cdot e^{-\Delta t / \tau} + \beta_3 \cdot \text{importance}(m)$$
+
+with injection only above a threshold $\theta$. The threshold matters more than the weights: below it, injecting nothing beats injecting the least-irrelevant memory, because a wrong memory is followed with the same confidence as a right one. On the write side, suppose extraction stores candidate facts with precision $\phi$ (fraction actually true and durable). After $N$ stored facts, expected false facts are $(1-\phi)N$, and retrieval surfaces them at roughly their share of the store. At $\phi = 0.9$ and $N = 2{,}000$ facts about a user, about 200 false facts circulate — extraction precision, not storage capacity, is the binding constraint. Raising $\phi$ by confirming low-confidence facts with the user, or by requiring two independent mentions before promoting an episodic observation to semantic fact, trades recall for trustworthiness.
+
+Forgetting has arithmetic too. If facts become stale at rate $\mu$ per month and are never expired, a fact of age $t$ is stale with probability near $1 - e^{-\mu t}$; a store with 5% monthly staleness and no supersession is roughly a quarter stale within a year, and retrieval cannot distinguish stale from current without timestamps.
+
+### Second example: engineering support copilot across projects
+
+Hypothetical: a copilot supports 40 engineers across 12 services over six months, accumulating 9,000 episodic records (incident threads, design discussions) and 3,500 semantic facts (service owners, deployment quirks, team preferences). Semantic facts injected per session average 350 tokens. Episodic retrieval returns at most 4 records above threshold, about 1.6k tokens. A query about a flaky deployment retrieves the March incident episode plus the semantic fact that the service migrated to a new deploy system in May, correctly attributing the flakiness to the old pipeline.
+
+Sensitivity: lower the injection threshold so 8 episodes are always injected, and per-session memory tokens rise to about 3.5k while stale-episode errors climb — in a labelled eval, suppose wrong-context answers rise from 3% to 9% because pre-migration episodes outvote current facts. Raise extraction aggressiveness so semantic facts grow to 8,000 with precision dropping from 0.92 to 0.8, and expected false facts jump from about 280 to 1,600; the copilot begins confidently naming wrong service owners. The cheaper fix in both directions is governance: supersession links, owner confirmation for high-impact facts, and threshold tuning on labelled recall tests.
+
+### Edge cases across tiers
+
+- **Procedural contamination:** a one-off workaround from an incident is saved as a skill and applied forever; procedural writes need review and expiry.
+- **Episodic over-generalisation:** one bad deploy becomes "deploys always fail on Fridays" in semantic memory without statistical support.
+- **Identity confusion:** facts about a team are stored as facts about a person, then surface in the wrong context after reorganisation.
+- **Deletion incompleteness:** a user deletes a fact, but episodic records and embeddings derived from it remain retrievable; deletion must cascade across tiers.
+- **Confidence without calibration:** extractor confidence scores that are never validated against outcomes become decorative numbers.
+
+### Decision rules
+
+- If retrieval precision on labelled queries is below 0.7, then raise the injection threshold before adding more memory; silence beats confident noise.
+- If a fact would change behaviour materially (owner, deadline, permission), then require confirmation or two independent sources before promoting it to semantic memory.
+- If a semantic fact has no timestamp or provenance, then treat it as episodic-grade evidence, not as current truth.
+- If episodic records older than their domain's staleness horizon are retrieved, then label their age in context so the model can discount them.
+- If procedural memory changes, then version and review it like code, with rollback; never auto-update skills from single sessions.
+
+### Sources
+
+- [Packer et al. — MemGPT (original paper)](https://arxiv.org/abs/2310.08560)
+- [Park et al. — Generative Agents (original paper)](https://arxiv.org/abs/2304.03442)
+
 ## Cheat sheet
 
 - Working = context window; episodic = dated events; semantic = distilled facts; procedural = skills.

@@ -77,6 +77,37 @@ The overlap is roughly 80%: identity, encryption, redundancy, observability, cos
 
 **Q: How often should reviews happen?** A: Quarterly for critical workloads and at major architecture changes; automated advisor checks run continuously between human reviews.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Scoring findings so sequencing is arithmetic
+
+A review produces more findings than a quarter can fix, so rank by expected loss reduction per unit effort. For finding $i$ with annual incident probability $p_i$, loss per incident $\ell_i$ (credits, churn, regulatory exposure), risk-reduction fraction $\rho_i$ from the fix, and effort $e_i$ in engineer-weeks:
+
+$$\text{priority}_i = \frac{p_i \, \ell_i \, \rho_i}{e_i}$$
+
+This expected-value-per-week ranking routinely inverts pillar order: a boring backup-restore gap on a revenue system outranks an elegant performance finding. Evidence quality enters as a discount — a finding asserted without measurement carries wider uncertainty on $p_i$, so the review should spend its first week converting the top five assertions into measurements (drill timings, error-budget burn, key ages) before committing remediation budget. There is also a portfolio effect: findings sharing a root cause, such as no infrastructure as code, should be bundled, because fixing the cause retires several $\rho_i$ terms for one $e_i$. Conversely, double-counting the same outage across reliability and operational-excellence findings inflates its priority; assign each loss scenario to exactly one finding.
+
+### Second example: a claims platform review, sensitivity on probability
+
+Hypothetical: an insurance claims platform review surfaces four high findings. (1) Single-AZ database: $p = 0.25$/yr, $\ell = $ USD 600k, $\rho = 0.85$, $e = 6$ weeks, priority $= 0.25 \times 600 \times 0.85 / 6 \approx $ USD 21.3k per week. (2) Untested restores: $p = 0.10$, $\ell = $ USD 900k, $\rho = 0.7$, $e = 2$, priority USD 31.5k per week — the drill programme goes first despite being "just testing". (3) Idle non-production spend of USD 18k monthly: certain saving, $\rho = 0.8$, $e = 1$, priority USD 172.8k per week annualised, so it is done immediately by whoever is free. (4) Long-lived admin keys: $p = 0.03$, $\ell = $ USD 2M, $\rho = 0.9$, $e = 3$, priority USD 18k per week. Sensitivity: if the database incident probability is really $0.08$ because the AZ record is clean, its priority falls to USD 6.8k and key rotation jumps ahead; if regulators would fine USD 5M over the key finding, its priority triples to USD 45k and it leads the queue. The ranking is only as honest as $p$ and $\ell$, which is why the review records who supplied each number.
+
+### How reviews decay
+
+Findings closed by ticket status rather than re-test reappear next cycle wearing new wording. Advisor-tool output pasted into the report inflates finding counts with configuration trivia while architectural risks go unlisted. Reviewing only the flagship workload leaves the acquired subsidiary's estate unexamined for years. Risk acceptances without expiry dates become permanent by inertia. Scores averaged across pillars hide a single catastrophic pillar behind five healthy ones — report the minimum, not the mean. Finally, a review cadence tied to the calendar rather than to change misses the redesign that invalidated last quarter's conclusions. Reviewers who also own the remediation budget tend to soften findings, so separating assessment from funding, even informally, measurably sharpens the report. Publishing closure evidence where other teams can reuse it turns one workload's fix into a reusable pattern.
+
+### Decision rules
+
+- If a finding's priority exceeds twice the median, then schedule it this quarter with a named owner or record explicit risk acceptance.
+- If evidence for a high finding is older than $90$ days, then re-measure before funding remediation.
+- If two findings share a root cause, then bundle them and rank the bundle once.
+- If any pillar contains an unmitigated customer-commitment risk, then report the workload red regardless of other pillars.
+- If a risk acceptance passes its expiry date, then it returns to the finding list automatically at the next review.
+
+### Sources
+
+- [AWS Well-Architected Framework welcome](https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html)
+- [Microsoft Azure Well-Architected Framework](https://learn.microsoft.com/en-us/azure/well-architected/)
+
 ## Cheat sheet
 
 - AWS: 6 pillars, sustainability included, domain lenses. GCP: 6 areas incl. system design. Azure: 5 pillars.

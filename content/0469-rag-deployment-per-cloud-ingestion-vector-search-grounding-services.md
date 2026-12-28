@@ -81,6 +81,41 @@ Managed services win on time-to-first-answer; self-assembly wins when ranking qu
 
 **Q: Why hybrid search?** A: Vector search misses exact identifiers and rare terms; BM25 catches them. Fusion plus reranking beats either alone on enterprise corpora.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Index memory is a graph problem, not just vectors
+
+Approximate nearest-neighbour indexes store more than embeddings. For $N$ chunks with dimension $d$, scalar-quantised vectors of $q$ bytes per dimension, and an HNSW graph with mean degree $M$, memory is roughly
+
+$$
+Mem \approx N\,(d\,q + M \times 4 + m_{meta})
+$$
+
+where $4$ bytes store each neighbour identifier and $m_{meta}$ covers ACL groups, timestamps, and document pointers. With $N=40$ million chunks, $d=1024$, int8 quantisation $q=1$, $M=32$, and $120$ bytes of metadata, each chunk costs about $1{,}272$ bytes, totalling roughly $51$ GB before replication. Keeping float32 vectors instead raises the vector term to $4{,}096$ bytes and total memory beyond $170$ GB. Quantisation therefore decides whether the index fits on two large nodes or needs a sharded cluster, at some recall cost that must be measured, not assumed. ACL metadata is not optional overhead: filtering inside the query requires those fields resident or efficiently reachable, and stripping them to save memory reintroduces post-filter leakage.
+
+### A second corpus: equipment maintenance manuals
+
+Consider $1.2$ million maintenance PDFs averaging $35$ pages, chunked into about $90$ chunks each, giving $108$ million chunks. Embedding at a hypothetical USD $0.02$ per million tokens, with $650$ tokens per chunk, the corpus holds about $70$ billion tokens and initial embedding costs near USD $1{,}400$, surprisingly small beside index hosting. Ingestion throughput binds harder: parsing and OCR at $8$ pages per second per worker means $42$ million pages need about $1{,}460$ worker-hours, so $100$ workers finish in roughly $15$ hours if source storage keeps up. Sensitivity: if chunk size halves to improve precision, chunk count doubles to $216$ million, index memory roughly doubles, and query-time candidate scoring grows, while embedding token volume rises only by overlap, perhaps $15\%$. If instead the embedding dimension doubles from $1024$ to $2048$ for a small recall gain, memory again doubles with no change in chunk count. Both sensitivities point the same way: evaluate chunking and dimension changes on memory-adjusted recall, such as recall@10 per GB of index, rather than recall alone.
+
+### Where retrieval quietly rots
+
+Near-duplicate chunks from revised manuals crowd the top results, so deduplication by document version and section heading matters as much as embedding quality. Hybrid fusion weights tuned on English queries may fail on part numbers, error codes, and units, which behave like exact-match tokens. Rerankers trained on web text can demote tables whose meaning lives in row and column headers; include table chunks in the eval set explicitly. Permission changes are a freshness problem too: a document whose ACL tightens must disappear from retrieval immediately, even if its content is unchanged, so ACL updates need their own high-priority path. Finally, citation markers can point to chunks the model did not actually use; verify citations by checking lexical or entailment overlap between claim and cited chunk.
+
+### Operating thresholds
+
+- If recall@10 falls by more than $2$ points after quantisation, then keep higher-precision vectors for the affected corpus segment or add reranking depth.
+- If index memory per million chunks exceeds your node budget by $25\%$, then reduce dimension or chunk count before sharding blindly.
+- If ACL-tightening changes take longer than $15$ minutes to affect retrieval, then treat that as a security defect, not a freshness miss.
+- If duplicate or superseded chunks exceed $10\%$ of top-$10$ results in evals, then fix versioning and deduplication before tuning embeddings.
+- If ingestion lag p95 exceeds the freshness SLO twice in a week, then scale parsing workers separately from embedding capacity.
+
+Query-time filtering also interacts with candidate generation: a highly selective ACL filter applied after approximate search can return almost nothing, so indexes need filter-aware traversal or oversampling factors tuned per tenant size, measured on the smallest permission groups rather than the average user.
+
+### Sources
+
+- [Azure AI Search vector search overview](https://learn.microsoft.com/en-us/azure/search/vector-search-overview)
+- [Amazon OpenSearch Service k-NN search](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/knn.html)
+
 ## Cheat sheet
 
 - RAG production = ingestion, ACL-filtered retrieval, freshness, deletion, evals.

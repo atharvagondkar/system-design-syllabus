@@ -64,6 +64,38 @@ Treating status messages as artefacts, so automation consumes chatter as deliver
 **Q: Auth-required vs failed?** A: Auth-required is resumable pause for credentials/consent; failed is terminal.
 **Q: Duplicate message send on retry?** A: Client message IDs with server dedupe; task creation idempotent per key.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### State dwell time is the real lifecycle metric
+
+The named states, from `TASK_STATE_SUBMITTED` through working, input-required and auth-required to the terminal completed, failed, canceled and rejected, matter less as labels than as dwell-time buckets. Total task latency decomposes as
+
+$$
+T_{\mathrm{task}}=T_{\mathrm{queued}}+T_{\mathrm{working}}+n_{\mathrm{input}}\,T_{\mathrm{wait,human}}+n_{\mathrm{auth}}\,T_{\mathrm{wait,auth}}
+$$
+
+where the human and auth waits are outside the agent's control yet dominate wall-clock time. Measuring each term separately prevents two classic misdiagnoses: blaming an agent for slowness caused by unanswered clarifications, and excusing a slow agent because clarifications hide its working time. History growth has its own arithmetic. If each message averages $m$ bytes and a context accumulates $k$ messages across tasks, returning full history costs $k m$ per fetch, quadratic in conversation length across repeated fetches. Artefacts should not ride along in that growth: they are deliverables with identity, media type and retention, fetched deliberately, while messages are the negotiation that produced them. ContextId is the grouping key that makes this accounting possible, and also the privacy boundary that decides which prior messages an agent may legitimately reuse.
+
+### Mortgage underwriting with clarification loops
+
+Take a hypothetical lender delegating income verification to a specialist agent. A task enters working, then input-required asking for a missing payslip, then working again, then auth-required while the applicant consents to a bank-data pull, and finally completes with an artefact containing the verified income figure and evidence references. Suppose median working time is 4 minutes, each input round waits a median of 3 hours for the applicant, and 35% of tasks need one round while 10% need two. Expected human wait is $(0.35+0.10)\times 3$ hours if those are probabilities of at least one and at least two rounds, about 1.35 hours, dwarfing the 4 minutes of agent work. Sensitivity: cutting clarification need by pre-validating documents before delegation, say to 15% and 3%, reduces expected wait to roughly 0.54 hours, a bigger product win than halving agent working time. Reusing the same contextId for a follow-up affordability task lets the agent reuse verified income; starting a fresh context for a different applicant is not tidiness but a confidentiality requirement, since constraint bleed here means leaking one person's finances into another's assessment.
+
+### Lifecycle traps in production
+
+Clients that treat a status message as the deliverable will automate on chatter, so artefact presence, not message tone, should trigger downstream steps. Input-required without expiry leaves tasks and their reserved resources hanging; auth-required needs the same discipline plus a clear resumption path. Cancellation is cooperative, so a client that immediately starts a replacement task may pay for two agents working the same problem unless it waits for the terminal state or accepts the overlap cost explicitly. Rejected and failed must stay distinct, because rejection signals policy or scope refusal where retrying unchanged is pointless, while failure may be transient. History returned by default can leak sensitive prior turns into logs and prompts; request it explicitly, cap it, and redact. Artefact streaming with append semantics needs chunk identity, or a reconnect duplicates sections of a deliverable. Metrics per state, especially input-required frequency per skill, reveal whether an Agent Card promises more autonomy than the agent delivers.
+
+### Rules keyed to the state machine
+
+- If human wait dominates $T_{\mathrm{task}}$, then invest in pre-delegation validation and better first messages before optimising agent speed.
+- If a follow-up needs prior constraints, then reuse the contextId; if the subject or sensitivity changes, then start a new context without exception.
+- If a task sits in input-required or auth-required past its expiry, then terminate it and release reservations rather than letting it linger.
+- If downstream automation consumes results, then trigger on artefacts with validated schema and checksum, never on status messages.
+- If rejection rates rise for a skill, then fix the card's stated scope or the client's targeting instead of retrying identical delegations.
+
+### Sources
+- [Agent2Agent protocol specification](https://a2a-protocol.org/dev/specification/)
+- [Agent2Agent protocol specification 0.3.0](https://a2a-protocol.org/v0.3.0/specification/)
+
 ## Cheat sheet
 - States: submitted, working, input/auth-required, completed/failed/canceled/rejected.
 - Messages = conversation; artefacts = deliverables; contextId groups collaboration.

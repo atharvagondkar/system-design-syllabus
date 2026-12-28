@@ -81,6 +81,38 @@ Caching authenticated/personalised responses in shared caches (data leak); cache
 
 **Q: Multi-region cache coherence?** A: Accept regional staleness with TTLs, replicate invalidation events, or pin writes to one region; strong coherence defeats the purpose.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Staleness probability and the real cost of a TTL
+
+For a cached value updated as a Poisson process at rate $u$ and cached with TTL $\tau$, the probability that a random read is stale is approximately
+
+$$\Pr[\text{stale}] \approx 1 - \frac{1 - e^{-u\tau}}{u\tau}, \qquad \text{origin QPS} = \lambda (1-h)$$
+
+where $h$ is hit ratio and $\lambda$ request rate. When $u\tau$ is small, staleness grows roughly as $u\tau/2$: doubling TTL doubles stale reads while hit-ratio gains flatten, because most hits already occur early in the TTL window for popular keys. Origin shielding (CloudFront Origin Shield, Cloud CDN, Front Door) changes $h$ structurally by collapsing misses from many edge locations into one origin fetch per TTL window, so effective origin load for a hot object approaches $1/\tau$ fetches per second regardless of edge count. The same maths explains purge storms: invalidating a popular object everywhere simultaneously converts $h$ to zero at every edge at once, and origin load spikes to full $\lambda$ until caches refill.
+
+### Second example: live sports scores
+
+Take a hypothetical live-scores service: $2$ million concurrent viewers polling match state every $15$ seconds gives $\lambda \approx 133{,}000$ requests/second for perhaps $40$ concurrent matches. Caching each match state at the CDN with $\tau=5$ seconds and stale-while-revalidate yields origin load near $40/5 = 8$ fetches/second with origin shield, while viewers see scores at most about $5$ seconds stale — acceptable when broadcast delay is already $30$ seconds. Sensitivity: cutting TTL to $1$ second for a premium low-latency tier raises origin fetches to $40$/second, still trivial, but only because the object count is tiny; if the cached object becomes per-user fantasy-team state with $2$ million distinct keys, hit ratio collapses toward the repeat-read rate within $5$ seconds and origin load returns to a large fraction of $133$k QPS. The Redis tier behind the origin then matters: caching match aggregates with jittered $2$-second TTLs absorbs origin fetches, but a goal event invalidating all $40$ keys at once, exactly when polling spikes, is the stampede scenario to rehearse with request coalescing.
+
+### Edge cases that leak or lie
+
+Cache keys that omit language, currency, or experiment variant serve one cohort's response to another. Signed URLs cached by intermediaries outlive their intended audience. Error responses cached during an origin outage extend the outage at the edge after the origin recovers. Redis eviction under memory pressure silently converts a cache into a partial database if writes were assumed durable. Multi-region active-active caches with independent TTLs present different prices or scores by geography, which users screenshot and compare.
+
+### Decision rules
+
+- If $u\tau > 0.1$ for correctness-sensitive data, then shorten TTL or add purge-on-write; stale-read probability is already near $5\%$.
+- If distinct cache keys approach request volume, then CDN caching will not save the origin; redesign keys toward shared objects or move caching to Redis.
+- If a purge touches objects serving over $10\%$ of traffic, then stagger invalidation or pre-warm, never purge everything at peak.
+- If personalised fields exist in a response, then split shared shell from private fragments before enabling shared caching.
+
+Cache warming deserves a line in deployment runbooks. After a failover, a mass purge, or a key-format change, hit ratio starts near zero and origin load equals full request rate, which can take down the very tier the cache exists to protect. Warming strategies include replaying recent popular keys from access logs, ramping traffic gradually to a cold region, and keeping a stale copy servable while revalidation proceeds. Size origins for a defined cold-cache scenario — for example $3\times$ normal miss traffic for $15$ minutes — and test it, because untested cold-cache capacity is indistinguishable from no capacity.
+
+### Sources
+
+- [Amazon CloudFront cache expiration](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Expiration.html)
+- [Google Cloud Memorystore for Redis overview](https://docs.cloud.google.com/memorystore/docs/redis/memorystore-for-redis-overview)
+
 ## Cheat sheet
 
 - CloudFront / Cloud CDN / Front Door; ElastiCache / Memorystore / Azure Managed Redis.

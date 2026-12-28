@@ -66,6 +66,38 @@ Continuation tokens without integrity protection let clients forge resumed state
 **Q: What state remains server-side?** A: Durable domain state (tasks, data) behind explicit handles; no ambient per-connection session.
 **Q: Mixed protocol versions in fleet?** A: Version declared per request; servers support a window and error clearly outside it.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### What statelessness actually trades
+
+Removing the handshake and `Mcp-Session-Id` does not delete state; it relocates state into each request and into explicit handles. Let a session-based design pay a one-off negotiation cost $A$ plus small per-call metadata $m$, amortised over $k$ calls, while the stateless design repeats fuller metadata $M$ per call and occasionally pays an MRTR round trip. The wire overhead comparison is roughly
+
+$$
+\text{session: } A + k m \qquad\text{versus}\qquad \text{stateless: } k M + r\,C_{\mathrm{MRTR}}
+$$
+
+where $r$ is the number of input-required rounds. For long sessions with tiny calls, stateless metadata is the larger term, which is the honest cost. What it buys is scheduling freedom: with no affinity, the probability that a given call lands on a sick replica is just that replica's traffic share, deploys need no session draining, and autoscaling follows request rate directly. Cacheable discovery with `ttlMs` and `cacheScope` further removes repeated list calls, often a larger saving than the metadata added. The continuation in `requestState` is client-carried state, so its integrity, expiry and binding to user and tool are part of the protocol's security, not an implementation detail.
+
+### Insurance intake that needs documents mid-call
+
+Take a hypothetical motor-insurance claim tool. Most submissions complete in one call, but some need a police report number or a photo upload confirmation, which the server requests through an MRTR `input_required` result carrying `inputRequests` and opaque `requestState`; the host collects the answer and retries with `inputResponses`, echoing the state unchanged. Suppose 20,000 claims arrive daily, 18% need one extra round, and 3% need two. Expected calls per claim are $1 + 0.18 + 0.03 = 1.21$ if those percentages are of all claims needing at least one and at least two rounds respectively, so the endpoint sees about 24,200 calls rather than 20,000. Sensitivity: if a stricter fraud screen raises the figures to 45% and 15%, expected calls become 1.60 per claim, or 32,000 daily, and user-facing latency grows because each round waits on a human, not a server. That sensitivity argues for asking for likely documents up front in the tool schema when the extra-round rate climbs, reserving MRTR for genuinely conditional questions.
+
+### Edge cases created by carrying state
+
+A client can replay an old `requestState` after the underlying claim has changed, so servers should version and expire continuations and check redemption before side effects. A client can also drop the state entirely, which must be a clean restart, never a half-applied claim. Because capabilities arrive per request in `_meta`, a buggy or malicious client can claim support it lacks; the server should treat the eventual `inputResponses` as the real test and fail legibly. Mixed-version fleets add another seam: a request declaring an unsupported protocol version deserves an error listing supported versions, not silent downgrade. Cache hints cut both ways, since a generous `ttlMs` on `tools/list` delays visibility of an emergency tool withdrawal; cache scope and TTL are safety parameters. Finally, stateless replicas make request logs self-contained, but only if trace context is propagated deliberately.
+
+### Rules for the stateless design
+
+- If a tool needs information only sometimes, then use MRTR input-required rounds; if it needs the same field on over roughly a third of calls, then promote that field into the initial schema.
+- If a continuation can trigger payment, booking, or claim creation, then sign it, bind it to user and tool, expire it in minutes, and record redemption before executing.
+- If discovery responses are cached, then keep `ttlMs` short enough that revoking a dangerous tool propagates within your incident-response budget.
+- If replicas are interchangeable, then still pin durable domain state behind explicit handles such as task IDs, never in replica memory.
+- If a client declares capabilities in `_meta`, then authorise from authenticated identity anyway; declarations describe features, not trust.
+
+### Sources
+- [The 2026-07-28 MCP specification announcement](https://blog.modelcontextprotocol.io/posts/2026-07-28/)
+- [Model Context Protocol architecture overview](https://modelcontextprotocol.io/docs/draft/learn/architecture)
+
 ## Cheat sheet
 - No handshake, no sessions: version + capabilities travel per request.
 - MRTR: input_required + signed continuation; client fulfils and retries.

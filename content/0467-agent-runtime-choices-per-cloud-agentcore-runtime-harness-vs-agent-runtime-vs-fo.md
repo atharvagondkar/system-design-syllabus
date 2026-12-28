@@ -78,6 +78,39 @@ Verify current limits, session duration, concurrency, regions, before designing 
 
 **Q: What must be exportable?** A: Session history, memory, prompts, tool definitions, and traces, in open formats, tested by actually exporting.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Checkpoint economics decide the runtime
+
+A managed runtime is partly a checkpointing service. Each resumable step serialises conversation, tool results, and pending approvals; restoring replays or reloads that state. If a run takes $n$ steps, average state size is $s$ MB, and checkpointing happens every step, write volume per run is approximately
+
+$$
+V_{ckpt}=n\,s,\qquad T_{resume}\approx \frac{s}{B_{store}}+t_{cold}
+$$
+
+with $B_{store}$ the state-store bandwidth and $t_{cold}$ container or session cold-start time. For $n=40$ steps and $s=2.5$ MB, one run writes $100$ MB; at $20{,}000$ runs daily that is $2$ TB of writes, trivial in storage price but not in tail latency if each synchronous checkpoint adds $80$ ms, contributing $3.2$ seconds per run. Checkpointing every fifth step cuts that to $0.64$ seconds while risking at most four steps of repeated model calls after a crash. The optimum balances repeated-token cost against checkpoint latency: repeat cost grows with step token count, whereas checkpoint cost grows with state size, so long-context agents should checkpoint less often than tool-heavy agents with small state. Own containers let you choose this dial; managed runtimes often fix it, which is a genuine architectural difference rather than a feature-list detail.
+
+### A second workload: repository code review
+
+Consider a code-review agent handling $900$ pull requests per day, mean duration $11$ minutes including model and tool waits, peaking at $3\times$ the daily average rate. Mean arrival rate is $900/86{,}400\approx0.0104$ per second, so Little's law gives about $6.9$ concurrent sessions on average and roughly $21$ at peak. That looks small until each session holds a repository snapshot of $1.8$ GB and a sandbox: peak working set approaches $38$ GB plus per-session CPU for tests, so sandbox density, not session count, sizes the fleet. Sensitivity: if review depth doubles mean duration to $22$ minutes while arrivals stay constant, peak concurrency rises to about $42$ sessions and snapshot storage to $76$ GB, yet model-token spend per review may rise only $40\%$ because much of the extra time is test execution. A runtime priced mainly per session-second then becomes expensive for waiting on compilers, whereas own containers on spot nodes with snapshot caching on local NVMe win. Conversely, halving duration through incremental diffs makes the managed option attractive again because operational overhead dominates the small compute bill.
+
+### Failure shapes worth rehearsing
+
+Approval pauses that outlive credential lifetimes are a classic break: a human approves after six hours, but the delegated token expired after one, so resume must re-authenticate rather than replay stale authority. Streaming interfaces can mask a dead run, delivering heartbeats while no step progresses; require progress timestamps per step, not connection liveness. Sandbox snapshots leak secrets if environment variables or cloned credentials persist into reused images. Version skew matters too: a session created under prompt version $12$ resumed after deployment of version $13$ needs pinned configuration, otherwise its behaviour changes mid-task and traces become incomparable. Managed runtimes also impose maximum session durations and payload sizes that only appear with real repositories, large attachments, or verbose tool outputs.
+
+### Selection rules
+
+- If mean run duration exceeds $5$ minutes or human pauses exceed $15$ minutes, then require durable sessions with pinned configuration before considering a runtime.
+- If sandbox working set per session exceeds $2$ GB, then benchmark snapshot restore and local-disk caching; reject runtimes that re-download state on every resume.
+- If checkpoint latency adds more than $5\%$ to p95 run duration, then reduce checkpoint frequency or move state to your own store.
+- If runs are under $60$ seconds with no approvals, then plain containers are the default and managed session machinery must justify itself.
+- If session export cannot be demonstrated in a staging tenant, then treat the runtime as a lock-in decision needing explicit sign-off.
+
+### Sources
+
+- [Amazon Bedrock AgentCore overview](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html)
+- [Microsoft Foundry capability reference](https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference)
+
 ## Cheat sheet
 
 - Runtime = loop + sessions + tools + sandbox + traces + budgets.

@@ -80,3 +80,34 @@ Strong answers: registry with pinned definitions and re-approval, identity + tok
 - AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html
 - Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
 - Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference
+
+## Deep dive — derivations, edge cases and decision rules
+
+### Context budget and policy-check cost
+Tool definitions consume model context before any work begins. If each visible tool costs $180$ tokens of name, description, and schema, showing $120$ tools costs $21{,}600$ tokens per request. At $2$ million requests/day, that is $43.2$ billion definition tokens daily, mostly repeated. Filtering to $12$ relevant tools cuts this to $2{,}160$ tokens per request and $4.32$ billion daily, while also reducing selection confusion. Gateway design is therefore partly a context-economics problem: registry size must not translate into prompt size.
+
+$$
+\text{definition tokens}=T_{visible}\times \bar{s},\qquad
+\text{daily cost}\propto \text{requests}\times T_{visible}\times \bar{s}
+$$
+
+Policy cost scales differently. Auth, scope checks, schema validation, and DLP scanning add latency per call; DLP over a $200$ KB result dominates a $2$ KB argument check. Tiering inspection by payload size and data classification keeps p95 overhead bounded. Caching policy decisions is safe only when cache keys include caller, grant, tool version, and relevant argument classes.
+
+### A second example: hospital network gateway
+Hypothetical: $9{,}000$ clinicians and agents use $85$ MCP servers for scheduling, records, billing, and research. Peak load is $140$ calls/s; mean tool latency is $420$ ms. Gateway checks add $18$ ms p95 when DLP scans arguments only, but scanning full record results raises p95 added latency to $95$ ms and CPU cost $6\times$. Sensitivity: if research agents begin exporting $5$ MB cohort files through tool results, DLP scanning becomes the bottleneck and queues form behind bulk transfers; streaming inspection, size caps, and a separate bulk-export path with approval restore interactive latency. If visible tools per clinician fall from $90$ to $15$ through role filtering, definition tokens per session drop from about $16{,}200$ to $2{,}700$, freeing context for patient history and reducing wrong-tool selection. If approval for new servers takes three weeks, shadow servers appear; a five-day standard lane plus $24$-hour read-only provisional lane changes incentives more than enforcement memos.
+
+Revocation propagation is a capacity number: policy caches with $5$-minute TTL leave up to $300$ seconds of unauthorised calls; at $140$ calls/s that is $42{,}000$ potential calls, so high-risk revocations need push invalidation.
+
+### Failure corners
+Stdio servers on laptops bypass network controls unless endpoint agents enforce gateway routing. Token brokering can mint overly broad downstream tokens if scopes are mapped lazily. Circuit breakers that fail open during gateway overload remove policy exactly under stress. Audit payloads containing clinical data become a high-value target. Tool-result DLP may redact legitimate identifiers needed for care, pushing users to unsafe workarounds.
+
+### Decision rules
+If visible tool definitions exceed $4{,}000$ tokens for a role, then filter by task and role before adding model context. If DLP adds more than $50$ ms p95 on interactive calls, then tier inspection and move bulk payloads to approved export paths. If revocation propagation exceeds $60$ seconds, then use push invalidation for state-changing tools. If server approval exceeds five business days, then create a provisional read-only lane with enhanced monitoring. If a server cannot pin definitions and emit versioned audit events, then exclude it from regulated data tiers.
+
+Gateway operations need a fast lane and a firm lane. Low-risk read-only servers with pinned definitions can receive provisional approval quickly, while state-changing or regulated servers require deeper review, load testing, and incident contacts. Publish approval status, definition diffs, and deprecation notices where developers actually work, not only in a central wiki. Measure shadow-server discovery, bypass attempts, denial rates, and time-to-approval as gateway health metrics. Client configuration management should make the gateway the easiest path: preconfigured endpoints, single sign-on, and helpful errors when tools are blocked. Security that depends on developers choosing friction will lose.
+
+Quarterly reviews should revalidate server owners, scopes, egress destinations, and definition pins, removing dormant approvals before they become forgotten attack surface inside otherwise well-governed enterprise estates.
+
+### Sources
+- [Model Context Protocol architecture](https://modelcontextprotocol.io/docs/draft/learn/architecture)
+- [RFC 8693: OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693)

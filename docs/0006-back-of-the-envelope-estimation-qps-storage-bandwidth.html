@@ -4,6 +4,9 @@
 <title>Back-of-the-envelope estimation: QPS, storage, bandwidth · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,7 +534,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="back-of-the-envelope-estimation-qps-storage-bandwidth">Back-of-the-envelope estimation: QPS, storage, bandwidth</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 1 · Interview method &amp; communication &rsaquo; <span>Back-of-the-envelope estimation: QPS, storage, bandwidth</span></nav><div class='page-meta'>1 · Interview method &amp; communication · 1,666 words · ~8 min read</div><article><h1 id="back-of-the-envelope-estimation-qps-storage-bandwidth">Back-of-the-envelope estimation: QPS, storage, bandwidth</h1>
 <blockquote>1.1 Framing the problem · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Back-of-the-envelope estimation converts product numbers (users, actions, payload sizes) into engineering numbers (queries per second, bytes stored, bits per second) using rounded arithmetic. The goal is order-of-magnitude correctness — distinguishing 500 QPS from 50,000 QPS — because that gap, not the second significant digit, decides whether one database suffices or a fleet is needed.</p>
@@ -539,7 +542,24 @@
 <p>Estimation is a lie detector for architectures. If your design routes 200,000 writes/s through a single primary, no diagram polish saves it. Conversely, showing that writes are only 40/s licenses a simple design and redirects effort to the read path. Interviewers watch the arithmetic because it reveals whether component choices are derived or recalled.</p>
 <p>Round aggressively: a day ≈ 100,000 seconds (86,400), a month ≈ 2.5M seconds, a year ≈ 31.5M seconds. Use powers of ten and keep units attached to every number.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>DAU x actions/day / 86,400 = avg QPS --x peak--&gt; peak QPS
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">DAU x actions/day / 86,400 = avg QPS --x peak</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">peak QPS</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">servers = peak / storage/day = bandwidth =</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">QPS-per-server writes x bytes QPS x payload</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Component choices + breakpoints</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>DAU x actions/day / 86,400 = avg QPS --x peak--&gt; peak QPS
                                               |
               +-------------------------------+----------------+
               v                               v                v
@@ -548,7 +568,7 @@
               |                               |                |
               +---------------+---------------+-------+--------+
                               v
-                 Component choices + breakpoints</code></pre>
+                 Component choices + breakpoints</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Core conversions:</p>
 <pre><code>avg QPS        = DAU x actions/user/day / 86,400        (~ /10^5)
@@ -601,6 +621,22 @@ metadata -&gt; DB (photo_id, owner, sizes, created_at)</code></pre>
 <p>A: Compare both: small payloads bind on QPS/CPU, large media binds on Gbps and egress cost.</p>
 <p><strong>Q: How do you handle viral spikes in estimates?</strong></p>
 <p>A: Separate steady peak (3x) from event peak (10–50x on one key); solve the latter with caching/aggregation, not fleet size.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="error-propagation-and-why-rounding-direction-matters">Error propagation and why rounding direction matters</h3>
+<p>An estimate is a product of uncertain factors, so its error is multiplicative: if DAU is uncertain by \(2\times\), actions per day by \(2\times\), and peak factor by \(1.5\times\), the QPS estimate is uncertain by up to \(6\times\) in the worst case, or about \(\sqrt{(\ln 2)^2 + (\ln 2)^2 + (\ln 1.5)^2}\) in log space if errors are independent — roughly a \(2.7\times\) one-sigma band. That derivation justifies both aggressive rounding and explicit headroom: quoting three significant figures from inputs known within a factor of two is theatre, while provisioning exactly at the point estimate has perhaps a coin-flip chance of being undersized. Round capacity inputs up and per-server capability down, so rounding errors stack toward safety. The full sizing chain for a stateless tier is</p>
+<div class="math-display">\[N_{\text{servers}} = \frac{Q_{\text{peak}}}{q_{\text{server}} \times \rho_{\text{target}}} \times \frac{z}{z-1},\]</div>
+<p>where \(q_{\text{server}}\) is measured throughput per server at acceptable latency, \(\rho_{\text{target}}\) the utilisation you are willing to run at peak (often \(0.5\)–\(0.7\)), and \(z/(z-1)\) the zone-loss factor for \(z\) zones: with three zones, losing one removes a third of capacity, so you provision \(1.5\times\) the bare requirement. Candidates routinely omit both \(\rho_{\text{target}}\) and the zone factor, understating fleet size by \(2\)–\(3\times\) while believing they added headroom.</p>
+<h3 id="second-worked-example-and-sensitivity-hypothetical">Second worked example and sensitivity (hypothetical)</h3>
+<p>Hypothetical voice-note feature: 80M DAU, \(5\%\) send one 30-second note daily, encoded at 32 kbit/s, each note heard by an average of 3 recipients, retained 1 year. One note is \(32{,}000 \times 30 / 8 = 120\) KB. Writes are \(4\text{M}\) notes/day, about \(46\)/s average and perhaps \(200\)/s peak — trivial. Ingress is \(4\text{M} \times 120\) KB \(= 480\) GB/day, roughly \(44\) Mbit/s average. Egress triples that to about \(1.44\) TB/day. Storage for a year is \(480 \times 365 \approx 175\) TB raw, about \(525\) TB at replication factor three, before any transcoded variants. Sensitivity: if the codec were uncompressed-quality audio at \(256\) kbit/s, every byte figure multiplies by eight and storage exceeds \(4\) PB replicated, flipping the design toward aggressive transcoding and tiered retention; if notes are deleted after listening, retention collapses from a year to days and storage stops mattering entirely. The estimate's job is to reveal that retention policy and codec choice, not QPS, are the decisions worth discussing — a conclusion invisible until the arithmetic is done.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Estimates fail by omission more than by arithmetic. Egress is forgotten while ingress is computed, yet cloud billing and CDN necessity live on the egress side. Retry amplification is omitted: at a \(10\%\) timeout rate with one retry each, offered load rises by about \(11\%\), and under overload the retry fraction climbs, feeding the collapse it responds to. Index and metadata overhead is omitted, turning a storage figure \(4\)–\(6\times\) too small once replication and secondary indexes land. Growth is omitted: a system sized for today's DAU with \(10\%\) monthly growth needs \(3.1\times\) capacity in a year, so state the date at which the design saturates. Finally, distribution shape is omitted — mean payload size misleads when the top \(1\%\) of uploads are hundred-megabyte videos that dominate bytes while barely registering in operation counts; estimate bytes from the byte-weighted distribution, not the count-weighted one.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Compute reads and writes separately, then storage, bandwidth, and concurrency, and spend each number on a decision in the same breath. Cross-check by a second route — total objects times size versus daily growth times retention — and investigate any disagreement beyond \(2\times\) before proceeding. Treat a component as safe when estimated peak load sits below about a third of its known ceiling, as needing replicas or caching between a third and the ceiling, and as requiring partitioning or a different mechanism above it. Always state the \(10\times\) breakpoint: which resource saturates first, and what changes then. An estimate that ends without a breakpoint and a decision is arithmetic, not engineering.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>Google, Site Reliability Engineering, Production Services Best Practices: https://sre.google/sre-book/service-best-practices/</li>
+<li>Little, A Proof for the Queuing Formula \(L = \lambda W\), Operations Research 9(3), 1961; journal page at https://doi.org/10.1287/opre.9.3.383</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Day ≈ 86,400 s ≈ 10^5 s; peak = avg × 2–5.</li>
@@ -610,7 +646,7 @@ metadata -&gt; DB (photo_id, owner, sizes, created_at)</code></pre>
 <li>Every estimate must buy a decision; state breakpoints at 10x.</li>
 </ul></article><nav class='pager'><a href='0005-identifying-the-hard-part-of-the-prompt.html'>&larr; Identifying the hard part of the prompt</a><a class='next' href='0007-latency-numbers-every-engineer-should-know.html'>Latency numbers every engineer should know &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#error-propagation-and-why-rounding-direction-matters'>Error propagation and why rounding direction matters</a><a class='toc-3' href='#second-worked-example-and-sensitivity-hypothetical'>Second worked example and sensitivity (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

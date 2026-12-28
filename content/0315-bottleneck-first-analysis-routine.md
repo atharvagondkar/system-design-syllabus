@@ -61,6 +61,30 @@ Scaling the wrong tier because it is familiar ("add app servers") while the data
 **Q: Latency p99 bad, averages fine?** A: Queueing at high ρ, GC, retries, or a slow dependency in the chain; measure per-hop tail, add deadlines and hedging carefully.
 **Q: When do you shard?** A: When one node's write/storage/connection ceiling is the proven bottleneck and cheaper levers (index, cache, batch) are exhausted.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Queueing delay and the cost of high utilisation
+For a simple queue, mean response time grows as service time divided by $1-\rho$, where $\rho$ is utilisation. The multiplier is $2$ at $\rho=0.5$, $5$ at $\rho=0.8$, $10$ at $\rho=0.9$, and $20$ at $\rho=0.95$:
+
+$$W=\frac{S}{1-\rho},\qquad \rho=\frac{\lambda}{\mu}$$
+
+Capacity planning that targets $90\%$ average utilisation therefore budgets for tenfold queueing delay before bursts. Variability worsens it: Kingman's approximation shows waiting also scales with the squared coefficients of variation of arrivals and service, so bursty traffic or variable service times need more headroom than smooth traffic at the same utilisation. Serial dependency chains compound tail latency. If a request calls $10$ services and each has a $1\%$ chance of exceeding its p99 threshold, the chance at least one does is $1-0.99^{10}\approx9.6\%$, so system p99 is far worse than component p99. Amdahl's law caps parallel relief: with serial fraction $s=0.05$, infinite parallelism yields at most $20\times$ speedup, and $32$ workers yield about $12.5\times$.
+
+### Image moderation pipeline, varying burstiness
+Suppose a hypothetical image-moderation pipeline processes $12$ million images/day, averaging $139$ images/s, with each image needing $0.8$ GPU-seconds of inference. Average GPU demand is about $111$ GPUs at full utilisation, or $159$ GPUs at a safer $\rho=0.7$. Uploads concentrate after events: peak reaches $6\times$ average for $30$ minutes, or about $833$ images/s. Sizing for peak at $\rho=0.7$ would require roughly $952$ GPUs, mostly idle otherwise. Sensitivity to latency tolerance changes the answer completely. If moderation may lag by $15$ minutes for non-viral content, a queue absorbs the burst: excess arrivals are $(833-222)\times1800\approx1.1$ million images if provisioned for $222$ images/s, draining afterwards at spare capacity. If instead images must be cleared within $5$ seconds before publication, queueing is not available and the fleet, autoscaling speed, or a cheaper first-stage model must cover peak. A tiered design where a small model clears $85\%$ of obviously safe images cuts GPU demand roughly fivefold, moving the bottleneck to the uncertain $15\%$.
+
+### Bottlenecks that hide from aggregate metrics
+A hot partition saturates one shard while fleet utilisation looks low. Connection pools exhaust before CPU does, presenting as latency rather than errors. Garbage collection pauses create periodic tail spikes invisible in averages. Downstream rate limits convert your scaling into someone else's queue. Disk fsync latency dominates when batching is disabled, even at modest write rates. Lock contention makes throughput flat as nodes are added, which aggregate CPU graphs misdiagnose as insufficient capacity. Retry amplification turns a downstream slowdown into self-inflicted overload. Memory bandwidth, not core count, limits some inference and compression workloads. Finally, cost can be the bottleneck: a design that scales technically but loses money per request has still found its constraint.
+
+### Routine expressed as thresholds
+If utilisation of any resource exceeds $0.7$ at peak, then treat it as the probable bottleneck and quantify queueing delay before adding unrelated capacity. If one shard exceeds $3\times$ mean shard load, then fix key distribution before scaling the fleet. If serial fraction exceeds $5\%$, then partition or shorten the serial section instead of adding workers. If a request fans out to more than $10$ dependencies, then budget tail latency multiplicatively and consider hedging, deadlines, or removing calls. If bursts last under $30$ minutes and delay is tolerable, then queue and smooth rather than provisioning for peak. If retries exceed $10\%$ of requests during an incident, then shed load and enforce backoff before scaling. If relieving the bottleneck does not move end-to-end latency, then remeasure; the constraint was elsewhere.
+
+Load testing should reproduce skew and burst shape, not only average rate. A test with uniform keys and smooth arrivals can pass while production fails on one celebrity key or a synchronised client retry. Matching the distribution of keys, payload sizes, and arrival timing makes bottleneck findings transferable to real traffic.
+
+### Sources
+- [Brendan Gregg USE method](https://www.brendangregg.com/usemethod.html)
+- [Google SRE monitoring distributed systems](https://sre.google/sre-book/monitoring-distributed-systems/)
+
 ## Cheat sheet
 - L = λW; ρ = λ/μ; delay multiplier ≈ 1/(1-ρ) — headroom is latency insurance.
 - Rank resources by headroom; relieve the smallest; repeat at 10× and 100×.

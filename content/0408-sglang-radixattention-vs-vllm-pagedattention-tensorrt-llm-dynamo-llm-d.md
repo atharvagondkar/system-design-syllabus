@@ -68,6 +68,35 @@ Migration between engines is eased by standardising the surrounding platform fir
 **Q: How do you choose?** A: Benchmark production shapes at SLO, weigh model churn, hardware, ops model and ecosystem maturity.
 **Q: Can you mix engines?** A: Yes — per-route tiers behind a common API/routing layer is common; standardise telemetry to compare.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Reuse geometry: blocks versus tree paths
+Paged prefix sharing quantises reuse to block boundaries. With block size $b=16$ tokens and a shared prefix of $3{,}010$ tokens, only $\lfloor3010/16\rfloor\times16=3{,}008$ tokens are shareable if the tail block diverges, a negligible loss. The loss grows when many short prompts share $40$ tokens: two full blocks are reused and eight tokens recomputed, so reuse efficiency is $80\%$ of the common part. A radix tree can match token-level paths more finely, but pays pointer chasing, node metadata, and eviction bookkeeping. Neither structure creates reuse; both only exploit prompt structure that routing preserves.
+
+$$
+\text{saved prefill}= \lambda \cdot h \cdot L_{shared},\qquad
+\text{effective hit}=h\cdot\frac{\lfloor L_{shared}/b\rfloor b}{L_{shared}}
+$$
+
+Here $\lambda$ is request rate, $h$ is the fraction arriving where the prefix resides, and $L_{shared}$ is shared length. This exposes a fleet truth: doubling cache size cannot compensate for routing that sends follow-ups to replicas lacking the prefix. KV-aware routing raises $h$; larger caches raise retention time. They are substitutes only within limits.
+
+### A second example: code-review fleet
+Hypothetical: $18$ requests/s review pull requests. Each prompt contains a $5{,}200$-token repository guide, a $900$-token diff, and branches into three checks sharing the guide plus diff. Without reuse, prefill demand is $18\times3\times6{,}100=329{,}400$ tokens/s. If the first check populates cache and siblings hit $6{,}100$ tokens with probability $0.85$, expected prefill per trio is $6{,}100+2(0.15\times6{,}100)$ plus output-side work ignored, about $7{,}930$ tokens, a $57\%$ reduction from $18{,}300$. Sensitivity: if repository guides are personalised per team so shared length falls to $700$ tokens, expected saving shrinks below $12\%$, and engine choice should pivot to decode kernels and model support. If concurrency rises and cache evicts between sibling checks, hit probability drops from $0.85$ to $0.4$; prefill per trio rises to $13{,}420$ tokens, erasing most benefit despite identical software. Scheduling siblings together can matter more than switching engines.
+
+TensorRT-LLM-style compilation changes the cost equation when model and shapes are stable: a $45$-minute engine build amortised over $30$ days is irrelevant, but weekly model churn across eight GPU types creates $24$ artefacts to validate. Dynamo or llm-d style routing adds control-plane complexity whose payoff appears only when multiple replicas, pools, or disaggregation stages exist.
+
+### Failure corners
+Radix trees can retain many near-duplicate branches and evict broadly useful roots under leaf-LRU pressure. Hash-based block sharing must include adapter, LoRA, and multimodal embedding identity or reuse becomes cross-tenant contamination. Compiled engines may silently fall back for unsupported shapes, turning benchmarked paths into slow paths. Fleet routers can hotspot replicas holding popular prefixes, improving cache hits while destroying queueing delay.
+
+### Decision rules
+If shared-prefix tokens exceed $30\%$ of prefill and branching is common, then benchmark radix-style reuse and cache-aware scheduling first. If model churn is weekly or hardware is heterogeneous, then favour the engine with fastest model support over peak kernel gains under $10\%$. If one replica serves the workload, then skip fleet orchestration layers. If prefix hit rate is high but queue delay rises, then cap routing affinity and replicate hot prefixes. If a route is fixed-model and exceeds $60\%$ fleet GPU hours, then evaluate compiled engines for that route alone.
+
+Benchmark design decides whether comparisons mean anything. Replay production-like prompt structures, including system text, tool definitions, branching, and length mix, and report hit-token fraction beside TTFT and TPOT. A benchmark with unique random prompts measures only cold prefill and will systematically undervalue cache-aware systems. Conversely, a benchmark repeating one prompt measures cache lookup, not serving. Include failure drills: replica loss during long generations, cache eviction under burst, and model-version rollout. Operational maturity shows in metrics quality, upgrade cadence, and how quickly a bad engine version can be rolled back per route without client changes. Those factors routinely outweigh a $3\%$ kernel advantage.
+
+### Sources
+- [Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/abs/2309.06180)
+- [SGLang: Efficient Execution of Structured Language Model Programs](https://arxiv.org/abs/2312.07104)
+
 ## Cheat sheet
 - vLLM: paged KV blocks, breadth. SGLang: radix-tree prefix cache, branching/structured strength.
 - TensorRT-LLM: compiled NVIDIA peak performance, less flexibility.

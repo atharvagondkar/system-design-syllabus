@@ -82,6 +82,36 @@ Hypothetical: enterprise search over 20M chunks, 500 tenants, documents updated 
 
 **Q: How do you change embedding models safely?** A: Blue-green index rebuild, golden-query recall comparison, traffic switch, retire old index — never mix model versions.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Selectivity, overfetch and fan-out tails
+
+Access control changes the effective size of the searchable corpus. If only a fraction $a$ of chunks is visible to a user and retrieval post-filters an unfiltered top-$K$ list, the expected visible count is roughly $aK$ when permissions are uncorrelated with relevance. To obtain $k=10$ visible results at $a=0.02$, one must fetch about $K=k/a=500$ candidates, and variance means some queries still fall short. Filter-aware traversal avoids that overfetch but may need to explore more graph neighbours when visible nodes are sparse. Sharding adds a tail-latency mechanism. If each of $S$ shards independently meets a deadline with probability $0.99$, all shards meet it with probability $0.99^S$. For $S=64$, that is only $52.6\%$, so a per-shard p99 design becomes roughly a coin flip at query level. Freshness obeys queueing arithmetic: by Little's law, $L=\lambda W$, where $\lambda$ is document-change arrival rate and $W$ is publish-to-searchable time. If changes arrive at 300 per second and the pipeline holds 90,000 documents in flight, average freshness lag is $300$ seconds, exactly at a five-minute SLA with no headroom for bursts.
+
+$$
+K_{\mathrm{fetch}}\approx\frac{k}{a},\qquad P(\mathrm{all\ shards\ on\ time})=0.99^{S},\qquad L=\lambda W.
+$$
+
+### Legal-document platform with narrow permissions
+
+Imagine a hypothetical legal platform holding 80 million chunks across law-firm matters. A typical associate can access $1.5\%$ of chunks, while a partner can access $12\%$. Post-filtering for the associate requires fetching about $10/0.015\approx667$ candidates for ten visible results; for the partner, about $83$. That eightfold difference means one global overfetch setting either starves associates or wastes compute on partners. Filter-aware search with permission bitmaps is therefore not an optimisation but a fairness requirement. Sensitivity to matter structure matters: if relevance concentrates inside accessible matters, effective $a$ among top candidates may be $20\%$, not $1.5\%$, and post-filtering looks deceptively fine in tests using realistic queries. Adversarial or cross-matter research queries break that correlation. Freshness shows similar sensitivity. At 120 changed documents per second and 45,000 in flight, lag averages $375$ seconds. Halving embedding batch delay so in-flight falls to 24,000 cuts lag to $200$ seconds without adding index nodes. Deletion capacity must be sized too: purging 2 million chunks from vector, lexical and summary stores at a safe 5,000 chunks per second takes 400 seconds of pure purge work, excluding cache invalidation and audit scans. A one-hour deletion promise is feasible; a one-minute promise requires tombstoning to carry the guarantee while purge proceeds asynchronously.
+
+### Consistency traps
+
+Permission revocation and document update can race: a chunk may be re-embedded with new text but old ACLs, briefly exposing revised content to a removed group. Version vectors or a single atomic metadata record prevent mixing fields from different generations. Embedding-model migration creates another mixed state if old and new vectors share an index and scores are compared as if commensurable. Deletion audits that query only the primary index miss reranker caches, query-result caches, generated summaries and analytics exports. Hot-shard skew can arise from one large tenant whose documents dominate a hash range, while tenant-based sharding can strand capacity when that tenant is idle. Replica lag means a tombstone may be visible on one replica and not another, so read-your-delete guarantees need routing or version checks after legal removal.
+
+### Design rules with numbers
+
+- If median visible fraction $a$ is below $0.05$, then post-filtering is disallowed for interactive search.
+- If shard count exceeds 32, then per-shard deadlines must target at least p99.9 or partial-result policy must be explicit.
+- If in-flight documents imply $W$ above $70\%$ of the freshness SLA at peak $\lambda$, then add pipeline capacity before tightening the SLA.
+- If a deletion request is legally urgent, then tombstone synchronously and verify absence across derived stores within the stated purge window.
+- If ACL and content versions differ on any chunk, then exclude that chunk until reconciliation completes.
+
+### Sources
+- [Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs](https://arxiv.org/abs/1603.09320)
+- [Regulation (EU) 2016/679, General Data Protection Regulation](https://eur-lex.europa.eu/eli/reg/2016/679/oj)
+
 ## Cheat sheet
 
 - Shard for isolation/load; scatter-gather tail latency managed by replication and deadlines.

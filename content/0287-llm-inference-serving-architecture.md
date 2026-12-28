@@ -73,6 +73,27 @@ Hypothetical: chat product, 2,000 requests/s peak, mean prompt 800 tokens, mean 
 **Q: Why is decode memory-bound but prefill compute-bound?** A: Decode reads all weights per token for tiny matrix-vector work; prefill processes many prompt tokens in parallel matrix-matrix multiplies that saturate FLOPs.
 **Q: GPU failure mid-generation?** A: Requests on that replica fail or restart elsewhere; streaming clients see interruption — retry policy and partial-output handling must be designed, not improvised.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The roofline model separates prefill from decode cleanly. A forward pass performs about $2P$ FLOPs per token for $P$ parameters. Decode processes one token per sequence, so arithmetic intensity is roughly $2P$ FLOPs against $P$ weight elements read from HBM — about 1 FLOP per byte at FP16 — far below the ridge point of modern GPUs, hence bandwidth-bound: step time is approximately weight bytes divided by HBM bandwidth, nearly independent of batch size until compute catches up. Prefill processes hundreds of prompt tokens per sequence in parallel, raising intensity by the prompt length and saturating FLOPs instead. KV cache sets the concurrency ceiling: memory left after weights, divided by KV bytes per token and sequence length, caps resident sequences, and that cap, not FLOPs, usually binds first for long contexts.
+
+$$
+t_{\text{decode step}} \approx \frac{\text{weight bytes}}{\text{HBM bandwidth}}, \qquad B_{\max} \approx \frac{M_{\text{GPU}} - M_{\text{weights}} - M_{\text{overhead}}}{L \times b_{\text{KV/token}}}
+$$
+
+where $L$ is sequence length and $b_{\text{KV/token}}$ the per-token KV footprint. Quantisation moves both terms: FP8 weights halve the numerator of step time and free HBM for KV, while KV quantisation shrinks the denominator of $B_{\max}$, so precision choices are capacity decisions as much as quality decisions. Prefix caching changes effective prefill work: a shared system prompt of $s$ tokens reused across requests converts repeated prefill into a cache lookup, but only if routing sends those requests to replicas holding the prefix.
+
+**Second example (hypothetical).** A 32B-parameter model served in FP8 occupies about 32 GB of weights on an 80 GB GPU, leaving roughly 44 GB for KV cache after overhead. Suppose the architecture's KV footprint is 0.20 MB per token in FP16; at sequence length 4,096 each resident sequence needs about 0.82 GB, so $B_{\max} \approx 44 / 0.82 \approx 54$ sequences. Decode step time at 3 TB/s HBM is about $32\,\text{GB} / 3\,\text{TB/s} \approx 10.7$ ms before overheads, giving a theoretical ceiling near $54 / 0.0107 \approx 5{,}000$ output tokens per second if the batch stays full. Sensitivity check: doubling context to 8,192 tokens halves resident sequences to about 27 and roughly halves token throughput at the same step time, which is why long-context traffic must be priced and pooled separately; halving KV precision to FP8 doubles $B_{\max}$ back to about 108 at the longer context, at some quality risk that must be measured, not assumed. If weights were FP16 instead of FP8, weight memory doubles to 64 GB, KV space collapses to about 12 GB, and $B_{\max}$ falls below 15 — quantisation here is the difference between a viable replica and a demonstration.
+
+Edge cases beyond head-of-line blocking: prefix-cache timing side channels, where response latency reveals whether another tenant's prompt prefix was cached, a real concern for multi-tenant serving of sensitive prompts; speculative decoding acceptance rates collapsing on certain domains, so the draft model adds overhead exactly where traffic is hardest; KV memory fragmentation from variable sequence lengths, where free memory exists but not in usable blocks without paged allocation; tokenizer and detokenizer CPU cost becoming the bottleneck at high request rates with short prompts; client disconnects and streaming backpressure, where generation continues for an audience of nobody unless cancellation propagates into the scheduler; and LoRA adapter switching, where many adapters per replica fragment batching because sequences with different adapters cannot always share kernels efficiently.
+
+Decision rules: if context lengths vary by orders of magnitude, then pool or route by length class, because $B_{\max}$ is set by the longest residents and short requests subsidise them. If TPOT SLO is tight, then cap batch below the throughput optimum, because step time is flat only until compute saturation, after which latency degrades for everyone. If system prompts are long and shared, then route for prefix-cache affinity and measure hit rate, because prefill saved is capacity returned. If demand is spiky and cold starts take minutes, then keep warm capacity for the predictable component and burst to managed APIs, because autoscaling cannot load tens of gigabytes instantly. If a tenant's prompts are sensitive, then disable cross-tenant prefix sharing for them, because latency side channels are a confidentiality leak, not a performance feature.
+
+### Sources
+
+- [Kwon et al. — Efficient memory management for large language model serving with PagedAttention (vLLM)](https://arxiv.org/abs/2309.06180)
+- [vLLM documentation — serving and scheduling](https://docs.vllm.ai/en/latest/)
+
 ## Cheat sheet
 
 - Latency = queue + prefill (TTFT) + output_tokens × TPOT; SLO both parts.

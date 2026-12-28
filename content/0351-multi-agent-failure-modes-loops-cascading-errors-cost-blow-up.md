@@ -78,6 +78,45 @@ Hypothetical post-mortem: a research system normally costs $0.40 per report. One
 
 **Q: What metrics page you?** A: Cost per successful task, loop/cap-trip rate, p95 run duration, and error rate by agent role — tail metrics, not averages.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Three multipliers, one tail
+
+Loops, cascades, and cost share a branching-process skeleton. If each agent step spawns on average $R$ further steps (respawned workers, follow-up questions, retries), expected total steps are $1/(1-R)$ for $R<1$, and the variance explodes as $R$ approaches 1. Systems therefore fail in the tail long before the mean looks alarming: a run whose $R$ is usually 0.6 but occasionally 0.98 produces rare runs fifty times the median cost.
+
+Retry amplification has an exact form. With attempt caps $r_1, r_2, r_3$ at three layers, worst-case leaf attempts are the product $r_1 r_2 r_3$, and expected attempts under independent failure probability $f$ per attempt are
+
+$$E = \prod_{\ell} \frac{1 - f^{r_\ell}}{1-f}$$
+
+At $f = 0.3$ and caps of 3 per layer, expected attempts are about $1.39^3 \approx 2.7$ per leaf operation, with a worst case of 27 — the gap between those numbers is where incident reviews live. Cascades obey a similar product: if a false claim is copied by each reader with probability $c$ and read by $k$ agents, expected infected agents grow geometrically until verification gates cut $c$. Provenance labels lower $c$ because downstream agents can discount unverified claims instead of treating board entries as ground truth.
+
+### Second example: onboarding document checks
+
+Hypothetical: a know-your-customer pipeline uses agents for document extraction, sanctions screening, and address verification, coordinated by an orchestrator. Normal cost is USD 0.22 per applicant. A blurry passport scan makes extraction return low confidence; the orchestrator respawns extraction with different prompts, screening re-runs on each new extracted name variant, and address verification retries a flaky bureau API three times per variant. One applicant generates 14 extraction attempts, 14 screening runs, and 42 bureau calls, costing USD 6.80 — about 31 times normal — and still ends in manual review.
+
+Sensitivity: cap name variants at 3 and make screening run once per applicant on the union of variants. Worst-case bureau calls fall from 42 to 9, and the same pathological applicant costs about USD 1.40. Tighten further with a per-applicant ceiling of USD 1.00 and a scarcity exit ("documents illegible, request re-upload") and tail cost is bounded by construction, at the price of sending perhaps 0.8% more applicants to re-upload. Loosen the extraction confidence threshold instead, and respawns fall but false name variants pass to screening, trading cost blow-up for cascade risk: the two failure modes share one knob.
+
+### Signals that precede the incident
+
+- **Cost per successful task drifting up** while cost per run looks flat, indicating retries are buying completions at rising prices.
+- **Repeated brief similarity:** successive worker briefs with near-identical embeddings signal a gap-check loop asking the same question.
+- **Claim multiplicity:** the same unverified assertion appearing in several agents' outputs, traceable to one origin.
+- **Cap-trip clustering:** budget ceilings tripping on one tenant, topic, or tool rather than uniformly, pointing at a specific feedback path.
+- **Progress-free steps:** tool calls returning no new entities, sources, or state changes for several consecutive steps.
+
+### Decision rules
+
+- If estimated $R$ for respawns exceeds 0.85 on any task class, then cap rounds and require each round to state what new information it seeks.
+- If retries exist at more than one layer for the same failure, then remove all but one owner and set its cap from the product budget you can tolerate.
+- If a claim lacks provenance, then downstream agents must treat it as a hypothesis; unverified claims never enter shared state as facts.
+- If p99 run cost exceeds 10 times the median, then enforce a hard per-run ceiling with graceful partial output before tuning prompts.
+- If a tool's error rate doubles while call volume rises, then open its circuit breaker; agent retries during an outage manufacture load.
+
+### Sources
+
+- [Google SRE Book — Handling overload](https://sre.google/sre-book/handling-overload/)
+- [OWASP GenAI — LLM Top 10](https://genai.owasp.org/llm-top-10/)
+
 ## Cheat sheet
 
 - Loops: step/round/handoff caps + progress detection + escalation path.

@@ -81,6 +81,30 @@ Both circuits in the same facility/carrier duct; BGP route limits exceeded by ch
 
 **Q: Cost model?** A: Port hours + cross-connect/carrier fees + data transfer (often reduced/waived on dedicated circuits vs internet egress) — compare against VPN + egress at real volumes.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Take a second hybrid case: a logistics firm whose warehouse scanners depend on a cloud inventory service, with a round-trip latency budget of $35$ ms and a nightly replication of $1.2$ TB from warehouse systems. Distance sets a floor no carrier can negotiate away. Light in fibre travels roughly $200$ km/ms, so a warehouse $1{,}500$ km from the cloud region has a propagation round trip near $15$ ms before routing, encryption and application time. If measured RTT is $48$ ms, the problem is geography or path indirectness, not bandwidth; a bigger circuit will not fix scanner timeouts.
+
+Replication sizing uses the window arithmetic with catch-up after failure:
+
+$$B_{\text{required}}=\frac{V\cdot 8}{T_{\text{window}}},\qquad T_{\text{catch-up}}=\frac{V_{\text{backlog}}\cdot 8}{B_{\text{available}}-B_{\text{live}}}$$
+
+Moving $1.2$ TB in $4$ hours needs $0.67$ Gbps average; allowing $2\times$ peaks suggests $1.5$ Gbps of usable capacity. If the primary circuit fails for $6$ hours and backlog grows to $1.8$ TB while live replication continues at $0.5$ Gbps on a restored $2$ Gbps path, catch-up takes $1.8\times8/(2-0.5)=9{,}600$ seconds, about $2.7$ hours. Sensitivity is sharp near saturation: if live load is $1.8$ Gbps on that same $2$ Gbps path, catch-up stretches to $20$ hours and the next nightly cycle collides with recovery. Headroom is therefore recovery time, not luxury.
+
+Failover behaviour under BGP deserves measurement. BFD may detect failure in under a second, but route convergence, firewall state synchronisation and application reconnect storms determine user-visible recovery. If $4{,}000$ scanners reconnect simultaneously and each performs a TLS handshake plus session resync of $200$ KB, that is $800$ MB of synchronisation traffic arriving in seconds, enough to saturate a $1$ Gbps VPN backup path for over a minute while also competing with replication. Staggered reconnect with jitter, session resumption and prioritising interactive traffic over replication on the backup path are design requirements, not tuning details.
+
+Encryption overhead is quantifiable too. IPsec encapsulation adds roughly $50$–$80$ bytes per packet; for small $200$-byte scanner messages that is $25$–$40\%$ overhead and can push packets across MTU boundaries, causing fragmentation that masquerades as random loss. MACsec at layer two has smaller overhead but requires supported hardware on both ends and does not protect beyond the circuit endpoints.
+
+Rules: if propagation RTT alone exceeds half the latency budget, then move the service closer or cache at the warehouse edge. If catch-up time after a plausible outage exceeds the next business cycle, then add bandwidth or shed replication classes. If backup VPN capacity is under $25\%$ of primary, then predefine which traffic classes are dropped during failover. If small-packet traffic dominates, then measure encryption overhead and MTU behaviour before choosing IPsec over MACsec. If failover has not been tested under load in the last quarter, then treat resilience claims as unproven.
+
+Circuit diversity must be verified physically, not assumed from invoices. Two circuits from different carriers may share the same duct into the building, the same bridge crossing, or the same provider point of presence, creating a common failure that redundancy diagrams hide. Request carrier path disclosures, diverse building entry points and separate cloud edge locations, then test by withdrawing each circuit in turn during a maintenance window. Record application-level outcomes — scanner latency, replication lag, voice quality — rather than only BGP session state. A failover that restores routing but breaches latency budgets is a partial failure the business will experience as an outage.
+
+Operational runbooks should name degraded-mode decisions in advance: which warehouses switch to local queueing, which replication streams pause, and who may authorise shedding traffic classes. Without pre-agreed priorities, engineers improvise under pressure and interactive traffic competes with bulk replication on the surviving path. Tie those decisions to measured thresholds, such as backup-path utilisation above $80\%$ for ten minutes, so automation can enforce them. Review the runbook after every real failover and update thresholds from observed behaviour rather than original estimates.
+
+### Sources
+- [What is AWS Direct Connect](https://docs.aws.amazon.com/directconnect/latest/UserGuide/Welcome.html)
+- [Azure ExpressRoute introduction](https://learn.microsoft.com/en-us/azure/expressroute/expressroute-introduction)
+
 ## Cheat sheet
 
 - Direct Connect ≈ Cloud Interconnect ≈ ExpressRoute; VPN is backup or small-site primary.

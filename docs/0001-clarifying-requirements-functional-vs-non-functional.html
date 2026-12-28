@@ -4,6 +4,9 @@
 <title>Clarifying requirements: functional vs non-functional · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,7 +534,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="clarifying-requirements-functional-vs-non-functional">Clarifying requirements: functional vs non-functional</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 1 · Interview method &amp; communication &rsaquo; <span>Clarifying requirements: functional vs non-functional</span></nav><div class='page-meta'>1 · Interview method &amp; communication · 1,676 words · ~8 min read</div><article><h1 id="clarifying-requirements-functional-vs-non-functional">Clarifying requirements: functional vs non-functional</h1>
 <blockquote>1.1 Framing the problem · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Functional requirements</strong> state what the system does for a named actor: create a short URL, follow a user, reserve a seat, search by keyword. Each is testable as an input-output behaviour. <strong>Non-functional requirements (NFRs)</strong> state how well it does it under stated conditions: throughput, p99 latency, availability, consistency, durability, security, cost ceiling, retention. A requirement such as "fast search" is neither; "keyword search over 500M documents returns the top 20 in p99 &lt; 300 ms at 20,000 QPS" is an NFR attached to a functional requirement.</p>
@@ -539,7 +542,15 @@
 <p>The prompt is a product name, not a specification. "Design Twitter" could mean a timeline for 1,000 employees or a global feed for 300M daily users; the architectures share almost nothing beyond boxes labelled service and database. Clarification converts an ambiguous noun into a bounded engineering problem. Interviewers reward this because real design failures usually begin as scope failures: building realtime delivery nobody asked for, or omitting payments correctness that was the entire point.</p>
 <p>Spend roughly the first 3–5 minutes of a 45-minute interview here. Ask few, high-leverage questions, propose defaults when the interviewer is indifferent, and write the agreed scope where it stays visible.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Prompt: "design X"
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Actors +    |--&gt;| Functional   |--&gt;| NFR per op:</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">journeys    |   | scope/non-   |   | QPS, p99,</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Prompt: "design X"
         |
         v
 +-------------+   +--------------+   +---------------+
@@ -549,7 +560,7 @@
                   +--------------+   +-------+-------+
                                              |
                                              v
-                              Architecture sized to agreed scope</code></pre>
+                              Architecture sized to agreed scope</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Work through five buckets, in order:</p>
 <pre><code>1. Actors &amp; journeys   who does what, in what sequence?
@@ -570,11 +581,46 @@ storage/yr = writes/day x bytes/write x 365 x replication_factor</code></pre>
 <p>Prompt: "Design a URL shortener." Clarifying questions: create and redirect only, or analytics, custom aliases, expiry, accounts? Hypothetical agreed scope: anonymous creation, custom aliases allowed, redirects dominate, links never expire, click counts approximate and delayed.</p>
 <p>Numbers (hypothetical): 100M new URLs/month ≈ 39 writes/s average, say 200/s peak. Reads at 100:1 give ≈ 3,900/s average, 20,000/s peak. At 500 bytes per mapping, five years is 100M × 60 × 500 B = 3 TB before replication — trivially one well-indexed database with replicas, plus a cache for hot links. The clarification, not cleverness, revealed that this is a caching and key-generation exercise, not a sharding exercise. Had analytics required exact per-click, per-country, per-second counts, the design would instead centre on an event pipeline and columnar store.</p>
 <p>Architecture implied by that scope:</p>
-<pre><code>client -&gt; CDN/LB -&gt; API (stateless) -&gt; cache (hot code -&gt; URL)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Worked example (hypothetical)" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="75" y="38" text-anchor="middle">client</text>
+<line class="dg-arrow" x1="140" y1="34" x2="188" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="192" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="252" y="38" text-anchor="middle">CDN/LB</text>
+<line class="dg-arrow" x1="317" y1="34" x2="365" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="369" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">API (stateless)</text>
+<line class="dg-arrow" x1="495" y1="34" x2="543" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="547" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="608" y="38" text-anchor="middle">cache (hot code</text>
+<line class="dg-arrow" x1="672" y1="34" x2="720" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="724" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="785" y="38" text-anchor="middle">URL)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">miss</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">primary DB (code PK, long_url, created_at)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="290" text-anchor="middle">click events</text>
+<line class="dg-arrow" x1="184" y1="286" x2="232" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="266" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="290" text-anchor="middle">queue</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="290" text-anchor="middle">aggregator</text>
+<line class="dg-arrow" x1="628" y1="286" x2="676" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="266" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="290" text-anchor="middle">approximate counters</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>client -&gt; CDN/LB -&gt; API (stateless) -&gt; cache (hot code -&gt; URL)
                               | miss
                               v
                         primary DB (code PK, long_url, created_at)
-click events -&gt; queue -&gt; aggregator -&gt; approximate counters</code></pre>
+click events -&gt; queue -&gt; aggregator -&gt; approximate counters</code></pre></details></figure>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Question style</th><th>Example</th><th>Value</th><th>Risk</th></tr></thead><tbody>
 <tr><td>Open product</td><td>"Who is this for?"</td><td>Surfaces hidden actors</td><td>Burns time, vague answers</td></tr>
@@ -602,6 +648,24 @@ click events -&gt; queue -&gt; aggregator -&gt; approximate counters</code></pre
 <p>A: Surface the physics: cross-region round trips are 70–150 ms, so both cannot hold. Ask which yields, per operation.</p>
 <p><strong>Q: How much clarification is too much?</strong></p>
 <p>A: Past about five minutes, or once answers stop changing the architecture, switch to stated assumptions.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="from-adjectives-to-a-testable-requirement-tuple">From adjectives to a testable requirement tuple</h3>
+<p>A clarifying answer is only useful when it can be falsified by measurement. Convert every vague adjective into a tuple: operation, actor, workload, percentile, bound, and measurement point. Formally, for operation \(o\) under arrival rate \(\lambda_o\), require \(P(L_o \le B_o \mid \lambda_o) \ge q_o\), where \(L_o\) is client-observed latency, \(B_o\) the bound, and \(q_o\) typically \(0.95\) or \(0.99\). "Fast checkout" specifies none of these; "confirm-order, authenticated buyer, 2,000 peak QPS, \(P(L \le 800\text{ ms}) \ge 0.99\) measured at the mobile client" specifies all of them and immediately exposes which hops may be synchronous. The same discipline applies to correctness: name the invariant, its scope, and the permitted staleness window \(\Delta\). Read-your-writes is \(\Delta = 0\) for the author and perhaps \(\Delta = 60\) s for everyone else, which is a different, cheaper system than \(\Delta = 0\) globally.</p>
+<p>Scope also has a combinatorial cost that candidates rarely price. If a prompt quietly contains \(k\) independent core journeys, each needing its own data path, the design surface grows roughly as the sum of their access patterns, not as one journey with decorations. That is why naming non-goals is a capacity decision rather than politeness: removing search ranking removes an inverted index, its freshness pipeline, and its abuse surface in one sentence.</p>
+<div class="math-display">\[Q_{\text{peak},o} = \frac{\text{DAU} \times a_o}{86400} \times f_{\text{peak}}, \qquad
+C_o = Q_{\text{peak},o} \times \bar{L}_o\]</div>
+<p>Here \(a_o\) is actions per user per day for that operation and \(C_o\) is mean in-flight concurrency from Little's Law. Compute it per operation, never for "the system", because a rare expensive write and a frequent cheap read need opposite machinery even when their summed QPS looks unremarkable.</p>
+<h3 id="second-worked-example-and-sensitivity-hypothetical">Second worked example and sensitivity (hypothetical)</h3>
+<p>Hypothetical prompt: "Design a ticketing site for a city marathon." Clarification forks everything. Version A is a brochure with a registration form for 40,000 runners over a month: average writes are \(40000/(30 \times 86400) \approx 0.015\) per second, so a single database, synchronous payment redirect, and email confirmation suffice. Version B opens 40,000 places at 09:00 to 300,000 hopefuls, with no overselling and a fair queue. Now the burst is the product: if 200,000 arrivals land in ten minutes, mean arrival rate is about \(333\) requests/s, but retries at a \(30\%\) timeout rate multiply offered load by \(1/(1-0.3) \approx 1.43\), and the seat-allocation invariant serialises on inventory rows. Sensitivity is brutal and non-linear: raising the oversell tolerance from zero to "waitlist may over-admit by \(2\%\)" converts a locking problem into a counter problem; relaxing fairness from strict order to randomised admission removes the need for a globally ordered queue. One clarifying sentence about tolerance therefore deletes or creates the hardest component. Ask about tolerance for error, not only about features.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Three traps recur. First, the hidden actor: moderators, fraud reviewers, support agents, and regulators often impose retention, audit, and lookup-by-arbitrary-field requirements that contradict a partition key chosen for end users. Second, the silent lifecycle: deletion, export, account closure, and data-residency duties are functional requirements whose cost appears years later as scans over cold data. Third, asymmetric failure cost: a duplicated like is cosmetic, a duplicated charge is a refund plus a chargeback, so identical QPS figures justify entirely different idempotency and reconciliation machinery. A subtler failure is clarifying the happy path while leaving degraded behaviour unspecified; when a dependency dies, should the operation fail closed, serve stale data, or queue? That choice is a requirement, and discovering it during an outage means the product decision gets made by a timeout default.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Ask a clarifying question only if its answer can change a component, a partition key, a consistency model, or an order of magnitude; otherwise propose a default and move on. Stop clarifying when the next answer would move capacity by less than about \(2\times\), because headroom already absorbs that. Escalate to an explicit fork whenever a tolerance is zero — zero oversell, zero lost acknowledged writes, zero cross-border data — since zero tolerances force coordination. Record each agreed item with its unit and scope, and revisit the ledger the moment a follow-up twist changes scale, geography, or failure cost. In an interview, three to five such forks, each tied to a consequence, beat fifteen feature questions every time.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>IETF, RFC 2119, key words for requirement levels: https://www.rfc-editor.org/rfc/rfc2119</li>
+<li>Google, Site Reliability Engineering, Service Level Objectives: https://sre.google/sre-book/service-level-objectives/</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Functional = behaviour per actor; NFR = measurable quality per operation.</li>
@@ -611,7 +675,7 @@ click events -&gt; queue -&gt; aggregator -&gt; approximate counters</code></pre
 <li>Propose defaults; record agreed scope visibly; revisit when a twist arrives.</li>
 </ul></article><nav class='pager'><a class='next' href='0002-non-functional-requirements-scale-latency-consistency-availability-targets.html'>Non-functional requirements: scale, latency, consistency, availability targets &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#from-adjectives-to-a-testable-requirement-tuple'>From adjectives to a testable requirement tuple</a><a class='toc-3' href='#second-worked-example-and-sensitivity-hypothetical'>Second worked example and sensitivity (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

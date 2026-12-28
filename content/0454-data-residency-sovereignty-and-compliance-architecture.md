@@ -81,6 +81,37 @@ Logs/traces/backups quietly leaving the jurisdiction; AI API calls as unmapped t
 
 **Q: Data subject deletion across cells?** A: Identity-to-cell routing, deletion propagation to replicas/indexes/backups with tombstones, evidence logs per request.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Residency as a conjunction, and the cost of a cell
+
+Model each data flow as a chain of locations: storage, processing, backup, telemetry, support access and model inference. A flow is compliant only if every link sits inside the permitted set, so with per-link compliance probabilities $p_i$ (the chance a given link has been correctly configured and stays so), flow compliance is $\prod_i p_i$ — five links at $98\%$ each give $0.98^5 \approx 90.4\%$, which is why audits keep finding the one forgotten log export. The economic mechanism is cell fixed cost: each jurisdiction cell carries duplicated platform spend $F_c$ (landing zone, on-call, compliance evidence) plus variable cost, while a global deployment spreads $F_c$ once. Per-user compliance overhead is therefore $F_c / U_j$ for jurisdiction $j$ with $U_j$ users, and small jurisdictions are disproportionately expensive:
+
+$$\text{overhead}_j = \frac{F_c}{U_j} + v, \qquad \text{cell justified if } U_j \cdot m > F_c + U_j \cdot v$$
+
+where $m$ is per-user margin and $v$ variable cost per user. This inequality, not legal enthusiasm, decides whether a country gets a full cell, a shared regional cell, or tokenised processing with data kept elsewhere.
+
+### Second example: a telemedicine firm entering three markets
+
+Hypothetical: a telemedicine provider with $F_c = $ USD 55k per month per cell (platform share, security review, local support rota) evaluates Germany ($U = 180$k users), a smaller EU state ($U = 22$k) and India ($U = 400$k), with margin $m = $ USD 1.10 per user-month and $v = $ USD 0.35. Germany: $180\text{k} \times 1.10 = $ USD 198k against $55\text{k} + 63\text{k} = $ USD 118k, viable. India is comfortably viable at USD 440k against USD 195k. The small state yields USD 24.2k against USD 62.7k — a dedicated cell loses about USD 38k monthly, so it should ride the German EU cell if the regulation permits EU-level residency, which it typically does. Sensitivity: if a sovereign-cloud mandate raises $F_c$ to USD 110k, Germany's surplus shrinks to USD 25k and a price rise or shared-cell design becomes necessary; if margin halves to USD 0.55, even India needs $U > 110\text{k}/0.20$ style rechecking — precisely, break-even users are $F_c/(m-v) = 55\text{k}/0.20 = 275$k, so Germany at $180$k flips to unviable. Residency architecture is thus a market-entry filter, not merely an engineering preference.
+
+### Leaks and edge cases
+
+Crash dumps and support bundles routinely contain memory images with personal data and leave through ticketing systems nobody mapped. CDN and DNS providers process IP addresses, which are personal data in several regimes, in global anycast networks. Machine-learning feature stores replicate training extracts outside the cell during experimentation. Key custody with an external key store adds a hard dependency: if the customer's key service is unreachable, in-region data becomes unreadable, trading sovereignty for availability. Deletion requests must propagate to vector indexes, caches and backups, where tombstone-plus-expiry is usually the only feasible mechanism and must be documented as such. Employee access from a third country can constitute a transfer even when servers never move.
+
+### Decision rules
+
+- If $U_j < F_c/(m-v)$ for a jurisdiction, then use a shared regional cell or tokenisation; do not build a dedicated cell.
+- If any flow link (telemetry, support, inference) cannot be pinned, then classify that flow as a transfer and obtain a legal mechanism before launch.
+- If external key custody is adopted, then require key-service availability of at least the workload SLO plus a tested break-glass procedure.
+- If a new managed service lacks a residency commitment for storage and processing, then keep regulated data classes off it regardless of feature appeal.
+- If audit finds one unpinned export, then re-audit all five links; the conjunction model says siblings are likely.
+
+### Sources
+
+- [Google Cloud Assured Workloads data boundaries](https://docs.cloud.google.com/assured-workloads/docs/data-boundaries)
+- [AWS KMS external key stores documentation](https://docs.aws.amazon.com/kms/latest/developerguide/keystore-external.html)
+
 ## Cheat sheet
 
 - Pin regions by policy; verify storage, processing, backup, telemetry, support paths.

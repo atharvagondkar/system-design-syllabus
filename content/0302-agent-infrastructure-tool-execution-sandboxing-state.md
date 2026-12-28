@@ -73,6 +73,28 @@ Hypothetical: IT-helpdesk agent resolving tickets: tools include search_kb, get_
 
 Agent releases need the same rigour as model releases: versioned prompts, tool schemas, and policies; benchmark task suites run before deployment; canary cohorts with intervention-rate monitoring. Tool changes are breaking-change candidates — a renamed parameter can collapse task success — so contract tests should exercise every tool through the agent loop, not only unit-test the tool itself. Rollback must cover prompt, tools, and policy as one bundle.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Concurrency is bought with sandbox memory
+Agent capacity is rarely bounded by model tokens alone. Each active task alternates between waiting for the model, waiting for tools, and executing code. Little's law, $L=\lambda W$, converts task arrival rate $\lambda$ and mean task duration $W$ into concurrent tasks $L$. Sandbox fleet size follows from the fraction of duration spent executing, $f$, plus headroom for bursts:
+
+$$C=\frac{\lambda W f}{u},\qquad \text{RAM}\approx C \times m_{\text{sandbox}}$$
+
+where $u$ is target utilisation and $m_{\text{sandbox}}$ resident memory per sandbox. Context growth creates a second quadratic pressure: if step $i$ appends $t$ tokens of tool output and the full history is resent, cumulative input tokens over $n$ steps scale as $O(n^2 t)$ unless summarisation or artefact references truncate history. Thus a $40$-step task can cost far more than twice a $20$-step task even when each observation looks small. Checkpoint size matters too: serialising full state after every step costs $nS$ bytes of writes for state size $S$, so delta checkpoints or copy-on-write snapshots become necessary once $S$ reaches tens of megabytes.
+
+### Research agent fleet, varying step count
+Suppose a hypothetical research agent receives $20$ tasks/minute, each lasting $6$ minutes on average. Concurrency is $L=(20/60)\times360=120$ active tasks. Code execution occupies $f=0.25$ of elapsed time, and sandboxes run at $u=0.7$ target utilisation, so $C=120\times0.25/0.7\approx43$ sandbox slots. At $1.5$ GB resident each, that is about $64$ GB of sandbox RAM, before page cache. Now vary behaviour rather than traffic: if weaker tool design raises mean steps from $18$ to $30$ and duration from $6$ to $10$ minutes, concurrency becomes $200$, sandbox slots rise to $71$, and RAM to roughly $107$ GB. Token cost worsens faster. With $1{,}200$ new tokens per step resent in history, cumulative history tokens approximate $t n(n-1)/2$: about $184$k at $n=18$ versus $522$k at $n=30$, a $2.8\times$ increase for a $1.67\times$ step increase. Summarising observations to $300$ tokens cuts the latter figure to about $130$k.
+
+### Failures that escape a tidy loop diagram
+A sandbox with network egress can be turned into a credential oracle if it can reach cloud metadata endpoints, even when direct internet access is blocked. Tool retries are hazardous when the first attempt succeeded but its response was lost; without idempotency keys, a payment or email repeats. Human approval introduces stale-state risk: by the time a reviewer approves, prices, inventory, or permissions may have changed, so approval should bind to a hash of the exact action and its preconditions. Parallel tool calls can race on shared state, for example two edits to one document based on the same version. Long tasks also suffer context poisoning, where an early false observation is summarised into memory and thereafter treated as established fact. Finally, sandbox snapshots retained for reproducibility may contain secrets typed by users, making retention a security decision.
+
+### Rules for autonomy, isolation, and budgets
+If a tool can move money, delete data, or contact outsiders, then require either human approval or a pre-authorised policy envelope with amount and recipient limits. If code is model-written, then run it without ambient credentials, with egress denied by default, and with CPU, memory, process, and wall-clock quotas. If cumulative history tokens exceed $60\%$ of the context window, then summarise observations and store raw artefacts externally before continuing. If the same tool is called three times with semantically identical arguments and no state change, then stop and escalate rather than spending the remaining step budget. If approval wait exceeds the validity window of the underlying quote or reservation, then re-fetch state and request approval again. If sandbox startup p95 exceeds $10\%$ of median task duration, then use warm pools, but only with verified clean-state reset between tenants.
+
+### Sources
+- [Firecracker microVMs](https://firecracker-microvm.github.io/)
+- [gVisor documentation](https://gvisor.dev/docs/)
+
 ## Cheat sheet
 
 - Model proposes, infrastructure authorises/executes/logs; policy lives outside the model.

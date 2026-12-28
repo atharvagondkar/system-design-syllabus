@@ -67,6 +67,33 @@ SLO review cadence closes the loop: monthly review of burn, budget consumption a
 **Q: Dashboard essentials?** A: SLO/burn at top, slice and version breakdowns, latency decomposition, cost per success, failure exemplars, deploy markers.
 **Q: Cost SLO without punishing growth?** A: Normalise per successful task by segment; alert on unit-cost burn, not total spend.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Budgets in requests, not percentages
+
+An error budget becomes operational when converted into countable failures over a window. For $N$ tasks and success target $q$, allowed failures are $N(1-q)$; burn rate compares the observed failure fraction with $1-q$. Quality SLIs estimated from judged samples add a second constraint: the estimate $\hat p$ has standard error $\sqrt{\hat p(1-\hat p)/n}$, so an alert threshold must clear both the SLO line and sampling noise. A compact way to combine them is to alert on the lower confidence bound,
+
+$$
+\hat p - z\sqrt{\frac{\hat p(1-\hat p)}{n}} < q
+\quad\text{together with a minimum burn-rate condition,}
+$$
+
+rather than on the point estimate alone. Cost and latency SLIs have no sampling problem of this kind, since they are measured on all traffic, but they inherit segmentation problems: a cheap average can coexist with an enterprise slice breaching its unit-cost ceiling.
+
+Consider a hypothetical code-review assistant completing 1.2 million reviews per week, with a 93% useful-review SLO judged on a 1.5% sample. The weekly budget is 84,000 failed reviews. Judging yields 18,000 grades weekly, about 2,570 daily; near $p=0.93$ the daily standard error is roughly 0.5 percentage points, so a one-day dip to 92% is only about two standard errors and deserves investigation, not a freeze. If sampling rises to 6%, daily grades reach about 10,300 and the standard error halves to 0.25 points, but judge spend quadruples. Sensitivity therefore trades detection speed against grading cost directly: to detect a one-point drop within six hours instead of a day, sampling must rise roughly fourfold during the incident window, which suggests adaptive sampling that increases when burn rate first moves.
+
+Suppose instead the failure is concentrated: reviews of infrastructure-as-code are 4% of traffic with 82% success, while everything else runs at 94%. The aggregate is about 93.5%, comfortably inside target, yet that slice burns its own implicit budget at $(0.18)/(0.07)\approx2.6$ times the allowed rate. Without a slice floor, the SLO system reports health while a strategically important segment fails one review in five.
+
+Other edge cases are quieter. Judge upgrades shift scores without any product change, so grader version belongs inside the SLI definition and re-baselining needs overlapping grades. Latency SLOs measured only on completed requests reward aggressive timeouts that convert slow successes into fast failures. Cost-per-success can be gamed by refusing expensive tasks, which is why completion rate must sit beside it. Safety signals should not be averaged into a budget at all when a single confirmed severe violation demands action.
+
+Decision rules: if burn exceeds 2 over one hour and 1 over six hours on a fully measured SLI, then page the owning team and halt risky releases. If a judged SLI breaches only on its point estimate while the confidence bound stays above target, then raise sampling temporarily instead of rolling back. If an aggregate is green but a named critical slice breaches its floor, then treat the feature as in breach. If cost burn rises with quality and latency flat, then look for retry loops, cache collapse or routing drift before touching prompts. If the budget is exhausted, then reliability work pre-empts feature launches until burn returns below 1 for a full window.
+
+Alert fatigue can be budgeted like any other error. If a team can actionably respond to perhaps eight pages per month, and each SLO alert has an estimated false-positive rate, the sum of expected false pages must stay well under that capacity or responders learn to ignore the channel. Track page precision per alert, meaning the fraction followed by a real mitigation, and demote alerts below an agreed precision to tickets. If precision cannot be measured because pages close without notes, then the alerting system lacks the feedback data needed to tune itself.
+
+### Sources
+- [Google SRE Workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
+- [Google SRE Book: Service Level Objectives](https://sre.google/sre-book/service-level-objectives/)
+
 ## Cheat sheet
 - AI SLOs span quality, safety, latency, cost, availability, freshness.
 - Burn-rate alerting with multi-window rules; quality alerts need sample-size/CI awareness.

@@ -75,6 +75,45 @@ Hypothetical: a market-entry research task. Root agent (budget 400k tokens) spli
 
 **Q: How do you debug a bad root answer?** A: Trace tree: every node's brief, budget, digest, and evidence pointers, so you can find which layer distorted or dropped the key fact.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Allocating a fixed envelope across unequal children
+
+Suppose a parent must divide budget $B$ among children whose quality grows with the logarithm of spend, $q_i = a_i \ln(1 + b_i)$, where $a_i$ reflects how much slice $i$ matters. Maximising total quality subject to $\sum b_i = B$ gives, by Lagrange multipliers, $a_i/(1+b_i) = \lambda$ for every funded child: marginal quality per token is equalised, so important slices get more, but with diminishing returns nobody gets everything. Equal splits are optimal only when slices are equally important and equally difficult, which is rarely measured and often false.
+
+Depth taxes fidelity multiplicatively. If each summarisation layer preserves a given critical detail with probability $1-\varepsilon$, a leaf fact reaches the root intact with probability
+
+$$P_{\text{root}} = (1-\varepsilon)^d$$
+
+At $\varepsilon = 0.08$, depth 2 preserves 85% of such details and depth 4 only 72% — before any worker error. Evidence pointers that let the root verify a sample of leaf claims convert this from silent loss into detectable loss. Latency has the opposite geometry: critical-path time is the sum down one root-to-leaf chain, so depth adds serial synthesis delays even when total parallelism is enormous. A four-level tree with 20-second synthesis per level cannot answer in under about 80 seconds however wide it grows.
+
+### Second example: security audit of a payments codebase
+
+Hypothetical: a root agent audits authentication, payments, data export, and admin tooling. Total envelope 600k tokens, root reserves 90k for synthesis, leaving 510k. Weighting by risk and code size gives payments 210k, authentication 150k, export 90k, admin 60k. Each supervisor spawns at most 4 leaf workers, so worst case is $1 + 4 + 16 = 21$ agents. Leaf reports are capped at 3k tokens, so each supervisor reads at most 12k of leaf output and returns a 4k digest; the root reads 16k of digests, well inside its reserve.
+
+Sensitivity: add a third delegation level so leaves can spawn file-level checkers, branching 4. Worst case jumps to $1 + 4 + 16 + 64 = 85$ agents, and if each leaf still spends its 12k allocation the envelope arithmetic breaks unless leaf budgets shrink to about 3k each — too small to read a payment module. Holding the envelope fixed, depth three forces shallower leaves; holding leaf depth fixed, cost roughly quadruples. If instead payments turns out clean after 90k tokens, its supervisor returns 120k unspent, which the root reallocates to export, where anomalies were found: reallocation from measured progress beats the initial weights.
+
+### Edge cases in trees
+
+- **Reserve erosion:** supervisors spend their synthesis reserve on more workers and return raw dumps upward; reserves must be fenced in the runtime, not merely labelled.
+- **Deadline mismatch:** a child with a generous token budget but a deadline after the root's synthesis slot produces work nobody can use.
+- **Asymmetric failure visibility:** three healthy subtrees and one silent one read as full coverage unless partial flags are mandatory fields in digests.
+- **Recursive self-similarity:** a supervisor decomposes exactly as its parent did, adding a layer with no new function; require each level to state its distinct responsibility.
+- **Budget laundering:** a child asks siblings directly for tokens, bypassing the parent's accounting; all transfers route through the parent ledger.
+
+### Decision rules
+
+- If a proposed level cannot name a function its parent lacks (domain context, tool access, verification), then flatten it.
+- If $(1-\varepsilon)^d$ with your measured digest-loss rate falls below 0.8, then add evidence spot-checks or reduce depth.
+- If one child consumes over 60% of its envelope in the first third of its deadline, then trigger a progress review rather than automatic top-up.
+- If unspent budget returns from a finished subtree, then reallocate by marginal value across siblings, not proportionally to original shares.
+- If worst-case agent count at chosen branching exceeds your trace-review capacity, then cap total agents explicitly; unauditable trees are liabilities.
+
+### Sources
+
+- [Anthropic engineering post on its multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)
+- [Anthropic engineering post on building effective agents](https://www.anthropic.com/engineering/building-effective-agents)
+
 ## Cheat sheet
 
 - Hierarchy = span-of-control relief; price = summarisation distortion per layer.

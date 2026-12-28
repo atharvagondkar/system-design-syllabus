@@ -80,6 +80,30 @@ TTL set to 300–3600 s on failover records; health checks probing a static page
 
 **Q: Protect DNS itself?** A: DNSSEC, registrar lock, separate account/subscription for zones, change auditing and alerting — DNS compromise is total traffic compromise.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A second steering problem is a consumer app with $80$ million daily users whose API hostname is resolved through carrier-grade NAT and mobile SDKs that cache aggressively. DNS query volume and failover behaviour both depart from textbook values. If each active device resolves the API name once per session and sessions average $25$ minutes, steady query rate is modest; but lowering TTL from $300$ s to $30$ s multiplies authoritative query volume roughly tenfold for resolvers that honour TTL, while barely affecting clients that cache for the process lifetime.
+
+Effective failover can be modelled as a mixture of client classes:
+
+$$F(t)=w_{\text{anycast}}\cdot 1+w_{\text{dns}}\left(1-e^{-t/\tau}\right),\qquad \tau\approx \text{TTL}+\text{cache slack}$$
+
+Suppose $70\%$ of traffic enters through an anycast edge that shifts within $30$ seconds, while $30\%$ uses DNS steering with effective $\tau=240$ seconds. After $60$ seconds, shifted traffic is about $0.7+0.3(1-e^{-0.25})\approx0.766$, so nearly a quarter of load still targets the failed region. After $5$ minutes it reaches roughly $0.91$. Sensitivity to the DNS share is the point: halving DNS-steered traffic to $15\%$ improves one-minute failover to about $88\%$ without touching TTLs. Migrating clients to anycast endpoints, or embedding multiple endpoints in the app with client-side retry, buys more recovery than aggressive TTL tuning.
+
+Weighted DNS canary has a statistical flaw at small percentages. Sending $1\%$ of DNS answers to a canary region does not deliver $1\%$ of traffic if a few large resolvers cache the canary answer and serve millions of users; variance across resolvers makes exposure lumpy. L7 traffic splitting at an anycast edge weights requests, not resolvers, and can be rolled back instantly. Geo-steering has a correctness edge too: users travelling, VPN exits and carrier NAT can place apparent location far from actual location, and data-residency rules may forbid serving them from the nearest region anyway. Steering policy must encode residency as a hard constraint before latency optimisation.
+
+Health-check design determines whether steering helps or harms. Probing a static health page while the database is down keeps traffic flowing to a broken region; probing deep dependencies from every region can cause correlated withdrawal when a shared dependency fails, removing all endpoints simultaneously. The safer pattern is shallow local health for steering, deep checks for alerting, and a minimum-healthy-endpoints floor so automation cannot steer traffic to nowhere.
+
+Rules: if recovery objective is under two minutes, then put the entry point behind anycast rather than DNS alone. If canary exposure must be precise, then split at L7 instead of by DNS weight. If resolver concentration makes DNS weights lumpy, then measure actual traffic share per region before trusting configured weights. If residency restricts regions, then filter eligible endpoints before latency ranking. If health checks can withdraw every endpoint, then enforce a floor and alarm instead of completing the withdrawal.
+
+DNS data itself is a security signal worth retaining. Query logs reveal tunnelling, newly registered domains and clients resolving names they should never touch, but volume at consumer scale forces sampling and retention decisions. If authoritative queries run at $50{,}000$/s, full logging is about $4.3$ billion records daily; sampling $1\%$ still supports trend detection while targeted logging for sensitive zones preserves forensic detail. Decide retention with the security team before an incident, because the absence of query history is discovered exactly when it is needed. Steering design and observability design are the same project viewed from opposite ends.
+
+Client-side endpoint selection is the final lever when platform steering is insufficient. Shipping the app with two regional endpoints, health-aware retry and jittered backoff lets devices abandon a failed region in seconds, independent of DNS. The risk is retry amplification: if $80$ million devices retry simultaneously against the surviving region, they can overwhelm it. Cap retries, add exponential backoff with full jitter, and shed non-critical requests client-side during incidents. Coordinate client behaviour with server capacity planning, because the two multiply.
+
+### Sources
+- [What is Amazon Route 53](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/Welcome.html)
+- [Azure Front Door overview](https://learn.microsoft.com/en-us/azure/frontdoor/front-door-overview)
+
 ## Cheat sheet
 
 - Route 53 / Cloud DNS / Azure DNS + Traffic Manager for DNS steering.

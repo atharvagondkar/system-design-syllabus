@@ -81,6 +81,38 @@ Git repo write access equals production access — protect it accordingly; auto-
 
 **Q: Flag vs canary choice?** A: Canary validates the build under real load; flags validate behaviour for cohorts and provide kill switches — use both for high-risk changes.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Canary statistics: how long until a signal is real
+
+A canary comparing error rates $p_1$ (baseline) and $p_2$ (canary) needs enough samples to distinguish a regression from noise. For a two-proportion test at $95\%$ confidence and $80\%$ power, required samples per arm are roughly
+
+$$n \approx \frac{16\,\bar{p}(1-\bar{p})}{(p_2-p_1)^2}, \qquad T_{detect} = \frac{n}{\text{canary rps}}$$
+
+Detecting a doubling from $0.5\%$ to $1.0\%$ errors needs about $n \approx 16 \times 0.0075 / 0.005^2 \approx 4{,}800$ requests per arm; detecting a subtler rise from $0.5\%$ to $0.6\%$ needs about $120{,}000$ per arm, twenty-five times more, because sample size scales with the inverse square of effect size. Argo Rollouts, Flagger, CodeDeploy, and Cloud Deploy analysis windows that ignore this either promote on noise or wait forever. Feature flags change the unit of analysis: exposure is per user, not per request, so a flag affecting $1\%$ of users who each make $50$ requests/day accumulates evidence fifty times faster per exposed user, but correlated requests from the same user violate independence assumptions.
+
+### Second example: checkout service canary
+
+Suppose a hypothetical checkout service handles $900$ requests/second with baseline error rate $0.4\%$. A $5\%$ canary receives $45$ rps; to detect a doubling to $0.8\%$ needs roughly $16 \times 0.006 / 0.004^2 = 6{,}000$ canary requests, about $133$ seconds of traffic — a $10$-minute analysis window is comfortably powered. Sensitivity: at overnight traffic of $60$ rps total, the $5\%$ canary gets $3$ rps and the same detection needs $33$ minutes, so a fixed $10$-minute window promotes with weak evidence; the rollout should extend windows automatically at low traffic or deploy during representative load. If the regression is latency rather than errors — p95 rising from $300$ ms to $330$ ms with standard deviation $250$ ms — detecting a $30$ ms shift needs on the order of $16 \times 250^2/30^2 \approx 1{,}100$ samples per arm, faster than the error test, which is why latency gates often fire first. Blue/green avoids sampling maths by switching fully, but pays double capacity and still needs the same statistical discipline during the bake period before the old version is terminated.
+
+### GitOps-specific failure shapes
+
+Auto-sync with self-heal fights incident responders who scale or patch manually, reverting their fix mid-outage unless sync pause is rehearsed. Image updater loops can churn commits and trigger sync storms across clusters. A compromised config repository is a production compromise with audit-trail cosmetics. Feature-flag combinations explode: $20$ independent flags imply about a million combinations, of which CI tests a handful, so flag interactions become untested production states. Rollback by Git revert fails when the bad release also migrated data or registered a new schema version that the old code rejects.
+
+### Decision rules
+
+- If canary traffic cannot reach the computed $n$ within the analysis window, then extend the window or raise canary percentage; never promote on underpowered data.
+- If baseline error rate is under $0.1\%$, then gate on latency and saturation signals too, because error-rate detection will be too slow.
+- If a flag has no owner or removal date, then block its creation in review; flag debt compounds combinatorially.
+- If rollback requires data reversal, then classify the release as blue/green with replication, not a canary, however small the code change looks.
+
+Progressive delivery also needs a defined abort authority. Automated analysis should halt promotion without human approval, while resuming after an abort should require a named owner to review the signal that fired. Teams that let anyone override a failed canary analysis under deadline pressure have a dashboard, not a gate. Record overrides in the release log and review them monthly; a pattern of overrides usually means thresholds are miscalibrated for that service, which is fixable, or that delivery pressure is overriding safety, which leadership should see plainly.
+
+### Sources
+
+- [AWS CodeDeploy user guide](https://docs.aws.amazon.com/codedeploy/latest/userguide/welcome.html)
+- [Azure Container Apps revisions](https://learn.microsoft.com/en-us/azure/container-apps/revisions)
+
 ## Cheat sheet
 
 - Argo CD / Flux reconcile Git desired state; promotion = reviewed digest change.

@@ -74,6 +74,45 @@ Hypothetical: a fleet of 20 support agents pulls tickets from a shared queue; tw
 
 **Q: When are CRDTs the answer?** A: Shared state edited concurrently by agents that must merge without coordination — collaborative documents, annotations — accepting eventual consistency.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Quorums, leases, and what voting really guarantees
+
+Consensus safety rests on quorum intersection: with $n = 2f+1$ replicas, any two majorities overlap in at least one node, so two conflicting decisions cannot both gather a majority without that node voting twice, which the protocol forbids. Availability needs $f+1$ live nodes, hence 3 nodes tolerate 1 failure and 5 tolerate 2, while write latency is set by the $(f+1)$-th fastest response. Leases trade safety margin for recovery speed: a lease of length $T$ with heartbeat interval $h$ detects a dead owner within about $T$, but a live owner whose heartbeats are delayed beyond $T$ — garbage-collection pause, network partition — loses ownership while still acting. Fencing epochs are what make that survivable, because downstream stores reject writes carrying stale epochs.
+
+Voting among agents is statistics with a correlation caveat. Condorcet's jury theorem says majority accuracy rises with $n$ when voters are independent and each better than chance. With pairwise error correlation $\rho$, effective voters are near
+
+$$n_{\text{eff}} \approx \frac{n}{1+(n-1)\rho}$$
+
+so correlation, not headcount, is the binding term; nine agents at $\rho = 0.5$ count as about 1.8 independent votes. The practical lever is decorrelating inputs — different evidence subsets, tools, or model families — not adding lookalike voters.
+
+### Second example: warehouse robots claiming picking tasks
+
+Hypothetical: 60 software agents coordinate warehouse robots, claiming picking tasks from a shared store. Each claim is a compare-and-swap with a 30-second lease, heartbeated every 10 seconds, and a fencing epoch checked by the robot gateway before motion commands. Task completion averages 4 minutes, so a healthy claim heartbeats about 24 times. If an agent crashes, its task becomes claimable within 30 seconds; with 2,000 tasks a day and a 0.5% agent-crash rate per task, about 10 tasks a day wait an extra half minute — acceptable. Duplicate picks require both a lease expiry during a pause and a gateway that ignores epochs; with fencing enforced, the stale owner's motion command is rejected and logged.
+
+Sensitivity: shorten the lease to 6 seconds with 2-second heartbeats and crash recovery drops to 6 seconds, but ordinary network jitter of a few seconds now causes false expiries: if 1% of heartbeats are delayed beyond 6 seconds, roughly a fifth of 4-minute tasks experience at least one false takeover attempt, each generating fencing rejections and replanning churn. Lengthen the lease to 5 minutes instead and false takeovers vanish, but crashed agents strand tasks for 5 minutes, which at peak volume misses dispatch cut-offs. The optimum sits where heartbeat-delay tail and recovery deadline cross, and it is measurable from heartbeat latency histograms.
+
+### Edge cases agreement machinery must handle
+
+- **Split-brain coordinators:** a partitioned coordinator keeps issuing decisions while a new one is elected; decisions must carry epochs that executors verify.
+- **Clock skew on lease expiry:** comparing timestamps across machines invites early expiry; let the store's clock govern, or use monotonic revisions.
+- **Vote ties and abstentions:** even-sized panels and agents abstaining on low confidence need a defined tiebreak before the vote, not improvisation after.
+- **Committed but unread decision:** the group commits a plan to shared state, but an agent acting on a cached copy executes the old plan; version checks precede action.
+- **Byzantine-flavoured injection:** a compromised agent votes maliciously; inside one organisation the fix is permissioning and input sanitisation, not $3f+1$ protocols.
+
+### Decision rules
+
+- If exactly one actor may perform an action, then use an atomic claim with lease and fencing; never rely on agents agreeing in conversation.
+- If heartbeat p99 delay exceeds one third of lease length, then lengthen the lease or fix the heartbeat path before tuning anything else.
+- If voter correlation is plausibly above 0.4, then invest in diverse evidence before enlarging the panel.
+- If a decision must survive coordinator death, then write it once to a consensus-backed store and have executors read that version.
+- If agreement is only about quality of judgement, then vote or use a judge and skip consensus infrastructure entirely.
+
+### Sources
+
+- [Ongaro and Ousterhout — In Search of an Understandable Consensus Algorithm (Raft paper)](https://raft.github.io/raft.pdf)
+- [etcd documentation — API guarantees](https://etcd.io/docs/v3.5/learning/api_guarantees/)
+
 ## Cheat sheet
 
 - Classify agreement: ownership, committed decision, judgement, mergeable state.

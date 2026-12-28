@@ -71,6 +71,40 @@ Grading infrastructure deserves explicit design: trace capture must record tool 
 **Q: Agent succeeds but takes 3x the steps?** A: Efficiency is a cost/latency SLO; track steps and tokens per success, set budgets in the harness, and add efficiency to the release gate.
 **Q: How do you eval tool errors?** A: Fault injection in the sandbox — timeouts, 500s, malformed payloads, empty results — with recovery scored explicitly.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Reliability compounds across steps
+
+If an agent must complete $L$ dependent steps and step $i$ succeeds with probability $p_i$ conditional on reaching it, end-to-end success is $\prod_i p_i$. With uniform $p$, success is $p^L$. A seemingly strong $p=0.97$ over 20 steps yields only $0.97^{20}\approx54\%$ task success. Retries change the mechanism: with $r$ independent attempts per step, step success becomes $1-(1-p)^r$, but attempts are rarely independent because the same misconception or bad argument repeats. Tool-call precision and recall also interact. Suppose a task needs eight required calls. Recall of $0.90$ per required call implies probability all are made of $0.90^8\approx43\%$ under independence, even before argument errors. Precision failures add risk rather than merely wasting time when extra calls can mutate state. A compact risk model weights each call by reversibility:
+
+$$
+R=\sum_j P(\mathrm{wrong}_j)\,C_j,
+$$
+
+where $C_j$ is harm cost. A wrong read-only search and a wrong payment may both count as one precision error, yet their $C_j$ differ by orders of magnitude. Trajectory scoring should therefore report unweighted diagnostics for debugging and harm-weighted scores for release gating.
+
+### Incident-remediation agent in a sandbox
+
+Consider a hypothetical site-reliability agent evaluated on 240 simulated incidents: database failover, expired certificates, queue backlogs and bad deploys. Each task allows three trials. Outcome success is $81\%$ on at least one trial but only $63\%$ on all three, exposing instability hidden by best-of reporting. Median trajectory length is 14 tool calls against a reference of 9. Argument accuracy is $93\%$ overall, yet errors concentrate in region and cluster identifiers during failover, precisely where $C_j$ is highest. Sensitivity to step reliability is stark. If per-step success improves from $0.97$ to $0.985$ across 14 steps, modelled end-to-end success rises from $65\%$ to $81\%$, a sixteen-point gain from a 1.5-point step improvement. If instead trajectory length is cut from 14 to 10 steps at $p=0.97$, success rises from $65\%$ to $74\%$, showing why removing redundant diagnostic calls can beat marginal model improvements. Fault injection reveals another split: when a metrics API returns stale data, success falls to $48\%$, while timeout faults only reduce it to $74\%$ because retries handle absence better than misleading presence. The fix is freshness checks on observations, not more retries.
+
+### Trajectory traps
+
+Reference paths may encode one team's habits, penalising an agent that checks a cheaper signal first. Sandbox tools that respond instantly hide race conditions where production actions complete asynchronously. Judges reading traces can be seduced by confident narration between tool calls, even when arguments contradict the narration. State checks may pass because a later human-like correction in the simulator repaired the agent's mistake. Partial credit can reward reaching a dangerous intermediate state, such as disabling authentication to restore service. Evaluation must therefore mark forbidden states as absorbing failures, regardless of final outcome. Cost efficiency also needs care: an agent that skips verification looks efficient until rare catastrophic errors are priced in.
+
+### Gating rules for agents
+
+- If pass on all three trials trails best-of-three by over fifteen points, then reliability work outranks new capability work.
+- If any trajectory performs an irreversible action without required confirmation, then the suite fails regardless of outcome score.
+- If median steps exceed reference by $50\%$, then require a cost-and-latency justification before release.
+- If stale-observation faults cut success by over twenty points, then add freshness invariants to tools and traces.
+- If argument errors concentrate in high-harm identifiers, then gate that slice separately from overall argument accuracy.
+
+Trace capture for evaluation should preserve observation freshness, retry lineage and confirmation events. Without those fields, graders cannot distinguish prudent verification from redundant looping, or a stale-data failure from poor planning. Per-step labels also enable targeted fixes: prompt changes for planning errors, tool-wrapper changes for argument normalisation, harness gates for unsafe actions.
+
+### Sources
+- [τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains](https://arxiv.org/abs/2406.12045)
+- [AgentBench: Evaluating LLMs as Agents](https://arxiv.org/abs/2308.03688)
+
 ## Cheat sheet
 - Grade outcome state, tool selection/args, process efficiency and safety invariants.
 - Milestones + constraints beat exact sequence match.

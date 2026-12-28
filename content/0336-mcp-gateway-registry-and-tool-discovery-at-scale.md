@@ -61,6 +61,38 @@ Gateway as single point of failure or latency bottleneck — scale it statelessl
 **Q: Gateway latency budget?** A: Stateless routing, cached policy/catalogue, scanning sized to risk; single-digit ms added typically.
 **Q: Versioning tool schemas?** A: Registry pins versions, compatibility checks in CI, gradual rollout per host cohort.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Filtering is a recall problem wearing a security hat
+
+A gateway that filters an 800-tool catalogue down to what a model sees is solving two problems at once: policy, meaning which tools this user may use, and retrieval, meaning which of the permitted tools are relevant to this task. Let the permitted set have size $P$, the exposed set size $k$, and suppose tool search has recall $q$ for the one tool actually needed. The probability the model can even attempt the right call is bounded by $q$, regardless of model quality, while context cost scales with $k$ times mean schema size. Expected utility looks like
+
+$$
+U(k) \approx q(k)\,V - c\,k\,\bar{s} - r(k)
+$$
+
+where $V$ is task value, $c$ is per-token cost, $\bar{s}$ mean schema tokens, and $r(k)$ captures selection confusion that rises as similar tools accumulate. This is why bigger exposed sets are not monotonically better: $q(k)$ saturates while the other terms keep growing. The registry feeds this equation by supplying vetted metadata, owners, versions and data classifications; the gateway enforces it per request with authentication, quotas, scanning, circuit breakers and audit. Revocation speed belongs in the same model, because a compromised server's damage scales with how long its tools remain exposed.
+
+### A hospital network catalogue, tuned by top-k
+
+Imagine a hypothetical hospital group with 140 registered MCP servers exposing 1,900 tools across clinical, scheduling, billing and facilities domains. A nurse's permitted set is 260 tools; exposing all of them at 170 tokens each costs 44,200 context tokens per turn. Tool search exposing the top 25 costs about 4,250 tokens. Suppose offline evaluation shows recall of the needed tool at $k=10$ is 0.86, at $k=25$ is 0.95, and at $k=60$ is 0.98. Moving from 25 to 60 buys three points of recall for 5,950 extra tokens every turn and more near-duplicate scheduling tools competing for selection. Sensitivity: if descriptions improve so recall at $k=25$ reaches 0.98, the larger set is pure cost; if a new clinical domain has poorly written descriptions and recall at 25 drops to 0.80, widening $k$ temporarily is cheaper than failed tasks while descriptions are fixed. The gateway can also blend strategies, always pinning a small set of role-critical tools and retrieving the rest, which lifts recall where failure is dangerous.
+
+### Gateway failure modes with teeth
+
+A registry entry whose tool descriptions contain injected instructions poisons every host the gateway serves, so vetting and description scanning are supply-chain controls, not paperwork. Namespacing prevents collisions, yet two similarly described tools from different servers can still split selection probability; the registry should flag near-duplicates at publish time. Policy that exists only at the gateway is bypassed by direct server connections unless network rules force the path. Audit logs that capture raw arguments become a secondary medical-record store, needing redaction, retention limits and access control of their own. Circuit breakers tuned per server can hide a flapping upstream by silently removing its tools, which is graceful for chat and dangerous if the missing tool was the safety check. Shadow evaluation of new server versions must avoid duplicating side-effecting calls; mirror reads, never writes.
+
+### Operating thresholds
+
+- If exposed schemas exceed roughly 10,000 tokens for a routine role, then add retrieval or role filtering rather than enlarging context budgets.
+- If tool-search recall at your chosen $k$ falls below about 0.95 on evaluation tasks, then fix descriptions first and widen $k$ only as a measured stopgap.
+- If a server lacks an owner, data classification, or vetted version in the registry, then the gateway should not expose it to production hosts.
+- If revoking a compromised server takes longer than a few minutes to propagate, then treat the catalogue cache TTL as an incident-response bug.
+- If a tool is safety-critical for a role, then pin it into the exposed set instead of trusting retrieval to surface it.
+
+### Sources
+- [Model Context Protocol architecture overview](https://modelcontextprotocol.io/docs/draft/learn/architecture)
+- [MCP authorization specification, 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+
 ## Cheat sheet
 - Registry: publish, vet, version, discover servers with owners and data class.
 - Gateway: one endpoint, authz, limits/budgets, scanning, audit, routing.

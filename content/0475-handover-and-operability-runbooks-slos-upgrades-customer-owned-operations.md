@@ -81,6 +81,41 @@ Shared operations fails when the boundary is vague; the RACI per alert and per c
 
 Handover also needs a calendar: patch cadence, certificate renewal dates, backup restore test schedule, access review dates, and the next upgrade window, each with a named owner on the receiving side. Operability decays on schedule, so the recurring obligations transfer as dated commitments, not as advice in a closing presentation.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Burn rate turns SLOs into staffing decisions
+
+An error budget is only useful when converted into a rate. For SLO target $S$ over a $30$-day window, allowed bad minutes are $(1-S)\times43{,}200$, and burn rate compares observed error ratio with the budgeted ratio:
+
+$$
+B=\frac{\text{observed error ratio}}{1-S},\qquad T_{exhaust}=\frac{\text{remaining budget fraction}}{B}\times 30\ \text{days}
+$$
+
+At $S=99.9\%$, the monthly budget is about $43$ minutes. A dependency degradation causing $2\%$ errors has $B=20$, exhausting a full month of budget in roughly $1.5$ days, which should page immediately rather than wait for a monthly report. Multi-window alerts, such as $B>14$ over one hour and $B>6$ over six hours, separate genuine incidents from brief blips. Handover must transfer these thresholds with the dashboards, because a customer team inheriting only a monthly SLO number will discover breaches after the budget is gone. Equally, toil maths belongs in the operating model: if manual tasks consume more than half of operator time, reliability work starves and the SLO becomes fiction.
+
+### A second handover: retail demand forecasting
+
+Suppose a vendor hands a forecasting platform to a retailer's platform team ahead of peak season. The service runs $240$ nightly batch jobs and serves store-level forecasts to $1{,}800$ shops by $06{:}00$. Freshness SLO is $99\%$ of shops receiving forecasts by deadline over a rolling month, allowing about $7$ missed shop-days per thousand, or roughly $540$ shop-misses monthly across the estate. In rehearsal, operators restore from backup in $52$ minutes against a $60$-minute recovery objective, but only because the rehearsal database is one third of production size; scaling the restore rate implies about $2.6$ hours at full size, breaching the objective. Sensitivity: if data volume grows $40\%$ during peak promotions, restore time approaches $3.6$ hours unless incremental restore or warm standby is funded. If job count doubles through hourly refreshes, alert volume and runbook executions roughly double, so automation of the top three recurring failures must precede handover or the customer team drowns in toil during its first peak.
+
+### Operability gaps that rehearsals expose
+
+Dashboards built for builders show pod restarts and queue depths, while operators need business impact: shops missing forecasts, claims stalled, orders delayed. Runbooks referencing vendor-internal tools are useless after access removal; every step must run with customer credentials. Escalation paths fail when named individuals change roles, so contacts need role-based aliases tested quarterly. Upgrade rehearsals in staging miss production data volume, licence limits, and network policy differences. Knowledge transfer sessions without reverse shadowing produce confidence without competence, and the gap surfaces during the first night incident.
+
+### Handover acceptance rules
+
+- If burn rate exceeds $14$ over one hour, then page the owning team immediately; do not wait for monthly SLO reporting.
+- If restore rehearsal at production scale exceeds the recovery objective, then handover is incomplete until warm standby or faster restore is proven.
+- If any alert lacks a runbook link or a named owning role, then delete the alert or write the runbook before go-live.
+- If manual toil exceeds $50\%$ of operator hours for two consecutive months, then fund automation before accepting new scope.
+- If customer operators cannot complete an upgrade and rollback unaided in staging, then extend reverse shadowing rather than signing acceptance.
+
+Cost operability transfers too: customer teams need budget alerts, unit-cost dashboards, and authority to shed low-priority workloads, otherwise the first traffic spike becomes a finance incident. Include a monthly operations review template covering SLO burn, toil, upgrade status, certificate expiry, and upcoming capacity risks, chaired by the customer owner with vendor attendance by invitation. That rhythm keeps handover alive after the initial transfer team disperses.
+
+### Sources
+
+- [Amazon EKS user guide](https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html)
+- [Azure Kubernetes Service introduction](https://learn.microsoft.com/en-us/azure/aks/intro-kubernetes)
+
 ## Cheat sheet
 
 - Handover = operators can run worst days unaided, rehearsed not documented.

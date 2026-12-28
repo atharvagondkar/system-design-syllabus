@@ -61,6 +61,38 @@ SSE through buffering proxies appearing frozen; missing heartbeats killed by idl
 **Q: Polling interval choice?** A: From task duration distribution and load budget; backoff as task ages, jitter always.
 **Q: Streaming reconnect duplicates?** A: Event IDs and artefact chunk identity; client applies idempotently.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Optimising the poll interval instead of guessing it
+
+Polling trades server load against detection lag, and the trade has an optimum once both sides carry prices. For $N$ concurrent tasks polled every $\Delta$ seconds, request load is $N/\Delta$ and mean lag is $\Delta/2$. If each poll costs $c_p$ in infrastructure and each second of completion lag costs $c_\ell$ in user or downstream value, total cost rate is
+
+$$
+C(\Delta)=\frac{N c_p}{\Delta}+\frac{N c_\ell \Delta}{2},\qquad \Delta^{*}=\sqrt{\frac{2 c_p}{c_\ell}}
+$$
+
+under the simplifying assumption that lag cost accrues per task. The striking feature is that $\Delta^{*}$ does not depend on $N$: scale changes total cost, not the optimal interval, until rate limits or connection limits bind. Streaming replaces poll load with held connections and event fan-out, cost roughly proportional to concurrent streams and event rate, while push replaces both with webhook delivery infrastructure, retries, and the obligation to verify signatures and deduplicate at-least-once notifications. Hybrids exist because each mechanism fails differently: streams break on disconnects, webhooks fail when receivers are down, and polling, for all its waste, is self-healing, which is why a slow reconciliation poll remains the backstop even in push-first designs.
+
+### Fleet-maintenance agents, three ways to listen
+
+Imagine a hypothetical logistics platform delegating vehicle-diagnostics tasks to specialist agents, with 60,000 tasks active at peak and median duration 40 minutes. Polling every 60 seconds means 1,000 requests per second, mostly reporting no change, with mean completion lag of 30 seconds. Polling every 10 seconds cuts lag to about 5 seconds but raises load to 6,000 requests per second; with ETags most responses are tiny, yet authentication, routing and logging still cost real CPU. Sensitivity to task duration matters more than to count: if a software update makes median duration 4 minutes instead of 40, a 60-second interval means lag is a large fraction of task life and clients perceive the system as broken, arguing for streaming or push for that task class. Conversely, overnight batch diagnostics with no waiting human can poll every 10 minutes, dropping load to 100 requests per second, because lag cost $c_\ell$ is near zero. The same platform should therefore run different notification strategies per task class, chosen from duration and lag value, not one global setting.
+
+### Failure physics of each channel
+
+SSE streams die silently through buffering proxies and idle timeouts; heartbeats, disabled buffering, and resumable event IDs are the countermeasures, and clients must apply artefact chunks idempotently after reconnect. Webhooks arrive duplicated and out of order, so sequence numbers or state timestamps plus a confirming fetch prevent a stale working notification from overwriting a completed state. Webhook endpoints are an SSRF surface: validate callback URLs, block internal addresses, sign payloads, and keep payloads minimal with details fetched over an authenticated channel. Polling clients that synchronise, for example after a mass reconnect, create thundering herds unless jitter spreads them. Push registration itself can leak: a webhook URL containing a secret token will end up in logs unless handled as a credential. Terminal-state retention bounds all of this, because a client that missed every notification must still be able to fetch the outcome hours later.
+
+### Channel selection rules
+
+- If a human watches progress interactively, then stream; if a backend system reacts to completion, then use signed push with deduplication.
+- If median task duration is under about five poll intervals, then polling alone will feel broken, so shorten the interval or change channel.
+- If clients cannot receive inbound connections, then do not design around raw webhooks; use platform push as a wake-up plus fetch.
+- If notifications drive money or safety actions, then confirm state with an authenticated fetch before acting on any single notification.
+- If you adopt push or streaming, then keep a slow reconciliation poll, because missed events are a when, not an if.
+
+### Sources
+- [Agent2Agent protocol specification](https://a2a-protocol.org/dev/specification/)
+- [Server-Sent Events, HTML standard](https://html.spec.whatwg.org/multipage/server-sent-events.html)
+
 ## Cheat sheet
 - Stream for interactive, push for backend, poll as universal backstop.
 - SSE: heartbeats, no proxy buffering, resumable event IDs.

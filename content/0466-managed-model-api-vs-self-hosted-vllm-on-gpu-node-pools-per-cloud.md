@@ -80,6 +80,39 @@ Per cloud, the GPU supply differs: AWS offers the widest instance variety, GCP t
 
 **Q: Hybrid pattern?** A: Self-host the steady baseline, burst to managed API for peaks, behind one gateway with identical request shape and evals on both paths.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Why context length, not parameter count, sets concurrency
+
+Weights are a fixed tax; the KV cache is the variable that decides how many requests share a GPU. For a decoder with $L$ layers, $H_{kv}$ key-value heads, head dimension $d_h$, and $b$ bytes per stored element, each token occupies
+
+$$
+m_{token}=2\,L\,H_{kv}\,d_h\,b
+$$
+
+where the factor $2$ covers keys and values. Take a hypothetical 70B-class model with $L=80$, $H_{kv}=8$, $d_h=128$, stored in FP8 so $b=1$: then $m_{token}=163{,}840$ bytes, about $0.164$ MB. A four-GPU tensor-parallel node with $320$ GB aggregate memory, $140$ GB of FP16 weights, and $30$ GB reserved for activations and fragmentation leaves roughly $150$ GB for cache, hence about $915{,}000$ cached tokens. At a mean live context of $6{,}000$ tokens that supports near $152$ concurrent sequences; at $24{,}000$ tokens only $38$. Throughput claims quoted without context length therefore hide a fourfold capacity swing. Prefix caching changes the numerator only for the shared prefix: if $4{,}000$ of $6{,}000$ tokens are a common instruction block stored once, effective private context falls to $2{,}000$ tokens and concurrency roughly triples, provided eviction does not discard the prefix between bursts.
+
+### A second sizing: overnight contract extraction
+
+Suppose a legal-technology team extracts clauses from $60{,}000$ contracts nightly inside an eight-hour window, each producing $700$ output tokens. Required mean output rate is $60{,}000 \times 700 / 28{,}800 \approx 1{,}458$ tokens per second. One measured node sustains $2{,}100$ output tokens per second at the required accuracy and a p95 inter-token latency of $60$ ms, so a single node offers $44\%$ headroom and a second node is bought purely for failure tolerance, not throughput. At a hypothetical USD $11$ per node-hour, two nodes for eight hours cost USD $176$ per night, or USD $0.0029$ per contract before storage and orchestration. Sensitivity: if mean output doubles to $1{,}400$ tokens because clauses need verbatim quotations, required rate becomes $2{,}917$ tokens per second, one node no longer suffices even without redundancy, and the fleet jumps to three nodes for the same resilience, raising nightly compute to USD $264$. If instead input context doubles while output stays fixed, decode rate barely moves but prefill time and cache occupancy rise, so the binding constraint shifts from tokens per second to time-to-first-token and preemption rate. That distinction tells you whether to buy more GPUs or shorten prompts.
+
+### Where the arithmetic breaks
+
+Long-tail prompts poison batching: a few $100$k-token requests can occupy cache that would serve dozens of short ones, so route by predicted context class rather than mixing everything in one pool. Quantisation that halves weight memory may still lose money if accuracy drops force a larger model or human review on $5\%$ more documents. Spot capacity is attractive for the nightly job yet dangerous when a reclaim at hour seven leaves no time to restart a partially processed shard; checkpoint per contract, never per batch. Managed quotas fail differently: a tokens-per-minute ceiling is usually enforced over rolling windows, so a burst at the top of the minute can throttle even when hourly volume looks modest. Finally, tensor parallelism across nodes adds network latency to every layer; a model that fits on one node usually beats a nominally faster sharded layout for interactive traffic.
+
+### Thresholds to apply
+
+- If sustained utilisation at the latency target stays below $30\%$ for four consecutive weeks, then move that workload to a managed endpoint and release the reservation.
+- If p95 context exceeds $16$k tokens and cache preemptions exceed $1\%$ of requests, then split long-context traffic onto its own pool before adding GPUs.
+- If one node failure would miss a contractual deadline, then provision $N+1$ nodes regardless of average utilisation.
+- If prefix-cache hit rate is under $20\%$, then stop crediting prefix caching in capacity plans and remeasure.
+- If managed quota headroom at peak is under $2\times$, then buy provisioned throughput or keep a self-hosted spillover path warm.
+
+### Sources
+
+- [Amazon Bedrock Provisioned Throughput](https://docs.aws.amazon.com/bedrock/latest/userguide/prov-thru-use.html)
+- [vLLM documentation](https://docs.vllm.ai/en/latest/)
+
 ## Cheat sheet
 
 - Cost per 1M tokens = GPU $/hour divided by tokens per GPU-hour at real utilisation.

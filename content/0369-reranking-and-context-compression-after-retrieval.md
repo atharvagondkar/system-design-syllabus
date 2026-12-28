@@ -75,6 +75,39 @@ Hypothetical: policy QA, hybrid retrieval recall@100 = 94%, but precision@5 only
 
 **Q: What bounds reranking gains?** A: Stage-1 recall@N. Measure it first; fix retrieval before polishing order.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Reranking depth is a latency-throughput equation
+
+A cross-encoder scoring $N$ candidates per query, each pair costing $t$ milliseconds of accelerator time at batch efficiency $\eta$, adds latency roughly
+
+$$
+L_{\text{rerank}} \approx \frac{N \times t}{\eta(\text{batch})}, \qquad \text{throughput} \approx \frac{\eta}{N t} \ \text{queries/sec/GPU}
+$$
+
+Batching is the lever: scoring pairs one at a time wastes the accelerator, while batching across candidates — and across concurrent queries — raises $\eta$ severalfold, at the cost of queueing delay for the first query in a batch. Quality versus $N$ is concave: recall@N of stage one rises steeply then flattens, so reranking 200 instead of 100 candidates typically buys a fraction of the gain that 50-to-100 bought, while latency doubles. Compression has its own arithmetic. If top-$k$ chunks average $c$ tokens and extraction keeps a fraction $\phi$, prompt evidence falls from $kc$ to $\phi kc$; at input price $p$ per token and query volume $Q$, daily saving is $Q p k c (1-\phi)$, which must exceed compressor compute plus the cost of its errors. The error term is not symmetric: dropping a qualifier can flip an answer's meaning, so compression quality should be measured as answer-change rate, not token reduction.
+
+### A second example: earnings-filing question answering
+
+Hypothetical: analysts query 60,000 earnings filings; hybrid retrieval recall@100 is 0.93, precision@5 only 0.52 because boilerplate risk-factor chunks match everything. A cross-encoder reranking 100 candidates at an effective 0.9 ms per pair batched adds about 90 ms and lifts precision@5 to 0.81. Sensitivity: raising $N$ to 300 triples rerank latency to roughly 270 ms for perhaps two more precision points, breaching the interactive budget; cutting $N$ to 40 halves latency but caps recall@40 near 0.86, and final answer correctness drops more than the latency saving is worth during earnings season. Compression then extracts relevant sentences from the top 8 chunks: evidence falls from about 7,200 to 1,900 tokens. At 30,000 queries a day and hypothetical input pricing, that saving dwarfs the small extractor's cost — but when extraction is made aggressive ($\phi = 0.15$), answers start losing "excluding one-time charges" qualifiers, and correctness falls despite cheaper prompts, marking the compression floor.
+
+### Post-retrieval failure modes
+
+Rerankers inherit training distribution: a model tuned on web search may rank fluent marketing copy above terse contractual clauses. Score calibration is another trap — cross-encoder scores are comparable within a query, not across queries, so thresholding them globally to decide "no good evidence" needs per-domain calibration. Listwise LLM rerankers add position bias and non-determinism, and their cost scales with candidate text length, punishing exactly the deep shortlists that help most. Compression by summarisation can merge figures from different chunks into a single invented number, and extractive methods can sever a pronoun from its antecedent. Deduplication thresholds cut both ways: too lax and near-duplicates crowd out diverse evidence; too strict and legitimately corroborating sources collapse into one. Ordering effects persist after reranking — strongest evidence buried mid-context is attended less reliably than evidence at the edges.
+
+### Decision rules
+
+- If stage-one recall@N is below about 0.85, then fix retrieval depth or quality before buying a stronger reranker.
+- If doubling $N$ gains under one precision point on evals while doubling rerank latency, then keep the smaller $N$.
+- If reranker p95 latency exceeds roughly 25% of the end-to-end budget, then batch across queries, shrink candidate text, or use a smaller model.
+- If compression raises answer-change rate on a labelled set by more than the token saving justifies, then raise $\phi$ or restrict compression to deduplication only.
+- If scores will gate abstention, then calibrate thresholds per domain on labelled data; never reuse raw cross-encoder cutoffs across corpora.
+
+### Sources
+
+- [Sentence Transformers cross-encoder documentation](https://www.sbert.net/docs/cross_encoder/overview.html)
+- [Cohere reranking documentation](https://docs.cohere.com/docs/reranking)
+
 ## Cheat sheet
 
 - Retrieve for recall (top-50–200), rerank for precision (top-5–10), compress for context spend.

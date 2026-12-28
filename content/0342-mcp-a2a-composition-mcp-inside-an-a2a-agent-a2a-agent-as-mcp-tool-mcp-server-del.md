@@ -61,6 +61,38 @@ Wrapper tools that hide delegation, so users/models expect instant deterministic
 **Q: Budget enforcement?** A: Per-delegation time/cost/tool-call caps at the wrapper, propagated as task constraints.
 **Q: Debugging across protocols?** A: Correlation IDs linking host session, MCP task, A2A task, internal calls; logs at the seam.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### The seam multiplies probabilities and adds latencies
+
+Composing MCP and A2A, in any of the three patterns, inserts a translation seam whose costs compose arithmetically. Latencies add as $T_{\mathrm{total}}=T_1+T_2+T_3+n_{\mathrm{input}}T_{\mathrm{human}}$ across host-to-wrapper, wrapper-to-agent and agent-to-its-MCP-tools hops, plus any input-required round trips in both vocabularies. Success probabilities multiply: if the wrapper translation is 99% reliable, the delegated agent completes 95% of tasks, and its internal tool chain succeeds 97% of the time, end-to-end success is near
+
+$$
+P_{\mathrm{end}}=0.99 \times 0.95 \times 0.97 \approx 0.912
+$$
+
+before the host model does anything with the result. Nesting delegation to depth $d$, an agent wrapping an agent wrapping an agent, compounds the product as roughly $\prod_{j=1}^{d} q_j$ while making attribution harder, which is why depth limits belong in the design. Identity translation is the security analogue: each hop should exchange tokens for the next audience with narrowed scope, so privilege is monotonically non-increasing along the chain. State mapping is where semantics leak: A2A input-required must become MCP `input_required` with its schema intact, cancellation must propagate in both directions, and artefact streaming must not collapse into a single blocking tool result unless the host truly wants to wait. Budgets likewise need translation, from host tool-call limits into task time, cost and internal tool-call caps.
+
+### A logistics exception agent behind a tool
+
+Consider a hypothetical shipping host that speaks only MCP, exposing `resolve_delivery_exception` as a wrapper tool over an A2A logistics agent. That agent internally uses MCP servers for carrier tracking, warehouse inventory and customer messaging. A typical delegation runs 12 minutes, makes about 40 internal tool calls, and costs USD 2.40 in model and tool spend. The wrapper therefore cannot behave like an ordinary synchronous tool: it returns an MCP task handle mapped to the A2A task, streams progress, and surfaces an input-required prompt when the agent needs approval to pay a carrier surcharge. Sensitivity: if exception volume rises from 200 to 2,000 delegations daily, spend rises from USD 480 to USD 4,800 daily, and a per-delegation cap that looked generous becomes the main cost control; if agent success falls from 95% to 85% during a carrier outage, end-to-end success drops to roughly $0.99 \times 0.85 \times 0.97 \approx 0.816$, so the host needs a fallback path, such as queueing for human dispatchers, rather than retrying delegations blindly. Disclosing in the tool description that this is a minutes-long autonomous delegation prevents the host model from calling it inside a latency-sensitive loop.
+
+### Seam-specific failure modes
+
+The wrapper that hides delegation entirely sets false expectations of determinism, latency and price. Token passthrough across the seam breaks audience binding in exactly the way MCP auth forbids, now with an extra hop to audit. Context oversharing is tempting because forwarding the whole conversation is easiest; the remote agent should receive the incident slice, not the customer's full history. Error flattening, where A2A rejected, failed and canceled all become a generic tool error, destroys the host's ability to decide between retry, escalate and stop. Orphaned tasks arise when the host cancels but the wrapper never forwards cancellation, leaving an agent spending against a budget nobody owns. Correlation IDs must survive translation, linking host session, MCP task, A2A task and internal tool calls, or post-incident reconstruction becomes guesswork across two protocol logs.
+
+### Composition rules
+
+- If the host ecosystem is MCP-only and delegation is a bounded sub-step, then wrap the agent as a tool, but disclose autonomy, latency and cost in its description.
+- If delegation depth would exceed two agent hops, then flatten the design or justify the compounded failure probability explicitly.
+- If a hop needs credentials, then exchange tokens with narrowed scope; privilege must never increase across a seam.
+- If the delegated work can exceed the host's synchronous timeout, then map it to a task handle with progress and cancellation in both protocols.
+- If input-required, rejection, or cancellation cannot be represented faithfully in translation, then do not ship the wrapper until they can.
+
+### Sources
+- [Model Context Protocol architecture overview](https://modelcontextprotocol.io/docs/draft/learn/architecture)
+- [Agent2Agent protocol specification](https://a2a-protocol.org/dev/specification/)
+
 ## Cheat sheet
 - P1 agent uses MCP internally; P2 agent wrapped as MCP tool; P3 server subcontracts via A2A.
 - Disclose delegation, latency, and cost in tool descriptions.

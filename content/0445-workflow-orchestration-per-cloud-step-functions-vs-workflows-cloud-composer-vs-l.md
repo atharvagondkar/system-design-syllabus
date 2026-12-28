@@ -79,6 +79,40 @@ Per-record loops exploding transition costs; non-idempotent steps retried into d
 
 **Q: Agent tool chains as workflows?** A: Deterministic workflow shell with model-driven steps inside bounded states — approval and audit points stay in the orchestrator, not the prompt.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Retry budgets and fan-out cost multiplication
+
+Orchestrator retries (Step Functions, Workflows, Logic Apps, Durable Functions) follow exponential backoff, so worst-case time for a step with initial delay $d$, multiplier $m$, and $n$ attempts is
+
+$$T_{worst} = \sum_{i=0}^{n-1} d\,m^{i} + n \times T_{step}, \qquad E[\text{attempts}] = \frac{1}{1-p}$$
+
+for per-attempt failure probability $p$. With $p=0.2$, expected attempts are $1.25$, but the tail matters: $1\%$ of executions need four or more attempts, and those executions dominate support tickets. Fan-out multiplies both cost and failure probability: a Map/parallel branch over $N$ items each succeeding with probability $q$ succeeds entirely with probability $q^N$, so $N=1{,}000$ items at $q=0.999$ gives only $37\%$ clean runs; partial-failure handling is therefore the normal path, not an exception. Per-transition pricing compounds similarly: total transitions equal steps times items times retries, so a design that is cheap for one record becomes a line item at batch scale.
+
+### Second example: insurance claims intake
+
+Suppose a hypothetical insurer processes $8{,}000$ claims/day through a workflow: document classification, parallel checks (coverage, fraud score, repair-network lookup), human adjuster review for $15\%$ of claims, and payment. Each claim averages $18$ state transitions, giving $144{,}000$ transitions/day; at a hypothetical USD 0.025 per thousand transitions that is USD 3.60/day, negligible beside adjuster time. The fan-out is inside classification: claims carry a median of $6$ documents, so document-level steps run $48{,}000$ times/day, and a $1\%$ document-classification failure rate means about $6\%$ of claims have at least one failed document needing a fallback path. Sensitivity: if a storm event multiplies claims tenfold to $80{,}000$/day for a week, transition cost rises to USD 36/day — still trivial — but human review at $15\%$ becomes $12{,}000$ tasks/day against adjuster capacity of $2{,}000$, so the workflow must triage by claim value and auto-approve low-value claims under a threshold, or queue age explodes. The binding constraint is never the orchestrator; it is the scarcest downstream resource the workflow feeds.
+
+### Where orchestration designs rot
+
+Compensations that refund or release reservations fail themselves, leaving sagas stuck mid-rollback without an operator queue. Workflow definitions versioned in place strand long-running executions on semantics nobody remembers. Payload limits push teams to pass documents through state, hitting size caps only for the largest, most important cases. Timers for human tasks fire during weekends and escalate to empty queues. Callback tokens leaked into logs let anyone resume an approval step. Express/high-volume modes with at-least-once semantics quietly duplicate side effects that Standard mode would have prevented.
+
+### Decision rules
+
+- If $q^N$ for a fan-out falls under $0.9$, then design partial-success reconciliation as the primary path before launch.
+- If human tasks exceed reviewer capacity at $3\times$ normal volume, then add value-based auto-approval thresholds and queue-age alarms.
+- If a step's side effect is not idempotent, then it gets an idempotency key and a dedupe store, regardless of orchestrator guarantees.
+- If executions can outlive a deployment cycle, then version workflow definitions and test in-flight migration explicitly.
+
+Observability for workflows means business-level metrics, not only execution counts. Track cycle time per stage, queue age for human tasks, compensation rate, and the percentage of executions needing manual intervention, segmented by workflow version. A rising manual-intervention rate after a definition change is an early warning that automated paths are failing silently into operator queues. Export execution history to the log platform before console retention expires, because audit and dispute questions routinely arrive months after an execution finished, long past the window where the orchestrator console can answer them.
+
+Execution-history search by business key — claim number, order id, application reference — should be designed in from the start, because support teams think in those identifiers, not in execution ARNs or run ids.
+
+### Sources
+
+- [AWS Step Functions developer guide](https://docs.aws.amazon.com/step-functions/latest/dg/welcome.html)
+- [Azure Durable Functions overview](https://learn.microsoft.com/en-us/azure/azure-functions/durable/durable-functions-overview)
+
 ## Cheat sheet
 
 - Step Functions (Standard vs Express), Workflows/Composer, Logic Apps/Durable Functions.

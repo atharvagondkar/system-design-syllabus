@@ -84,6 +84,45 @@ Hypothetical: a coding agent fails a task — it edits the wrong file and declar
 
 **Q: How do you eval a harness change?** A: Fixed task suite run end-to-end, scoring success, cost, and latency; change one component at a time, version everything.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### The harness as a cost and latency budget
+
+Each loop iteration re-sends assembled context, so run cost is a sum over steps, not a per-step constant. If context grows by $g$ tokens per step from a base $C_0$, input tokens over $n$ steps are
+
+$$\sum_{t=1}^{n} (C_0 + g t) = n C_0 + g \frac{n(n+1)}{2}$$
+
+The quadratic term is the harness's fault or credit: result shaping, compaction, and tool-definition disclosure all act on $g$ and $C_0$. With $C_0 = 8$k, $g = 1.5$k, and $n = 40$, input totals about $320\text{k} + 1.23\text{M} \approx 1.55$M tokens — growth contributes four fifths. Halving $g$ through shaping saves more than any plausible prompt shortening. Latency decomposes similarly: step time is model time plus tool time plus assembly, and only tool time parallelises within a step. If tools take 60% of step latency and three independent calls run concurrently, step latency falls by up to 40%; if calls are dependent, the same harness change buys nothing, which is why dependency declaration belongs in tool metadata.
+
+Policy gates have a throughput price expressible the same way. A gate that falsely blocks 2% of legitimate actions, each requiring a human glance averaging 3 minutes, converts 1,000 daily actions into an hour of review labour. Gate design is therefore a precision problem: block rarely and accurately, or the organisation routes around the gate.
+
+### Second example: data-pipeline operations agent
+
+Hypothetical: an agent monitors and repairs data pipelines, averaging 28 steps per incident. Base context is 10k tokens (instructions, tool definitions for 34 tools, runbook index); unshaped tool results add about 2.2k tokens per step. Input per incident is roughly $28 \times 10\text{k} + 2.2\text{k} \times 406 \approx 1.17$M tokens. The harness team makes three changes: progressive tool disclosure cuts base context to 6k, result shaping caps additions at 700 tokens per step, and a verification gate requires a freshness check before declaring an incident resolved. Input falls to about $168\text{k} + 284\text{k} \approx 452$k tokens, a 61% reduction, while resolution quality rises because the gate catches premature "fixed" declarations.
+
+Sensitivity: if incidents lengthen to 60 steps (a harder failure mix), unshaped input balloons to about 4.6M tokens while the shaped harness stays near 1.6M — shaping value grows quadratically with run length. If instead tool count doubles to 68 without disclosure, base context rises by roughly 6k and every incident pays $28 \times 6\text{k} = 168$k extra tokens for tools mostly unused. The counterfactuals point the same way: harness parameters, not model choice, dominate unit economics at scale.
+
+### Edge cases by component
+
+- **Loop:** model emits a final answer and a tool call in the same turn; the harness needs a defined precedence, usually execute tools and continue.
+- **Tools:** two tools with near-identical descriptions cause systematic mis-selection that looks like model error; rename and differentiate before retraining anything.
+- **Context:** retrieved runbook contradicts current system state; label sources with timestamps so recency can win explicitly.
+- **Policy:** approval gate times out at 2 a.m.; define whether timeout means deny, escalate, or proceed for each action class in advance.
+- **State:** two sessions for the same incident run concurrently and both repair; state needs ownership or merge rules, not last-writer-wins.
+
+### Decision rules
+
+- If growth term $g n^2/2$ exceeds base term $n C_0$, then prioritise shaping and compaction over prompt trimming.
+- If visible tools exceed about 30, then implement progressive disclosure or namespacing and measure selection accuracy before and after.
+- If a policy gate's false-block rate exceeds 5% of gated actions, then narrow its trigger conditions; review fatigue will defeat it otherwise.
+- If step latency is tool-dominated and calls are independent, then parallelise; if model-dominated, reduce context or model tier for routine steps.
+- If a failure cannot be assigned to exactly one of loop, tools, context, policy, or state, then tracing is insufficient and fixing that precedes other work.
+
+### Sources
+
+- [Anthropic guide to building effective agents](https://www.anthropic.com/engineering/building-effective-agents)
+- [OpenAI Agents SDK — Running agents](https://openai.github.io/openai-agents-python/running_agents/)
+
 ## Cheat sheet
 
 - Harness = loop + tools + context + policy + state; model proposes, harness disposes.

@@ -80,6 +80,37 @@ Optimising instance prices while egress/AI tokens dominate; commitments bought f
 
 **Q: Chargeback vs showback?** A: Showback until allocation is trusted, then chargeback for controllable spend; shared platform costs allocated by transparent drivers.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Commitment sizing is a quantile problem
+
+A commitment converts variable spend into a fixed floor. Let hourly eligible usage $X$ have distribution with mean $\mu$; committing to level $C$ at discount rate $d$ costs $C(1-d)$ per hour plus on-demand for usage above $C$, while usage below $C$ is paid for and wasted. Expected cost is minimised where the marginal committed unit is used with probability equal to its discount:
+
+$$P(X > C^{*}) = d \qquad\Longleftrightarrow\qquad C^{*} = F_X^{-1}(1-d)$$
+
+For a $35\%$ discount, commit up to roughly the $65$th percentile of hourly usage — far above the minimum, below the mean for right-skewed demand. Teams that commit to the observed minimum leave money behind; teams that commit to the mean overbuy whenever demand is volatile. The same quantile logic governs serverless-versus-provisioned crossover: provisioned wins when utilisation $u$ exceeds the price ratio, $u > p_{\text{prov}}/(p_{\text{serverless per unit}})$, so a workload at $8\%$ duty cycle should almost never be provisioned, while one at $70\%$ almost always should. Egress has its own derivation: caching with hit ratio $h$ cuts origin egress by factor $(1-h)$, so moving $h$ from $0.80$ to $0.90$ halves egress, while $0.90$ to $0.95$ halves it again — diminishing absolute, constant relative returns.
+
+### Second example: a media API's commitment and egress decisions
+
+Hypothetical: a media-metadata API runs compute averaging USD 210k per month on-demand, with hourly usage percentiles p50 $=$ USD 240/h, p65 $=$ USD 285/h, p90 $=$ USD 410/h. A one-year commitment offers $d = 0.32$, so $C^{*}$ sits near the $68$th percentile, about USD 300/h. Committing USD 300/h costs $300 \times 0.68 \times 730 \approx $ USD 149k monthly for the committed portion; residual on-demand above the floor averages an estimated USD 38k, totalling USD 187k versus USD 210k — saving USD 23k monthly. Sensitivity: if a product launch fails and usage drops $30\%$ across percentiles, utilisation of the commitment falls to about $78\%$ and the saving evaporates, roughly break-even; a $45\%$ drop makes the commitment a net loss of about USD 12k monthly, which argues for splitting into two staggered tranches six months apart. Separately, image egress of $900$ TB monthly at USD 0.05/GB costs USD 45k; raising CDN hit ratio from $0.82$ to $0.91$ halves origin egress to $450$ TB and saves USD 22.5k monthly for a cache-key fix — cheaper than any instance negotiation.
+
+### Traps beyond the invoice
+
+Commitments in a retiring instance family lock in yesterday's architecture. Marketplace and support charges excluded from discount instruments surprise teams modelling headline rates. Chargeback with badly allocated shared costs teaches teams to game tags rather than reduce usage. Deleting "idle" resources that are actually DR standbys or month-end batch capacity converts savings into incidents. Optimising cost per request while latency regressions cut conversion is FinOps eating the product. Carbon and cost diverge when the cheapest region is also the dirtiest, so report both rather than assuming alignment. Idle GPU capacity deserves its own daily report because a handful of forgotten accelerators can outspend an entire fleet of general-purpose instances. Forecast accuracy itself should be tracked, since budgets built on biased forecasts manufacture either panic or complacency every quarter.
+
+### Decision rules
+
+- If commitment discount is $d$, then size the commitment near the $(1-d)$ quantile of hourly usage, re-derived quarterly.
+- If utilisation of existing commitments falls below $85\%$ for two consecutive months, then pause new purchases and investigate demand change.
+- If workload duty cycle is below $15\%$, then default to serverless or scheduled capacity; above $60\%$, default to provisioned with commitments.
+- If egress exceeds $20\%$ of a service's bill, then fund cache hit-ratio work before compute optimisation.
+- If untagged spend exceeds $5\%$ of the bill, then block chargeback rollout until allocation is fixed.
+
+### Sources
+
+- [AWS Savings Plans user guide](https://docs.aws.amazon.com/savingsplans/latest/userguide/what-is-savings-plans.html)
+- [Google Cloud committed use discounts documentation](https://cloud.google.com/compute/docs/instances/signing-up-committed-use-discounts)
+
 ## Cheat sheet
 
 - Allocate everything: accounts + enforced tags; untagged spend is a defect.

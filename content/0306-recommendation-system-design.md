@@ -58,6 +58,30 @@ Feedback loops: the model trains on its own choices, amplifying early winners; m
 **Q: Offline evaluation?** A: Time-split holdout, NDCG/recall@k for retrieval, AUC and calibration for ranking — then confirm with an online A/B test.
 **Q: Exploration budget?** A: A small percentage of slots targeted at new or uncertain items, with propensity logging for unbiased training.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Candidate recall caps everything downstream
+A ranker cannot promote an item retrieval never returned. If candidate generation recall at $K$ is $R_K$, and the ranker places a relevant retrieved item in the visible slate with probability $q$, end-to-end success is bounded by:
+
+$$P(\text{shown relevant}) \le R_K \cdot q$$
+
+Improving the ranker while $R_K$ stays at $0.55$ has a hard ceiling. ANN search trades recall for latency through graph exploration width, often called $ef$ in HNSW: larger $ef$ visits more nodes, raising recall and CPU roughly together. Candidate-source merging has a similar budget identity. If six sources each return $300$ items with pairwise overlap, unique candidates may be only $900$, meaning half the retrieval work duplicates other sources. Source value should be measured by marginal contribution: unique relevant items that no other source found, divided by latency and infrastructure cost. Training with in-batch negatives introduces popularity bias because frequent items appear as negatives more often; log-Q correction subtracts log sampling probability from logits to counter that distortion.
+
+### Podcast discovery, varying exploration share
+Consider a hypothetical podcast app with $8$ million daily users and $2$ million episodes, different from a video feed because episodes are long and completion is a strong signal. Candidate generation returns $600$ unique episodes; offline recall@600 for episodes users eventually finish is $0.62$. A ranker improvement raising $q$ from $0.70$ to $0.75$ lifts the bound from $0.434$ to $0.465$. By contrast, adding a transcript-similarity source that raises recall@600 to $0.70$ lifts it to $0.525$ at the original $q$, suggesting retrieval investment dominates. Exploration sensitivity: reserving $1$ of $20$ slate positions for uncertain new podcasts costs little if those slots displace rank-$20$ items with $2\%$ completion probability, expected loss about $0.02$ completions per slate before learning value. If exploration instead displaces top-three positions with $18\%$ completion probability, immediate cost rises ninefold. Placement of exploration is therefore as important as its percentage. With $8$ million slates daily, even $1\%$ exploration on one low slot yields $80{,}000$ labelled trials per day.
+
+### Feedback pathologies specific to ranking
+Completion labels favour short episodes unless normalised by duration, teaching the system to prefer brevity over satisfaction. Autoplay creates false positives: an episode left playing while the user sleeps looks like engagement. Creator gaming appears once ranking features are inferred, with keyword-stuffed titles and misleading thumbnails. Position bias interacts with diversity rules, because items demoted for similarity receive fewer impressions and then look intrinsically unpopular. Embedding drift after a two-tower retrain can make cached user vectors incompatible with new item vectors if versions are mixed. Cold-start users with one accidental click get over-personalised slates before the system has evidence. Finally, optimising next-episode completion can cannibalise subscriptions, which may matter more over ninety days.
+
+### Rules for funnel and exploration budgets
+If recall@K for eventually consumed items is below $0.6$, then fund candidate generation before ranker complexity. If a source contributes under $2\%$ unique relevant candidates while consuming over $15\%$ of retrieval latency, then shrink or retire it. If ANN recall falls more than $2$ points when $ef$ is halved, then keep the higher setting for head traffic and use cheaper search only for low-value surfaces. If exploration slots sit below rank $10$, then a $5\%$ slot share is usually affordable; if they enter the top three, then cap exploration near $1\%$ unless uncertainty is exceptional. If a model lifts clicks but hide or unsubscribe rate rises beyond its guardrail, then reject it regardless of engagement gain. If item embeddings change version, then invalidate user-vector caches atomically with the index swap.
+
+Offline replay must respect time order. Training on interactions that occurred after the candidate slate was generated leaks future popularity into supposedly historical decisions. A strict timestamp cutoff for features, embeddings, and labels keeps replay honest, even though it usually makes offline gains look smaller than a leaky evaluation promised.
+
+### Sources
+- [TensorFlow Recommenders](https://www.tensorflow.org/recommenders)
+- [Wide and Deep Learning paper](https://arxiv.org/abs/1606.07792)
+
 ## Cheat sheet
 - Funnel: sources → ~1,000 candidates → ranker → re-ranker with diversity/safety rules.
 - Two-tower dot product + ANN retrieval; multi-head ranker; value model with penalties.

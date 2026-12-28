@@ -78,6 +78,38 @@ Vector-only retrieval missing exact SKUs/error codes; chunking destroying table/
 
 **Q: Freshness vs cost?** A: Streaming updates for hot sources, micro-batch for the rest; measure ingest lag as an SLO with alerts.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### HNSW search effort trades recall for latency measurably
+
+Approximate nearest-neighbour indexes such as HNSW (OpenSearch k-NN, Azure AI Search, Vector Search) navigate a proximity graph; the search-time parameter $ef$ controls how many candidates are explored. Empirically, recall rises logarithmically with $ef$ while latency rises near-linearly:
+
+$$\text{recall}(ef) \approx 1 - a\,e^{-b \ln ef}, \qquad T_{query} \approx c \cdot ef \cdot d$$
+
+where $d$ is embedding dimension and $c$ absorbs hardware constants. Doubling dimension therefore doubles distance-computation cost at fixed recall, which is why dimension reduction or quantisation is a latency lever, not only a memory lever. Hybrid fusion adds its own maths: Reciprocal Rank Fusion scores a document as $\sum_i 1/(k + rank_i)$ with $k$ near $60$, deliberately ignoring raw BM25 and cosine scales; that robustness is valuable, but it also means a document ranked first lexically and absent vectorially can outrank one ranked fifth in both, which may or may not match your relevance judgement. Pre-filtering by ACL changes effective corpus size per user, so recall measured on an unfiltered golden set overstates what a restricted user experiences.
+
+### Second example: legal contract discovery
+
+Imagine a hypothetical law-firm corpus of $2.4$ million contracts chunked into $96$ million passages, embedded at $1536$ dimensions, searched by $800$ lawyers with matter-level ACLs. Full-precision fp32 vectors alone need $96\text{M} \times 1536 \times 4 \approx 590$ GB; fp16 halves that to $295$ GB, and int8 scalar quantisation quarters it to about $147$ GB before graph overhead of roughly $1.3\times$. Sensitivity: moving to a $768$-dimension model at int8 drops vector memory to about $74$ GB and roughly halves distance-computation latency, but if judged recall@50 falls from $0.94$ to $0.89$ on clause-finding queries, the smaller model is a false economy for discovery work where a missed clause has legal cost. The operating point chosen might be fp16 with $ef=200$ for interactive search (p95 $180$ ms) and a rescoring pass over the top $200$ candidates with full vectors, while batch due-diligence jobs run $ef=800$ overnight. ACL pre-filtering by matter typically shrinks the candidate set to under $2\%$ of the corpus, so per-matter indexes or filtered graph traversal must be benchmarked with realistic ACL selectivity, not the full corpus.
+
+### Where retrieval quietly fails
+
+Chunking contracts at fixed token counts splits defined terms from their definitions, so retrieval returns the usage without the meaning. Synonym and analyser gaps hide exact defined terms that BM25 should have caught. Embedding-model upgrades mixed into one index create two incompatible vector spaces whose distances are meaningless relative to each other. Semantic rerankers trained on web text can demote terse regulatory language. Deletion tombstones that lag behind source systems keep privileged documents retrievable after a matter closes, which is a compliance incident, not a relevance bug.
+
+### Decision rules
+
+- If recall@50 on judged queries drops more than $2$ points after quantisation, then rescore with full-precision vectors or revert quantisation for that corpus.
+- If ACL selectivity routinely leaves under $5\%$ of documents visible, then benchmark and possibly index per tenant/matter rather than trusting global-index recall numbers.
+- If p95 latency exceeds budget while recall has headroom, then lower $ef$ before shrinking the embedding model; it is reversible per query.
+- If exact identifiers (SKUs, clause numbers, error codes) matter, then require hybrid BM25 plus vector retrieval; vector-only is disqualified.
+
+Evaluation discipline is the difference between a search platform and a demo. Maintain a judged set of at least a few hundred queries per major corpus, refreshed as documents and user language drift, and gate index or model changes on recall and NDCG movement per slice — language, document type, ACL class — rather than a single average. Averages hide the regression that matters: overall NDCG can rise while recall for safety-critical procedures falls. Log zero-result queries weekly; they are a free source of synonym, chunking, and content-gap fixes that no offline metric surfaces.
+
+### Sources
+
+- [Amazon OpenSearch Service k-NN search](https://docs.aws.amazon.com/opensearch-service/latest/developerguide/knn.html)
+- [Azure AI Search vector search overview](https://learn.microsoft.com/en-us/azure/search/vector-search-overview)
+
 ## Cheat sheet
 
 - Hybrid BM25 + vector + rerank is the default; ACL pre-filter always.

@@ -78,6 +78,39 @@ Hypothetical: a clinical-guideline assistant. Question: "For a patient with rena
 
 **Q: How do graph and text stay consistent?** A: Mutual indexing between graph nodes and source chunks; updates propagate to both, with provenance preserved.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Step errors compound; schema coverage caps recall
+
+A logical form with $s$ executed steps, each correct with probability $p_i$, succeeds end-to-end with probability
+
+$$
+P_{\text{form}} = \prod_{i=1}^{s} p_i
+$$
+
+so five steps at 0.95 each give 0.77, and a single weak step — entity linking at 0.80 — caps the whole form at 0.80 however perfect the rest. This argues for spending effort on the weakest operator, usually linking and decomposition, and for step-level validation that can retry or abstain. Schema coverage imposes a second ceiling: if the graph encodes a fraction $\gamma$ of facts the questions need, then at best $\gamma$ of questions are fully answerable from the graph, and the remainder must fall back to text retrieval or explicit absence. Effective accuracy is therefore bounded by roughly $\gamma \times P_{\text{form}}$ for graph-only answering, which is why mutual indexing to source chunks is a correctness feature, not a convenience. Population cost scales with extraction volume times type-checking and review of rejects; if a fraction $\rho$ of extracted facts fail schema validation and each needs human review at cost $c_r$, review burden is $\rho N c_r$, so a schema that rejects 20% of facts from a million-fact corpus creates 200,000 review items — schema design is partly queue design.
+
+### A second example: customs and tariff eligibility
+
+Hypothetical: a trade-compliance assistant answers whether goods qualify for preferential tariff rates, using a schema with Product, OriginRule, Certificate, and Agreement types. Questions decompose into linking the product code, querying origin rules for the agreement, filtering by value-added threshold, and retrieving the governing legal text. On a labelled set, linking is 0.93 accurate, rule query 0.99, threshold filter 0.98, giving $P_{\text{form}} \approx 0.90$ before generation. Sensitivity: product-code linking is the weak step; adding a clarification turn when linking confidence is low raises linking to 0.98 on resolved cases and end-to-end success to about 0.95, at the cost of one extra user interaction on 12% of queries. Coverage sensitivity cuts deeper: a new trade agreement adds rules the schema cannot express — cumulation provisions spanning three countries — so $\gamma$ for those questions is effectively zero until the schema grows a CumulationRule type; text fallback answers meanwhile, with lower auditability explicitly flagged.
+
+### Where schema constraint hurts
+
+Over-constrained schemas reject novel-but-true facts, and if rejects are silently dropped, the graph becomes confidently incomplete — worse than an open graph that at least contains the fact. Schema evolution is a migration problem: adding a relation type is easy, splitting one into two requires re-extracting or transforming every existing edge. Logical forms can be syntactically valid and semantically wrong, executing flawlessly against the wrong entity. Rule encoding invites a false sense of completeness; eligibility rules with exceptions, transitional provisions, and case-law overrides resist clean graph encoding, and the unencoded residue is where errors concentrate. Maintenance drift between graph, rules, and text index produces answers mixing vintages — a current rule citing superseded text. Finally, expert modelling time is the scarcest input; schemas designed without the people who answer the questions encode elegant irrelevance.
+
+### Decision rules
+
+- If any logical-form step measures below about 0.90 accuracy, then add validation, clarification, or retry for that step before adding more steps.
+- If schema coverage $\gamma$ on sampled questions is below roughly 0.8, then keep text fallback prominent and label graph-absent answers as such.
+- If extraction reject rate $\rho$ exceeds about 5%, then review whether the schema or the extractor is wrong; do not silently drop rejects.
+- If the domain's rules change faster than schema migrations can ship, then prefer open-graph or text approaches with lighter structure.
+- If wrong answers carry regulatory cost, then require step-level citations and explicit-absence responses over fluent completion.
+
+### Sources
+
+- [KAG: boosting LLMs in professional domains via knowledge augmented generation](https://arxiv.org/abs/2409.13731)
+- [OpenSPG knowledge graph engine](https://github.com/OpenSPG/openspg)
+
 ## Cheat sheet
 
 - KAG = schema-constrained KG + logical-form reasoning + text retrieval.

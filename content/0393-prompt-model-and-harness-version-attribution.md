@@ -73,6 +73,33 @@ Attribution also enables controlled experimentation: canary and A/B assignments 
 **Q: What belongs in the attribution record?** A: Prompt, model requested/served, harness, tool schema, index, guardrails, decoding params, experiment arms.
 **Q: Replay-based bisection limits?** A: Non-determinism and live tool state; use recorded tool responses and multiple trials, treat results statistically.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Attribution is an experimental-design constraint
+
+Version stamps only help if each version cell receives enough traffic to estimate its outcome rate. For a binary quality metric near $p$, the standard error in a cell of $n$ tasks is $\sqrt{p(1-p)/n}$. Comparing two cells therefore needs roughly
+
+$$
+n_{\text{per cell}}\approx
+\frac{(z_{1-\alpha/2}+z_{1-\beta})^2\,[p_1(1-p_1)+p_2(1-p_2)]}{(p_1-p_2)^2}
+$$
+
+tasks per cell for a conventional two-sided test. This is why stamping seven dimensions is easy, while attributing an interaction among three of them is expensive: cells multiply, traffic fragments, and most combinations become anecdotes. The practical derivation is to decide in advance which dimensions are allowed to change together and which require staged rollouts so that the decisive cells fill quickly.
+
+Imagine an insurance claims-extraction service processing 90,000 documents daily, with a 96% field-accuracy baseline. Detecting a fall to 94% with 80% power needs about 1,900 documents per compared cell, trivial at this volume. Detecting a subtler fall to 95.5% needs roughly 26,000 per cell. Now suppose a release changes the prompt, the retrieval index snapshot and a document-classifier tool schema simultaneously, split across four regions with unequal traffic. The smallest region contributes 6% of volume, or 5,400 documents daily, so a half-point regression confined there needs about five days to confirm statistically, even though every record is perfectly stamped. Sensitivity is brutal because required sample grows with $1/\Delta^2$: halving the effect size quadruples the wait. A staged rollout that changes the tool schema one day before the prompt converts an unidentifiable three-way interaction into two readable steps, at the cost of one extra release day.
+
+Confounding is the deeper trap. Enterprise tenants may receive a new index first and also submit cleaner scans, making the index look better than it is; this is Simpson's paradox wearing version labels. Time is another confounder, because a provider snapshot change at noon coincides with a traffic-mix shift. Guardrail policy versions can change the measured success rate by refusing hard cases, improving accuracy while worsening completion. Retrieval indexes that update continuously need snapshot identifiers captured at request time, since reconstructing yesterday's corpus from today's index is impossible. Seeds do not rescue reproducibility when hosted serving is nondeterministic or tools read live state.
+
+Replay bisection has limits worth quantifying. If a failing case passes on rerun with probability 30% because sampling varies, one replay proves little; ten replays estimate the pass rate only within about $\pm28$ percentage points at 95% confidence near the worst case. Treat replay as a small experiment with repeated trials and recorded tool responses, not as a deterministic debugger.
+
+Rules can be stated sharply. If two components must change in one window, then stagger them by cohort or time so at least one clean contrast survives. If a version cell cannot reach the sample needed for the smallest regression worth paging on, then pool it deliberately or slow the rollout. If served-model distribution shifts without a deploy, then freeze prompt releases and run the probe suite before attributing anything to product changes. If a metric improves while refusal or escalation rates move the other way, then suspect denominator selection before celebrating quality.
+
+Hash-based prompt identity deserves care because templates render differently per tenant. Stamping only the template version hides the fact that feature flags inject different instruction blocks, so two requests sharing a version can follow materially different instructions. Record both template version and a hash of the rendered static portion, excluding user content, to separate template changes from flag changes. If rendered-static hashes proliferate beyond a handful per version, then flag combinations are effectively unreviewed prompt variants and should be enumerated, tested and pruned like code paths rather than treated as configuration trivia.
+
+### Sources
+- [OpenTelemetry GenAI semantic conventions repository](https://github.com/open-telemetry/semantic-conventions-genai)
+- [OpenInference semantic conventions specification](https://github.com/Arize-ai/openinference/blob/main/spec/semantic_conventions.md)
+
 ## Cheat sheet
 - Stamp every trace/eval/cost record with prompt, model (requested+served), harness, tool, index, policy versions.
 - Pin model snapshots; aliases move silently.

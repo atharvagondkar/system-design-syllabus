@@ -57,6 +57,30 @@ Training only on clicked items (survivorship) teaches the model its own taste. P
 **Q: New users get poor recommendations?** A: Content/context priors, onboarding signals, popularity with diversity, fast session adaptation.
 **Q: Streaming vs daily batch?** A: Streaming for signals decaying in minutes; batch for stable validated gains. Many systems run both.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Why inverse propensity weighting explodes
+Offline policy evaluation reweights logged rewards by how unlikely the logged action was under the old policy. For action $a$ with propensity $\pi(a\mid x)$, the IPS estimator is unbiased when propensities are correct and positive, but its variance contains terms proportional to $1/\pi$:
+
+$$\operatorname{Var}(\hat V_{\text{IPS}})\;\propto\;\frac{1}{N}\,\mathbb{E}\!\left[\frac{r^2}{\pi(a\mid x)}\right]$$
+
+Actions taken with propensity $0.001$ contribute weight $1{,}000$, so a handful of lucky rewards can dominate the estimate. Clipping weights at, say, $50$ or $100$ trades bias for variance. Effective sample size makes the damage visible: $\text{ESS}=(\sum w_i)^2/\sum w_i^2$. A log of one million impressions can have ESS in the hundreds if weights are skewed, meaning offline conclusions rest on very little information. Self-normalised IPS and doubly robust estimators reduce variance by adding a reward model, but they do not create support where exploration never went. Logging propensities is therefore not bookkeeping; it determines what questions the data can answer.
+
+### Language-learning app, varying exploration rate
+Imagine a hypothetical language app choosing among exercise types to maximise seven-day retention. It logs $4$ million sessions/day. Under the current policy, a promising speaking exercise is shown to beginners with propensity $0.002$, yielding about $8{,}000$ such sessions daily but IPS weights of $500$. If rewards are binary with mean $0.3$, those rare cases dominate variance and ESS collapses. Sensitivity: raising exploration for beginners so propensity becomes $0.02$ produces $80{,}000$ sessions/day and weights of $50$, cutting the variance contribution from that action roughly tenfold. The cost is short-term: if speaking exercises initially retain $2$ points worse than the incumbent for beginners, exposing an extra $72{,}000$ sessions/day risks about $1{,}440$ retained users/day during learning. Whether that is worthwhile depends on how many future beginners benefit from knowing the true effect. If the segment is $20$ million users over a year, resolving a $1$-point retention difference is worth far more than the exploration cost; if the feature will be retired in a month, it is not.
+
+### Loops that learn the wrong lesson
+Optimising immediate clicks while retention is the goal creates a proxy loop that improves its own metric and harms the product. Delayed labels joined with too short a window mark slow converters as failures, biasing against considered purchases. Instrumentation changes silently alter event definitions, so the model learns a logging artefact as if behaviour changed. Popularity feedback narrows exposure until niche items have no data, after which the absence of data is mistaken for absence of demand. User deletion and consent withdrawal, if not propagated, leave training sets legally and ethically stale. Adversarial users can poison feedback with coordinated clicks or reviews. Finally, attribution error credits the flywheel for growth actually caused by marketing, seasonality, or a competitor's outage.
+
+### Rules for exploration, labels, and loop health
+If ESS falls below $1\%$ of logged impressions, then do not trust offline policy comparisons until exploration or clipping is fixed. If an action's propensity is below $0.005$ for a segment you intend to optimise, then either explore deliberately or exclude that action from offline claims. If label maturity requires $30$ days, then train responsiveness models on fast proxies but gate promotion on matured outcomes. If catalogue coverage drops for two consecutive retrains while engagement rises, then suspect narrowing and increase new-item exploration. If an instrumentation schema changes, then version the dataset and compare label rates before and after before training. If exploration cost exceeds the value of the decision it informs, then reduce it; exploration is purchased information, not a virtue. If poisoned or bot feedback exceeds a small threshold in any slice, then quarantine that slice from training until cleaned.
+
+Data contracts should specify completeness, not only schema. A pipeline delivering perfectly formatted events for only $80\%$ of impressions still biases training toward whichever surfaces survived. Monitoring event volume by client version, platform, and region turns silent instrumentation loss into an alert before the next model learns from a distorted sample.
+
+### Sources
+- [Vowpal Wabbit](https://vowpalwabbit.org/)
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+
 ## Cheat sheet
 - Log impressions with candidates, scores, position, model version, propensity.
 - IPS: reward/propensity, clipped; exploration guarantees propensity > 0.

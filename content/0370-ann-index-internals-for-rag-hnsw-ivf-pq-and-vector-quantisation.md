@@ -78,6 +78,39 @@ Hypothetical: 5M chunks, 1024-dim embeddings. Float32 storage: 5M × 1024 × 4 B
 
 **Q: How do you validate an ANN configuration?** A: Recall@k against exact search on representative queries, plus p95 latency and memory, swept over efSearch/nprobe.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Filter selectivity rewrites the recall equation
+
+ANN benchmarks usually quote unfiltered recall, but RAG queries carry ACL and metadata filters. If a filter passes a fraction $\sigma$ of the corpus and filtering happens after ANN search, retrieving $N$ candidates yields only about $\sigma N$ survivors, so obtaining $k$ usable results needs
+
+$$
+N \approx \frac{k}{\sigma}, \qquad \text{oversample factor} \approx \frac{1}{\sigma}
+$$
+
+At $\sigma = 0.01$ — one tenant's documents in a shared index — that is a 100-fold oversample, destroying the latency ANN was bought for; filter-aware graph traversal or per-tenant partitioning becomes structural, not optional. IVF has its own governing ratio: probing $n_{\text{probe}}$ of $n_{\text{list}}$ cells scans roughly $n_{\text{probe}}/n_{\text{list}}$ of the corpus, so latency scales with that fraction times cell size, and skewed cell populations make the tail worse than the mean. HNSW memory is $N(d b + M \times 4)$ bytes to first order for dimension $d$, bytes $b$, and $M$ links stored as 4-byte IDs per layer-adjusted node; quantisation attacks the $db$ term while graph overhead stays, which is why binary quantisation's headline 32-fold compression shrinks once graph bytes are counted. PQ distance via lookup tables trades arithmetic for memory bandwidth: $m$ sub-quantisers mean $m$ table lookups per candidate, cheap until candidate counts explode.
+
+### A second example: multi-tenant help-centre search
+
+Hypothetical: a SaaS help centre holds 80 million chunks across 4,000 tenants, 768-dimensional embeddings. Float32 vectors alone are $80\text{M} \times 768 \times 4 \approx 246$ GB; int8 scalar quantisation brings vectors to about 61 GB, and an HNSW graph at $M=16$ adds on the order of $80\text{M} \times 16 \times 4 \approx 5$ GB plus overhead — feasible on a few large nodes. The catch is tenancy: median tenant owns 0.02% of chunks, so post-filtering would need oversampling near 5,000-fold for median tenants. Sensitivity: partitioning the index per tenant solves filtering but creates 4,000 tiny graphs whose per-graph overhead and cold-cache behaviour dominate; a hybrid — shared index for large tenants, filter-aware traversal with tenant labels for the rest — balances both. If embedding dimension doubles in a model upgrade, vector memory doubles to roughly 123 GB quantised, forcing either more nodes or PQ codes at 64 bytes per vector (about 5 GB total) with oversample-and-rerank to recover recall.
+
+### Index pathologies under production conditions
+
+HNSW recall degrades as tombstoned deletes accumulate and graph navigability decays, visible only if recall is monitored against exact search on live query samples. IVF centroids trained on last year's corpus misassign drifted data, overloading hot cells and starving others. Quantisation codebooks trained on unrepresentative samples — English-only data, say — distort distances for other languages. Binary quantisation without reranking loses the fine distinctions between near-duplicate chunks, precisely the distinctions RAG precision needs. Build time is its own failure: HNSW construction over tens of millions of vectors takes hours, so recovery plans that assume quick rebuilds are fiction; snapshots and incremental insert paths matter. Finally, efSearch tuned on offline queries with generous latency budgets silently breaches p95 when production query mix shifts toward harder, less clustered vectors.
+
+### Decision rules
+
+- If filter selectivity $\sigma$ is routinely below about 0.05, then require filter-aware search or partitioning; post-filtering will not scale.
+- If vector memory $Ndb$ exceeds node RAM after quantisation choices, then move to PQ or binary codes with oversampling plus full-precision rerank.
+- If delete churn exceeds roughly 5% of the corpus monthly on HNSW, then schedule rebuilds and monitor recall decay between them.
+- If IVF cell sizes vary by more than about threefold, then retrain centroids or rebalance before tuning nprobe.
+- If recall@10 against exact search on sampled live queries drops below target, then raise efSearch or nprobe first; reindex only when knobs saturate.
+
+### Sources
+
+- [Efficient and robust approximate nearest neighbor search using HNSW graphs](https://arxiv.org/abs/1603.09320)
+- [Faiss indexes documentation](https://github.com/facebookresearch/faiss/wiki/Faiss-indexes)
+
 ## Cheat sheet
 
 - HNSW: layered proximity graph; M connectivity, efSearch recall/latency knob.

@@ -82,3 +82,32 @@ Strong answers quantify chunks, index size and cost/query, put ACLs inside retri
 - Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks
 - Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -> Agent Platform, Agent Engine -> Agent Runtime, Vertex AI Search -> Agent Search, Vector Search 2.0 -> Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes
 - Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq
+
+## Deep dive — derivations, edge cases and decision rules
+
+### Recall, fusion, and evidence budgets
+Hybrid retrieval wins when lexical and dense systems fail differently. Reciprocal rank fusion scores a document as $\sum_i 1/(k+rank_i)$; with $k=60$, rank $1$ contributes $0.0164$ and rank $10$ contributes $0.0143$, so fusion is forgiving of exact ordering and rewards appearing in both lists. That forgiveness is also a weakness: a document ranked first by BM25 for an exact error code can be beaten by mediocre documents present in both lists unless exact-match boosts or routing protect identifier queries.
+
+$$
+RRF(d)=\sum_i\frac{1}{60+rank_i(d)},\qquad
+\text{evidence tokens}=k_{final}\times \bar{L}_{chunk}
+$$
+
+Evidence budget trades recall against generation cost and distraction. Eight chunks of $700$ tokens give $5{,}600$ evidence tokens; doubling to sixteen chunks doubles input cost and may lower answer precision if reranking is weak. Measure answer quality as a function of $k$, not retrieval recall alone.
+
+### A second example: manufacturing maintenance knowledge
+Hypothetical: $2.4$ million manuals, work orders, and sensor notes support $35{,}000$ queries/day from technicians. Chunks average $550$ tokens, with $9$ chunks per document, giving $21.6$ million chunks. At $1{,}024$ dimensions in fp16, vectors occupy about $44$ GB before graph overhead; quantising to int8 halves that to $22$ GB with a hypothetical recall@50 loss of $0.8$ points. Sensitivity: if chunk size halves to $275$ tokens to improve citation precision, chunk count doubles to $43.2$ million, index size doubles, and retrieval must return more chunks to cover the same procedure, raising rerank cost. If instead parent-section expansion returns $1{,}800$ tokens for each of six hits, evidence reaches $10{,}800$ tokens and generation cost roughly doubles versus a $5{,}400$-token budget, while citation spans become less precise. ACL filtering changes effective recall: a technician authorised for $12\%$ of the corpus needs pre-filtered search; post-filtering top $50$ would retain only about six authorised results on average and miss the correct manual whenever restricted documents dominate ranking. Freshness sensitivity is operational: sensor notes update every minute, but manuals monthly, so one freshness SLA wastes pipeline capacity on static content while starving volatile notes.
+
+Agentic retrieval should earn its hops. A second hop that adds no new cited evidence is cost without information; track marginal evidence per hop.
+
+### Edge cases
+Tables split across chunks lose row headers; code identifiers tokenise poorly in dense embeddings; scanned PDFs produce OCR errors that BM25 cannot match. Deleted documents persist in answer caches and parent stores. Citation verifiers may accept topical relevance as entailment. Multilingual queries retrieve English manuals but answer with mistranslated safety steps. ACL group expansion cached too long grants access after role removal.
+
+### Decision rules
+If exact identifiers, error codes, or part numbers exceed $15\%$ of queries, then route or boost lexical retrieval for those intents. If increasing final chunks from $8$ to $16$ improves grounded accuracy by under $1$ point, then keep $8$ and spend on reranking. If authorised corpus fraction is under $25\%$, then require in-index ACL pre-filtering and test recall per role. If citation precision falls below $95\%$ on golden sets, then block release regardless of answer fluency. If agentic hops exceed two without new evidence in $30\%$ of traces, then tighten routing to single-shot retrieval.
+
+Evaluation should separate retrieval, citation, and answer failures. A correct answer with wrong citations is untrustworthy; perfect citations to irrelevant chunks indicate ranking failure; missing evidence with fluent prose indicates abstention failure. Golden sets need slices by source system, language, ACL role, freshness, and query type, because aggregate scores hide the slices users complain about. Feedback from technicians or employees should capture whether the cited source actually resolved the task, not only thumbs-up sentiment. Index and embedding upgrades need shadow evaluation and alias cutover with rollback, since re-embedding millions of chunks is a release, not a configuration tweak.
+
+### Sources
+- [Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs](https://arxiv.org/abs/1603.09320)
+- [Elasticsearch k-nearest neighbor search](https://www.elastic.co/guide/en/elasticsearch/reference/current/knn-search.html)

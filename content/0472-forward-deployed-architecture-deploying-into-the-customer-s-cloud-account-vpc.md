@@ -81,6 +81,39 @@ Each step toward the customer buys trust and deal access with operational comple
 
 Fleet visibility deserves its own design: a vendor-side registry recording each installation's version, configuration hash, health status, and support window, containing metadata only and no customer content. Without that registry, security patching becomes guesswork about which customers run the vulnerable build, and end-of-life notices reach the wrong people. With it, the vendor can prioritise outreach, prove patch coverage to auditors, and plan backports from data rather than anecdotes from account teams.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Fleet rollout time is the real release constraint
+
+In SaaS, deployment time is minutes; in customer-cloud fleets, release duration is dominated by approval windows. If $F$ installations upgrade in waves of $w$ customers per week, with a soak period of $t_s$ weeks between waves, total rollout time is approximately
+
+$$
+T_{rollout}\approx \left\lceil \frac{F}{w} \right\rceil + t_s\left(\left\lceil \frac{F}{w} \right\rceil -1\right)
+$$
+
+For $F=120$ customers, $w=15$ per week, and one-week soaks, that is $8$ waves and about $15$ weeks from first to last customer. A critical security fix therefore cannot rely on the normal train; it needs an expedited path with pre-approved change templates, or the exposure window is measured in months. Support burden scales similarly: if each installation generates incidents at rate $\lambda_i$ per month and version diversity multiplies diagnosis time by factor $v$, staffing need grows with $F \times \lambda_i \times v$, not with user count. Reducing $v$ through support-window discipline is as valuable as reducing incident rate. This maths should be shown to sales before customer-cloud is promised at SaaS prices, because the fleet, not the code, is the product being operated.
+
+### A second fleet: manufacturing quality inspection
+
+Suppose a vendor deploys vision inspection into $38$ factories, each on its own cloud project with local GPU nodes for line-side inference. Images stay on site; only defect metadata and model updates cross the boundary. Each factory produces $2.1$ million inspected items daily, and inference at $14$ ms per item needs about $8.2$ GPU-hours of pure compute daily per site, comfortably inside two nodes once redundancy is included. Model updates are $6$ GB bundles; pushing to all sites over factory links averaging $40$ Mbps effective throughput takes about $20$ minutes per site if uncontended, but change windows allow only one line stoppage weekly, so the constraint is scheduling, not bandwidth. Sensitivity: doubling camera resolution quadruples pixels, pushing inference toward $45$ ms per item and daily compute near $26$ GPU-hours, forcing a third node per factory or a distilled model. If instead factory count doubles to $76$ with the same team, rollout waves and per-site certificate renewals double, while a centralised fleet registry with automated expiry alerts becomes the difference between routine operations and spreadsheet chaos.
+
+### Edges that appear only inside customer boundaries
+
+Customer identity providers differ in claim names and group semantics, so authorisation mapping must be configuration with tests, never hard-coded assumptions from the first deployment. Time synchronisation, proxy rules for package registries, and TLS inspection middleboxes break installers that worked in the vendor cloud. Quotas for GPUs, IP addresses, and load balancers are requested through customer processes with lead times measured in weeks; preflight must surface them before contract signature dates are promised. Data-residency rules may forbid even crash dumps leaving the account, so diagnostics need local redaction with customer preview. Finally, uninstall and exit are part of the architecture: exporting customer data and removing vendor resources cleanly is tested by procurement in regulated deals.
+
+### Fleet decision rules
+
+- If rollout to the full fleet would exceed $8$ weeks, then fund an expedited security-patch path with pre-approved change records.
+- If more than $3$ major versions are simultaneously supported, then freeze new customer-specific features until the tail upgrades.
+- If preflight finds quota, identity, or network blockers, then stop the install clock and escalate commercially rather than improvising workarounds.
+- If a customer requests a configuration outside the declarative surface, then price it as a product change or decline it; never fork the deployment unit.
+- If telemetry is disabled by the customer, then require scheduled diagnostics bundles in the contract so support remains possible.
+
+### Sources
+
+- [Google Kubernetes Engine cluster autoscaler](https://cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler)
+- [Azure Kubernetes Service introduction](https://learn.microsoft.com/en-us/azure/aks/intro-kubernetes)
+
 ## Cheat sheet
 
 - Forward-deployed = your software, customer's account, keys, network, rules.

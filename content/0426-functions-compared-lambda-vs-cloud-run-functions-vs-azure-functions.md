@@ -78,6 +78,28 @@ Retry storms: async invocations retry, queues redeliver — handlers must be ide
 
 **Q: Local development parity?** A: SAM/Functions Framework/Azure Functions Core Tools for shape, but integration-test in a sandbox account — event sources and IAM are where bugs live.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A contrasting second case is telemetry ingestion from $250{,}000$ connected meters, each sending a $2$ KB reading every five minutes, with a synchronised retry after any network outage. Average load is modest: $250{,}000/300\approx833$ invocations/s. Each handler validates, deduplicates and writes one row in $120$ ms at $512$ MB. Monthly invocations are $833\times2.592\times10^6\approx2.16\times10^9$, and GB-seconds are $2.16\times10^9\times0.12\times0.5\approx1.30\times10^8$. At an illustrative USD $1.67\times10^{-5}$ per GB-second, compute alone is roughly USD 2,170/month, plus per-request fees; the supposedly spiky workload is actually steady enough that always-on containers deserve a serious comparison.
+
+Concurrency, not cost, breaks first during synchronisation. If an outage ends and all meters retry inside $60$ seconds, arrival rate jumps to about $4{,}167$ invocations/s. Required concurrency is:
+
+$$C=\lambda \cdot d,\qquad C_{\text{peak}}=4{,}167\times0.12\approx500$$
+
+That fits inside a hypothetical $1{,}000$ account concurrency limit, yet leaves only half for every other function in the region. If handler duration degrades to $600$ ms because the database is also recovering, required concurrency becomes $2{,}500$ and throttling begins; throttled meters retry again, extending the storm. Sensitivity to memory sizing is equally concrete. Doubling memory to $1$ GB may halve duration if CPU was binding, leaving GB-seconds unchanged while reducing concurrency demand; if duration is dominated by database waits, doubling memory merely doubles GB-second cost for no latency gain. The only way to know is a memory sweep measuring duration at $256$ MB, $512$ MB, $1$ GB and $2$ GB under realistic payloads.
+
+Batching changes the unit economics entirely. If a queue or stream delivers $50$ readings per invocation and processing takes $800$ ms at $1$ GB, invocations fall fiftyfold while GB-seconds per reading drop from $0.06$ to $0.016$, a $3.75\times$ saving. The cost is partial-failure semantics: one poison reading must not fail the other $49$, so per-item results, dead-letter handling and idempotency keys per meter reading become mandatory. Ordering also weakens unless partitioning by meter is preserved, which matters when late readings must not overwrite newer state; a last-write-wins table keyed by meter plus timestamp comparison solves that more reliably than delivery order promises.
+
+Cold starts are almost irrelevant at $833$ invocations/s because execution environments stay warm, but the long tail of rarely invoked administrative functions in the same account still suffers them. Provisioned concurrency for the telemetry handler would convert a variable bill into a fixed one while buying little; reserved concurrency, by contrast, protects neighbours during the retry storm and is nearly free insurance. VPC attachment, secret fetching at initialisation and oversized deployment packages can each add hundreds of milliseconds to the few cold starts that do occur after deploys, precisely when error budgets are being watched.
+
+Rules: if utilisation is steady above roughly $40\%$ of an equivalent container fleet, then benchmark containers before renewing a functions design. If synchronised retries can multiply arrival rate by five, then set reserved concurrency and queue-based smoothing. If duration falls proportionally as memory rises, then buy memory for CPU; if duration is flat, then shrink memory. If batching is available, then implement per-item failure reporting before enabling it. If a handler needs more than the platform duration limit at p99, then split it through a queue or workflow rather than raising timeouts hopefully.
+
+Cost attribution per meter exposes another design choice. At roughly USD 2,170/month of compute for $250{,}000$ meters, function compute is under one cent per meter monthly, so engineering effort spent shaving handler milliseconds has poor return compared with reducing downstream database writes. Writing every reading individually at $833$ writes/s is fine; writing with an index-heavy schema and synchronous replication may cost more than the functions themselves. Batching writes through a queue into $50$-row inserts cuts database transaction overhead similarly to invocation batching. Optimise the system total — functions, queue, database, egress — rather than the line item that happens to be serverless.
+
+### Sources
+- [AWS Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+- [Azure Functions scale and hosting](https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale)
+
 ## Cheat sheet
 
 - Lambda: 15 min, 10 GB, 1 req/instance, richest event sources, SnapStart/provisioned concurrency.

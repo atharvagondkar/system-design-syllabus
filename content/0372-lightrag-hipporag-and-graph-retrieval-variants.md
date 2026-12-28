@@ -76,6 +76,39 @@ Hypothetical: biomedical literature QA. Question: "Which drug interacts with the
 
 **Q: Graph or hybrid vector retrieval?** A: Usually both: fuse graph-retrieved evidence with BM25/dense results, with fallback when the graph has no path.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Restart probability controls how far association spreads
+
+HippoRAG's Personalized PageRank solves
+
+$$
+\mathbf{r} = \alpha \mathbf{s} + (1-\alpha) P^{\top} \mathbf{r}
+$$
+
+where $\mathbf{s}$ is the seed distribution over query entities, $P$ the row-normalised adjacency, and $\alpha$ the restart probability. Expanding the recursion, a node at graph distance $h$ from a seed receives weight scaling like $(1-\alpha)^h$ times path probabilities, so $\alpha$ sets an effective horizon: $\alpha = 0.5$ halves weight per hop, favouring one- and two-hop evidence; $\alpha = 0.15$ lets activation wander four or five hops, catching longer chains but inviting hub drift. Degree normalisation in $P$ is the counterweight — a hub with 10,000 neighbours passes only $1/10{,}000$ of its activation along each edge, yet it also collects activation from everywhere, so popular entities still accumulate mass. LightRAG's dual-level retrieval has a different governing quantity: keyword extraction recall. If low-level keyword extraction misses the key entity with probability $\epsilon$, graph expansion starts from the wrong neighbourhood entirely, and no traversal depth repairs it; high-level keywords are more forgiving because themes match many nodes. Both systems share an indexing cost term proportional to chunks times extraction cost, $I = N_{\text{chunks}} c_{\text{extract}}$, which incremental merging reduces only for the changed fraction.
+
+### A second example: supply-chain dependency questions
+
+Hypothetical: a manufacturer graphs 300,000 supplier documents; questions like "which finished products depend on the resin plant that had the March fire?" need two or three hops. Vector retrieval recall@10 for the final-hop evidence is 0.38, because product documents never mention the plant. HippoRAG-style PPR seeded at the plant entity, with $\alpha = 0.4$, lifts final-hop recall to about 0.74 in this illustration. Sensitivity: dropping $\alpha$ to 0.1 spreads activation into generic hub nodes — the parent conglomerate, common chemicals — and precision@10 falls by a third as unrelated products flood in; raising $\alpha$ to 0.7 confines activation to immediate neighbours and recall slides back toward 0.5, missing third-hop products. LightRAG on the same corpus answers "main concentration risks across suppliers" via high-level keywords without community summaries, and nightly document arrivals merge incrementally; but when a supplier is acquired and renamed, stale edges under the old name keep answering as if nothing changed until edge invalidation runs.
+
+### Variant-specific traps
+
+Open information extraction produces triples of uneven granularity — "supplies", "is supplier of", "provides components to" as distinct predicates — fragmenting paths that should connect. Synonym nodes split activation mass, so neither copy ranks highly. PPR scores favour densely connected regions, biasing retrieval toward well-documented entities and against the obscure supplier that actually matters. LightRAG's keyword step is a single point of failure for entity-heavy questions, and its graph descriptions, generated at indexing, go stale as documents change. Incremental updates in both systems handle additions gracefully and deletions badly: removed facts persist as edges until explicit invalidation. Benchmark transfer is the meta-trap — multi-hop QA gains measured on Wikipedia-style graphs shrink when production graphs are noisier, sparser, and dominated by factoid questions that never needed traversal.
+
+### Decision rules
+
+- If measured multi-hop questions are under roughly 10% of traffic, then fuse graph retrieval as a supplement, not the primary path.
+- If two-hop evidence recall is the goal, then start $\alpha$ near 0.4–0.5 and tune on labelled hop-distance slices.
+- If hub entities dominate PPR rankings, then apply degree-aware damping or seed weighting before increasing traversal depth.
+- If keyword or entity extraction recall is below about 85% on samples, then fix extraction first; traversal cannot recover missing anchors.
+- If documents are deleted or facts superseded regularly, then implement edge invalidation with timestamps, not just incremental addition.
+
+### Sources
+
+- [LightRAG: simple and fast retrieval-augmented generation](https://arxiv.org/abs/2410.05779)
+- [HippoRAG: neurobiologically inspired long-term memory for large language models](https://arxiv.org/abs/2405.14831)
+
 ## Cheat sheet
 
 - LightRAG: dual-level keywords → graph expansion; incremental updates; no community summaries.

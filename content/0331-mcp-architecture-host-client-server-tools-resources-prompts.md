@@ -59,6 +59,38 @@ Exposing every tool from every server and drowning the model in schemas, degradi
 **Q: Fifty servers connected — context problem?** A: Tool search/deferred loading, per-task subsets, schema summarisation; measure selection accuracy as tools grow.
 **Q: Version skew between host and server?** A: Capability negotiation and graceful degradation; pin/test server versions in enterprise deployments.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Context is the scarce resource, not connections
+
+A host can open many client connections cheaply; what it cannot do is present every advertised schema on every model turn for free. Let server $i$ expose $n_i$ tools whose serialised definitions average $s_i$ tokens, let $R$ be resource text admitted this turn, and let $H$ be conversation plus system instructions. The prompt-side load attributable to MCP is approximately
+
+$$
+C_{\mathrm{MCP}}=\sum_i n_i s_i + R,\qquad C_{\mathrm{total}}=H+C_{\mathrm{MCP}}+C_{\mathrm{results}}
+$$
+
+where $C_{\mathrm{results}}$ grows as tool outputs are appended. Two consequences follow mechanically. First, schema cost is paid repeatedly if the host resends definitions each turn, so a catalogue that looks harmless in a 200,000-token window can still dominate latency and price across a 30-turn session. Second, resources and tools compete for the same budget even though different parties control them: an application-selected 40,000-token resource can crowd out the very tool definitions needed to act on it. Namespacing solves name collisions, not this arithmetic. Deferred loading changes the sum by replacing $n_i$ with the much smaller retrieved subset $k_i$, at the price of a retrieval step whose misses are invisible to the model.
+
+### A retail host, with the catalogue varied
+
+Consider a hypothetical retail-operations host connected to inventory, pricing, orders, returns, warehouse, courier, payments, CRM and promotions servers: nine clients, 214 tools in total, averaging 180 tokens per definition once descriptions, enums and examples are included. Exposing everything costs $214 \times 180 = 38{,}520$ tokens before the user speaks. Filtering by the signed-in role to 61 tools cuts that to 10,980 tokens, a saving of 27,540 tokens per turn; over 25 turns with no prompt-cache discount, that is roughly 688,000 input tokens avoided for one session. Sensitivity is mostly linear in schema verbosity: if richer descriptions push the average to 320 tokens, the unfiltered catalogue becomes 68,480 tokens and even the filtered set reaches 19,520, whereas trimming descriptions to 110 tokens makes full exposure 23,540. The decision therefore flips with authoring style, not server count alone. A returns investigation also illustrates primitive choice: the order record arrives as an application-selected resource, the refund is a model-invoked tool requiring consent, and a user-invoked prompt template standardises the apology draft, so each control plane stays with its intended owner.
+
+### Where the split leaks
+
+Failure often sits between primitives rather than inside one. A prompt template whose arguments are filled from an untrusted resource can smuggle instructions into a user-trusted slot. A resource URI template may let the model, via a tool argument elsewhere, traverse beyond the intended collection if the host expands templates without checking the resulting URI. Two servers can advertise identically named tools with different side effects; prefixing helps the model, but consent dialogs must show the originating server or the user approves the wrong one. Capability skew is subtler: a server that assumes elicitation-style input, deprecated sampling, or a particular `_meta` field must degrade to a plain tool error the model can relay, not hang. Finally, one slow client must not serialise the host; per-server timeouts and circuit breaking keep a dead promotions server from blocking a refund.
+
+### Thresholds worth encoding
+
+- If $\sum_i n_i s_i$ exceeds about 15% of the usable context window, then switch from full exposure to role filtering or tool search before adding another server.
+- If a datum is read for context and the application chooses it, then model it as a resource; if the model decides whether and when to act, then make it a tool; if a human explicitly starts a canned workflow, then use a prompt.
+- If a tool can move money, delete records, or message customers, then require host consent naming server, tool and arguments, regardless of how benign its description sounds.
+- If two servers need the same credential scope, then still issue separate credentials, because revocation granularity is per client connection.
+- If a resource read would exceed a preset token cap, then return a summary plus a narrower URI rather than truncating silently mid-record.
+
+### Sources
+- [Model Context Protocol architecture overview](https://modelcontextprotocol.io/docs/draft/learn/architecture)
+- [The 2026-07-28 MCP specification announcement](https://blog.modelcontextprotocol.io/posts/2026-07-28/)
+
 ## Cheat sheet
 - Host owns model/consent; client = one connection; server exposes tools/resources/prompts.
 - Tools model-controlled, resources app-controlled, prompts user-controlled.

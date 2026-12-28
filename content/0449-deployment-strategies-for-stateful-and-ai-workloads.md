@@ -84,6 +84,38 @@ Schema migration and app deploy in one irreversible step; rollback plan that ign
 
 **Q: Cost of dual-running?** A: Budget duplicate capacity for the evaluation window; it is insurance priced against outage/regression cost.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Catch-up time and warmup capacity set the cutover window
+
+Replication-based cutovers (logical replication, CDC, dual-index builds) succeed only if the replica applies changes faster than the primary generates them. With backlog $B$ bytes or rows, apply rate $a$, and incoming write rate $w$,
+
+$$T_{catchup} = \frac{B}{a-w}, \qquad \text{required headroom} = \frac{a}{w} > 1$$
+
+and as $a$ approaches $w$, catch-up time explodes hyperbolically — a replica applying at $1.05\times$ the write rate needs twenty times longer to clear a backlog than one at $2\times$. AI serving has the analogous warmup term: a GPU replica must load weights, capture graphs, and fill prefix caches before it meets latency SLOs, so effective capacity during a rollout is $C_{ready}$, not $C_{started}$; shifting traffic by replica count instead of ready capacity overloads the warm subset. Batching deepens the trade: larger inference batches raise throughput per GPU but add queueing delay per request, so the canary that improves cost per request can simultaneously breach p95 latency.
+
+### Second example: fraud-scoring model and feature store upgrade
+
+Imagine a hypothetical payments fraud platform scoring $3{,}500$ transactions/second, upgrading both its gradient-boosted model and the feature-store schema feeding it. The new feature store backfills $2.8$ billion rows while live updates arrive at $40{,}000$ rows/second; the replica applies $95{,}000$ rows/second, so clearing a $600$-million-row initial snapshot gap takes $600\text{M}/(95\text{k}-40\text{k}) \approx 10{,}900$ seconds, about $3$ hours, after which lag stays near zero. Sensitivity: if peak write rate rises to $80{,}000$ rows/second during a sale, surplus falls to $15{,}000$/second and catch-up stretches to $11$ hours, missing the maintenance window — the fix is throttling backfill priority, adding apply parallelism, or scheduling cutover away from peak. Model canary runs separately at $2\%$ of traffic ($70$ scores/second): with a baseline fraud-catch rate measured on labelled outcomes arriving $48$ hours later, live quality signals are limited to score-distribution drift and latency for the first two days, so promotion criteria must pre-commit to drift thresholds (for example population stability index under $0.1$) rather than pretending outcome quality is observable in real time. GPU/CPU warmup for the new model takes $90$ seconds per replica; with $24$ replicas rolling four at a time, ready capacity dips by about $17\%$ for roughly $9$ minutes, which the autoscaler must pre-provision.
+
+### Edge cases unique to stateful and AI releases
+
+Dual-write periods diverge when one side rejects writes the other accepts, and reconciliation jobs become permanent. Embedding or feature-schema changes silently shift model inputs, degrading quality with no error-rate signal. Rollback after new-format writes exist is a data migration, not a deploy. Stateful rolling upgrades during an AZ failure can breach quorum if PodDisruptionBudgets ignore concurrent voluntary and involuntary disruptions. Shadow traffic that writes to shared downstream systems double-charges customers or pollutes training data with synthetic outcomes.
+
+### Decision rules
+
+- If apply-rate headroom $a/w$ is under $1.5$ at peak write rate, then do not schedule cutover; add apply capacity or move the window.
+- If outcome labels lag the canary by more than the promotion window, then gate on pre-registered drift and latency thresholds, not on unavailable quality metrics.
+- If warmup exceeds $60$ seconds per replica, then shift traffic by ready capacity and pre-scale before the rollout starts.
+- If new-format writes are unreadable by old code, then name the point of no return in the release plan and require explicit sign-off before crossing it.
+
+Data validation gates should run continuously during dual-run periods, not only at cutover. Row counts, checksums over key ranges, and sampled record comparisons between old and new systems catch divergence while it is still small enough to reconcile. For model changes, the analogue is shadow scoring with disagreement analysis: sample cases where old and new models differ most, have domain experts label them, and confirm the new model is right for the right reasons before traffic shifts. Divergence discovered at cutover is a crisis; divergence discovered during dual-run is a bug report.
+
+### Sources
+
+- [Amazon SageMaker model deployment](https://docs.aws.amazon.com/sagemaker/latest/dg/deploy-model.html)
+- [Vertex AI deploy a model to an endpoint](https://docs.cloud.google.com/vertex-ai/docs/predictions/deploy-model-api)
+
 ## Cheat sheet
 
 - Expand-contract schemas; blue/green with replication for big stateful moves.

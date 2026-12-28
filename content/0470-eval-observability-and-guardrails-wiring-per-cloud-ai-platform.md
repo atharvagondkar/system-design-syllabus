@@ -81,6 +81,41 @@ Managed wiring is fastest inside one cloud; OpenTelemetry plus owned eval datase
 
 **Q: Managed guardrails or gateway filters?** A: Managed for endpoint integration and maintained categories; gateway filters when policy must be identical across clouds or models.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Sample size decides whether drift alerts mean anything
+
+Online judge scoring is a statistical estimate, and its noise floor is set by sample count. For a quality proportion $p$ estimated from $n$ scored traces, the standard error is
+
+$$
+SE=\sqrt{\frac{p(1-p)}{n}},\qquad n \approx \frac{z^2\,p(1-p)}{e^2}
+$$
+
+for margin of error $e$ at roughly $95\%$ confidence with $z\approx2$. If groundedness sits near $p=0.92$ and you want to detect a $2$-point drop, set $e=0.01$ so the interval is narrower than the effect: $n\approx4\times0.0736/0.0001\approx2{,}944$ scored traces per comparison window. Scoring only $300$ traces daily gives $SE\approx1.6$ points, meaning a real $2$-point regression hides inside noise and alerts fire on random wobble. This derivation should set sampling rates: choose the smallest drop worth acting on, compute $n$, then divide by traffic to get the sampling fraction, rather than picking a round $1\%$ because it sounds prudent. Stratify by intent, language, and customer tier, because aggregate stability can conceal a collapsing slice that is small in volume but large in harm.
+
+### A second system: clinical note drafting
+
+Suppose a hospital drafts $18{,}000$ clinical notes daily and judges score sampled traces for unsupported statements, currently $p=0.96$ clean. Detecting a fall to $0.94$ within one day needs, by the same formula with $e=0.01$, about $1{,}536$ scored notes, roughly $8.5\%$ sampling. At a hypothetical judge cost of USD $0.012$ per note, that is about USD $18$ daily, negligible beside clinician time, so cost is not the constraint; judge validity is. Sensitivity: if traffic were only $900$ notes daily, the same detection power requires scoring every note and still pooling two days, so the alerting promise must change from daily to weekly or the detectable drop must widen to $4$ points. If the clean rate improves to $0.99$, absolute drops of $1$ point represent a doubling of the defect rate, and monitoring should switch to defect counts with Poisson limits rather than percentages. Guardrail thresholds interact similarly: a PII filter with $99\%$ recall on $18{,}000$ notes containing identifiers in $30\%$ of cases still passes about $54$ identifiers daily, which may be unacceptable even though the percentage sounds strong.
+
+### Failure modes in the wiring itself
+
+Judge prompts drift when rubric wording is edited casually; version rubrics like code and rerun calibration after every change. Trace sampling biased toward short conversations understates long-context failures, so sample by token-length bucket as well as outcome. Guardrails placed only on final output miss tool-call arguments, where an injected instruction can exfiltrate data before any answer is generated. Redaction pipelines can destroy eval value if they strip the very entities needed to judge correctness, forcing a tiered design with restricted raw traces and redacted general ones. Alert fatigue is a measurement failure: thresholds tuned without the sample-size maths produce noise that teaches on-call engineers to ignore genuine regressions.
+
+### Wiring rules with numbers
+
+- If scored traces per window fall below the $n$ needed for your target detectable drop, then widen the window or raise sampling before trusting alerts.
+- If a slice exceeds $5\%$ of traffic or carries regulated harm, then give it its own quality SLO and sample floor.
+- If judge agreement with human labels drops below $85\%$ on a calibration set, then freeze judge-based gating until recalibrated.
+- If guardrail false positives block more than $2\%$ of legitimate tasks, then retune thresholds with the same urgency as a recall miss.
+- If trace storage grows faster than $20\%$ month over month without traffic growth, then audit attribute cardinality and payload capture.
+
+Retention completes the design: raw traces, judge scores, and human labels have different sensitivity and shelf lives, so store them under separate policies with joins by trace identifier, allowing prompt content to expire while aggregate quality history survives for trend analysis and audit.
+
+### Sources
+
+- [Amazon Bedrock Guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html)
+- [Azure AI Content Safety overview](https://learn.microsoft.com/en-us/azure/ai-services/content-safety/overview)
+
 ## Cheat sheet
 
 - Traces with version attribution are the evidence layer; OTel GenAI conventions.

@@ -78,6 +78,37 @@ Verify current product names and regional availability before committing; this l
 
 **Q: What must legal verify?** A: Data retention, training use, subprocessors, regional processing, and audit log availability for the exact service tier.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Total platform cost is tokens plus gravity
+
+Compare platforms on annualised total cost, not token list price. For workload volume $V$ tokens per year at blended price $p$, plus data-movement cost $G$ (egress, replication, re-ingestion of grounding corpora), integration and identity work $I$ amortised over the commitment, and expected exit cost $p_e E$:
+
+$$C_{\text{platform}} = V p + G + \frac{I}{H} + p_e E$$
+
+Token price dominates only at high $V$; for many enterprise agent workloads $V p$ is surprisingly small next to $G$ and $I$, which is the quantitative form of "data gravity decides". Quality enters through task success rate $s$: cost per successful task is $C/(N s)$ for $N$ tasks, so a model $20\%$ dearer per token that lifts success from $0.78$ to $0.86$ is still dearer per outcome, because $1.2/0.86 \approx 1.395$ exceeds $1/0.78 \approx 1.282$; it would need success near $0.94$ to break even, which is why the division must be done rather than gestured at. Provisioned throughput changes the shape again: it converts variable token cost into a fixed floor, worthwhile only above a utilisation threshold exactly analogous to compute commitments, with the added risk that model generations turn over faster than commitment terms.
+
+### Second example: a manufacturer scoring three platforms for support agents
+
+Hypothetical: a manufacturer runs $N = 2.4$ million support-agent tasks yearly, averaging $3{,}100$ tokens each, so $V \approx 7.44$ billion tokens. Platform A (incumbent cloud, data already resident): blended $p = $ USD 4.10 per million tokens, $V p \approx $ USD 30.5k, $G \approx $ USD 4k, $I/H = $ USD 60k, success $s = 0.81$. Platform B (rival cloud, better evals): $p = $ USD 3.60, $V p \approx $ USD 26.8k, but grounding corpus replication and egress $G = $ USD 38k, dual identity integration $I/H = $ USD 140k, $s = 0.85$. Cost per successful task: A totals USD 94.5k over $1.944$M successes $\approx$ USD 0.0486; B totals USD 204.8k over $2.04$M $\approx$ USD 0.1004 — the "better, cheaper model" costs double per outcome once gravity is priced. Sensitivity: if volume grows tenfold, $V p$ becomes USD 305k versus USD 268k and B's token advantage (USD 37k) still does not cover its USD 114k gravity penalty; B wins only if success gap widens to roughly $s_B = 0.93$ at current volume, or if the corpus moves to B for other reasons, collapsing $G$ and $I$. Platform C, in the Microsoft estate the firm lacks, is excluded on identity cost before scoring begins.
+
+### Comparison traps
+
+Benchmark scores quoted by vendors use their prompts, their guardrail settings and their region; your eval set in your residency boundary is the only comparable number. Agent runtime features demo well but may not support your framework version, VPC topology or audit-log retention. Memory and session services store conversation data whose retention and deletion semantics need legal review per platform. Tool-calling and structured-output reliability differ more between models than headline reasoning scores suggest. Regional availability of a named model lags announcements by months. Commitment discounts tied to a platform's token spend can strand budget if a better model appears elsewhere mid-term.
+
+### Decision rules
+
+- If $G + I/H$ exceeds $V p$ for a challenger platform, then token-price comparisons are irrelevant; decide on gravity and success rate.
+- If cost per successful task differs by under $10\%$ between platforms, then choose the incumbent-cloud option and spend effort on evals.
+- If provisioned throughput utilisation would sit below $60\%$ at forecast volume, then stay on-demand regardless of discount headline.
+- If prompts, evals or traces cannot be exported in open formats, then add a full rebuild estimate to $E$ before signing.
+- If the winning model is unavailable in a required region, then it scores zero for that workload, not "coming soon".
+
+### Sources
+
+- [Amazon Bedrock AgentCore overview](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html)
+- [Microsoft Foundry capability reference](https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference)
+
 ## Cheat sheet
 
 - Bedrock+AgentCore: AWS gravity, partner models. Gemini platform: first-party models, Google data. Foundry: OpenAI access, Microsoft estate.

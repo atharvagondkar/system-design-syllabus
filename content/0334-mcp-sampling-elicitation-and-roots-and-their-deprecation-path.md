@@ -58,6 +58,38 @@ Unbounded sampling letting a server burn user budget or loop recursively. Elicit
 **Q: Host declines elicitation — tool behaviour?** A: Degrade: use defaults, return a clear error the model can relay, never block indefinitely.
 **Q: Migration strategy off callbacks?** A: MRTR input_required for input/sampling, explicit context per request, host-enforced sandbox scope.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Borrowing model, attention and filesystem, priced
+
+Each legacy client capability consumes a different host resource, and each has a compounding failure shape. Sampling consumes tokens: if one sampled completion can trigger tool calls that sample again with branching factor $b$ and depth $d$, worst-case completions grow as
+
+$$
+N_{\mathrm{sample}}=\sum_{j=0}^{d} b^{j}=\frac{b^{d+1}-1}{b-1}\quad (b>1)
+$$
+
+so modest branching explodes quickly. Elicitation consumes human attention, and its cost is behavioural: every prompt trains the user either to read carefully or to click through, so prompt frequency degrades the value of future prompts. Roots consume neither, but they create a false sense of boundary, because a declaration the server may ignore has enforcement value exactly zero unless the host also sandboxes the process. The 2026-07-28 direction follows from these prices: sampling and roots are deprecated with a long window, elicitation survives but moves into client-driven MRTR `input_required` results, and filesystem scope becomes host-enforced policy rather than negotiated advice. Designing today means budgeting all three resources explicitly while the migration completes.
+
+### A contract-review server under three budgets
+
+Consider a hypothetical legal contract-review server that, in a legacy design, samples the host model to summarise each clause, elicits the governing jurisdiction, and relies on roots to confine exports to a matter folder. A 60-clause contract at 1,500 sampled tokens per clause spends 90,000 tokens before the host model reasons at all. If clause summaries occasionally trigger a comparison tool that samples again, with $b=2$ and depth capped at $d=3$, the multiplier is $1+2+4+8=15$ in the worst branch, which is why a depth cap without a token budget is theatre. Sensitivity: returning clause text for the host model to summarise, or batching ten clauses per sampling request, cuts requests from 60 to 6 and lets the host apply its own caching; but if clauses average 4,000 tokens of raw text, returning everything costs 240,000 context tokens, worse than sampling. The crossover depends on compression ratio: sampling wins only when summary tokens plus overhead stay well below raw text the host would otherwise ingest. Jurisdiction, by contrast, is a single elicitation with a closed enum, cheap attention spent once, and exports need a sandbox mount, not a root declaration.
+
+### Misuse patterns to design against
+
+A server can craft sampling messages that embed instructions aimed at the host model, turning a summarisation request into an injection channel; the host should treat sampled prompts as untrusted content and log them. Elicitation forms that mimic host security dialogs are phishing with better typography, so attribution, restricted schemas, and URL mode for secrets are load-bearing. Declined or cancelled elicitation must be a normal branch, because a tool that errors opaquely teaches the model to retry and re-prompt. Roots fail in both directions: a server ignoring them escapes scope, while a host declaring stale roots after a folder move breaks legitimate work. Capability absence is another edge: hosts that never supported sampling will simply refuse, and a server hard-requiring it is undeployable there. During deprecation, dual-path code doubles the test matrix, which argues for migrating the highest-risk capability first.
+
+### Migration thresholds
+
+- If sampled tokens per task can exceed a per-server daily budget you set in advance, then return data for the host model or move the request to MRTR with explicit approval.
+- If sampling recursion depth would exceed 2, then refuse server-side; branching arithmetic makes deeper caps meaningless without token accounting.
+- If elicited data is a secret, credential, or payment detail, then use URL mode or an out-of-band flow, never a form field passing through model-visible content.
+- If filesystem confinement actually matters, then enforce it with sandbox mounts and path validation, and treat roots only as documentation of intent.
+- If a capability is deprecated in the current revision, then build new features on its replacement and keep the legacy path behind a flag with a removal date.
+
+### Sources
+- [The 2026-07-28 MCP specification announcement](https://blog.modelcontextprotocol.io/posts/2026-07-28/)
+- [Model Context Protocol architecture overview](https://modelcontextprotocol.io/docs/draft/learn/architecture)
+
 ## Cheat sheet
 - Sampling = server borrows model/budget: cap tokens, consent, depth limits.
 - Elicitation = server borrows user attention: attribute UI, URL mode for secrets.

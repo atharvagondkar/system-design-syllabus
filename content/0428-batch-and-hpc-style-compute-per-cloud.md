@@ -79,6 +79,30 @@ Tasks too large (one interruption loses hours) or too small (scheduler overhead 
 
 **Q: Data staging strategy?** A: Stage-in from object storage to local NVMe/parallel FS, cache shared references, write results incrementally with checksums.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Take rendering a $90$-minute film as the second workload, distinct from the genomics pipeline: $129{,}600$ frames at $24$ fps, averaging $2.5$ core-hours per frame, for $324{,}000$ core-hours total. The deadline is $10$ days, so sustained throughput must average $1{,}350$ cores at perfect utilisation, or about $1{,}688$ cores at $80\%$ utilisation. Frame times are heavy-tailed: the median frame takes $1$ core-hour, p95 takes $9$, and a few hero frames take $60$. Scheduling whole frames as indivisible tasks makes the tail, not the mean, set the finish time.
+
+Amdahl-style reasoning applies to the serial fraction of scene preparation, licence checkout and compositing:
+
+$$S(n)=\frac{1}{(1-f)+f/n},\qquad T_{\text{tail}}\approx \max_i t_i \text{ for indivisible tasks}$$
+
+If $f=0.98$ of work parallelises, maximum speedup is $50\times$ no matter how many nodes are bought; a pipeline stage taking $2\%$ serial time on a $10$-day schedule consumes $4.8$ hours of critical path. Sensitivity to task granularity dominates cost. Splitting each frame into $16$ tiles reduces the longest indivisible unit from $60$ core-hours to under $4$, at the price of $2.07$ million tasks and duplicated scene loading per tile. If scene load is $90$ seconds per task, tile overhead adds $2.07\times10^6\times0.025\approx51{,}840$ core-hours, a $16\%$ tax. Caching the scene on node-local storage and scheduling tiles of the same frame onto the same node recovers most of that, which is a data-locality scheduling problem disguised as a compute problem.
+
+Spot interruptions interact with the tail. With $3\%$ hourly interruption probability and $20$-minute tasks, expected rework stays near $0.5\%$, as before; but near the deadline, the last $100$ unfinished hero frames cannot be parallelised further, and one interruption on the critical path delays delivery directly. Deadline-aware schedulers therefore migrate the tail onto on-demand capacity progressively: spot for the bulk, guaranteed capacity for the final percentile. Licence servers impose another hard ceiling: if the renderer licence allows $2{,}000$ concurrent cores, buying $4{,}000$ cores of spot capacity yields queueing, not speed, and may breach licence terms if tokens are over-subscribed.
+
+Data movement can quietly dominate. If each frame reads $8$ GB of textures and writes a $200$ MB image, aggregate reads are about $1.04$ PB before caching; at an effective $20$ GB/s from object storage that is $14.4$ hours of pure transfer, overlapped with compute only if prefetching works. Node-local caches with high hit rates turn this into a scheduling-affinity problem, while naive random placement re-reads textures constantly.
+
+Rules: if the longest indivisible task exceeds $2\%$ of remaining schedule, then split tasks or start long tasks first. If licence concurrency is below fleet size, then cap queue concurrency at the licence limit. If time-to-deadline is under twice the p95 task duration, then move remaining work to on-demand. If scene or dataset load exceeds $10\%$ of task runtime, then enforce cache-aware placement. If serial fraction caps speedup below the deadline requirement, then optimise the serial stage instead of adding nodes.
+
+Queue fairness becomes a deadline risk when multiple productions share the farm. A single urgent trailer render with $20{,}000$ core-hours can starve the feature film if priorities are static, while strict fairness can make both miss. Weighted fair sharing with deadline-aware boosts — priority rising as slack ratio falls — balances these. Define slack as time remaining divided by estimated remaining work at current allocation; when slack approaches one, the job is in danger regardless of its nominal priority. Expose that ratio per queue in dashboards, because core-hours consumed is a vanity metric beside probability of finishing on time.
+
+Checkpoint and restart support in renderers is often partial: a frame interrupted at $90\%$ may restart from zero, unlike training jobs with frequent checkpoints. That asymmetry argues for smaller tiles on spot capacity and larger units on guaranteed capacity, mixing granularity by pool. Schedulers that support per-pool task sizing capture this; otherwise, set tile size from the spot pool's interruption behaviour, because rework concentrates there. Track wasted core-hours by pool as a first-class metric beside utilisation.
+
+### Sources
+- [What is AWS Batch](https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html)
+- [Google Cloud Batch overview](https://cloud.google.com/batch/docs/get-started)
+
 ## Cheat sheet
 
 - Batch metric: throughput per dollar before a deadline; spot is the default fuel.

@@ -63,6 +63,32 @@ Hypothetical: an agent platform handling 2M tasks/day. Full traces average 60KB 
 **Q: User asks for deletion?** A: Pseudonymous subject key enables lookup across traces and derived datasets; propagate to backups per policy; audit the deletion.
 **Q: Debugging needs raw content — now what?** A: Break-glass access with approval, time-boxed, audit-logged; or reproduce from redacted payload plus structure-preserving masks.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Pricing the kept trace
+
+Sampling policy can be derived from two quantities: how much storage a kept trace consumes, and how much estimation error a discarded trace creates. With stratified or tail sampling, each retained trace carries inclusion probability $\pi_i$, and unbiased rate estimates use inverse-probability weights $w_i=1/\pi_i$. The variance penalty is governed by the spread of weights: a policy keeping all errors ($\pi=1$) plus 0.5% of successes ($\pi=0.005$, weight 200) estimates success-side quantities from a thin, heavily weighted sample, so confidence intervals widen even though the retained set looks large. Tail sampling also needs buffer memory before the keep decision, roughly
+
+$$
+M_{\text{buffer}}\approx \lambda_{\text{spans}}\times \bar s_{\text{span}}\times T_{\text{decision}},
+$$
+
+where $T_{\text{decision}}$ is how long spans wait for the trace outcome. Long agent runs stretch this window, so buffering cost grows with task duration, not just throughput.
+
+Take a hypothetical children's homework tutor handling 6 million sessions per month, about 200,000 daily, with stricter privacy expectations than a general chatbot. Metadata averages 3 KB per session; full redacted payloads average 45 KB. Keeping metadata for all sessions for 90 days needs roughly $200{,}000\times3\text{ KB}\times90\approx54$ GB before replication. Keeping payloads for all sessions for 30 days needs about 270 GB, still not enormous, which shows storage alone rarely justifies retention; breach impact and deletion obligations do. A policy keeping payloads for all safety flags (0.4%), all errors (1.1%) and a 1% baseline retains about 2.5% of sessions, near 5,000 payloads daily and 6.8 GB over 30 days. Sensitivity: if a product change doubles session length, payload retention doubles while metadata is flat, and if the baseline sample rises to 5% for a quality study, retained payloads roughly triple, so study sampling needs its own expiry.
+
+Redaction quality has a volume derivation too. If 8% of sessions contain a name or school identifier, the redactor misses 1.5% of those, and 5,000 payloads are retained daily, expected residual exposures are $5{,}000\times0.08\times0.015=6$ sessions per day entering storage with identifiers intact. Halving the miss rate matters more than shaving retention from 30 to 21 days, because exposure count scales with miss rate and retained volume, while retention only scales dwell time.
+
+Edge cases include secrets pasted into tool arguments, images whose text bypasses text redactors, retrieved documents containing third-party personal data, and embeddings that can partially invert source text. Deletion requests must reach derived eval sets, fine-tuning corpora and backups on their own clocks. Pseudonymous subject keys help deletion but become linkable identifiers themselves if shared across products.
+
+Rules: if a data class is regulated or involves minors, then default to metadata-only with payload capture by explicit, time-boxed exception. If tail sampling keeps a class at $\pi=1$, then record weights anyway so rates remain estimable. If measured redactor recall on audited samples falls below the threshold implied by retained volume, then stop payload retention until recall recovers, rather than accepting a known daily exposure count. If a derived dataset cannot honour deletion, then it must not be built from payloads. If decision latency for tail sampling exceeds collector buffer capacity at peak span rate, then shorten traces, sample earlier, or accept head sampling for the longest workflows.
+
+Retention interacts with model-improvement value in a way that is easy to misprice. Payloads kept for 30 days can only teach the team about failures discovered within that window, so slow-emerging classes, such as seasonal document formats, vanish before anyone mines them. Metadata and failure-class labels kept longer preserve the outline of those classes even after payloads expire. If a failure class is confirmed, then promote a small number of redacted exemplars into a governed eval set with its own retention basis, instead of extending blanket payload retention for everything.
+
+### Sources
+- [OpenTelemetry sampling concepts](https://opentelemetry.io/docs/concepts/sampling/)
+- [OpenTelemetry Collector redaction processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/redactionprocessor)
+
 ## Cheat sheet
 - Metadata for all; payloads sampled, redacted, access-controlled, short-lived.
 - Tail sampling keeps errors/outliers; keep a weighted uniform baseline for unbiased estimates.

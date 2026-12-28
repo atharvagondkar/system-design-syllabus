@@ -81,6 +81,37 @@ Raising quotas is nearly free, so do it early and generously where policy allows
 
 **Q: How do you stop one team eating everyone's quota?** A: Separate accounts/projects per environment, quota alarms per owner, and admission limits in the platform so batch work cannot consume the production floor.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Lead time converts a percentage into a deadline
+
+A quota alert threshold is really a statement about growth rate and provider lead time. If usage grows exponentially at rate $r$ per week and an increase takes $L$ weeks to approve, the request must fire when usage $U$ satisfies $U e^{rL} \le Q$, i.e. at fraction
+
+$$\frac{U}{Q} \le e^{-rL}$$
+
+of the granted quota $Q$. At $r = 10\%$ weekly growth and $L = 3$ weeks, that fraction is $e^{-0.3} \approx 0.74$; at $25\%$ weekly growth it falls to $0.47$, so a fixed "alert at $80\%$" rule is already too late for fast growers. Control-plane throughput has a parallel derivation: scaling from $n_0$ to $n_1$ nodes at launch rate $\lambda$ nodes per minute takes $(n_1-n_0)/\lambda$ minutes regardless of quota headroom, and if that exceeds the time for queues to saturate, the binding constraint is launch rate, not vCPUs. Token quotas for managed models behave identically with tokens per minute replacing nodes: sustainable request rate is $\text{TPM}/\bar{t}$ where $\bar{t}$ is mean tokens per request, so prompt-length growth silently lowers request capacity at fixed quota.
+
+### Second example: a GPU inference launch, sensitivity on growth
+
+Hypothetical: a document-understanding product needs $48$ GPUs at launch peak, each request consuming about $2{,}800$ tokens against a managed-model fallback quota of $1.2$ million tokens per minute. The fallback alone sustains $1.2\text{M}/2{,}800 \approx 429$ requests per minute, roughly $7$ per second — two orders below the $600$ rps launch forecast, so the GPU fleet is the product and the API is a rounding error. Current GPU quota is zero in the launch region; approval historically takes $4$ weeks, and demand is forecast to grow $18\%$ weekly after launch. Request sizing: peak $48$ GPUs, plus one AZ of headroom at $1.5\times$ gives $72$, plus growth over the approval-plus-quarter horizon, so request $128$ to avoid re-filing mid-quarter. Sensitivity: if growth is only $6\%$ weekly, $96$ GPUs suffice for the quarter and the larger request wastes negotiating capital; if prompt length doubles to $5{,}600$ tokens, fallback capacity halves to about $214$ requests per minute and overflow design must shed batch traffic earlier. Reserving $32$ GPUs as the floor while leaving $16$ to on-demand balances the fixed bill against launch uncertainty.
+
+### Quota failure modes in the wild
+
+Quotas granted per instance family strand capacity when the autoscaler picks a different family. Regional quota looks ample while the specific AZ with capacity has none of the requested type. Sandbox accounts accumulate generous limits that production accounts, created later, do not inherit. Load tests in a shared account consume quota and throttle production neighbours. Quota increases approved for a named event expire or are reclaimed after it. Model token quotas count input plus output on some providers and only one side on others, so identical workloads throttle at different rates per cloud. Quota ledgers also rot: owners change teams, events pass, and limits granted for a launch remain as unmonitored headroom that a runaway autoscaler can spend. Review the ledger quarterly against actual peaks, not against the forecasts that justified it.
+
+### Decision rules
+
+- If $e^{-rL}$ for your growth and lead time is below $0.8$, then set quota alerts at that fraction, not at a generic $80\%$.
+- If launch-rate maths gives scale-out time above half the RTO or queue-saturation time, then pre-warm capacity instead of relying on autoscaling.
+- If a launch date is fixed and the resource is GPU-class, then request quota at least $2L$ weeks ahead and reserve the floor.
+- If fallback token quota sustains under $10\%$ of forecast peak, then design explicit load shedding; do not call it a fallback.
+- If batch and customer-facing tiers share an account, then split accounts before the next peak event.
+
+### Sources
+
+- [AWS Service Quotas user guide](https://docs.aws.amazon.com/servicequotas/latest/userguide/intro.html)
+- [Google Cloud quotas view and manage documentation](https://cloud.google.com/docs/quotas/view-manage)
+
 ## Cheat sheet
 
 - Quota = permission ceiling; reservation = held hardware; commitment = price.

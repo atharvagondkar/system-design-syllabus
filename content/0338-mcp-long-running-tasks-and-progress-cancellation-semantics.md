@@ -62,6 +62,38 @@ Task IDs guessable or unbound to identity, leaking others' results. Cancellation
 **Q: Task needs user input midway?** A: input_required state with schema (MRTR); resume on response, timeout if abandoned.
 **Q: Prevent queue flooding?** A: Per-identity concurrency/rate quotas, admission control with retry guidance, priority lanes.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Polling load and queueing delay, derived
+
+A task system has two independent capacity questions: how much status traffic clients generate, and how long work waits for workers. For $N$ active tasks polled every $\Delta$ seconds, status load is simply
+
+$$
+\lambda_{\mathrm{poll}}=\frac{N}{\Delta},\qquad \text{mean detection lag}\approx\frac{\Delta}{2}
+$$
+
+for completions uniformly distributed between polls. Queueing is less forgiving. With arrival rate $\lambda$, mean service time $1/\mu$ per worker and $c$ workers, utilisation $\rho=\lambda/(c\mu)$ must stay below 1, and waiting time grows sharply as $\rho$ approaches 1, roughly like $1/(1-\rho)$ in simple models. Admission control exists because accepting a task whose expected queue wait already exceeds its deadline converts a clean rejection into a late failure that also consumed storage and user hope. Progress reporting interacts with both: frequent progress updates are cheap individually, yet a worker emitting updates every second for thousands of tasks creates the same aggregation problem as polling, just server-initiated. Under the 2026-07-28 tasks extension, `tasks/get` polling is the baseline and change notifications move to `subscriptions/listen`, so designs should assume polling works and treat notifications as an optimisation.
+
+### A genomics pipeline at two arrival rates
+
+Suppose a hypothetical sequencing-analysis tool takes a mean of 25 minutes per sample on a pool of 200 workers. Capacity is $200/25$ samples per minute, or 480 per hour. At 380 arrivals per hour, $\rho = 380/480 \approx 0.79$, queues are noticeable but stable. Sensitivity is nonlinear: a 20% arrival increase to 456 per hour pushes $\rho$ to 0.95, where small bursts create long waits, and at 500 per hour the queue grows without bound until deadlines start failing tasks that should have been rejected at submission. Polling tells a parallel story: 5,000 active tasks polled every 30 seconds generate about 167 status requests per second with mean completion-detection lag near 15 seconds, acceptable for 25-minute jobs; polling every 5 seconds raises that to 1,000 requests per second to save about 12 seconds of lag nobody values. Backoff that lengthens $\Delta$ as tasks age, plus jitter to avoid synchronised polls after a deploy, keeps status traffic proportional to information gained.
+
+### Semantics that bite after launch
+
+Cancellation that reports success before workers actually stop creates billing and resource disputes, so terminal states must reflect reality, including the race where completion wins. A task stuck in `input_required` because the user closed the host needs an expiry that releases its worker reservation, or abandoned prompts become a denial-of-service on your own pool. Result retention is a privacy decision as much as a storage one: retaining inputs and artefacts for a stated TTL, with deletion on request, beats indefinite logs. Progress fractions that move backwards when a retry restarts a stage erode trust; report stage and attempt alongside fraction. Idempotency keys need a retention window at least as long as client retry behaviour, otherwise a late duplicate submits a second expensive job. Per-identity quotas must count queued plus running work, or one tenant floods the queue while staying under a running-only limit.
+
+### Admission and polling rules
+
+- If forecast $\rho$ exceeds about 0.85 for a sustained window, then add workers, shed low-priority load, or reject at submission with retry guidance.
+- If mean task duration is over ten minutes, then poll intervals under 30 seconds need explicit justification in detection-lag value.
+- If cancellation cannot stop work within a stated bound, then say so in the tool description and charge only for elapsed work per policy.
+- If a task waits for input beyond its expiry, then transition it to a terminal state and release reserved capacity automatically.
+- If results contain sensitive data, then bind task IDs to the submitting identity, use unguessable IDs, and expire artefacts on the published TTL.
+
+### Sources
+- [The 2026-07-28 MCP specification announcement](https://blog.modelcontextprotocol.io/posts/2026-07-28/)
+- [Model Context Protocol architecture overview](https://modelcontextprotocol.io/docs/draft/learn/architecture)
+
 ## Cheat sheet
 - Submit → task handle → progress → terminal state; results retained with TTL.
 - Cancellation cooperative and honest; races resolve to true terminal state.

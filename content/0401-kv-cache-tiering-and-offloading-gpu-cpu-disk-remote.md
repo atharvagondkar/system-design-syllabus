@@ -66,6 +66,36 @@ Hypothetical: a legal-document QA service has 40k-token shared matter files quer
 **Q: Remote KV store risks?** A: Network contention, serialisation overhead, consistency/versioning, tenant isolation, and tail latency on promotion.
 **Q: Metrics per tier?** A: Hit-token fraction, promotion latency, bytes moved, eviction counts, and TTFT split by hit tier.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### The promotion threshold length
+
+Tiering decisions reduce to comparing two times for a prefix of length $n$: reload time, which grows linearly with KV bytes, and recompute time, which grows with prefill cost and, through attention, superlinearly at long context. With $b$ KV bytes per token, effective tier bandwidth $W$, fixed promotion overhead $t_0$, and prefill rate $R$ tokens per second,
+
+$$
+t_{\text{reload}}=t_0+\frac{n b}{W},
+\qquad
+t_{\text{recompute}}\approx\frac{n}{R},
+\qquad
+n^{*}\approx\frac{t_0}{\frac{1}{R}-\frac{b}{W}}
+$$
+
+gives the break-even length $n^{*}$ when the denominator is positive. Below $n^{*}$, fixed overheads dominate and recompute wins; above it, transfer wins and the margin widens with length. If $b/W \ge 1/R$, the tier is so slow relative to compute that reload never wins on latency, though it may still win on cost if it avoids holding GPU capacity for rare reuse.
+
+Take a hypothetical pair-programming service where sessions pause for minutes between turns and each carries 18,000 tokens of repository context. The model uses 64 KiB of KV per token in FP16, so one session context is about 1.18 GB. Reloading from host RAM at an effective 20 GB/s takes roughly 59 ms plus overhead; recomputing 18,000 tokens at 45,000 tokens per second takes 400 ms. CPU tiering is an obvious win. A 256 GB host tier holds about 217 such contexts, while GPU KV space of 40 GB holds 34, so tiering multiplies warm-session capacity roughly sixfold. Sensitivity: FP8 KV halves bytes, doubling tier capacity to about 434 contexts and halving reload time, but also making recompute relatively more attractive for short contexts. From NVMe at 3 GB/s, reload takes about 390 ms, comparable to recompute, so disk tiering only pays when GPU compute is saturated and its opportunity cost is counted, or when contexts are far longer. Remote storage over a 25 Gb/s link, about 3 GB/s before overheads, behaves like disk with worse tail latency.
+
+Admission policy should value blocks by expected saving: recompute cost multiplied by reuse probability, divided by bytes held. A short shared system prompt reused constantly may outrank a huge one-off context, while a long context with a scheduled return, such as a paused session, outranks both. Demotion bandwidth also competes with promotion and with tensor-parallel traffic; uncontrolled write-back during a burst can steal the interconnect that decode collectives need.
+
+Failure edges include host RAM pressure destabilising the node, pinned-memory limits capping transfer concurrency, stale blocks surviving a model change because tier keys omitted the model identity, and tenant data lingering in shared tiers after contract termination. Promotion storms after a deploy, when many replicas request the same warm prefixes simultaneously, can saturate the tier exactly when the fleet is coldest.
+
+Rules: if typical reused prefix length exceeds $n^{*}$ for the CPU tier by a wide margin, then offload aggressively and size host RAM from warm-context count. If reload and recompute times are within 20%, then prefer recompute for simplicity unless GPU saturation makes compute the scarce resource. If promotion latency p95 grows while hit rate is flat, then bandwidth contention, not capacity, is the problem. If a tier cannot enforce tenant isolation and deletion, then restrict it to shared, non-sensitive prefixes. If KV quantisation is adopted, then recompute $n^{*}$ and tier sizes, because both sides of the comparison moved.
+
+Consistency between tiers needs an explicit ownership rule. When a block is promoted, the GPU copy and tier copy must agree on model identity, adapter and salt, or a later match may silently reuse state computed under different conditions. Version-stamp tier entries and treat any mismatch as a miss, never as a partial hit. If tier hit rate looks unusually high after a model deploy, then suspect stale entries being served rather than celebrating efficiency, and audit a sample of promoted blocks against freshly computed equivalents.
+
+### Sources
+- [vLLM KV offloading usage guide](https://docs.vllm.ai/en/latest/features/kv_offloading_usage/)
+- [Mooncake: A KVCache-centric Disaggregated Architecture for LLM Serving](https://arxiv.org/abs/2407.00079)
+
 ## Cheat sheet
 - Tier KV across HBM → CPU → disk → remote; demote instead of drop, promote on match.
 - Break-even: transfer time vs prefill time saved; long prefixes favour tiering.

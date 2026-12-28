@@ -78,6 +78,37 @@ Each step closer buys latency and autonomy and sells operational simplicity and 
 
 **Q: Edge versus CDN?** A: A CDN caches content near users; edge compute runs your logic near users or equipment. Many designs use both for different slices.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Latency budgets are percentiles, and queueing eats them
+
+The distance derivation must be done at the percentile the SLO promises, with queueing included. Total latency decomposes as
+
+$$T_{p99} = T_{\text{client}} + T_{\text{network}} + T_{\text{queue}} + T_{\text{service}}$$
+
+and $T_{\text{queue}}$ is the treacherous term: for a server at utilisation $\rho$, mean waiting time scales as $\rho/(1-\rho)$ times service time, so moving from $\rho = 0.5$ to $\rho = 0.9$ multiplies queueing delay roughly ninefold. Edge sites, being small, run hotter and have less statistical multiplexing, so their queueing term is worse than a region's at the same average load — proximity buys network milliseconds and spends some back on queueing. Bandwidth placement has a cleaner test: shipping raw data costs $B \cdot c_e$ monthly for $B$ GB at egress price $c_e$, while edge filtering that retains fraction $f$ costs edge compute $C_{\text{edge}}$ plus $f B c_e$; filtering wins when $C_{\text{edge}} < (1-f) B c_e$. Fleet size enters linearly in operations cost but superlinearly in failure probability: with per-site monthly incident probability $q$, the chance at least one of $n$ sites is in incident is $1-(1-q)^n$, near-certain for large fleets, so per-site automation is a precondition, not a maturity goal.
+
+### Second example: retail shelf cameras across 300 stores
+
+Hypothetical: a retailer wants shelf-gap detection from $8$ cameras per store across $300$ stores, each camera streaming $4$ Mbps. Raw backhaul per store is $32$ Mbps sustained, about $10.4$ TB per month per store; at USD 0.02/GB blended transit and egress, that is roughly USD 208 per store monthly, USD 62k fleet-wide, before cloud inference. Edge inference on a small GPU per store costing USD 140/month amortised plus operations sends only gap events and thumbnails, $f \approx 0.004$, cutting transfer to under USD 1 per store. Edge wins on bandwidth alone: $140 < (1-0.004) \times 208 \approx 207$. Sensitivity: if camera bitrate drops to $1.5$ Mbps with better codecs, raw cost falls to about USD 78 per store and central inference wins unless latency or residency binds; if stores rise to $1{,}500$, fleet operations dominate — at $q = 2\%$ per site-month, expect about $30$ site incidents monthly, requiring automated rollback and spares logistics whose cost must enter $C_{\text{edge}}$. Latency, notably, never binds here: shelf gaps tolerate minutes, so this is a bandwidth placement masquerading as an edge-AI decision.
+
+### Placement failure modes
+
+Small edge clusters sized for average load saturate during the exact events they exist for, such as a store-wide promotion. Model or config rollout to hundreds of sites without rings turns a bad artifact into a fleet-wide outage within an hour. Edge state that is authoritative for inventory or safety diverges during WAN outages and needs a merge rule decided in advance. Physical security is weaker: stolen or tampered nodes must not yield credentials usable elsewhere. Time synchronisation and certificate renewal are recurring fleet incidents. Finally, unit compute cost at the edge is typically several times regional cost, so workloads placed there for fashion quietly tax every request.
+
+### Decision rules
+
+- If regional p99 latency meets the budget with $30\%$ headroom, then stay regional; edge complexity needs a binding constraint.
+- If $C_{\text{edge}} \ge (1-f) B c_e$ and latency does not bind, then process centrally and revisit when bitrates or prices move.
+- If edge utilisation would exceed $\rho = 0.7$ at peak, then add capacity or shed work to the region; queueing will erase the proximity gain.
+- If fleet size exceeds $50$ sites, then require staged rollout rings with automatic rollback before further deployment.
+- If edge writes can conflict with regional state, then define the merge rule and test a $72$-hour disconnection before launch.
+
+### Sources
+
+- [AWS Local Zones user guide](https://docs.aws.amazon.com/local-zones/latest/ug/what-is-aws-local-zones.html)
+- [Microsoft Azure Extended Zones FAQ](https://learn.microsoft.com/en-us/azure/extended-zones/faq)
+
 ## Cheat sheet
 
 - Fibre floor: about 100 km per ms round trip, optimistic.

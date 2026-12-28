@@ -66,6 +66,32 @@ Scheduler behaviour under overload deserves explicit policy: when waiting reques
 **Q: Effect on the long prompt itself?** A: TTFT stretches because its prefill shares steps with decodes; usually acceptable and bounded by budget share.
 **Q: Interaction with prefix caching?** A: Cached prefix tokens skip prefill entirely; chunking applies to the uncached remainder.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Step time is the real budget
+
+A token budget is a proxy for step duration, and step duration is what streaming users feel as TPOT. A useful model splits step time into a fixed launch and scheduling term, a decode term growing with running sequences, and a prefill term growing with chunk size and context length through attention:
+
+$$
+t_{\text{step}}\approx t_0+\alpha B_{\text{decode}}+\beta C_{\text{prefill}}\left(1+\gamma \bar n_{\text{ctx}}\right),
+$$
+
+where $B_{\text{decode}}$ is decode batch size and $C_{\text{prefill}}$ the chunk. The context term is why equal token budgets produce unequal step times: a 2,048-token chunk attending over a 60k context costs more than the same chunk near the start of a short prompt. Long-prompt TTFT under chunking is then roughly the number of chunks multiplied by step time, but shared with competing prefills, so fairness policy decides whose chunks advance.
+
+Consider a hypothetical code-completion service where most requests carry 1,500 tokens of file context, but repository-wide questions arrive with 64k tokens and need a first answer within 6 seconds. Decode concurrency is 96 sequences. With a 4,096-token budget, each step spends 96 tokens on decode and about 4,000 on prefill chunks, so one 64k prompt needs roughly 16 steps if it monopolises prefill allocation. At an illustrative 55 ms step time under that load, its prefill completes in about 0.9 s of scheduler time, but four simultaneous repository questions sharing the chunk allocation stretch each toward 3.5 s, before queueing. Halving the budget to 2,048 smooths TPOT, since prefill work per step falls, yet doubles chunk count and pushes the four-question case toward 7 s, breaching the target. Sensitivity to decode load is milder: doubling decode sequences to 192 consumes only 96 extra budget tokens, but raises $\alpha B_{\text{decode}}$ and KV pressure, so TPOT degrades through batch physics rather than budget arithmetic.
+
+Speculative decoding changes the accounting because each sequence may verify several tokens per step; a budget tuned without speculation silently becomes a larger effective step when speculation is enabled. Prefix cache hits remove tokens from prefill entirely, so a workload with high hit rates can afford a larger nominal budget. Priority inversion is another edge: strict decode priority protects streaming, but a continuous stream of new decodes can starve a long prefill indefinitely, converting a TPOT problem into a TTFT timeout. Admission control interacts as well, since admitting more sequences than KV space supports causes preemptions that waste the very budget chunking was protecting.
+
+Measurement should therefore separate step time by composition: steps with no prefill, steps with small chunks, steps with large chunks at long context. A single TPOT percentile blends these regimes and hides which knob to turn.
+
+Rules: if TPOT p99 spikes correlate with long-prompt arrivals, then enable or tighten chunking before adding GPUs. If long-prompt TTFT breaches while TPOT has slack, then raise the budget or reserve a minimum prefill share per step. If step time grows faster than chunk size at long context, then cap chunks by context-aware cost rather than raw tokens. If speculative decoding is enabled, then re-sweep the budget, because per-step token counts changed meaning. If prefill starvation appears under sustained decode load, then add aging or guaranteed chunk allocation for waiting prompts.
+
+Fairness across tenants adds a second scheduling dimension beyond decode protection. A tenant submitting many long prompts can consume most prefill chunks while others wait, even though each individual request is legitimate. Per-tenant chunk quotas or weighted fair queueing over prefill allocation bound that capture, at the cost of idle budget when one tenant is absent. If quotas leave budget unused while prompts wait, then implement work-conserving borrowing so spare chunks flow to whoever can use them, with debt accounting to restore fairness when the starved tenant returns.
+
+### Sources
+- [Sarathi: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills](https://arxiv.org/abs/2308.16369)
+- [Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve](https://arxiv.org/abs/2403.02310)
+
 ## Cheat sheet
 - Chunked prefill interleaves prompt processing with decodes under a per-step token budget.
 - Protects TPOT tail; costs some long-prompt TTFT and a little throughput.

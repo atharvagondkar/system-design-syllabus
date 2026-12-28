@@ -79,6 +79,37 @@ The middle options capture most of the risk reduction. Active-active across prov
 
 **Q: Active-active across providers: what consistency model?** A: Usually eventual with conflict rules per entity, or single-writer per partition with writer placement per region; strong consistency across clouds pays intercontinental latency on every write.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Break-even probability for the second cloud
+
+Strip the decision to its insurance core. Let $T$ be the annual multi-cloud tax (duplicated platform engineers, tooling, egress, training), $L$ the loss from a provider-level event that multi-cloud would actually avert, and $p$ the annual probability of such an event. Ignoring leverage and revenue terms, adoption breaks even at
+
+$$p^{*} = \frac{T}{L}$$
+
+The discipline is in $L$: it is not total outage loss, only the slice the second cloud removes. If most historical downtime came from bad deploys, expired certificates and data corruption — faults that replicate faithfully to both clouds — then $L$ may be a fifth of headline outage cost, and $p^{*}$ rises fivefold. Egress deserves its own line because it scales with success: cross-cloud replication of a dataset with daily change $\Delta$ costs roughly $365 \cdot \Delta \cdot c_e$ annually at egress price $c_e$ per GB, so a $400$ GB daily change at USD 0.08/GB is about USD 11.7k per year, but analytics scans reading $30$ TB monthly across the boundary cost USD 28.8k and grow with the data, not with the architecture diagram.
+
+### Second example: a payments processor weighs active-passive across providers
+
+Hypothetical: a payments processor estimates $T = $ USD 520k per year (two platform engineers partially duplicated, dual observability and security tooling, egress, on-call training). A provider-region event costs USD 1.4M in credits and churn, but postmortems attribute only $35\%$ of past downtime to provider causes, so avertable $L \approx $ USD 490k and $p^{*} = 520/490 \approx 1.06$ — the insurance cannot pay even if the event happens yearly. Adding negotiating leverage worth USD 150k annually at contract renewal lowers effective $T$ to USD 370k and $p^{*}$ to $0.76$, still implausible. Sensitivity: if a regulator imposes USD 4M penalties for provider-concentration failure, $L$ becomes USD 4.49M and $p^{*}$ drops to $0.12$, at which point active-passive is clearly justified; if the tax can be cut to USD 260k by running the secondary as a cold restore target rather than warm standby, $p^{*}$ falls to $0.53$ on outage maths alone and the exit-credibility argument may carry it. The numbers show why identical architectures are rational for a bank and wasteful for a SaaS firm.
+
+### Where the tax hides
+
+Identity federation and policy parity consume more effort than compute duplication; every guardrail must be expressed twice and tested twice. Managed-service features adopted casually in one cloud — a queue's ordering guarantee, a database's failover semantics — become exit blockers discovered during the incident. On-call runbooks diverge, so the secondary cloud is operated by whoever remembers it. Commitments split across two providers reach discount tiers more slowly in both. Data-residency evidence must be produced per provider, doubling audit surface. A single CI system or DNS provider quietly reintroduces the shared fate the spend was meant to remove. Contract terms matter as much as architecture here: egress waivers and termination assistance negotiated before signing are worth more than any portability layer added afterwards. Renewal dates on the two providers should be staggered so leverage exists at least once a year.
+
+### Decision rules
+
+- If $p^{*}$ exceeds $0.3$ on outage maths alone, then require a named regulatory, customer or leverage term to proceed.
+- If avertable loss $L$ cannot be separated from self-inflicted downtime in postmortems, then fix deploy safety before buying a second cloud.
+- If cross-cloud egress would exceed $10\%$ of the tax $T$, then re-architect data placement before signing anything.
+- If the secondary has not served production traffic or a full restore in $6$ months, then classify it as an exit plan, not resilience.
+- If splitting commitments forfeits a discount tier in both clouds, then add the forfeited discount to $T$ explicitly.
+
+### Sources
+
+- [Google Cloud partitioned multicloud pattern](https://docs.cloud.google.com/architecture/hybrid-multicloud-patterns-and-practices/partitioned-multicloud-pattern)
+- [Google Cloud hybrid and multicloud architecture patterns](https://docs.cloud.google.com/architecture/hybrid-multicloud-patterns-and-practices/one-page-view)
+
 ## Cheat sheet
 
 - Name the driver first: outage, regulation, placement, leverage, acquisition, best-of-breed.

@@ -82,6 +82,45 @@ Hypothetical: an operations agent queries logs. Raw tool result: 60,000 tokens. 
 
 **Q: How are tool errors surfaced to the model?** A: As structured observations with error class and corrective hint, so the model can fix arguments or choose another path.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Timeout percentiles and the price of retries
+
+Setting a tool timeout is choosing a percentile of its latency distribution to sacrifice. If latency is lognormal with median 800 ms and p95 of 3.5 seconds, a 2-second timeout fails perhaps 8% of healthy calls; retrying those adds load exactly when the dependency is slow. Expected attempts under failure probability $f$ with cap $r$ are
+
+$$E[\text{attempts}] = \frac{1-f^{r}}{1-f}$$
+
+and that expectation, not the cap, drives load, and expected added latency includes backoff waits, so a retry policy is a latency budget, not a free reliability knob. Tail composition matters across a step: if a step makes $k$ parallel calls each with p99 latency $L$, the step's p99 is worse than $L$ — the probability at least one call exceeds its p99 is $1 - 0.99^k$, about 10% at $k=10$. Fan-out converts rare per-call tails into routine step tails, arguing for hedged requests or partial-result deadlines on wide parallel calls.
+
+Validation errors form a correction loop with geometric cost: if the model fixes an invalid call with probability $s$ per attempt, expected extra turns are $(1-s)/s$. Error message quality moves $s$ directly — a structured error naming the field, expected type, and received value might yield $s = 0.85$ (0.18 extra turns), while "invalid arguments" might yield $s = 0.4$ (1.5 extra turns). Result shaping has an information budget: the shaped result should preserve decision-relevant fields while capping tokens, and truncation markers must state what was omitted, or the model treats a partial list as complete.
+
+### Second example: inventory and order-management tools
+
+Hypothetical: a retail operations agent uses tools for stock lookup, supplier lead times, and purchase-order creation. Stock lookup returns full warehouse breakdowns averaging 6k tokens; shaping to the three relevant warehouses plus totals cuts this to 500 tokens. Across 20 lookups per run and 5,000 runs a day, shaping saves $20 \times 5500 \times 5000 = 550$M input tokens daily in re-reading, before counting quality gains from a less cluttered context. Purchase-order creation is non-idempotent without a key, so the runtime generates a key from run ID plus order hash; a timeout then triggers a status query by key rather than a blind re-create.
+
+Sensitivity: tighten stock-lookup timeout from 5 seconds to 1.5 seconds to improve responsiveness, and healthy-call failures rise from 1% to 9%; with two retries, expected attempts per lookup become about 1.10 and supplier-system load rises 10%, while step p95 latency barely improves because retries dominate the tail. Loosen result shaping to include all warehouses "for completeness" and context per run grows by about 110k tokens, forcing compaction mid-run and occasionally evicting the original purchase intent. Both knobs look local; both propagate to system-level cost and quality.
+
+### Edge cases at the runtime boundary
+
+- **Argument smuggling:** a valid string field contains instructions or a second query; semantic validation and parameterised execution, not schema alone, contain this.
+- **Partial parallel failure:** three of five calls succeed; the runtime must return per-call status so the model does not assume uniform success.
+- **Result-size bombs:** a tool returns a base64 blob or unbounded list; enforce byte caps before tokenisation, at the transport layer.
+- **Clock disagreement:** tool deadlines computed on a different clock than the run deadline cause overruns; use monotonic clocks and remaining-budget propagation.
+- **Error loops:** the model repeats an identical invalid call; detect repeated argument hashes and escalate with a changed error or a hard stop.
+
+### Decision rules
+
+- If a tool is not idempotent and lacks a deduplication key, then no automatic retries; on timeout, query state or ask a human.
+- If parallel fan-out exceeds about eight calls, then set a step deadline with partial results rather than waiting for the slowest call.
+- If validation correction success $s$ is below 0.6 on traces, then rewrite error observations before blaming the model.
+- If a tool's shaped result still exceeds roughly 2k tokens routinely, then add pagination or field selection parameters to the tool itself.
+- If retry load would exceed 15% of a dependency's capacity during its degradation, then circuit-break and degrade the agent's plan instead.
+
+### Sources
+
+- [JSON Schema — Specification](https://json-schema.org/specification)
+- [OpenAI API documentation — Function calling](https://developers.openai.com/api/docs/guides/function-calling)
+
 ## Cheat sheet
 
 - Runtime mediates both directions: validate/authorise requests, shape results.

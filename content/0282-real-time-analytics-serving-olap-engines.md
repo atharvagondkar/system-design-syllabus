@@ -71,6 +71,27 @@ Hypothetical: user-facing analytics for a SaaS product: 500M events/day ingested
 
 Operationally, ingestion lag, segment count, query latency by tenant, and cache hit rate belong on one dashboard, because a freshness complaint and a latency complaint often share a root cause in compaction backlog or an overloaded historical node. Capacity reviews should track bytes ingested per day after rollup, not raw event volume, since retention multiplied by replication is what the fleet must actually hold; growth in dimension cardinality shows up there before it shows up as an outage.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Scatter-gather latency is a maximum, not an average, and maxima have unforgiving statistics. If a query fans out to $S$ shards and each shard independently has probability $q$ of being slow — a compaction pause, a noisy neighbour, a cold segment — the probability the query hits at least one slow shard is $1 - (1-q)^S$, which grows toward certainty as fan-out rises even when individual shards look reliable. Scan cost per shard is bytes actually read after pruning divided by effective bandwidth, so the pruning ratio, the fraction of stored bytes a query touches, is the true capacity variable: fleet CPU is roughly query rate multiplied by rows scanned per query, not rows stored.
+
+$$
+P(\text{at least one slow shard}) = 1 - (1-q)^S, \qquad \text{CPU demand} \approx \lambda_q \times \text{rows scanned per query}
+$$
+
+Segment sizing trades the same quantities against each other. Small segments make ingestion and handoff nimble but multiply per-segment overhead — dictionary lookups, index probes, merge work — by segment count on every query. Large segments amortise overhead and compress better but make compaction rewrites and late-data corrections expensive, and a single hot segment cannot be split across nodes to share load. The optimum sits where per-query segment overhead is a small fraction of scan time while compaction still finishes inside the freshness budget.
+
+**Second example (hypothetical).** An observability product ingests 2 billion events per day and serves 800 dashboard queries per second at peak, each fanning out to 48 shards. If each shard has a 0.1% chance of a slow response on a given query, $1 - 0.999^{48} \approx 4.7\%$ of queries hit a straggler, so p95 latency is set by straggler behaviour, not median shard speed. Suppose pruning leaves 2 million rows scanned per query; CPU demand is $800 \times 2 \times 10^6 = 1.6$ billion row-scans per second, and at a hypothetical 50 million rows per core-second that is about 32 cores of pure scan before merge and overhead. Sensitivity check: doubling shards to 96 to halve per-shard scan raises straggler probability to about 9.2%, so p95 can worsen while median improves; halving rows scanned via a better rollup or tenant index halves CPU demand outright, which is why pruning work usually beats adding nodes. If $q$ doubles during compaction windows, straggler-hit queries approach 9% at the original fan-out, arguing for compaction throttling during peak query hours.
+
+Edge cases beyond segment explosion: a single whale tenant whose segments are hot enough to saturate one node while the fleet idles, needing tenant-aware placement rather than uniform hashing; dictionary encoding collapsing when a dimension's cardinality explodes, so the column silently stops compressing and scan cost jumps; approximate top-k merging, where each shard returns its local top results and the global winner, ranked eleventh everywhere, is dropped; query cancellation that stops the broker waiting but leaves shards scanning, so timed-out queries keep consuming the fleet; replica divergence where a query reads a segment version that has not yet received a correction, returning pre-restatement numbers nondeterministically; and ingestion backpressure during traffic spikes, where freshness lag and query load peak together because both are driven by the same incident.
+
+Decision rules: if p95 is straggler-dominated, then reduce fan-out, replicate hot segments, or set deadlines with partial results, because adding shards worsens the maximum. If rows scanned per query is the CPU driver, then invest in rollups, indexes, and mandatory filters before fleet size, because pruning divides demand while nodes only add supply. If corrections and erasures are frequent, then favour upsert-capable engines or tenant-partitioned segments, because immutable segment rewrites price every correction at segment size. If one tenant dominates load, then isolate it onto dedicated nodes or segments, because uniform placement converts its popularity into everyone's tail latency. If query shapes are unbounded ad-hoc SQL, then route them to a warehouse, because OLAP serving engines earn their speed from constrained shapes.
+
+### Sources
+
+- [Apache Druid documentation — architecture and segment design](https://druid.apache.org/docs/latest/design/architecture/)
+- [Apache Pinot documentation — architecture](https://docs.pinot.apache.org/basics/architecture)
+
 ## Cheat sheet
 
 - Columnar segments + bitmap indexes + rollup + scatter-gather = sub-second aggregates.

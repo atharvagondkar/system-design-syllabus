@@ -80,6 +80,28 @@ Setting concurrency=1 by habit and paying 10×; CPU throttling between requests 
 
 **Q: When is Fargate the wrong pick despite AWS?** A: Spiky low-volume HTTP APIs wanting scale-to-zero and per-request billing — App Runner or Lambda fits better; Fargate suits steady services.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Use a payment-webhook receiver as the second example, unlike the steady API above. Traffic averages $40$ requests/s but spikes to $3{,}000$ requests/s for $90$ seconds when a payment provider retries a backlog. Each request verifies a signature ($15$ ms CPU), writes an idempotency record, enqueues work, and returns; p50 latency is $60$ ms, mostly waiting on the database. Little's law gives in-flight concurrency $L=\lambda W$: at peak, $3{,}000\times0.06=180$ concurrent requests. CPU demand is $3{,}000\times0.015=45$ vCPU. An instance shape with $2$ vCPU and concurrency $30$ therefore needs $\max(180/30,\ 45/2)=23$ instances at peak, so CPU binds again, but only slightly.
+
+$$N=\max\left(\frac{\lambda W}{c_{\text{instance}}},\ \frac{\lambda t_{\text{CPU}}}{v_{\text{instance}}}\right),\qquad C_{\text{floor}}=N_{\min}\cdot p_{\text{instance}}\cdot T$$
+
+Sensitivity to latency is where platforms diverge. If the database slows and $W$ rises to $300$ ms while CPU per request stays flat, concurrency demand becomes $900$, requiring $30$ instances at concurrency $30$; raising per-instance concurrency to $80$ would keep the fleet near the CPU bound of $23$, provided memory per request allows it. At $8$ MB of request-scoped memory, $80$ concurrent requests need $640$ MB plus runtime overhead, feasible in a $2$ GB instance; at $40$ MB each, they need $3.2$ GB and the instance OOM-kills under exactly the spike it was meant to absorb. Concurrency is thus a memory-safety setting as much as an economic one.
+
+Scale-to-zero economics also invert under retry storms. Keeping $N_{\min}=3$ warm instances at a hypothetical USD 0.09/instance-hour costs about USD 197/month, trivial beside a missed webhook deadline that triggers provider retries and duplicate downstream work. But cold-start behaviour during the spike matters more than the floor: if new instances take $8$ seconds to pull a $1.8$ GB image and boot, the first $8$ seconds of a $90$-second burst queue behind warm capacity, and provider timeouts at $5$ seconds generate yet more retries, a positive feedback loop. Slim images, lazy imports and startup CPU boost attack the same term from different sides.
+
+Failure modes include connection multiplication: $23$ instances each opening a $20$-connection pool present $460$ connections to a database capped at $300$, so the receiver fails by exhausting its own dependency. Queue-based smoothing helps only after acceptance; the synchronous signature check and idempotency write remain exposed. Regional instance caps and per-service concurrency quotas can also bind before CPU does, turning an autoscaling success story into throttling at the platform edge.
+
+Rules: if p99 latency is dominated by downstream waits, then raise per-instance concurrency only after checking memory per request at that concurrency. If burst duration is shorter than cold-start time multiplied by ten, then pay for minimum instances. If maximum instances multiplied by pool size exceeds $70\%$ of database connections, then insert a proxy or shrink pools. If requests carry strict provider deadlines, then shed non-critical work synchronously and enqueue everything else. If traffic becomes steady above roughly $60\%$ utilisation all day, then re-price against Kubernetes or VMs instead of assuming serverless remains cheaper.
+
+Queueing delay before instance start is the metric that ties these numbers together. If arrivals spike to $3{,}000$ requests/s while warm capacity handles $400$ requests/s and autoscaling adds capacity linearly over $60$ seconds, backlog grows by roughly the integral of the deficit, on the order of $78{,}000$ requests, and the last of them waits far beyond provider deadlines even though average capacity eventually suffices. Pre-warming on schedule, when provider retry windows are predictable, or accepting webhooks into a durable queue with a minimal synchronous check, both attack the integral rather than the peak. Report time-to-absorb-burst alongside instance counts in every load test.
+
+Idempotency storage sizing is easy to overlook in this design. At $3{,}000$ webhooks/s during bursts and $40$/s normally, retaining deduplication keys for $72$ hours means roughly $10$ million live keys; at $200$ bytes each with index overhead, that is several GB, trivial for a managed key-value store but painful if kept in the transactional database's hot table. Expire keys by TTL aligned to the provider's retry horizon, and partition by provider event ID so burst writes do not hotspot one shard.
+
+### Sources
+- [Cloud Run documentation](https://cloud.google.com/run/docs)
+- [AWS Fargate for Amazon ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html)
+
 ## Cheat sheet
 
 - Cloud Run: concurrency-driven, scale-to-zero, revisions. Fargate: task-second billing, no zero. Container Apps: KEDA scalers, scale-to-zero.

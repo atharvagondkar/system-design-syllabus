@@ -67,6 +67,36 @@ Retention and legal hold processes must be designed before they are needed: when
 **Q: Privacy balance?** A: Redacted metadata by default, payload vault with break-glass, retention set by legal need vs minimisation.
 **Q: Control testing from audit data?** A: Query for gate bypasses, duplicate state changes, dormant grant use, approval patterns; alert on anomalies.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Completeness, hash chains, and storage maths
+Audit value depends on completeness for consequential actions. If each action is recorded with probability $q$, probability a chain of $n$ actions is fully reconstructable is $q^n$. At $q=0.99$ and $n=40$, completeness is only $67\%$; sampling that looks harmless per record destroys reconstruction. Hash chaining makes tampering evident: each record commits to its predecessor, $H_i=\text{hash}(H_{i-1}\parallel record_i)$, so altering history breaks every subsequent link unless the attacker rewrites the whole chain and any external anchors. Anchoring daily roots in separate storage bounds rewrite scope.
+
+$$
+P(\text{complete chain})=q^n,\qquad H_i=\text{hash}(H_{i-1}\parallel record_i)
+$$
+
+Storage is rarely the constraint. At $3$ million actions/day and $2$ KB metadata per record, raw audit data is $6$ GB/day, about $2.2$ TB/year before compression and replication. Payload vaults dominate; separating metadata from encrypted payloads keeps queries fast and access tiered.
+
+### A second example: insurance claims agent
+Hypothetical: an agent approves small claims, requests documents, and updates reserves. It performs $450{,}000$ consequential actions/day. Audit metadata averages $1.6$ KB, giving $720$ MB/day and roughly $263$ GB/year; payload references add $4$ KB per action in object storage, another $657$ GB/year. A dispute six months later requires proving which policy version, document set, grant, and approver produced a reserve change. Sensitivity: if payload retention is cut from seven years to one year for cost, metadata still proves sequence and authority but not exact document content, weakening regulatory defence precisely for late disputes. If audit writes are asynchronous with a $30$-second queue and the gateway crashes, up to $450{,}000/86{,}400\times30\approx156$ actions may lack records unless writes are durable before action execution. Fail-closed design converts that gap into brief unavailability; for payment-like actions that trade is usually correct, while for read-only lookups it is not. If clock skew across regions reaches $2$ seconds and actions occur every $200$ ms, timestamp order alone cannot reconstruct causality; sequence numbers and parent IDs must carry ordering.
+
+Control testing turns storage into value: weekly queries for approvals without confirmation, dormant grants, and duplicate state changes catch design drift before incidents.
+
+### Failure corners
+Administrators who can edit both actions and audit records defeat tamper evidence. Redaction that removes parameters makes records legally neat and operationally useless. Schema changes without versioning break historical queries. Legal holds applied to traces but not version artefacts leave gaps. Audit access itself needs auditing, especially break-glass payload reads. Retention deletion that is not logged creates suspicion of selective destruction.
+
+### Decision rules
+If an action is irreversible or regulated, then require durable audit write before or atomically with execution. If chain completeness for sampled reconstructions falls below $99\%$, then treat it as a control failure, not a logging bug. If payload access exceeds a small named group, then move payloads to break-glass vaulting. If retention differs across metadata, payloads, and version artefacts, then document the weakest link as the true reconstruction horizon. If audit queries cannot answer who approved, under what grant, with which versions within one hour, then the schema is insufficient.
+
+Accountability reviews should sample consequential actions monthly and verify that approval, scope, versions, and outcome align with policy. Sampling here is for control testing, not a substitute for complete records. Findings need owners and deadlines, and repeat findings should trigger design changes such as narrower grants or mandatory idempotency. Audit schemas should be versioned with backward-compatible readers, and historical reconstruction drills should use old records, not only fresh ones. Legal, privacy, security, and product owners should agree retention tiers before launch, because each group optimises a different risk and unilateral deletion or hoarding creates organisational exposure.
+
+Reconstruction drills should time how long engineers need to answer a realistic dispute using only audit records, version artefacts, and approval evidence, then remove every manual archaeology step discovered.
+
+### Sources
+- [NIST SP 800-92: Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final)
+- [OpenTelemetry specification](https://opentelemetry.io/docs/specs/otel/)
+
 ## Cheat sheet
 - Complete, append-only, tamper-evident records for consequential actions and admin changes.
 - Capture actor chain, grant, versions, policy/approval decisions, outcome, trace id.

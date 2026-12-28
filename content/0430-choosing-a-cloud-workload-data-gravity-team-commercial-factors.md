@@ -80,6 +80,30 @@ Choosing on a single benchmark or a salesperson's discount that expires; ignorin
 
 **Q: Revisit cadence?** A: At commitment renewals and when a deal-breaker changes (new region, model, regulation) — not continuously.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Consider a hospital imaging group as the second decision case, unlike the fintech above. It holds $2.4$ PB of studies, adds $60$ TB monthly, and wants AI triage models plus researcher analytics. Inference needs only the newest studies, roughly $2$ TB hot, while research queries scan cold archives. The naive comparison prices GPU instances across clouds; the binding constraints are archive egress, medical-device certification of the viewing stack, and whether de-identification pipelines satisfy the relevant health-data rules in each region.
+
+Data gravity can be priced as an annual tax on separation:
+
+$$C_{\text{gravity}}=V_{\text{moved}}\cdot r_{\text{egress}}+Q\cdot C_{\text{remote scan}}+C_{\text{dual-run}}$$
+
+If researchers move $150$ TB/month out of the archive cloud for analysis elsewhere at an illustrative USD 0.05/GB, egress alone is about USD 7,500/month, or USD 90,000/year. Sensitivity is linear and unforgiving: doubling research activity doubles the tax, while co-locating analytics beside the archive converts it into internal scan costs that are usually far lower. Conversely, moving the $2.4$ PB archive itself at $5$ Gbps effective throughput takes $2.4\times10^{15}\times8/5\times10^9\approx3.84\times10^6$ seconds, about $44$ days of perfect transfer, and egress fees at the same illustrative rate approach USD 120,000. Archive location is therefore a multi-year commitment, whatever the contract says.
+
+Commitment risk deserves expected-value treatment. Suppose a three-year committed-spend agreement saves $25\%$ on a forecast USD 4 million annual bill, but there is a $30\%$ chance a merger or service closure cuts usage by half in year two. Expected shortfall waste can erase the discount: in the bad branch, paying for unused commitment at roughly USD 1 million/year for two years, weighted by $0.3$, is USD 600,000 of expected waste against headline savings of USD 3 million over three years. The agreement may still win, but only after this arithmetic, and with ramp clauses, service-scope flexibility and true-down rights negotiated while leverage exists.
+
+Team factors are similarly quantifiable. If the group employs four platform engineers fluent in one cloud and none in another, hiring or retraining delay of six months on a programme worth USD 200,000/month in clinical throughput dwarfs a $10\%$ instance price gap. Support quality shows up during the first severity-one incident, not in a spreadsheet; reference calls with similar regulated customers are evidence, while roadmap promises are not.
+
+Rules: if annual egress tax exceeds $15\%$ of the compute saving from another cloud, then co-locate compute with the archive. If archive transfer time exceeds the migration window, then treat the incumbent location as fixed and optimise around it. If commitment savings depend on usage forecasts beyond $18$ months, then demand ramp and flexibility clauses or shorten the term. If a required model, GPU type or certification is unavailable in the required region, then eliminate that cloud regardless of score. If team fluency differs by more than one senior engineer equivalent, then price hiring delay into total cost explicitly.
+
+Exit cost should be rehearsed, not merely estimated. Exporting a representative dataset, restoring it into a second cloud's managed database, and timing the exercise converts lock-in anxiety into a measured number: if restore takes $9$ hours and egress costs USD 4,000 for the sample scaled to production, the board can judge whether portability layers are worth their ongoing complexity. Repeat the drill annually, because data volume growth silently lengthens exit time. A cloud choice with a tested, affordable exit is strategically different from one whose exit is theoretical, even if daily operations look identical.
+
+Negotiating leverage peaks before signature and decays afterwards, so contract terms are architecture. Price-protection clauses, egress fee caps, termination assistance and data-return formats negotiated now are worth more than equivalent discounts, because they preserve options when strategy changes. Involve procurement and legal while the technical evaluation still has two credible finalists; once a winner is announced internally, leverage evaporates. Document which terms were secured and which were refused, since refused terms are evidence about how the relationship will behave under stress.
+
+### Sources
+- [AWS Cloud Adoption Framework](https://docs.aws.amazon.com/whitepapers/latest/overview-aws-cloud-adoption-framework/welcome.html)
+- [Microsoft Cloud Adoption Framework](https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/overview)
+
 ## Cheat sheet
 
 - Deal-breakers → hinge services → 3-year economics → team/operability.

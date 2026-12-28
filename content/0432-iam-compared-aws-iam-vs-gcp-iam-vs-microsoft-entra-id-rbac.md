@@ -79,6 +79,30 @@ Wildcard actions/resources in production; service-account key files committed to
 
 **Q: Audit readiness?** A: Centralised audit logs (CloudTrail, Cloud Audit Logs, Azure Activity/Entra logs) in an isolated account, access reviews quarterly, policy changes alerted.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Model authorisation as a graph for a second, sharper example. An estate has $900$ human identities, $2{,}400$ workload identities and $38{,}000$ role bindings. Most bindings are harmless; risk concentrates in escalation edges, actions that let a principal obtain new permissions, such as passing a role to compute, creating service-account keys, impersonating another identity, or writing role assignments. If $3\%$ of workload identities hold an escalation-capable action and each can reach on average $6$ more powerful identities, the reachable set from a random compromised workload grows quickly.
+
+Reachability can be approximated by branching factor $b$ over depth $d$:
+
+$$R(d)\approx 1+b+b^2+\dots+b^d=\frac{b^{d+1}-1}{b-1}$$
+
+With $b=2.5$ effective new identities per hop, depth three reaches about $25$ identities, depth five about $162$. Sensitivity is dominated by $b$: cutting escalation edges so $b$ falls to $1.4$ reduces depth-five reach to roughly $11$. This is why linting a short list of escalation actions in CI beats reviewing thousands of benign read permissions. It also explains why service-account impersonation chains deserve graph analysis rather than per-binding review; each hop looks legitimate in isolation.
+
+Unused-permission programmes need similar quantification. Suppose analysis shows $62\%$ of granted actions were never used in $90$ days. Removing them shrinks the denominator of the least-privilege ratio, but breakage risk concentrates in seasonal jobs: quarter-end billing, annual key rotation, disaster-recovery runbooks. A permission unused for $90$ days may be essential on day $91$. Staged removal with dry-run or report-only modes, plus alarms on denied calls after enforcement, converts that risk into observable signals. Just-in-time elevation has a queueing cost too: if $300$ engineers request production elevation averaging twice weekly and approval takes $20$ minutes of waiting, that is $200$ engineer-hours weekly of friction, which will breed workarounds unless low-risk read elevation is automatic and only write access needs approval.
+
+Break-glass and federation failures are edge cases with outsized impact. If the corporate identity provider is down during an incident, cloud access must not depend on it exclusively; break-glass accounts with hardware MFA, alarmed use and quarterly tested login are the escape hatch. Conversely, a compromised CI OIDC trust condition that accepts tokens from any repository in an organisation turns every repo into a path to production; subject-claim conditions must pin repository, branch or environment.
+
+Rules: if a principal can escalate in two hops to administrator, then treat it as administrator for review purposes. If branching factor from workload identities exceeds $2$, then prioritise removing escalation actions over unused reads. If a permission is unused but tied to seasonal jobs, then convert it to just-in-time rather than deleting it. If elevation approval waits exceed $15$ minutes routinely, then automate low-risk tiers. If OIDC trust conditions do not pin subject claims, then block the deployment pipeline change.
+
+Session duration tuning can be measured rather than argued. If production write sessions last $8$ hours and engineers use them for $40$ minutes of actual work, standing exposure is roughly $12\times$ the necessary window. Shortening to $1$ hour with frictionless re-elevation cuts exposure while adding perhaps two re-authentications daily. Track elevation count, duration and actions taken per session; sessions with zero actions suggest over-provisioned access, while sessions hitting permission denials suggest under-provisioning. Identity analytics of this kind turns least privilege from a quarterly project into a continuous control with visible trade-offs.
+
+Workload identity federation removes stored keys but introduces trust-policy risk that must be reviewed like code. A token exchange rule accepting any subject from a CI provider, or any namespace in a cluster, silently widens every workload's reach. Pin audience, subject and, where supported, repository or namespace claims, and alert on first use of a federated identity from a new source. Inventory federated trusts alongside role bindings; estates often audit the latter while forgetting the former, although both grant the same access.
+
+### Sources
+- [What is AWS IAM](https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction.html)
+- [Google Cloud IAM overview](https://cloud.google.com/iam/docs/overview)
+
 ## Cheat sheet
 
 - AWS: explicit deny wins; SCPs/boundaries cap; roles over users.

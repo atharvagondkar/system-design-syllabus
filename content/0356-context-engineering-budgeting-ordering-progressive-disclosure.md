@@ -80,6 +80,45 @@ Hypothetical: a support agent with a 128k window. Naive assembly appends everyth
 
 **Q: How do you know context changes helped?** A: Eval task success, cost, and latency before/after on a fixed suite; context tweaks are hypotheses, not vibes.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Cache economics and the price of position
+
+Context assembly interacts with prompt caching through prefix stability. If a cached prefix of $P$ tokens is billed at fraction $\alpha$ of the normal input price, and the variable suffix is $V$ tokens, per-call input cost is proportional to
+
+$$C_{\text{call}} \propto \alpha P + V$$
+
+so prefix stability is a direct cost lever. Moving stable material (instructions, tool definitions, reference tables) into the prefix and volatile material (timestamps, retrieved chunks, latest observation) after it can cut cost severalfold without removing a single token. The failure mode is a single volatile token early in the prefix — a session ID in the system prompt — invalidating cache for everything after it.
+
+Progressive disclosure has an expected-value form. Loading a skill or tool definition of size $s$ upfront costs $s$ every call; loading on demand costs an index entry $i$ plus, with probability $p$ of being needed, a load round-trip costing $s$ plus extra latency. Disclosure wins when $i + p s < s$, i.e. $p < 1 - i/s$. For a 4k-token skill with a 60-token index entry, disclosure wins unless the skill is needed on more than about 98.5% of calls. Retrieval obeys a precision budget: if $k$ chunks of size $c$ are injected and only fraction $\pi$ are relevant, wasted tokens are $(1-\pi)kc$, and irrelevant chunks also compete for attention, so raising $k$ past the point where marginal precision collapses costs twice.
+
+### Second example: contract question-answering for a legal team
+
+Hypothetical: an agent answers questions over master service agreements. Naive assembly loads the full 90k-token contract plus 12k of instructions and tool definitions on every call: 102k input tokens per question, with the operative clause often mid-context. Engineered assembly keeps a cached 10k prefix (instructions, tools, clause taxonomy), retrieves the 6 most relevant clauses at about 700 tokens each, and appends the question and any prior exchange capped at 3k. Per-call input is roughly $10\text{k} + 4.2\text{k} + 3\text{k} = 17.2$k tokens, and with cache discount $\alpha = 0.1$ on the prefix, billed-equivalent input is near 8.2k — about twelve times cheaper than naive, with clauses adjacent to the question.
+
+Sensitivity: if retrieval precision falls from 0.8 to 0.4 on amendments-heavy contracts, relevant clauses may be missing entirely; raising $k$ from 6 to 12 restores recall but doubles retrieval tokens to 8.4k and pushes early clauses toward the attention-poor middle. A better lever is clause-aware chunking with amendment supersession labels, which raises precision without raising $k$. If questions become mostly about one known contract, $p$ for loading it whole approaches 1 and the disclosure inequality flips: pin the contract in the cached prefix and skip retrieval.
+
+### Edge cases in assembly
+
+- **Cache-busting identifiers:** request IDs or timestamps in the system prompt destroy prefix reuse across calls.
+- **Superseded evidence:** an old pricing table and its replacement both retrieved; without version labels the model averages or picks arbitrarily.
+- **Instruction dilution:** safety constraints stated once, 80k tokens before the decision point, lose to a vivid recent tool result; repeat constraints near generation.
+- **Index without affordance:** progressive disclosure fails if index descriptions do not let the model recognise when to load; descriptions are routing logic, not documentation.
+- **Budget starvation of output:** assembly fills the window and leaves no room for a long answer; reserve output tokens as a first-class section.
+
+### Decision rules
+
+- If a section is stable across calls and larger than about 2k tokens, then place it in the cached prefix and audit for volatile tokens inside it.
+- If a skill or tool is needed on fewer than 90% of calls, then disclose it progressively from an index rather than loading it upfront.
+- If retrieval precision at chosen $k$ falls below 0.5 on labelled queries, then fix chunking and ranking before increasing $k$.
+- If per-call context exceeds roughly 60% of the window in steady state, then introduce compaction or disclosure; headroom is needed for spikes.
+- If answer quality drops as context grows on evals, then treat tokens as a cost to justify individually, not as free insurance.
+
+### Sources
+
+- [Anthropic — Effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
+- [Liu et al. — Lost in the Middle (original paper)](https://arxiv.org/abs/2307.03172)
+
 ## Cheat sheet
 
 - Context is curated per turn under explicit section budgets.

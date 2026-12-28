@@ -65,6 +65,35 @@ Hypothetical: an email assistant summarises inbox and can draft/send replies, cr
 **Q: Confirmation fatigue mitigation?** A: Risk-tiered gates — auto-approve low-impact, confirm high-impact with clear parameter display; batch summaries for routine actions.
 **Q: Measuring defence quality?** A: Severity-weighted attack success per channel in adversarial suites, plus production anomaly monitoring.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Compounding across channels and steps
+Injection risk compounds when an agent takes many steps, because each tool result is another chance to encounter hostile text. If per-step compromise probability is $p$ and steps are roughly independent, probability of at least one compromise over $n$ steps is $1-(1-p)^n$. At $p=0.01$ and $n=50$, that is $39.5\%$; at $p=0.002$, it is $9.5\%$. Reducing steps, narrowing tools, and gating irreversible actions therefore change risk multiplicatively, while a classifier that halves $p$ still leaves substantial exposure over long trajectories.
+
+$$
+P(\text{compromise})=1-(1-p)^n,\qquad
+E[\text{loss}]=P(\text{compromise})\times P(\text{gate failure})\times \text{impact}
+$$
+
+Severity weighting matters more than raw success counts. An injection that changes tone is not comparable to one that sends money. Score suites by expected loss per channel: reach, success probability, gate failure, and impact. A channel with modest success but payment authority can dominate a noisy channel with read-only tools.
+
+### A second example: procurement research agent
+Hypothetical: an agent reads supplier pages and PDFs, compares quotes, and can create draft purchase orders up to USD $25{,}000$. Red-team testing over $800$ poisoned documents finds $6\%$ induce a draft with attacker-chosen supplier details, but confirmation showing supplier bank changes blocks $98\%$ of those drafts from approval. Expected harmful approvals per $10{,}000$ tasks are $10{,}000\times0.06\times0.02=12$ if every task reads a poisoned document; if only $5\%$ of documents are hostile, expectation falls to $0.6$. Sensitivity: confirmation fatigue is decisive. If approvers rubber-stamp and gate failure rises from $2\%$ to $20\%$, expected harmful approvals rise tenfold to $120$ per $10{,}000$ hostile-document tasks, dwarfing gains from improving classifier recall by a few points. If draft authority is reduced to USD $2{,}000$ and bank-detail changes require a separate verified workflow, impact falls by more than an order of magnitude even at unchanged injection success. The cheapest control is often removing the dangerous verb from the agent's tool set.
+
+Multi-document splitting defeats naive per-document scanning: one file establishes a false supplier alias, another supplies payment instructions, and neither looks malicious alone. Provenance must survive summarisation, or the agent launders untrusted claims into apparently internal facts.
+
+### Edge cases
+Images carry instructions in alt text and rendered pixels; spreadsheets hide text in comments, sheet names, and cell notes. Tool errors can be crafted to steer retries toward attacker endpoints. Memory writes convert one-session injection into persistent instruction. Subagents may treat a parent agent's summary as trusted even when it originated from hostile content. Direct injection by an authorised user matters when the agent can affect other tenants, billing, or shared records.
+
+### Decision rules
+If a tool can move money, delete data, or contact outsiders, then require confirmation with exact parameters regardless of classifier score. If expected loss per $10{,}000$ tasks exceeds the team's stated tolerance, then remove tools or scope credentials before adding prompt warnings. If trajectory length exceeds $30$ steps with untrusted inputs, then insert deterministic checkpoints and re-validate state. If content provenance cannot be preserved through summarisation, then treat summaries as untrusted. If approver override rates exceed $10\%$, then redesign the gate; the control is already failing socially.
+
+Testing should include adaptive attacks, not only a static corpus. Once defences are known, attackers rephrase, split payloads, use trusted-looking formats, and exploit tool errors. Rotate red-team cases, add production near-misses, and measure severity-weighted success after every model, prompt, tool, or permission change. User interface copy matters: warnings should name the action, destination, and data involved in plain language, because generic caution prompts train dismissal. Incident playbooks should assume injected instructions may already be in memory, summaries, tickets, or shared documents, and include search-and-purge steps for those stores. Recovery is part of threat modelling, not an afterthought.
+
+### Sources
+- [OWASP LLM01: Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)
+- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework)
+
 ## Cheat sheet
 - Model cannot reliably separate instruction from data; design blast radius, not just filters.
 - Indirect injection via documents/tools/web is the scalable threat.

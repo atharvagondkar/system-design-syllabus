@@ -77,6 +77,45 @@ Hypothetical: provider limit 2M tokens/minute; three tenants with weights 5:3:2.
 
 **Q: What fairness metric do you report?** A: Actual token share versus weighted fair share per tenant during contention, plus queue wait and rejection rate by class.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Token buckets, burst debt, and queueing delay
+
+A token bucket with refill rate $r$ and capacity $b$ admits a burst of $b$ instantly, then enforces average rate $r$. The burst is borrowed from the future: after a full-bucket burst, the bucket needs $b/r$ seconds to refill, during which sustained demand above $r$ queues. Sizing $b$ is therefore choosing how much unfairness-in-time you permit. Fair division under contention is a max-min allocation: raise all tenants' shares together until some hit their demand, then redistribute the remainder — the water-filling solution that weighted variants generalise with weights $w_i$.
+
+Queueing delay follows Little's law:
+
+$$L = \lambda W$$
+
+with arrival rate $\lambda$ runs per minute and mean run duration $W$ minutes, mean concurrent runs $L$ is fixed regardless of scheduling cleverness. If $\lambda = 30$ and $W = 4$, the system holds 120 concurrent runs on average; a concurrency cap of 80 does not reduce work, it moves 40 runs into a queue whose wait grows until arrivals slow. Utilisation near capacity is the danger zone: in simple queueing models mean wait scales like $1/(1-\rho)$ for utilisation $\rho$, so moving from $\rho = 0.8$ to $\rho = 0.95$ multiplies waiting roughly fourfold. Headroom is a latency feature, not waste.
+
+### Second example: three product lines, one provider quota
+
+Hypothetical: a platform serves interactive copilots, nightly document summarisation, and a data-extraction API from one provider account capped at 3M tokens per minute. Weights are 6:2:2, so contended shares are 1.8M, 600k, and 600k tokens per minute. At 21:00 the summarisation job submits 900 documents averaging 40k tokens: 36M tokens, an hour of its fair share. Interactive traffic simultaneously needs 1.2M per minute, below its 1.8M share, so work-conserving scheduling lends the unused 600k to summarisation, finishing it in about 30 minutes without touching extraction's share.
+
+Sensitivity: remove work conservation (strict partitions) and summarisation takes the full hour while 600k tokens per minute of quota sit idle — fairness bought with waste. Remove weights instead (first-come-first-served) and the batch, arriving as one burst, can occupy most of the quota for 12 minutes, pushing interactive p95 latency from seconds to minutes. If interactive demand grows to 2.4M per minute, above its weighted share, no scheduling policy satisfies everyone: the choices are raising quota, shedding batch to a cheaper model tier, or accepting interactive queueing — and the weights decide who feels it first.
+
+### Edge cases in multi-tenant limiting
+
+- **Token-estimate error:** admission uses estimated run cost, but actual runs vary tenfold; reserve against p80 estimates and settle against actuals, or tenants learn to lowball.
+- **Priority inversion:** a low-priority run holding a scarce tool connection blocks interactive runs; preempt or time-slice tool access, not just model quota.
+- **Fairness across time zones:** daily budgets reset at midnight UTC punish tenants whose business day straddles the reset; use rolling windows.
+- **Starvation by small runs:** thousands of tiny runs from one tenant exhaust request-rate limits while token share looks fair; limit both dimensions.
+- **Degradation opacity:** silently routing a tenant to a smaller model under load corrupts their evals; expose tier in response metadata.
+
+### Decision rules
+
+- If utilisation of provider quota exceeds 0.85 sustained in peak windows, then add quota, shed batch, or tier models; queueing delay will otherwise dominate user experience.
+- If a tenant's burst capacity $b$ exceeds about five minutes of its fair share, then shrink the bucket; larger bursts are just scheduled unfairness.
+- If queued wait would exceed the run's deadline, then reject immediately with retry-after rather than executing stale work.
+- If interactive and batch share capacity, then reserve a floor share for each class and lend only the surplus.
+- If fairness deviation (actual versus weighted share during contention) exceeds 10% for an hour, then treat it as a scheduling bug, not a demand pattern.
+
+### Sources
+
+- [OpenAI API documentation — Rate limits](https://developers.openai.com/api/docs/guides/rate-limits)
+- [Google SRE Book chapter on handling overload](https://sre.google/sre-book/handling-overload/)
+
 ## Cheat sheet
 
 - Limit runs, concurrency, tokens, tool calls, dollars — not just RPS.

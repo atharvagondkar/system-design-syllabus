@@ -61,6 +61,26 @@ Marketing campaign starving transactional lane. Duplicate sends from producer re
 ## Rubric & closing
 Strong answers isolate priority lanes, dedupe, respect preferences at dispatch, and manage provider quotas/reputation. Closing: "Events enter priority lanes — transactional isolated from marketing — pass preference, quiet-hour, and frequency-cap checks at dispatch, and fan out through per-channel adapters with provider-aware throttling. Idempotency keys and coalescing prevent duplicates and spam, token/address hygiene protects deliverability, and stale messages expire instead of arriving late. Analytics with holdouts keep volume honest against user value."
 
+## Deep dive — derivations, edge cases and decision rules
+
+Notification capacity is constrained by provider quotas and by user attention, two budgets that must both balance. For a campaign of $M$ messages, provider throughput $q$, and a send window $W$, feasibility requires $M\le qW$ after reserving capacity for transactional traffic. Attention cost can be modelled as expected opt-outs:
+
+$$E[\text{opt-outs}]=M\cdot p_{optout}(\text{frequency, relevance, hour})$$
+
+where $p_{optout}$ rises nonlinearly once frequency passes a user's tolerance. A campaign that fits the provider quota can still destroy future reach. Conversely, a highly relevant fraud alert justifies interruption because expected loss avoided per message is large. Prioritisation should therefore rank by value density and deadline, not by which internal team submitted first.
+
+Take a retail bank sending $6$ million card-offer pushes over a weekend while fraud alerts average $40$ per second and spike to $900$ per second during an attack. If the push provider allows $25{,}000$ messages per second for the app, the campaign alone needs only four minutes of raw throughput, which makes it look harmless. The real constraint is a per-user cap of two marketing pushes weekly and a quiet-hours rule across time zones, spreading eligible sends over many hours. During the fraud spike, reserving even $5\%$ of provider capacity gives $1{,}250$ messages per second for alerts, enough for the spike with headroom. Sensitivity shifts if the provider throttles the app for invalid tokens: at a $12\%$ dead-token rate, effective campaign reach falls and reputation risk rises, so cleaning the registry beats buying throughput. SMS fallback for $900$ fraud alerts per second at USD $0.03$ each costs USD $27$ per second, or about USD $97{,}000$ per hour, so fallback must target high-risk transactions rather than every alert.
+
+Edge cases include a user travelling across time zones, a shared family device showing a private balance alert, and an opted-out user receiving a "service" message that is really marketing. Template variables can leak another customer's name if rendering joins the wrong profile. Delivery receipts may arrive after a second fallback has already sent, creating duplicates across channels. A/B tests can contaminate frequency caps when each variant counts separately. Provider feedback loops for bounces and complaints may lag, so a bad list can damage sender reputation before dashboards move.
+
+Govern by deadline, value, and consent. If a message loses value within minutes, then place it in a reserved lane with provider headroom and a priced fallback. If expected opt-outs exceed the campaign's measured incremental value, then cut audience or frequency before sending. If token invalidity crosses a threshold such as $5\%$, then pause bulk sends and clean the registry. If consent status is ambiguous, then treat marketing as not consented and keep only genuinely transactional content. If fallback duplicates are possible, then carry one idempotency key across channels and suppress later sends when delivery is confirmed.
+
+Frequency governance needs a single ledger across teams, because each sender sees only its own campaign. Record every marketing send by user, category, channel, and timestamp, then evaluate caps against that shared history at dispatch. If five teams each send twice weekly under separate rules, the user receives ten messages and blames the app, not the org chart. In the bank example, a two-per-week cap across $6$ million eligible customers still permits $12$ million sends weekly, so the cap is a ceiling rather than a target. Holdout measurement should estimate incremental account openings or card spend per thousand sends, with opt-outs and app uninstalls as costs. Sensitivity to relevance is large: a message triggered by a customer's own travel booking can tolerate higher frequency than a generic offer. Classify messages by user intent and time sensitivity, and let that classification, not sender seniority, allocate attention.
+
+### Sources
+- [Firebase Cloud Messaging](https://firebase.google.com/docs/cloud-messaging)
+- [Apple push notifications](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns)
+
 ## Cheat sheet
 - Priority lanes: OTP/receipts never queue behind campaigns.
 - Idempotency key per event-user-channel; collapse/coalesce social notifications.

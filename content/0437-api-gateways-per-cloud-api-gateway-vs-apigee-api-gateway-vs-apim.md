@@ -78,6 +78,38 @@ Gateway as the only auth layer while backends remain publicly reachable; API key
 
 **Q: Versioning strategy?** A: URI version for breaking changes, additive evolution otherwise, sunset headers and usage analytics before retiring versions.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Token buckets, quotas, and what a 429 really costs
+
+Most gateway throttles (API Gateway usage plans, Apigee SpikeArrest/Quota, APIM rate-limit policies) reduce to a token bucket: tokens refill at rate $r$, bucket depth $b$ absorbs bursts, and a request is admitted only when a token is available. Over any window $t$, admitted requests are bounded by
+
+$$N(t) \le b + r t, \qquad T_{recover}=\frac{b_{spent}}{r}$$
+
+so a client that spends its whole burst allowance must wait $b/r$ seconds to regain full burst capacity, regardless of how the vendor dashboard labels the limit. Quotas differ mechanically: a daily quota is a counter with a reset boundary, which invites boundary gaming — a client can fire $2Q$ requests across midnight while never violating either day's $Q$. The gateway's own overhead also compounds with authoriser design: a remote JWT introspection or Lambda authoriser call adds its latency serially to every request unless results are cached for the token lifetime, and cache TTL then becomes a revocation delay you have implicitly accepted.
+
+### Second example: connected-device telemetry API
+
+Suppose a hypothetical appliance fleet of $400{,}000$ devices each posts telemetry every $60$ seconds through APIM or Apigee, averaging $6{,}667$ requests per second, but firmware synchronises posts to the top of the minute, compressing arrivals into a $5$-second window: instantaneous rate becomes $80{,}000$ rps, twelve times the mean. A per-device bucket with $r=1/60$ per second and $b=3$ admits the burst pattern legitimately while capping a malfunctioning device at three rapid retries; the platform-level spike-arrest, however, must be sized for $80$k rps or the gateway itself rejects healthy traffic. Sensitivity: adding uniform jitter of $\pm30$ seconds to device timers flattens arrivals toward the $6.7$k mean, cutting required gateway headroom roughly tenfold without changing daily volume ($400{,}000 \times 1{,}440 \approx 576$ million requests/day). At a hypothetical USD 3.50 per million, that volume is about USD 2,016/day in per-request fees alone, which flips the decision toward a lightweight HTTP API, ALB-plus-authoriser, or direct MQTT ingestion; at one tenth the fleet size the same maths gives USD 202/day and full API management is easily justified.
+
+### Failure modes worth rehearsing
+
+Eventually consistent quota counters across gateway regions let a client exceed limits by spraying regions, so global quotas need either a single counting region or acceptance of $k$-fold overrun across $k$ regions. Transformation policies that rewrite payloads break request signing and idempotency-key hashing downstream. Cached authoriser decisions outlive credential revocation. Finally, gateway retries layered over client retries multiply load: three attempts at each of two layers is nine backend calls for one user action during an outage, precisely when backends can least afford them.
+
+### Decision rules
+
+- If sustained volume exceeds roughly $50$ million requests/day and consumers are internal, then price HTTP APIs or plain load balancing before buying management depth.
+- If burst-to-mean ratio exceeds $5\times$, then fix client jitter or bucket depth first; buying gateway capacity for synchronised timers wastes money.
+- If revocation must take effect within $60$ seconds, then cap authoriser cache TTL below that bound and accept the added latency.
+- If a quota protects revenue rather than infrastructure, then use rolling windows instead of calendar resets to prevent boundary doubling.
+
+Versioning economics deserve the same rigour. Running v1 and v2 side by side doubles gateway configuration, authoriser rules, and quota accounting, while consumers migrate at their own pace; usage analytics per version turn sunset from an argument into a date. If v1 still carries $8\%$ of traffic after two quarters, the remaining consumers are usually the least resourced partners, so migration help and a hard deadline with contractual notice work better than indefinite dual-running. Deprecation headers plus per-consumer dashboards make that conversation factual months before the deadline arrives.
+
+### Sources
+
+- [AWS API Gateway developer guide](https://docs.aws.amazon.com/apigateway/latest/developerguide/welcome.html)
+- [Azure API Management key concepts](https://learn.microsoft.com/en-us/azure/api-management/api-management-key-concepts)
+
 ## Cheat sheet
 
 - Apigee/APIM = API product platform; AWS API Gateway = lean router (REST vs HTTP APIs).

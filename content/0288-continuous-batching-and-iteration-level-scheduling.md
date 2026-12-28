@@ -72,6 +72,27 @@ Hypothetical: support-chat workload, output lengths exponential-ish, mean 180 to
 
 In production, scheduler tuning is empirical: sweep maximum batch tokens and maximum sequences against recorded traffic shapes, plot TTFT and TPOT percentiles against throughput, and pick the knee of the curve rather than the throughput peak. Re-tune whenever model, quantisation, or traffic mix changes, because the optimal operating point moves with all three. Expose scheduler queue time separately from execution time in metrics, otherwise admission delays masquerade as slow generation.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Model decode step time as $t(B) = a + bB$ for batch size $B$: the fixed term $a$ is weight-read time from HBM, and $bB$ captures compute and KV-attention work growing with resident sequences. Throughput is $B / t(B)$, rising with $B$ but saturating toward $1/b$, while TPOT for each sequence is $t(B)$ itself, degrading linearly. The scheduler's real decision is where on this curve to sit, and the knee — where marginal throughput per unit of added TPOT collapses — is the rational operating point for latency-sensitive traffic. Continuous batching's gain over static batching is governed by output-length variance: static utilisation is $\mathbb{E}[L] / \mathbb{E}[\max L]$ over the batch, and for heavy-tailed lengths the expected maximum grows with batch size, so larger static batches waste proportionally more, exactly where throughput was supposed to come from.
+
+$$
+\text{throughput}(B) = \frac{B}{a + bB}, \qquad \text{TPOT}(B) = a + bB, \qquad \text{static utilisation} \approx \frac{\mathbb{E}[L]}{\mathbb{E}[\max_{i \le B} L_i]}
+$$
+
+Admission control is a memory constraint disguised as a scheduling policy. Each admitted sequence will grow its KV cache by one token per step, so admitting $B$ sequences commits the engine to $B$ tokens of KV growth per iteration plus their existing lengths; admitting based on current free memory without reserving growth headroom guarantees preemption later, and preemption by recompute wastes all prefill and decode work already done for that sequence.
+
+**Second example (hypothetical).** An engine runs with a per-iteration token budget of 8,192 and typically holds 96 decoding sequences with step time 28 ms, yielding about $96 / 0.028 \approx 3{,}430$ output tokens per second and TPOT of 28 ms. Chunked prefill admits new prompts in 512-token chunks mixed into iterations, so a 4,096-token prompt needs eight iterations to enter, adding bounded interference instead of one 4,096-token stall. Using $t(B) = a + bB$ fitted hypothetically at $a = 18$ ms and $b = 0.104$ ms, doubling resident sequences to 192 raises step time to about 38 ms and throughput to roughly 5,050 tokens per second — 47% more throughput for 36% worse TPOT. Sensitivity check: if the TPOT SLO is 30 ms, the batch cap is about $(30-18)/0.104 \approx 115$ sequences regardless of KV space; halving $b$ through kernel or quantisation improvements moves the knee out, allowing about 230 sequences at the same SLO. If output lengths double on average while arrival rate holds, resident sequences and KV pressure double by Little's law, so admission must tighten or preemption absorbs the difference wastefully.
+
+Edge cases beyond preemption thrash: waiting-queue head-of-line blocking, where one very long prompt at the front prevents short requests behind it from being admitted under strict FCFS; priority inversion, where low-priority prefill chunks consume token budget needed by high-priority decode steps unless budget is reserved; cancellation arriving mid-iteration, leaving partially computed state that must be discarded cleanly; beam search and parallel sampling, where sibling sequences finish together and free or consume KV in correlated bursts; structured-output grammars whose per-step CPU constraint checking becomes the iteration bottleneck while the GPU waits; and fairness measured per request rather than per token, letting tenants with long generations extract far more GPU time per admitted request.
+
+Decision rules: if TPOT has a hard SLO, then derive the batch cap from $t(B)$ at that SLO and enforce it in the scheduler, because KV capacity alone will over-admit. If prefill prompts are long relative to decode steps, then use chunked prefill with a reserved decode share of token budget, because unbounded prefill converts TTFT work into TPOT damage. If preemption rate is nonzero in steady state, then tighten admission with growth headroom, because recompute waste exceeds the throughput the extra admissions bought. If traffic mixes latency tiers, then separate pools or reserve batch share per tier, because a single queue lets batch workloads tax interactive latency. If output-length variance is low, then continuous batching gains little and simpler scheduling may suffice, because its advantage is precisely variance absorption.
+
+### Sources
+
+- [Yu et al. — Orca: a distributed serving system for Transformer-based generative models](https://www.usenix.org/conference/osdi22/presentation/yu)
+- [NVIDIA TensorRT-LLM documentation — in-flight batching](https://nvidia.github.io/TensorRT-LLM/)
+
 ## Cheat sheet
 
 - Schedule per iteration, not per request: sequences join/leave every decode step.

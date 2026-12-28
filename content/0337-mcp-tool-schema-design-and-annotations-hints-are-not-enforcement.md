@@ -65,6 +65,38 @@ Trusting readOnlyHint to skip authorisation or sandboxing. Descriptions written 
 **Q: Safe retries for write tools?** A: Idempotency keys or expected-version checks; mark idempotentHint truthfully.
 **Q: Version a tool schema?** A: Additive first; breaking changes get new tool/server version with migration window.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Schema design as probability shaping
+
+A model choosing a tool and filling its arguments is sampling from a distribution your schema shapes. If a call needs $f$ independently filled fields and each is correct with probability $p_j$, then a clean first attempt has probability near
+
+$$
+P_{\mathrm{clean}}=\prod_{j=1}^{f} p_j
+$$
+
+under a simplifying independence assumption. The arithmetic is unforgiving: eight fields at 0.97 each give $0.97^8 \approx 0.78$, so roughly one call in five needs correction, while four fields at the same per-field accuracy give about 0.89. Enums raise $p_j$ by replacing open-ended generation with selection from a closed set; bounds and formats convert silent nonsense into validation errors the model can repair; defaults remove fields from the product entirely. Annotations operate on a different axis: `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` inform host consent and retry policy, with cautious defaults when absent, but they are claims by the server. Enforcement, meaning authorisation, validation and sandboxing, must assume a hint can be wrong or lying, especially from an untrusted server.
+
+### Warehouse tools, field count varied
+
+Consider a hypothetical warehouse server whose first design exposes `adjust_inventory` with nine required fields: SKU, warehouse, quantity delta, reason code as free text, reference, approver, effective date, lot, and a boolean flag whose meaning nobody remembers. If evals show per-field accuracy near 0.96, clean calls are about $0.96^9 \approx 0.69$. Redesign splits it into `record_damage` and `record_cycle_count`, makes reason an enum, defaults effective date to today, derives approver from the authenticated identity, and drops the mystery flag, leaving four model-supplied fields. At the same 0.96, clean calls rise to $0.96^4 \approx 0.85$; if enum selection lifts two fields to 0.995, the product improves further to roughly 0.91. Sensitivity runs the other way when a genuinely needed field is hidden: removing lot from the schema does not remove lot ambiguity from the warehouse, it just moves the error downstream where it surfaces as a stock discrepancy. The design target is therefore fewest fields that still determine the action uniquely, with server-side state-machine checks, such as rejecting negative on-hand quantities, regardless of hints.
+
+### Subtle ways schemas betray you
+
+A description that says a search tool is read-only while it quietly writes an audit-consent record teaches hosts to auto-approve a mutation. Optional fields with non-obvious interactions, where supplying one changes another's meaning, defeat the independence assumption and confuse evals. Error messages that echo the entire invalid payload can leak data and also waste context; name the field, the constraint, and a valid example instead. Pagination without a total count or stable ordering lets the model conclude a record does not exist after page one. Output schemas that change field names between versions break hosts that parse structured content, even when the text block still reads fine. Annotation defaults deserve attention in review: an omitted `destructiveHint` should be treated cautiously, so a server that forgets annotations gets more consent prompts, which is the safe direction but can train users to approve reflexively if it happens everywhere.
+
+### Review rules with thresholds
+
+- If a tool needs more than about six model-supplied fields, then look for defaults, derived values, or a split into two tools before shipping.
+- If a parameter's domain is closed and enumerable, then use an enum; if it is numeric, then state bounds; if it is free text, then say what a good value looks like.
+- If `readOnlyHint` is true, then the host may relax consent only for trusted servers, while the server still authorises every call.
+- If a write tool can be retried, then give it an idempotency key or expected-version field and set `idempotentHint` truthfully.
+- If selection or argument accuracy drops in evals after a schema edit, then treat the edit as a breaking change and version accordingly.
+
+### Sources
+- [MCP tools specification, 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+- [Tool annotations as risk vocabulary, MCP blog](https://blog.modelcontextprotocol.io/posts/2026-03-16-tool-annotations/)
+
 ## Cheat sheet
 - Tools are UIs for models: verb-object names, when/when-not descriptions.
 - Typed, constrained inputs: enums, bounds, defaults; validate server-side.

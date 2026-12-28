@@ -58,6 +58,26 @@ Per-keystroke requests without debounce/cache melting the suggestion tier. Offen
 ## Rubric & closing
 Strong answers size keystroke QPS, precompute top-k per prefix, exploit Zipf caching, and separate suggestion freshness from document indexing. Closing: "Typeahead is served from sharded in-memory tries with precomputed top-k completions, edge-cached for head prefixes and refreshed from decayed query logs. Full search fans out to inverted-index shards, ranks in tiers from BM25 to ML re-ranking, and falls back semantically on zero results. Safety filtering and personalisation boundaries are explicit, and tail latency is managed with deadlines and partial results."
 
+## Deep dive — derivations, edge cases and decision rules
+
+Typeahead capacity can be derived from prefix concentration. Let total suggestion traffic be $Q$, and let prefix shard $j$ receive share $p_j$. The hottest shard, not the average, sets replica count:
+
+$$R_j\ge\frac{Qp_j}{u\,q_{node}}$$
+
+where $q_{node}$ is sustainable queries per replica and $u$ is target utilisation. Natural language prefixes are brutally skewed: a few initial letters and trending phrases dominate, while most possible prefixes are cold. Hashing by full prefix spreads load but destroys locality for traversal; sharding by first character preserves locality but creates hot shards. A practical compromise splits only hot prefixes more deeply, replicating their top-$k$ lists widely and treating the structure as a cache with a ranking policy rather than a uniform database.
+
+Use an e-commerce catalogue instead of web search: $12$ million products, $18{,}000$ searches per second at peak, and $72{,}000$ debounced typeahead requests per second. Suppose the hottest two-letter prefix attracts $7\%$ of suggestion traffic, or $5{,}040$ requests per second. If one in-memory replica sustains $6{,}000$ simple top-$k$ lookups per second at $60\%$ target utilisation, usable capacity is $3{,}600$, so that prefix needs at least two replicas before failover headroom; three is the honest number. Edge caching the top $5{,}000$ prefixes with a $60$-second TTL might absorb $55\%$ of requests, cutting origin suggestion load to about $32{,}400$ per second. Sensitivity changes during a product launch: if one brand prefix jumps from $1\%$ to $12\%$ of traffic in ten minutes, static shard weights fail, so autoscaling and cache admission must react to prefix velocity. Personalisation weakens the cache because user-specific lists cannot be shared; blending a small personal list client-side preserves the shared head cache.
+
+Edge cases include misspellings that share prefixes with unsafe terms, autocomplete revealing embargoed product names, and query logs containing order numbers or addresses. A suggestion can be statistically popular because a bot campaign manufactured it. Faceted search adds another trap: the top completion may lead to zero in-stock results in the user's region, making a technically relevant suggestion commercially useless. Ranking by clicks alone creates position bias, where the first suggestion gathers clicks because it was first. Language and transliteration multiply prefix spaces, and right-to-left text breaks naive substring assumptions.
+
+Apply rules based on skew and risk. If a prefix shard exceeds target utilisation while fleet average is low, then split or replicate that prefix instead of adding uniform capacity. If suggestions depend on stock or region, then filter completions against availability before ranking by popularity. If a term's query velocity is anomalous relative to clicks and purchases, then quarantine it from suggestions pending review. If personalisation reduces shared-cache hit ratio materially, then move personal blending to the client or session tier. If zero-result searches rise after a ranking change, then treat suggestion quality as failed even when click-through improves.
+
+Offline evaluation should replay logged prefixes exactly as users typed them, including deletions and pauses, because final queries hide the suggestion path. Measure whether the eventual clicked product appeared in suggestions at each prefix length, how often the first suggestion was wrong, and how latency varied by prefix popularity. In the catalogue example, a brand launch can shift $12\%$ of typeahead traffic to one prefix; replaying last month's logs would miss that concentration, so evaluation needs a trending-query suite refreshed daily. Guardrails include suggestion acceptance, zero-result rate, reformulation rate, and purchases per search session. A change that raises acceptance by pushing generic popular terms may still harm long-tail shoppers whose specific model numbers disappear. Segment metrics by new versus returning users, language, and category. If a model improves head queries while degrading tail recall, capacity and quality decisions should not be averaged into a single score.
+
+### Sources
+- [Apache Lucene documentation](https://lucene.apache.org/core/documentation.html)
+- [Elasticsearch similarity settings](https://www.elastic.co/guide/en/elasticsearch/reference/current/index-modules-similarity.html)
+
 ## Cheat sheet
 - Typeahead QPS ≈ 5× search QPS; debounce, min prefix, edge-cache head prefixes.
 - Trie + cached top-k at hot prefixes; rebuild from decayed query logs.

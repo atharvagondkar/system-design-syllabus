@@ -78,6 +78,39 @@ Hypothetical: a procurement agent runs multi-day sourcing tasks. A session holds
 
 **Q: How do you honour deletion requests?** A: Cascading delete across sessions, logs, artefacts, memory, and embeddings, with an audit check that nothing remains.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Checkpoint granularity is a write-amplification dial
+
+Persisting agent state after every step buys crash recovery at a price set by state size and step rate. If a run checkpoints a state blob of $S$ bytes at each of $n$ steps, naive full-snapshot storage writes
+
+$$
+W_{\text{full}} = nS, \qquad W_{\text{delta}} = S + \sum_{i=1}^{n} \delta_i
+$$
+
+where $\delta_i$ is the per-step change. For $S=2$ MB of accumulated plan, tool results, and file references over $n=200$ steps, full snapshots write 400 MB per run; deltas averaging 20 KB write about 6 MB — a 66-fold difference that decides whether checkpointing is a rounding error or a storage line item. Retention multiplies again: keeping every checkpoint for time-travel debugging costs $nS$ per run retained, while keeping only the latest plus periodic snapshots costs a small multiple of $S$. Replay cost runs the other way. Rebuilding context from an append-only log of $M$ messages costs token processing proportional to $M$ unless compaction checkpoints cache the summary; the classic compromise is snapshot-plus-tail, where resume loads the last compacted state and replays only events since. Session TTL interacts with all of this: state retained for a 90-day resume window across $U$ users scales as $U \times S$, so expiry policy is capacity policy.
+
+### A second example: long-running coding sessions
+
+Hypothetical: a coding agent service runs 5,000 concurrent sessions, each checkpointing after every tool call, averaging 60 calls per session-hour and a 1.5 MB serialised state including diffs and test output references. Full snapshots would write $5{,}000 \times 60 \times 1.5$ MB $= 450$ GB per hour into the state store, saturating write throughput and inflating replication lag. Switching to delta checkpoints averaging 30 KB cuts that to about 9 GB per hour, and keeping only the latest checkpoint plus one snapshot per 15 minutes bounds retained storage near $5{,}000 \times 1.5 \times 5 \approx 37.5$ GB. Sensitivity: if test outputs are stored inline instead of as object references and state balloons to 12 MB, retained storage jumps eightfold to roughly 300 GB and resume latency follows, because deserialising state becomes the bottleneck. The same arithmetic in reverse shows why artefact externalisation matters more than database choice at this scale.
+
+### Consistency and lifecycle traps
+
+The dangerous failures are quiet ones. A checkpoint written non-atomically with the budget counter lets a crash resurrect a run with spent budget forgotten, enabling double-spend on resume. In-flight tool calls are ambiguous after a crash — did the payment execute? — and only idempotency keys plus a reconciliation query resolve it; blind retry duplicates side effects. Schema evolution bites when a deploy changes state shape while week-old sessions resume into new code that misreads old fields; versioned state with explicit migration, or pinning sessions to code versions, is mandatory. Concurrent writers — phone and laptop, human edit and agent run — need compare-and-swap on a version field, else last-writer-wins silently discards work. Deletion requests that miss checkpoint history, compaction summaries, or embedding indexes leave personal data recoverable long after the session row is gone.
+
+### Decision rules
+
+- If $nS$ per run exceeds a few tens of megabytes, then use delta checkpoints or snapshot-plus-tail rather than full snapshots per step.
+- If a step has external side effects, then checkpoint intent before execution and outcome after, keyed by an idempotency token.
+- If sessions can outlive a deploy, then version the state schema and migrate or pin; never let new code guess at old blobs.
+- If two clients can write one session, then require compare-and-swap on version and surface conflicts instead of overwriting.
+- If retention exceeds the resume window users actually use, then shorten TTL or archive to cheaper storage; measure resume-age distribution first.
+
+### Sources
+
+- [LangGraph checkpointers](https://docs.langchain.com/oss/javascript/langgraph/checkpointers)
+- [LangGraph interrupts](https://docs.langchain.com/oss/javascript/langgraph/interrupts)
+
 ## Cheat sheet
 
 - State categories: log, run checkpoint, artefacts, memory, pinned versions.

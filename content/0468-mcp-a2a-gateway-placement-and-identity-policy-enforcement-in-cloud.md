@@ -80,6 +80,41 @@ Regional gateways with signed policy bundles are the usual enterprise answer; pe
 
 **Q: Gateway down: fail open or closed?** A: Closed for state-changing tools, with cached policy allowing read-only degradation only where risk assessment permits.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Policy checks are a queueing problem
+
+A gateway adds service time to every tool call, so size it like any other tier. If agents generate $\lambda$ tool calls per second and one gateway replica evaluates policy in mean time $t_p$ seconds, utilisation per replica with $c$ replicas is
+
+$$
+\rho=\frac{\lambda t_p}{c},\qquad W_q \approx \frac{\rho}{1-\rho}\,t_p
+$$
+
+using a rough single-server approximation for waiting time $W_q$. Suppose $\lambda=4{,}000$ calls per second and policy evaluation, including token validation and a cached policy lookup, takes $1.5$ ms. Offered load is $6$ Erlangs; with $c=10$ replicas, $\rho=0.6$ and queueing delay stays near $2.25$ ms. Remove caching so each check calls a remote policy store at $12$ ms, and offered load becomes $48$ Erlangs: the same ten replicas saturate completely, queues explode, and agents time out although tool backends are idle. The lesson is that policy locality is a capacity feature. Signed bundles cached in memory, token validation with locally cached signing keys, and argument checks compiled to fast predicates keep $t_p$ in low milliseconds; per-call remote lookups convert the gateway into the system bottleneck.
+
+### A second deployment: retail order agents
+
+Imagine a retailer whose shopping and returns agents make $9$ tool calls per completed task and handle $25$ tasks per second at seasonal peak, giving $\lambda=225$ calls per second. Each call carries about $3$ KB of arguments and $18$ KB of results, so gateway throughput is roughly $4.7$ MB per second, modest for bandwidth but relevant for logging: full argument and result capture would write about $410$ GB daily. Redacting payloads and logging hashes plus metadata at $400$ bytes per call cuts that to about $7.8$ GB daily, a fiftyfold reduction that also shrinks breach exposure. Sensitivity: if a new recommendation tool returns $180$ KB of product data per call, result traffic rises tenfold for that tool and response-size filtering becomes mandatory; truncating to the top $20$ items with identifiers, letting the agent fetch details selectively, restores the original profile. If task rate doubles instead, policy replicas scale linearly, but downstream inventory APIs with a $300$ request-per-second quota become the binding limit, so gateway rate limits must be set from tool quotas, not gateway capacity.
+
+### Edge cases in enforcement
+
+Clock skew breaks token expiry checks across regions; allow a small, documented leeway and monitor skew rather than widening validity silently. Policy bundle rollouts can split the fleet, with two regions enforcing different refund caps during propagation; version every decision in the audit record so discrepancies are explainable. Tool discovery is an attack surface: a malicious or compromised tool server advertising a familiar name with broader arguments must be pinned by identity and schema hash. A2A delegation chains need depth limits, because $A\to B\to C$ loops can burn budget while each individual hop looks authorised. Streaming tool results complicate response filtering, since sensitive fields may arrive after early chunks have already reached the agent.
+
+### Enforcement thresholds
+
+- If policy evaluation p95 exceeds $5$ ms, then move policy and signing keys into local cache before adding gateway replicas.
+- If gateway utilisation at peak exceeds $\rho=0.7$, then scale replicas or shed low-priority batch agents; queueing delay grows nonlinearly beyond that point.
+- If a tool response exceeds $64$ KB, then require pagination or field selection at the gateway rather than forwarding raw payloads.
+- If delegation depth would exceed $3$ hops, then deny the call and require the originating agent to act directly.
+- If policy bundle versions differ across regions for more than $10$ minutes, then freeze state-changing tools in the lagging region.
+
+Regional failover deserves rehearsal with real tokens: when traffic shifts, cached signing keys, policy bundles, and tool connections must already exist in the receiving region, otherwise the first minutes after failover combine cold caches with peak load and produce the very latency spike the design was meant to avoid.
+
+### Sources
+
+- [Configure Model Armor on a gateway](https://cloud.google.com/gemini-enterprise-agent-platform/govern/configure-model-armor)
+- [Model Context Protocol architecture](https://modelcontextprotocol.io/docs/draft/learn/architecture)
+
 ## Cheat sheet
 
 - Gateway = authn, per-call authz, budgets, credential brokering, audit.

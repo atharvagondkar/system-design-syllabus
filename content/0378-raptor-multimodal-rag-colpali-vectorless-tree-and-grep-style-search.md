@@ -78,6 +78,41 @@ Hypothetical: a financial-filings assistant over 2,000 annual reports. Questions
 
 **Q: How do you combine these?** A: Router by question type over shared corpus, fusing evidence with citations to pages/chunks/files.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Tree size, patch storage and exact-match cost
+
+RAPTOR's index size follows the branching process used to build it. With $N$ leaf chunks, average cluster size $b$, and depth $D$, summary nodes number approximately
+
+$$
+N_{\mathrm{summary}}\approx N\left(\frac{1}{b}+\frac{1}{b^2}+\cdots+\frac{1}{b^D}\right)
+= N\frac{1-b^{-D}}{b-1}.
+$$
+
+For $N=2{,}000{,}000$ and $b=8$, three summary levels add about $285{,}000$ nodes, roughly $14\%$ more vectors, before considering summarisation calls. ColPali scales by pages and patches instead. If $P$ pages each produce $m$ patch vectors of dimension $d$ stored at $s$ bytes, raw storage is $Pmds$. Pooling patches by factor $a$ divides that term by $a$, but may blur small table cells. Grep has the opposite profile: scanning $B$ bytes costs $O(B)$ without an index, while an inverted or trigram index trades storage for sublinear candidate generation. These formulas explain why a hybrid router is an economic necessity: each mechanism's cost is driven by a different corpus variable.
+
+### Equipment-manual corpus, sized three ways
+
+Take a hypothetical manufacturer with 40,000 manuals averaging 120 pages: $4.8$ million pages. At $1{,}024$ patches per page, $128$ dimensions and one byte per dimension after quantisation, ColPali-style storage is $4.8\times10^6\times1{,}024\times128\approx629$ GB before index overhead. Pooling four patches into one lowers this to about $157$ GB; pooling sixteen reaches $39$ GB, but a wiring-diagram label occupying one patch may be averaged into its neighbours. Sensitivity to page count is linear, so adding scanned appendices that raise pages by $25\%$ raises every storage figure by $25\%$. A RAPTOR layer over, say, 18 million text chunks with $b=10$ adds roughly $2$ million summary nodes across levels, manageable beside patch storage, yet rebuilding summaries after a safety bulletin changes could touch every ancestor of edited leaves. Grep over extracted text might scan 90 GB; at an effective $3$ GB/s per core it needs 30 core-seconds unindexed, trivial for an offline audit but too slow as an interactive path across many concurrent users. The sensible allocation is selective: page-image indexing for diagram-heavy manuals, tree summaries for thematic troubleshooting, exact search for part numbers.
+
+### Edge cases that break each mechanism
+
+Cluster summaries can merge two machines with similar names and attribute a torque value to the wrong model; leaf citations must remain reachable. Soft clustering duplicates chunks across branches, so update deletion must chase every summary containing a withdrawn instruction. Page-image retrieval struggles when the answer requires aggregating numbers across twelve pages, because late interaction ranks pages, not arithmetic. Tree navigation fails when headings are marketing labels rather than topical structure, and grep fails on hyphenated identifiers split across lines or OCR substitutions. Multilingual manuals add another twist: exact search may work for codes while semantic summaries silently favour the majority language.
+
+### Selection rules
+
+- If queries contain part numbers, error codes or quoted strings in over $20\%$ of traffic, then exact search must be a first-class route, not a fallback.
+- If pooled patch storage still exceeds the index budget by more than $2\times$, then restrict page-image indexing to layout-critical collections.
+- If a thematic question needs evidence from more than five documents, then prefer summary nodes before leaf chunks.
+- If document structure has reliable headings and depth at least three, then tree navigation is admissible; otherwise use hybrid retrieval.
+- If a summary node cannot enumerate its leaf provenance, then exclude it from safety-critical answers.
+
+Index maintenance deserves the same arithmetic. Rebuilding a summary tree after frequent edits can cost more than query savings, while re-embedding page images after a scanner change may shift patch distributions. Version each index artefact, compare retrieval on frozen questions, and keep rollback paths until the new representation proves itself on detail and thematic slices.
+
+### Sources
+- [RAPTOR: Recursive Abstractive Processing for Tree-Organized Retrieval](https://arxiv.org/abs/2401.18059)
+- [ColPali: Efficient Document Retrieval with Vision Language Models](https://arxiv.org/abs/2407.01449)
+
 ## Cheat sheet
 
 - RAPTOR: cluster-summarise tree; retrieve at any abstraction level.

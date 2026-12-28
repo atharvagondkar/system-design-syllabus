@@ -76,6 +76,38 @@ Hypothetical: a due-diligence assistant must answer questions over 2,000 documen
 
 **Q: What caps prevent cost blow-up?** A: Per-run token/dollar budget, max subagents, max depth, step limits per agent, and an orchestrator that stops spawning when marginal findings flatten.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Break-even needs a quality term, not just speed
+
+Amdahl-style latency reasoning and token multiplication are necessary but insufficient, because the real question is whether decomposition buys correctness. Model a task as $n$ subtasks. A single agent succeeds with probability $P_1$. A multi-agent design succeeds when subtasks succeed and their outputs compose, so with per-subtask success $q$, composition success $g$, and verifier catch rate $v$ on subtask errors, a rough model is
+
+$$
+P_{\mathrm{multi}}\approx g\,\prod_{j=1}^{n}\bigl(q_j+(1-q_j)v_j\bigr)
+$$
+
+The composition term $g$ is where coupled tasks die: each subagent makes locally sensible choices, and the probability that $n$ independent choice sets are mutually consistent falls as coupling rises. Verifiers raise the product term but cannot repair inconsistent decisions they cannot see. Cost per successful task, the honest denominator, is run cost divided by success probability, so an architecture that is three times pricier and ten points more accurate may still lose. Context isolation is the genuine counterweight: when raw material exceeds one window, a single agent's $P_1$ collapses from truncation and distraction, while subagents returning distilled briefs keep the lead context clean. The decision is therefore empirical per task class, measured on evals that include coupled cases, not settled by architecture preference.
+
+### Security-log triage versus contract drafting
+
+Consider a hypothetical security operations task: triaging alerts across 14 cloud regions, each region's logs independent, findings checkable against known indicators. A single agent works sequentially for about 70 minutes and fills its context with raw log excerpts. Seven subagents each cover two regions in parallel and return structured findings; wall-clock falls to roughly 15 minutes including synthesis, token cost rises from 90,000 to about 260,000, and a verifier re-checks flagged indicators. Sensitivity: if alert volume doubles, subagent count can double with near-linear benefit because regions stay independent, whereas the single agent's context pressure worsens nonlinearly. Now vary coupling instead: drafting one contract with interdependent clauses split across four agents produces inconsistent definitions and cross-references, so $g$ drops, say, to 0.7, and even with strong subtask quality the product cannot beat one agent holding the whole document. If a lead agent instead drafts sequentially and subagents only review independently, writes stay single-threaded, $g$ recovers, and the extra agents contribute intelligence rather than competing actions. The same headcount, rearranged, flips the verdict.
+
+### Failure modes that evals must catch
+
+Orchestrators that decompose by org chart, researcher then writer then editor, pay handoff loss at every boundary for tasks one loop handles coherently. Subagents with overlapping write access create conflicts no participant owns, and merge effort quietly eats the parallelism gain. Vague briefs multiply error: five subagents execute five interpretations, and synthesis cannot recover the intended one. Uncapped spawning turns a hard task into a budget incident, so token, depth, subagent-count and wall-clock ceilings belong in the runtime, not in prompt pleading. Evaluation on breadth-first tasks alone manufactures false confidence; coupled-task suites are where regressions hide. Debugging without per-agent traces, inputs, outputs and cost, makes a bad final answer unattributable, which in production means the architecture cannot be improved systematically. Finally, token-matched baselines matter: some multi-agent gains shrink when the single agent is allowed the same total compute for self-consistency or longer reasoning.
+
+### Decision thresholds
+
+- If subtasks are independent, read-heavy and individually verifiable, then multi-agent parallelism is a strong candidate; pilot it against a token-matched single agent.
+- If subtasks write shared state or make interdependent decisions, then keep one accountable writer and use other agents for review or retrieval only.
+- If cost per successful task, not per run, is higher than the single-agent baseline on your eval set, then do not ship the decomposition.
+- If raw material fits comfortably in one context with room to reason, then context isolation is not a justification; find another or stay single.
+- If you cannot trace each subagent's inputs, outputs and spend, then cap the design at subagents-as-tools until observability exists.
+
+### Sources
+- [Anthropic, How we built our multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)
+- [Cognition, Don't build multi-agents](https://cognition.ai/blog/dont-build-multi-agents)
+
 ## Cheat sheet
 
 - Win: independent, parallel, read-heavy, verifiable subtasks; context firewalls.

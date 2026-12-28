@@ -67,6 +67,38 @@ Hypothetical: a team ships prompt changes several times a week. Smoke suite (120
 **Q: Gate blocks a launch deadline?** A: Pre-agreed override path with named approver, documented risk and follow-up; track override rate as a health metric.
 **Q: How do you keep CI eval cost sane?** A: Tiering, judge cascades, caching graded outputs, running deep suites nightly rather than per commit.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Many slices create many chances to false-block
+
+A gate that tests $S$ slices at per-slice false-block rate $\alpha$ has family-wise false-block probability approximately
+
+$$
+P(\mathrm{any\ false\ block})=1-(1-\alpha)^S.
+$$
+
+With $S=40$ slices and $\alpha=0.05$, that probability is $87\%$: the gate will almost always block something by chance. Bonferroni correction uses $\alpha/S$, controlling family-wise error but reducing power for small slices. A better design separates critical slices, where hard floors justify strong protection, from exploratory slices reported with false-discovery control. Sequential reruns create the mirror problem. If a failing change can be rerun until it passes, and each run has false-pass probability $\beta$ under a real regression, then $r$ reruns give pass probability $1-(1-\beta)^r$. Gate policy must therefore fix rerun rules in advance, log every attempt and distinguish infrastructure retries from statistical re-rolls. Cost follows tiering: expected spend per change is smoke cost plus probability of reaching core multiplied by core cost, plus probability of reaching deep multiplied by deep cost. Cheap early tiers save money only when they catch failures without false-blocking good changes into repeated expensive runs.
+
+### Embedding migration for enterprise search
+
+Consider a hypothetical enterprise-search team migrating embedding models. The core gate runs 1,600 paired queries; candidate recall at ten improves overall from $78.4\%$ to $79.6\%$. Discordance is $11\%$, giving paired standard error near $\sqrt{0.11/1600}=0.83$ points, so the $1.2$-point gain is not yet decisive. Slice analysis shows legal-contract queries, $n=180$, falling by $4.1$ points, while general policy queries rise. If legal is a critical slice with a two-point floor, the gate blocks despite the aggregate gain. Sensitivity to slice size matters: at $n=180$ and discordance $14\%$, standard error is about $2.8$ points, so the observed drop could be noise; expanding legal cases to $720$ would halve standard error to $1.4$ points and make the decision firmer. The team instead runs a targeted legal expansion plus shadow traffic, finding a real $3.4$-point drop caused by chunking changes bundled with the embedding migration. Separating those changes lets the embedding ship with old chunking for legal collections. Gate economics are favourable: core runs cost a hypothetical USD 38, targeted expansion USD 22, while a bad migration would degrade search for 30,000 employees. The expensive option is not evaluation; it is an unmeasured rollback.
+
+### Gate pathologies
+
+Teams can game thresholds by splitting a failing slice into smaller pieces until each lacks statistical power. Judge upgrades bundled with candidate changes move the ruler. Caching graded outputs by prompt hash can accidentally reuse scores after tool or retrieval changes if the cache key omits those versions. Flaky cases near $50\%$ pass rate consume rerun budget and teach engineers to ignore red gates. Latency gates measured on idle CI runners miss production queueing, while cost gates using list prices miss cache-hit changes. Overrides without expiry become permanent policy. A healthy gate reports its own metrics: false-block investigations, override rate, rerun count, flaky-case age and time from red gate to diagnosis. Without those, the organisation cannot tell whether the gate is strict, noisy or merely slow.
+
+### Pipeline rules
+
+- If more than twenty slices are gated, then separate critical hard floors from exploratory false-discovery reporting.
+- If a critical slice has under 200 paired cases, then expand it before using its delta as a blocking decision.
+- If a change is rerun for statistical reasons, then count every attempt in the gate record and cap reruns at two.
+- If judge, dataset, retrieval or tool versions change, then include them in cache keys and comparison identity.
+- If override rate exceeds $10\%$ of merges in a month, then recalibrate thresholds or suite quality before adding new gates.
+
+### Sources
+- [GitHub Actions documentation](https://docs.github.com/en/actions)
+- [OpenAI Evals framework](https://github.com/openai/evals)
+
 ## Cheat sheet
 - Tier gates: smoke per commit, core pre-merge, deep nightly/release, shadow/canary for reality.
 - Paired comparisons; block on effect size + CI, critical-slice floors, safety invariants, cost/latency deltas.

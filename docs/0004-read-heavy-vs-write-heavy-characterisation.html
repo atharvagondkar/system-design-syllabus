@@ -4,6 +4,9 @@
 <title>Read-heavy vs write-heavy characterisation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,46 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="read-heavy-vs-write-heavy-characterisation">Read-heavy vs write-heavy characterisation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 1 · Interview method &amp; communication &rsaquo; <span>Read-heavy vs write-heavy characterisation</span></nav><div class='page-meta'>1 · Interview method &amp; communication · 1,654 words · ~8 min read</div><article><h1 id="read-heavy-vs-write-heavy-characterisation">Read-heavy vs write-heavy characterisation</h1>
 <blockquote>1.1 Framing the problem · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A workload is <strong>read-heavy</strong> when read operations greatly outnumber writes (ratios of 10:1 to 1000:1 are common for feeds, catalogues, URL redirects), <strong>write-heavy</strong> when writes dominate or are the scarce resource (logging, telemetry, clickstreams, IoT ingestion), and <strong>balanced</strong> when both matter (chat, collaborative editing, marketplaces). Characterise by operations/second, bytes/second and cost per operation — a system can be read-heavy by count yet write-heavy by bytes if writes are large uploads.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The ratio decides where you may spend effort. When reads outnumber writes 100:1, it is rational to do expensive work once on write — denormalise, precompute feeds, build indexes, fan out to followers — to make each read trivial. When writes dominate, the opposite holds: accept writes with minimal synchronous work (append, acknowledge, process later) and pay at query time, because delaying ingestion loses data or back-pressures producers.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Read-heavy:   Clients --reads--&gt; Cache/Replicas --&gt; Primary (few writes)
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Read-heavy: Clients --reads</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Cache/Replicas</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Primary (few writes)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">hit: most reads stop early</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">Write-heavy: Clients --writes</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Partitioned log/store</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">Async readers</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">append + batch</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Compaction / indexing / aggregation</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">Ratio + skew + bytes decide which path is the hard one.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Read-heavy:   Clients --reads--&gt; Cache/Replicas --&gt; Primary (few writes)
                            hit: most reads stop early
 
 Write-heavy:  Clients --writes--&gt; Partitioned log/store --&gt; Async readers
@@ -546,7 +581,7 @@ Write-heavy:  Clients --writes--&gt; Partitioned log/store --&gt; Async readers
                                   v
                            Compaction / indexing / aggregation
 
-Ratio + skew + bytes decide which path is the hard one.</code></pre>
+Ratio + skew + bytes decide which path is the hard one.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Quantify three ratios, not one:</p>
 <pre><code>op ratio    = read QPS / write QPS
@@ -594,6 +629,22 @@ write-heavy: many producers -&gt; append log -&gt; batch/compact -&gt; rare quer
 <p>A: Short TTLs, write-through invalidation, or versioned reads; accept lower hit ratio and size the database for the miss stream.</p>
 <p><strong>Q: What metric warns the characterisation was wrong?</strong></p>
 <p>A: Cache hit ratio far below model, replica lag under write load, or ingest queue depth growing at peak.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="write-amplification-versus-read-amplification-derived">Write amplification versus read amplification, derived</h3>
+<p>Characterisation becomes a derivation once you price amplification. Let a logical write trigger \(W\) physical writes (replicas, indexes, fan-out copies, compaction rewrites) and a logical read touch \(R\) physical records. Total physical load per second is \(\lambda_w W + \lambda_r R\), and the design question is which term dominates after your chosen materialisation. Fan-out-on-write sets \(W \approx F\) for audience size \(F\) while driving \(R\) toward \(1\); fan-out-on-read keeps \(W \approx 1\) and pushes \(R\) toward the number of followed accounts merged per timeline view. Push is cheaper in total operations when</p>
+<div class="math-display">\[\lambda_{\text{post}} \times F \;&lt;\; \lambda_{\text{read}} \times S,\]</div>
+<p>where \(S\) is the merge width saved per read. With \(580\) posts/s, \(F = 200\), and \(231{,}000\) reads/s, the left side is \(116{,}000\) inserts/s against a right side in the millions, so push wins comfortably — until a single author with \(F = 5 \times 10^7\) posts, when one logical write becomes fifty million physical writes and the inequality flips for that author alone. That is the mathematical origin of hybrid fan-out: the threshold is per-author, not per-system. Caching obeys a similar balance: a cache of hit ratio \(h\) reduces database reads to \(\lambda_r (1-h)\), so moving \(h\) from \(0.90\) to \(0.99\) cuts database load tenfold, which is why working-set size relative to cache memory matters more than raw read QPS.</p>
+<h3 id="second-worked-example-and-sensitivity-hypothetical">Second worked example and sensitivity (hypothetical)</h3>
+<p>Hypothetical stock-quote service: 20,000 symbols, prices update 10 times/s per symbol during market hours, and 2M clients each watch a 20-symbol watchlist refreshing every 2 seconds. Writes are \(20{,}000 \times 10 = 200{,}000\) updates/s; naive reads are \(2\text{M} \times 20 / 2 = 20\text{M}\) symbol-reads/s, a \(100{:}1\) read ratio that screams caching. But the working set is tiny — 20,000 symbols at 100 bytes is 2 MB — so the entire state fits in memory on every API server, and the correct design is broadcast: push each update once to all servers over a pub/sub channel (\(200{,}000\) small messages/s per server, batchable by symbol), then serve reads locally with zero database involvement. Sensitivity flips the answer twice. If symbols grow to 5M illiquid instruments updating once a minute, writes fall to about \(83{,}000\)/s spread over a 500 MB state, and per-request cache lookup beats broadcast. If clients instead need historical bars, reads become range scans over time series and a columnar store enters. Ratio alone never decides; ratio times working-set size and freshness bound decides.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Read-heavy systems die by stampede: a hot key expires, thousands of requests miss simultaneously, and the database receives a synchronised burst precisely on its most contended row; request coalescing, stale-while-revalidate, and jittered TTLs are the standard defences. Write-heavy systems die by compaction debt and partition skew: ingest looks healthy until background merges fall behind, read amplification climbs, and latency collapses non-linearly. Both die by mis-measured ratio when retries inflate one side — a struggling write path generates retry writes that masquerade as organic demand, a feedback loop that load shedding must break. Beware also the diurnal inversion: a news site is write-heavy for the ten minutes after a story breaks (publishing, comments, cache invalidation) and read-heavy for the following hours, so provisioning purely for the steady ratio leaves the publish path fragile exactly when it matters most.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Compute operation, byte, and cost ratios separately, then multiply by skew: if the top \(1\%\) of keys carry over half the traffic, solve hot-key handling before fleet sizing. Choose fan-out-on-write when \(\lambda_{\text{post}} F\) stays well under read savings and cap it per author, switching to pull above an audience threshold you state numerically. Invest in cache when the hot working set fits in affordable RAM and freshness tolerance exceeds a few seconds; otherwise spend on replicas or precomputation. For write dominance, require append-friendly storage, batching, and backpressure, and treat any synchronous secondary index on the ingest path as a throughput ceiling to justify explicitly.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li>DeCandia et al., Dynamo: Amazon's Highly Available Key-value Store, SOSP 2007: https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf</li>
+<li>RocksDB project, RocksDB Overview (log-structured merge-tree design): https://github.com/facebook/rocksdb/wiki/RocksDB-Overview</li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Compute op, byte and cost ratios separately; skew beats averages.</li>
@@ -603,7 +654,7 @@ write-heavy: many producers -&gt; append log -&gt; batch/compact -&gt; rare quer
 <li>Hybrid fan-out: push for normal accounts, pull for mega-accounts.</li>
 </ul></article><nav class='pager'><a href='0003-assumptions-constraints-and-out-of-scope-narration.html'>&larr; Assumptions, constraints and out-of-scope narration</a><a class='next' href='0005-identifying-the-hard-part-of-the-prompt.html'>Identifying the hard part of the prompt &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#write-amplification-versus-read-amplification-derived'>Write amplification versus read amplification, derived</a><a class='toc-3' href='#second-worked-example-and-sensitivity-hypothetical'>Second worked example and sensitivity (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

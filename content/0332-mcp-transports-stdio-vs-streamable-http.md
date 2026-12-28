@@ -63,6 +63,38 @@ Logging to stdout in a stdio server corrupts the JSON-RPC stream — logs go to 
 **Q: Session affinity problems?** A: Sticky routing or shared session state; stateless revisions remove the issue by carrying context per request.
 **Q: Protect a localhost HTTP server?** A: Bind loopback, validate Origin, require auth token; treat browsers as attackers.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Two transports, two capacity equations
+
+Stdio capacity is bounded by one pipe and one child process per host. If a tool result is $B$ bytes and the effective pipe plus serialisation throughput is $W$ bytes per second, transfer alone costs $B/W$, with no network round trip but also no sharing: $U$ users means $U$ processes, $U$ copies of any local index, and $U$ chances for version drift. Streamable HTTP inverts this. With request rate $\lambda$, mean handler time $T$, and Little's law, mean in-flight requests are
+
+$$
+L=\lambda T,\qquad \text{replicas}\;\gtrsim\;\frac{\lambda T}{\rho_{\max}}
+$$
+
+for target utilisation $\rho_{\max}$ per replica. Streaming responses add a second term: each open SSE stream holds a connection and a small buffer for its whole lifetime, so connection count tracks concurrent long calls, not request rate. Heartbeats every $h$ seconds across $N$ streams generate $N/h$ tiny messages per second, trivial bandwidth yet enough to defeat idle-timeout reaping only when $h$ is safely below the smallest proxy timeout on the path. Under the 2026-07-28 revision the absence of sessions means HTTP replicas need no affinity, while `subscriptions/listen` streams are the deliberate, opt-in exception that still pins a connection.
+
+### Laboratory instruments versus a shared service
+
+Imagine a hypothetical genomics lab whose sequencer control server must touch local device files: stdio is natural, results are small, and one scientist owns the machine. The same organisation later offers a variant-annotation server to 4,000 researchers. Suppose peak load is 900 calls per second, mean handler time 120 ms, and each replica is run at $\rho_{\max}=0.7$ in-flight equivalents of, say, 40 concurrent handlers. Then $L=900 \times 0.12=108$ concurrent handlers, needing at least $108/0.7 \approx 154$ handler slots, or four replicas at 40 slots each. Sensitivity: if an upstream database slows mean handling to 400 ms, $L$ jumps to 360 and the fleet needs about thirteen replicas for the same headroom, even though request rate never changed. Conversely, caching annotations so 60% of calls finish in 10 ms drops the blended mean to $0.6(10)+0.4(120)=54$ ms and roughly halves the fleet. Transport overhead, a few milliseconds of TLS and HTTP framing, is noise beside that upstream term, which is why profiling handler time beats arguing about wire format.
+
+### Transport-specific traps
+
+A stdio server that prints a friendly startup banner to stdout corrupts the first JSON-RPC frame; diagnostics belong on stderr, and hosts should surface a bounded stderr tail when a child dies. Large results over stdio can deadlock naive implementations that write a huge request while the child simultaneously writes a huge response into a full pipe buffer, so both sides need asynchronous reads. On HTTP, the classic failures are buffering intermediaries that hold SSE events, load balancers closing idle streams, and clients retrying a non-idempotent POST after a timeout when the original may still be executing. A localhost HTTP server additionally faces browser-originated attacks, hence Origin validation and loopback binding; stdio avoids that surface but substitutes full local code execution. Neither transport authenticates the human by itself: stdio inherits the launching user, HTTP needs tokens checked per request.
+
+### Choosing, with numbers attached
+
+- If the server needs local files, devices, or OS state and serves one user, then prefer stdio and treat installation as code review.
+- If more than a handful of users share the capability, or central audit and revocation matter, then choose Streamable HTTP even if a stdio prototype already works.
+- If p95 handler time exceeds roughly ten times the network round trip, then spend effort on caching and upstream capacity before transport tuning.
+- If progress events must arrive within a second, then verify SSE end to end through every proxy; if any hop buffers, fall back to polling rather than shipping a frozen UI.
+- If a call can outlive the shortest idle timeout on the path, then either heartbeat at under half that timeout or return a task handle instead of holding the stream.
+
+### Sources
+- [MCP transports specification, 2025-06-18 baseline](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports)
+- [The 2026-07-28 MCP specification announcement](https://blog.modelcontextprotocol.io/posts/2026-07-28/)
+
 ## Cheat sheet
 - stdio: subprocess, stdin/stdout JSON-RPC, stderr for logs, trust = code execution.
 - Streamable HTTP: POST /mcp -> JSON or SSE; 2026-07-28 adds Mcp-Method/Mcp-Name headers, removes sessions/GET stream, notifications via subscriptions/listen (legacy: optional GET stream).

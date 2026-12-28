@@ -79,6 +79,38 @@ Hypothetical: a team has 40 internal procedures (deploy, incident triage, data b
 
 **Q: What is the security model for shared skills?** A: Treat skills as dependencies: source allowlist, pinned versions, diff review, least-privilege tool access, and sandboxed script execution.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Progressive disclosure as expected-value arithmetic
+
+Skills and `AGENTS.md` solve different loading problems. An `AGENTS.md` file is always-on context for a repository: its cost is paid every session, so it should contain only facts needed nearly every time, such as build and test commands. A skill index is also always-on, but only at description size; the body loads with probability equal to how often the skill triggers. For $N$ skills with description cost $a$ tokens, body cost $b$, and trigger probability $p$ per session, expected overhead is
+
+$$
+E[C_{\mathrm{skills}}]=N a + p N b
+$$
+
+against $N b$ for pasting everything into the system prompt. The formula exposes the two failure regimes. When $p$ is high because descriptions trigger too eagerly, you pay body costs constantly and lose the benefit; when descriptions are so narrow that $p$ underestimates true need, the agent never loads the procedure and improvises. Description quality is therefore a classifier-tuning problem, with false triggers costing tokens and missed triggers costing correctness. ACP and ANP sit at a different layer entirely: agent-to-agent transport and decentralised identity. Their relevance to a skills decision is mostly negative space, reminding you that procedural knowledge files do not need a network protocol, and network protocols do not supply procedural knowledge.
+
+### A monorepo with 120 skills, trigger rates varied
+
+Suppose a hypothetical monorepo accumulates 120 skills, descriptions averaging 45 tokens and bodies averaging 1,800 tokens. The always-loaded index costs 5,400 tokens. If a typical session triggers 2 skills, body cost adds 3,600, for roughly 9,000 tokens of overhead. Pasting all bodies into every session would cost 216,000 tokens, beyond many context windows before any code is read. Sensitivity: if vague descriptions cause 8 triggers per session, overhead climbs to about 19,800 tokens and, worse, irrelevant procedures compete for the model's attention; if bodies bloat to 6,000 tokens because authors paste reference material instead of linking files, even 2 triggers cost 12,000 body tokens and the index advantage erodes. The repository's `AGENTS.md`, at perhaps 600 tokens covering build, test and generated-code warnings, is cheap precisely because it is always relevant; moving a rarely used release procedure from `AGENTS.md` into a skill trades 1,800 always-on tokens for 45 index tokens plus occasional loading. Nested `AGENTS.md` files in packages follow the same logic, nearest file winning, so package-specific commands are paid only in that package's sessions where the harness supports it.
+
+### Rot, trust and protocol tourism
+
+An `AGENTS.md` that contradicts the actual build is worse than none, because the agent follows it confidently; commands listed there should be commands CI also runs, so drift breaks a build rather than an agent session. Skills that bundle scripts are code dependencies: installing a third-party skill grants its instructions influence and its scripts execution, so pinning, diff review and sandboxing apply. Description stuffing, where authors cram keywords to win triggering, degrades the classifier for everyone, mirroring registry spam in agent discovery. On the protocol side, building on ACP today means betting against the ecosystem's consolidation toward A2A, while ANP's DID-based identity solves cross-organisation trust that most internal deployments do not have; naming either without its layer and adoption status is the interview trap this topic warns about. Version skew between a skill's assumptions and the tools it invokes is another quiet failure, best caught by testing a fresh session against the skill after tool changes.
+
+### Placement rules
+
+- If guidance is needed in nearly every session in a repo, then put it in `AGENTS.md` and keep that file short enough to stay true.
+- If guidance is procedural and needed occasionally, then make it a skill whose description states concrete use-when triggers.
+- If a skill body exceeds a few thousand tokens, then move detail into reference files and deterministic steps into scripts.
+- If a skill comes from outside your organisation, then review it like a dependency, pin its version, and sandbox its scripts.
+- If agents must cross organisational trust boundaries with no shared platform, then evaluate ANP-style identity; otherwise prefer A2A with conventional auth and a registry.
+
+### Sources
+- [Agent Skills specification](https://agentskills.io/specification)
+- [AGENTS.md official site](https://agents.md/)
+
 ## Cheat sheet
 
 - ACP = REST agent-to-agent, BeeAI/IBM origin, converged into A2A.

@@ -60,6 +60,26 @@ Authorisation checked in the client or only on list endpoints while direct objec
 **Q: Secrets management?** A: Central manager, short-lived credentials, rotation, no secrets in code or images, audit access.
 **Q: Breach happens anyway — design for it?** A: Minimise and tokenise data, segment networks, immutable audit logs, rehearsed revocation and notification runbook.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Abuse controls can be sized from attacker throughput and secret entropy. Suppose a bearer code has $H$ unpredictable bits and an attacker can test $r$ guesses per second against $N$ valid codes. For small probabilities, the chance of at least one hit over $t$ seconds is approximately
+
+$$P(\text{hit})\approx 1-\exp\left(-\frac{Nrt}{2^H}\right)\approx\frac{Nrt}{2^H}$$
+
+The $N$ term is routinely forgotten: a code that looks safe for one account may be weak across millions of live codes. Rate limiting reduces $r$, expiry reduces $t$, and longer codes raise $H$ exponentially. Detection changes the equation only when alerts trigger revocation before expected time-to-hit, $2^H/(Nr)$, has elapsed. Controls should therefore be compared by which variable they move and at what user friction, rather than accumulated as a generic checklist.
+
+Take a hypothetical gift-card balance checker, distinct from file sharing. Cards carry a $10$-digit numeric code, so $H\approx33.2$ bits, and $4$ million cards are active. A distributed attacker testing $20{,}000$ codes per second has an expected first hit after $2^{33.2}/(4\times10^6\times20{,}000)\approx128$ seconds. Even throttling the whole endpoint to $2{,}000$ guesses per second merely stretches that to about $21$ minutes, while harming legitimate holiday traffic. Extending the secret portion to $16$ digits raises $H$ to roughly $53$ bits and expected time at the original rate to about $5.8$ years. Sensitivity is dominated by live-code count: a promotion that doubles active cards halves time-to-hit, whereas halving attacker rate only doubles it. The design answer is a long random secret, a separate non-secret card identifier, progressive friction after failures, and no balance disclosure before stronger proof of possession.
+
+Several edge cases bypass neat entropy maths. Codes generated from timestamps, sequential stock ranges, or a weak random source have far less entropy than their length suggests. Error timing, distinct messages for "unknown card" versus "wrong PIN", and partial-balance responses create oracles. Attackers may exploit support-desk resets, partner APIs with weaker limits, or cached authorisation after a card is frozen. Conversely, aggressive IP blocking can lock out a shopping centre behind carrier-grade NAT, and CAPTCHA challenges can exclude legitimate assistive-technology users. Fraud controls also create privacy risk if device fingerprints and failed-attempt histories are retained indefinitely.
+
+Use explicit thresholds. If $Nrt/2^H$ exceeds the accepted loss probability for the code lifetime, then lengthen the secret or shorten validity; do not rely on obscurity. If failures cluster by card prefix, device, or ASN while successes stay flat, then step up friction for that cohort instead of throttling everyone. If an endpoint reveals whether an object exists, then return indistinguishable responses and equalise obvious timing paths. If a partner cannot enforce equivalent limits, then give that partner scoped credentials, lower quotas, and separate revocation. If support can override a control, then require dual approval, record the reason, and alert on override velocity.
+
+Measure control effectiveness with canary secrets and synthetic abuse, not only blocked-request counts. Plant gift cards with known codes in partner feeds and support tools; any balance check against a canary that was never issued reveals leakage or enumeration. Track failed attempts per successful redemption, distinct codes tried per device, and time between first failure burst and revocation. In the hypothetical, if defenders detect enumeration after $5$ minutes at $20{,}000$ guesses per second, the attacker has already tried $6$ million codes against $4$ million active cards in a $10^{10}$ space, giving an expected $2{,}400$ hits before response. That arithmetic shows detection cannot rescue a short secret. With a $16$-digit secret, the same burst has expected hits near $6\times10^6\times4\times10^6/10^{16}=0.0024$, so alerting becomes a useful second layer. Report these expected-hit numbers beside friction metrics such as challenge completion rate, because a control that stops fraud by stopping customers is not a win.
+
+### Sources
+- [OWASP API security](https://owasp.org/API-Security/editions/2023/en/0x11-t10/)
+- [NIST digital identity](https://pages.nist.gov/800-63-3/sp800-63b.html)
+
 ## Cheat sheet
 - Threat-model per surface: asset, entry point, attacker profit, control, residual risk.
 - Server-side per-object authorisation; IDOR is the classic API failure.

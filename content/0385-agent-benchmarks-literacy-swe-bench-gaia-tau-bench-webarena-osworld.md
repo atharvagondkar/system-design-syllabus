@@ -65,6 +65,38 @@ Hypothetical: a vendor claims "62% on SWE-bench" and "90% on tau-bench". Diligen
 **Q: What does pass^k tell you that pass@1 hides?** A: Consistency. A 70% pass@1 agent can be ~10–30% pass^8 if failures are independent-ish — unusable for unattended automation.
 **Q: Exact-match scoring problems?** A: Correct answers marked wrong for format; mitigate with normalisation or judge verification, accepting judge error in exchange.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Scores carry binomial width and reliability exponents
+
+A benchmark proportion $\hat p$ from $n$ tasks has standard error $\sqrt{\hat p(1-\hat p)/n}$ before harness variance is considered. On 500 tasks at $\hat p=0.60$, that is $2.19$ points, so a two-point lead between systems evaluated on different subsets is weak evidence. Paired task-level comparison narrows uncertainty when both systems attempt identical tasks, because shared difficulty cancels. Reliability metrics transform the same per-trial success probability $p$ nonlinearly. Under independent trials,
+
+$$
+\mathrm{pass}^k=p^k,\qquad \mathrm{pass@k}=1-(1-p)^k.
+$$
+
+At $p=0.80$, pass@4 is $99.8\%$ while pass$^4$ is $41\%$. Reporting one without naming it can make the same agent look near-perfect or unusable. Cost per solved task adds another denominator: if an attempt costs $c$ and succeeds with probability $p$, expected spend per success under repeated independent attempts is $c/p$. A cheaper scaffold with lower headline accuracy may dominate economically, while a costly scaffold may still win where failure harm is high. Benchmark literacy is thus partly unit conversion: subset, trials, budget and cost must be normalised before rankings mean anything.
+
+### Choosing between two models for internal automation
+
+Suppose a hypothetical platform team compares Model A and Model B for repository maintenance and customer-account workflows. Vendor material reports A at $64\%$ on a 500-task coding subset and B at $60\%$, but A's harness allows test execution and three repair loops, while B's allows one pass. The team reruns both under its own harness on 300 internal coding tasks: A solves $57\%$, B solves $55\%$, with discordance on $18\%$ of tasks. Paired standard error is roughly $\sqrt{0.18/300}=2.45$ points, so the two-point gap is inconclusive. On account workflows modelled after policy-bound API tasks, A has per-trial success $0.78$ and B has $0.84$. Their pass$^4$ values are $37\%$ and $50\%$ respectively, a thirteen-point reliability gap hidden if only pass@1 is quoted. Sensitivity to attempt cost reverses part of the story. If A costs USD 1.10 per coding attempt and B costs USD 0.55, expected cost per solved coding task is USD 1.93 for A versus USD 1.00 for B at internal success rates. For unattended account changes, however, failure creates manual remediation costing far more than inference, so B's reliability advantage dominates. The decision is therefore workload-specific: B for both, unless A's coding harness can be reproduced cheaply and shown to lift paired success beyond noise.
+
+### Benchmark-specific distortions
+
+Coding suites can reward memorised repositories or test patches that leak through issue discussion. Exact-answer assistant tasks penalise equivalent units, dates and formatting unless normalisation is generous, which then creates its own loopholes. Simulated-user benchmarks depend on simulator patience and policy interpretation; a stricter simulator can lower scores without any agent change. Web and desktop suites suffer environment drift when sites, applications or credentials change, making longitudinal comparisons fragile. Saturation compresses top systems into a narrow band where remaining tasks are ambiguous or broken, so small rank changes may reflect label noise. Contamination is hardest to exclude when tasks are public and models are opaque; freshly authored internal variants are the practical antidote.
+
+### Reading and adoption rules
+
+- If subset, harness, trial count or budget is unspecified, then treat a benchmark claim as marketing rather than evidence.
+- If the paired interval for an internal rerun includes zero, then do not switch models on that benchmark alone.
+- If automation runs unattended, then rank by pass$^k$ and harm-weighted failure cost before pass@1.
+- If expected cost per solved task differs by more than $1.5\times$, then require a quality gain large enough to justify the premium.
+- If public-suite gains do not transfer to fresh internal variants, then assume contamination or distribution mismatch until proven otherwise.
+
+### Sources
+- [SWE-bench: Can Language Models Resolve Real-World GitHub Issues?](https://arxiv.org/abs/2310.06770)
+- [GAIA: A Benchmark for General AI Assistants](https://arxiv.org/abs/2311.12983)
+
 ## Cheat sheet
 - SWE-bench = repo issue fixing, test-scored; Verified = cleaned 500-task subset.
 - GAIA = browsing/file QA, exact match, 3 difficulty levels.

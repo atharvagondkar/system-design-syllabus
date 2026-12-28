@@ -81,6 +81,37 @@ Backups succeeding, restores failing (corrupt, incomplete, untested); backup cre
 
 **Q: Cost control?** A: Lifecycle tiers, incremental/deduplicated backups, retention by tier, archive for compliance copies; model restore egress too.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Restore time is a throughput integral, not a snapshot property
+
+A restore completes when data has moved, logs have replayed and the application has validated. With dataset size $D$, effective restore throughput $u$ (the minimum of storage read, network, and target write rates), log volume $L$ accumulated since the snapshot, replay rate $v$, and fixed validation time $t_v$:
+
+$$T_{\text{restore}} = \frac{D}{u} + \frac{L}{v} + t_v, \qquad L \approx g \cdot \Delta t$$
+
+where $g$ is the change rate and $\Delta t$ the snapshot age. Two consequences follow. First, RTO degrades linearly with snapshot age, so infrequent snapshots silently tax every restore with replay. Second, $u$ is usually the binding term and is rarely the headline bandwidth: archive retrieval tiers, cross-region transfer caps, decompression CPU and target volume IOPS each can dominate. Retention cost has a matching derivation — with daily change fraction $c$ and retention $R$ days, incremental backup storage tends toward $D(1 + cR)$ before deduplication, so doubling retention of a high-churn database roughly doubles the incremental footprint, while deduplication ratios collapse exactly when data is encrypted or compressed at source.
+
+### Second example: a 6 TB order database, sensitivity on throughput
+
+Hypothetical: a retailer's order database is $D = 6$ TB with $g = 180$ GB of WAL per day. Nightly snapshots mean worst-case $\Delta t = 24$ h, so $L = 180$ GB; replay at $v = 60$ MB/s takes $50$ minutes alone. Restore throughput measured in drills is $u = 350$ MB/s, giving $D/u \approx 4.8$ hours, plus validation $t_v = 25$ minutes: total RTO near $5.6$ hours against a promised $2$ hours. Sensitivity: moving snapshots to every $4$ hours cuts replay to about $8$ minutes but leaves the $4.8$-hour data movement untouched — the promise still fails. Parallelising restore across $8$ streams and pre-provisioning target IOPS lifts $u$ to $1.1$ GB/s, bringing $D/u$ to $1.5$ hours and total RTO to roughly $2$ hours. Alternatively, keeping a continuously restored warm copy converts the problem to replay-only, at the cost of running duplicate storage and compute. The lesson the numbers teach: teams tune snapshot frequency because it is a console setting, while throughput, the dominant term, needs engineering.
+
+### Edge cases that void the maths
+
+Immutable vaults with retention longer than legal-hold or erasure obligations create a compliance collision that must be resolved by data-class separation, not by shortening lock periods ad hoc. Encryption keys held only in the failed region, or deleted with the account, turn intact backups into ciphertext. Restores into a smaller instance class than production pass data checks yet fail under load, so validation must include a load smoke test. Backup jobs that capture volumes but not the external dependencies — queues, object-store manifests, feature flags — restore a database pointing at missing artefacts. Clock skew and timezone handling in point-in-time targets cause restores to the wrong side of a corrupting transaction. Finally, drill environments with production credentials reintroduce the blast radius isolation was meant to remove.
+
+### Decision rules
+
+- If measured $D/u$ alone exceeds $60\%$ of the RTO, then invest in parallel restore or warm copies before changing snapshot schedules.
+- If replay term $L/v$ exceeds $25\%$ of RTO at worst-case snapshot age, then shorten snapshot intervals or stream logs continuously.
+- If retention $R$ is shorter than detection time plus attacker dwell time plus $14$ days, then extend immutable retention for that tier.
+- If a tier-0 store has no successful timed drill in $90$ days, then treat its RTO as unknown and escalate as a risk finding.
+- If backup credentials can delete or shorten retention on any copy, then that copy does not count toward the immutable set.
+
+### Sources
+
+- [AWS Backup Vault Lock documentation](https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html)
+- [Microsoft Azure immutable vault concept](https://learn.microsoft.com/en-us/azure/backup/backup-azure-immutable-vault-concept)
+
 ## Cheat sheet
 
 - RPO/RTO per data tier; central policies so coverage is automatic.

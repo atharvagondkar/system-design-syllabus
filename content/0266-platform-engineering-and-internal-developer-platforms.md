@@ -58,6 +58,24 @@ Hypothetical: a 300-engineer company, 40 product teams, 220 services. Before pla
 
 **Q: What goes in a golden-path template?** A: Repo scaffold, CI/CD with security scanning, deployment with progressive delivery, generated RED dashboards/alerts/tracing/logging, secrets and config wiring, cost tags, and catalogue registration — production-ready by construction.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A platform is justified by leverage arithmetic, not by fashion. Let $T$ be the number of product teams, $s$ the engineer-days each team saves per month by using paved roads instead of hand-rolling pipelines, dashboards, and provisioning, $a$ the adoption fraction actually on those roads, and $f$ the friction each adopting team still pays in template constraints and platform support queues. Against the saving stand the platform team's loaded cost $P$ in engineer-days per month plus maintenance $m$, which grows with the number of golden paths and supported versions. The platform breaks even only when adopted savings exceed its own burn, and the subtle term is $a$: a brilliant platform adopted by a third of teams is a cost centre with good demos.
+
+$$\text{net} = T \cdot a \cdot (s-f) - (P+m), \qquad T^{*}=\frac{P+m}{a(s-f)}$$
+
+Queueing sharpens the argument. In a ticket-based ops model, requests arrive at rate $\lambda$ and each takes mean service time $1/\mu$ from a small ops pool; as utilisation $\rho=\lambda/(c\mu)$ approaches one for $c$ operators, waiting time grows like $1/(1-\rho)$, so lead time explodes non-linearly while headcount grows linearly. Self-service removes the queue for routine work entirely, converting a waiting problem into a software problem. That is why platforms feel transformative at scale and pointless when $\rho$ is low: if two teams file three tickets a month, there is no queue to eliminate.
+
+**Second hypothetical example.** Imagine, hypothetically, a company with 18 product teams where each team currently spends 6 engineer-days a month on deployment plumbing, certificate renewals, dashboard upkeep, and audit evidence. A four-person platform team costs about 84 engineer-days a month including on-call and maintenance. If adoption reaches $a=0.8$ and friction is $f=1$ day, monthly saving is $18 \times 0.8 \times 5 = 72$ days — still short of 84, so the platform loses money on pure toil arithmetic and must justify itself through risk reduction or faster launches. Sensitivity check: doubling to 36 teams at the same adoption turns the saving into 144 days against a platform cost that grows only modestly, say to 95 days, and the case becomes overwhelming. Conversely, halving adoption to $a=0.4$ at 36 teams drops saving back to 72 days, below cost — adoption, not engineering quality alone, is the swing variable, which is why platform teams should instrument paved-road usage before building the next abstraction.
+
+Failure modes beyond the standard list include the platform becoming a correlated-failure machine: one bad template release or pipeline change can break deploys for every adopting team simultaneously, a blast radius DIY teams never had, so template changes need canary cohorts and instant rollback like any production system. Version skew is quieter: services scaffolded two years ago run ancient base images while the catalogue claims they are on the golden path, so adoption metrics must measure template version freshness, not mere enrolment. Scorecards invite gaming, where teams add token dashboards to turn a tile green without alerting anyone. Heterogeneity also bites — a golden path tuned for stateless HTTP APIs actively harms ML training jobs or low-latency trading services, and forcing them in manufactures the shadow infrastructure the platform was meant to prevent.
+
+Decision rules: if $T \cdot a \cdot (s-f)$ cannot plausibly exceed platform cost within a year, then buy a PaaS and write shared templates instead of staffing a platform team, because leverage needs a denominator. If one workflow accounts for most tickets, then pave only that workflow first, because queue removal there pays for everything else. If a team type's needs diverge structurally from the golden path, then grant a documented escape hatch with the same observability and security guardrails, because a supported exception beats an invisible fork. If template changes cannot be canaried and rolled back, then slow template releases down, because the platform's own blast radius is now the company's.
+
+### Sources
+- [Backstage documentation: What is Backstage?](https://backstage.io/docs/overview/what-is-backstage/)
+- [Google SRE Book](https://sre.google/sre-book/table-of-contents/)
+
 ## Cheat sheet
 - IDP = paved roads: templates, self-service infra with guardrails, catalogue (Backstage), generated observability.
 - Platform is a product: internal customers, adoption metrics, support SLA, escape hatches.

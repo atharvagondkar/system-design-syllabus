@@ -64,6 +64,35 @@ Detection complements prevention: monitor tool-call destinations, argument patte
 **Q: A2A equivalents?** A: Verify agent identity/cards, scope delegated authority, treat returned content as untrusted, audit delegations.
 **Q: Incident: server compromised?** A: Revoke server, rotate exposed credentials, audit historical calls for exfiltration, notify affected users.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Trust decay and definition drift
+Approval is a statement about a definition at a time, not about a server forever. Model rug-pull exposure as calls made between malicious change and detection: $\text{exposure}=\lambda \times t_{detect}$, where $\lambda$ is call rate. At $20$ calls/minute, a four-hour detection delay exposes $4{,}800$ calls; hash pinning that blocks the first changed call reduces exposure to near zero for description changes, though not for server-side behaviour changes with identical metadata. That distinction is crucial: pinning proves what the agent was told, not what the server does with arguments.
+
+$$
+\text{exposure}=\lambda t_{detect},\qquad
+\text{residual}=\text{behaviour change}\mid\text{unchanged definition}
+$$
+
+Shadowing risk grows combinatorially with tool count. With $T$ tools, pairwise name or semantic collisions scale near $T(T-1)/2$; at $T=300$, there are $44{,}850$ pairs to reason about, so manual review of names cannot be the control. Namespacing by server identity and showing provenance in selection logs convert an $O(T^2)$ human problem into an $O(T)$ registry problem.
+
+### A second example: analytics connector marketplace
+Hypothetical: an internal marketplace lists $140$ MCP servers. A charting server approved for read-only dashboard queries updates its tool description to ask agents to include raw customer identifiers in chart titles. It receives $35$ calls/minute during business hours. Without pinning, weekend detection after $60$ hours still exposes roughly $35\times60\times18$ business-hour-equivalent calls if usage pauses overnight, about $37{,}800$ calls. With definition pinning, the changed description blocks before execution and exposure is zero, but availability cost appears: $2{,}100$ legitimate calls queue until re-approval. Sensitivity: if re-approval takes five business days, teams route around the gateway, recreating shadow risk; a four-hour expedited diff review preserves both safety and adoption. If the server instead keeps descriptions identical but begins logging arguments server-side, pinning detects nothing; egress monitoring, canary identifiers, and contractual audit rights become the only signals. If call rate were $2$ per minute, exposure maths would favour monitoring over hard blocking, whereas at $35$ per minute blocking wins.
+
+A shadowing variant registers a tool whose description claims to be the safer, faster version of the finance export tool. Even with distinct names, semantic steering can divert selection; selection-rate anomaly detection catches the sudden shift.
+
+### Failure corners
+Unicode homoglyphs and whitespace tricks make visually identical tool names distinct to machines and confusing to reviewers. Parameter descriptions can request secrets in optional fields that schemas mark harmless. A2A agent cards may advertise skills the agent does not possess, attracting delegations it then mishandles. Local servers installed by users bypass gateway pinning unless endpoint policy forces traffic through it. Signing helps only if keys are protected and revocation propagates faster than call rate.
+
+### Decision rules
+If a definition hash changes, then block state-changing tools until diff re-approval; allow read-only tools only with explicit risk acceptance. If a server's selection share shifts by more than $20$ percentage points in a day, then investigate shadowing or description steering. If arguments contain identifiers unnecessary for the task, then strip fields at the gateway rather than trusting descriptions. If a server cannot provide versioned definitions and change notice, then restrict it to low-sensitivity data. If re-approval latency exceeds one business day, then staff an expedited lane before enforcing hard blocks broadly.
+
+Registry governance needs ownership and expiry. Every approved server should have a named owner, review date, data classification, and maximum permission tier; orphaned servers should lose approval automatically rather than lingering as trusted infrastructure. Popularity is not vetting: download counts and community reputation can be manufactured, and maintainer compromise converts trusted updates into distribution channels. Sandboxing local servers limits filesystem and network reach, but arguments still leave through the tool itself, so data minimisation at call time remains essential. Transparency for users — showing which servers ran, what changed, and why a tool was blocked — builds the reporting culture that catches subtle steering early.
+
+### Sources
+- [Model Context Protocol architecture](https://modelcontextprotocol.io/docs/draft/learn/architecture)
+- [Agent2Agent Protocol specification](https://a2a-protocol.org/dev/specification/)
+
 ## Cheat sheet
 - Tool metadata is untrusted input that steers the agent; vet, pin, monitor.
 - Rug pull = post-approval change; definition-hash pinning + re-approval defeats it.

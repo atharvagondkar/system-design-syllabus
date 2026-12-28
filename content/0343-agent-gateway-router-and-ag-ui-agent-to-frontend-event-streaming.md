@@ -74,6 +74,38 @@ Hypothetical: a support copilot handles 300 concurrent runs. Each run averages 8
 
 **Q: SSE or WebSockets for AG-UI?** A: SSE when the flow is mostly server-to-client and approvals/interrupts can be separate POSTs; WebSockets when the client sends frequent upstream signals such as voice frames or collaborative edits.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Snapshot-versus-delta break-even, and replay cost
+
+AG-UI state synchronisation is a compression decision with a correctness obligation. Let state size be $S$ bytes, average JSON Patch delta be $d$ bytes, and updates per run be $u$. Sending a snapshot on every update costs $uS$; snapshot once plus deltas costs $S + u d$. Deltas win whenever $d$ is meaningfully below $S$, but they introduce version dependence: a delta applied to the wrong base corrupts the client's copy silently unless state carries a version and mismatch triggers a fresh `STATE_SNAPSHOT`. Replay after disconnect has similar arithmetic. If events average $e$ bytes and a run emits events at rate $f$ for duration $T$, the retained log is $e f T$ per run; multiplied by concurrent runs, retention policy becomes a storage budget, not an afterthought. The gateway side contributes routing economics: expected run cost under a cheap-first policy is
+
+$$
+E[C]=C_{\mathrm{small}}+p_{\mathrm{escalate}}\,C_{\mathrm{frontier}}+p_{\mathrm{fail}}\,C_{\mathrm{retry}}
+$$
+
+so escalation probability, not headline model price, is usually the lever. Budgets must be checked before each model call using estimated input tokens, because a single long-context call can overshoot a cap that post-hoc accounting merely records.
+
+### A financial-adviser copilot under disconnects
+
+Picture a hypothetical adviser copilot whose shared state is a client portfolio object of 350 KB, updated after each of 12 tool calls in a planning run. Snapshots every time move about 4.2 MB per run; one snapshot plus deltas averaging 3 KB moves roughly 386 KB, an elevenfold reduction that matters on branch-office connections. Sensitivity: if the state object is instead a small 8 KB form and deltas average 5 KB because most fields change each step, snapshots cost 96 KB against about 68 KB for deltas, a marginal saving that may not justify delta-versioning complexity. Disconnects change the calculus again: if 8% of 2,000 daily runs disconnect mid-run and replay from last sequence number saves re-running work averaging USD 0.60 of model spend, expected saving is $0.08 \times 2000 \times 0.60$, about USD 96 daily, against storing event logs capped at, say, 2 MB per run for 24 hours. Routing sensitivity is sharper: if escalation probability drifts from 25% to 45% because the small model's confidence threshold was tuned on easier questions, blended cost rises even though no price changed, so the gateway should alert on $p_{\mathrm{escalate}}$ itself.
+
+### Where the frontend stream lies to you
+
+A `STATE_DELTA` applied after a missed event produces a plausible but wrong portfolio, and the user may approve a trade against stale numbers; version checks and snapshot fallback are safety features here. Tool-call argument deltas can expose secrets or other tenants' identifiers if the gateway forwards raw internals to the browser, so filtering belongs before the stream, not in UI code. Approval pauses that are implemented as hung HTTP requests die with proxies; the pause must be a persisted run state resumed by a separate decision post. Fallback across providers is safe for model generation and dangerous for side-effecting tools, where a retry can duplicate an order. Event retention without caps grows until replay storage crowds out the run store, while retention too short converts every long disconnect into a full restart. Ordering assumptions also bite: clients should fold events in arrival sequence per run and treat timestamps as informational, not as a sorting key.
+
+### Gateway and stream thresholds
+
+- If average delta size exceeds about half the snapshot size, then simplify to snapshots and spend the complexity budget elsewhere.
+- If state informs an approval, then version every snapshot and delta, and force resync on mismatch before enabling the approve control.
+- If escalation probability moves more than a few points week over week, then investigate routing thresholds before renegotiating model prices.
+- If a run can outlive a browser session, then persist run state and event sequence server-side; the stream is a view, never the record.
+- If a tool has side effects, then exclude it from automatic provider fallback unless it carries an idempotency key.
+
+### Sources
+- [AG-UI events documentation](https://docs.ag-ui.com/concepts/events)
+- [AG-UI core architecture documentation](https://docs.ag-ui.com/concepts/architecture)
+
 ## Cheat sheet
 
 - Gateway = auth, routing, budgets, policy, fallback, audit; AG-UI = typed agent-to-frontend events.

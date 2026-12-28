@@ -79,6 +79,40 @@ Hypothetical: a mixed-traffic assistant. 40% of questions are general knowledge 
 
 **Q: Key risk across all of them?** A: Miscalibrated confidence/router errors sending fact-needing questions down no-retrieval paths.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Trigger probability is a sentence-length effect
+
+FLARE-style retrieval fires when the minimum token probability in a drafted sentence falls below $\theta$. If token confidences were independent and each had probability $r$ of dipping under that threshold, a sentence of $L$ tokens would trigger with probability
+
+$$
+P(\mathrm{retrieve}\mid L)=1-(1-r)^L.
+$$
+
+Independence is false for real text, yet the expression exposes a design bias: long sentences trigger more often even at equal per-token uncertainty. With $r=0.03$, retrieval fires for $26\%$ of 10-token sentences but $60\%$ of 30-token sentences. Raising $\theta$ increases $r$; shortening the generation unit lowers $L$. CRAG has an analogous calibration issue at document level. Let evaluator score $s$ estimate $P(\mathrm{usable}\mid s)$. The rational band boundary is not a round number such as $0.5$; it is where expected loss from answering with weak evidence equals fallback search cost plus delay. Self-RAG reflection tokens move that decision inside the model, but their operating point still needs external validation because token frequency is not automatically a calibrated probability.
+
+### Routing a clinical-guideline assistant
+
+Imagine a hypothetical assistant answering 60,000 monthly questions about internal clinical guidelines. A router sends $30\%$ directly to generation, $55\%$ to single-pass retrieval and $15\%$ to iterative retrieval. Hypothetical unit costs are USD 0.004, USD 0.018 and USD 0.075 respectively, giving a blended USD $0.30(0.004)+0.55(0.018)+0.15(0.075)=0.02235$ per question, or USD 1,341 monthly. Always using iterative retrieval would cost USD 4,500, so routing saves about $70\%$. Now vary router recall for guideline-dependent questions. If $4\%$ of all traffic is wrongly sent direct and those answers carry a $25\%$ unsupported-claim rate, the service creates $60{,}000\times0.04\times0.25=600$ risky answers monthly. Halving that leakage to $2\%$ by moving borderline cases into single-pass retrieval adds only $1{,}200\times(0.018-0.004)=$ USD 16.80, while avoiding roughly 300 risky answers. The sensitivity reverses the usual optimisation: recall on the retrieval-needing class is worth far more than small savings from aggressive direct answering. If iterative share instead grows from $15\%$ to $30\%$ because thresholds are loosened, blended cost rises to USD 0.0309, a $38\%$ increase, with no guarantee of better outcomes.
+
+### Failure shapes specific to adaptivity
+
+A confident but obsolete memorised guideline defeats both direct routing and confidence-triggered retrieval; freshness metadata must override fluency for time-sensitive domains. CRAG's web fallback can import lower-authority material precisely when internal retrieval failed, turning an abstention into a plausible error. Evaluators trained on one specialty may label another specialty's terminology irrelevant, creating systematic under-retrieval for minority slices. FLARE can retrieve for a rare proper noun while missing a confidently stated wrong dosage, because lexical rarity and factual risk are different signals. Adaptive systems therefore need slice-level audits by specialty, language and question age, not one global trigger rate.
+
+### Operating rules
+
+- If a question mentions a versioned policy, dosage, date or jurisdiction, then retrieval is mandatory regardless of router confidence.
+- If direct-route leakage on labelled guideline questions exceeds $1\%$, then raise the retrieval threshold even when blended cost rises.
+- If CRAG marks evidence incorrect and fallback sources lack approved authority, then abstain with a search summary instead of synthesising from the web.
+- If FLARE triggers on more than $45\%$ of sentences in a slice, then inspect sentence segmentation and $\theta$ before blaming corpus quality.
+- If a route cannot show a measured quality or cost advantage on its own slice, then merge it into the neighbouring route to reduce decision surface.
+
+Calibration should be refreshed whenever corpus, model or user mix changes, because yesterday's threshold encodes yesterday's uncertainty. Track trigger rate, fallback rate and unsupported-claim rate jointly; a falling trigger rate may signal better routing or silent under-retrieval. Only labelled slice outcomes can distinguish those explanations, so budget annotation for borderline routed cases.
+
+### Sources
+- [Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection](https://arxiv.org/abs/2310.11511)
+- [Active Retrieval Augmented Generation](https://arxiv.org/abs/2305.06983)
+
 ## Cheat sheet
 
 - Self-RAG: reflection tokens, fine-tuned model, critique inside generation.

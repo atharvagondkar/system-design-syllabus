@@ -59,6 +59,28 @@ Training on raw clicks teaches position bias: the top result wins regardless of 
 **Q: Where does the cross-encoder earn its cost?** A: Only on final tens of candidates, where precision gain outweighs GPU latency; never over the full corpus.
 **Q: Navigational vs informational?** A: Navigational wants one exact destination fast; informational wants coverage and diversity — route blending by intent.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Shard fan-out turns small tail risks into certainties
+Search latency is set by the slowest shard that must answer. If each of $S$ shards independently exceeds a latency threshold with probability $p$, the probability at least one shard is slow is:
+
+$$P(\text{any slow})=1-(1-p)^S\approx Sp\quad\text{for small }p$$
+
+With $p=0.01$ per shard and $S=64$, about $47\%$ of queries encounter a shard beyond its individual p99. Adding shards for capacity therefore worsens tail latency unless per-shard latency improves or hedged requests, replica choice, and early termination are used. Index size has its own arithmetic: posting lists store document IDs and term frequencies, often delta-encoded and compressed to a few bytes per posting. A corpus of $100$ million documents averaging $120$ indexed terms has $12$ billion postings; at $3$ bytes each, postings alone occupy $36$ GB before dictionaries, norms, doc-values, and replicas. Replication multiplies storage but also supplies query throughput and tail-latency choice. Filtered ANN adds another mechanism: if a filter admits only $0.1\%$ of vectors, naive post-filtering of $1{,}000$ neighbours yields about one admissible result, so pre-filtering or filter-aware graph traversal becomes necessary.
+
+### Job search, varying selectivity of filters
+Imagine a hypothetical jobs platform with $6$ million listings and $900$ searches/s at peak. Hybrid retrieval returns $800$ candidates, a GBDT cuts to $80$, and a cross-encoder reranks those $80$. Users frequently filter by city, remote status, salary band, and visa sponsorship. A broad query in a large city admits $8\%$ of listings, so post-filtering $800$ semantic neighbours leaves about $64$ candidates, workable. Sensitivity appears when sponsorship plus a rare skill admits $0.05\%$: post-filtering leaves an expected $0.4$ candidates, causing empty or irrelevant pages despite thousands of matching jobs existing. The remedy is to intersect filter bitmaps with retrieval, or run lexical retrieval constrained by filters and use semantic scoring only within that set. Latency also shifts: cross-encoding $80$ pairs at $0.4$ ms each in a batch costs about $32$ ms of GPU work, but if candidate count doubles to $160$ to compensate for filtering losses, reranking cost doubles while precision may still suffer. Filter selectivity, not model size, is the controlling variable.
+
+### Relevance failures users notice immediately
+Exact identifiers, error codes, and quoted phrases must not be paraphrased away by semantic retrieval. Negation is fragile: embeddings often place “no travel required” near “travel required”. Freshness boosts can bury authoritative evergreen pages beneath newly updated low-quality copies. Click-trained rankers learn that sensational titles attract clicks, then amplify them. Spell correction may “fix” a rare surname or product name into a common word, destroying navigational intent. Facet counts computed on a truncated candidate set mislead users about available inventory. Personalisation can leak across shared devices or make identical queries irreproducible during support investigations. Deleted documents lingering in one replica create inconsistent results that look like ranking randomness.
+
+### Routing and tiering thresholds
+If filter selectivity falls below $1\%$, then use filter-aware retrieval rather than post-filtering a fixed neighbour list. If a query contains a quoted phrase, SKU-like token, or error code, then require lexical exact match and let semantic results only supplement. If shard count exceeds $32$, then budget explicitly for tail latency with replica hedging or partial-result deadlines. If cross-encoder gain in NDCG@10 is under $0.005$ on judged queries, then restrict it to high-value or ambiguous queries. If zero-result rate exceeds $2\%$ for head queries, then trigger spell correction, term relaxation, and semantic fallback in that order. If freshness is not part of intent, then cap recency boost so it cannot outweigh a large relevance gap. If click data lacks position-bias correction, then do not train the final ranker on it without a judged validation set.
+
+### Sources
+- [Elasticsearch similarity module](https://www.elastic.co/guide/en/elasticsearch/reference/current/index-modules-similarity.html)
+- [Apache Lucene](https://lucene.apache.org/core/)
+
 ## Cheat sheet
 - BM25 k1≈1.2-2.0, b≈0.75; hybrid lexical+ANN fused by RRF, constant 60.
 - Tiered ranking: retrieve ~1,000 → GBDT → cross-encoder top 50-100.

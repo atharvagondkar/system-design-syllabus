@@ -81,6 +81,37 @@ The trade-off is operational: vendor-managed racks reduce local toil but impose 
 
 **Q: Identity across both sides?** A: Federate to one identity provider, cache credentials locally within the autonomy budget, and ensure revocation propagates when connectivity returns.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Autonomy is a minimum of several clocks
+
+Disconnected operation ends at whichever budget expires first, and each budget is computable. Storage autonomy is free space over ingest rate, $S/g$. Credential autonomy is the shortest token or certificate lifetime that cannot be renewed locally, $\tau_c$. Licence and support grace give $\tau_\ell$. Clock drift matters too: if local time drifts at $\delta$ seconds per day and authentication tolerates skew $\sigma$, autonomy from time alone is $\sigma/\delta$ days. Hence
+
+$$T_{\text{autonomy}} = \min\!\left(\frac{S}{g},\ \tau_c,\ \tau_\ell,\ \frac{\sigma}{\delta}\right)$$
+
+and engineering effort should go to the binding term only — buying disks when certificates expire first purchases nothing. Catch-up after reconnection is a second derivation: backlog $B = g \cdot T_{\text{outage}}$ drains at spare bandwidth $W - g_{\text{live}}$, so drain time $B/(W-g_{\text{live}})$ blows up as live traffic approaches link capacity; throttling sync to protect live traffic extends the window in which a second outage loses data, a trade-off to set deliberately. Update bundles for air-gapped sites obey similar arithmetic: patch lag risk grows with bundle interval, while each bundle import is an operational event with its own failure probability.
+
+### Second example: a water-treatment site, sensitivity on ingest
+
+Hypothetical: a treatment plant streams sensor data at $g = 9$ GB/day to cloud analytics, with $2$ TB usable local storage, certificates renewable only via cloud with $\tau_c = 30$ days, licence grace $\tau_\ell = 45$ days, and NTP loss causing drift $\delta = 4$ s/day against tolerance $\sigma = 300$ s. Storage autonomy is $2000/9 \approx 222$ days, time autonomy $75$ days, so $T_{\text{autonomy}} = 30$ days, set by certificates. Adding a local CA with $90$-day offline renewal moves the binding term to clock drift at $75$ days; a GPS time source then makes licence grace binding at $45$ days. Sensitivity: if a new sensor array raises ingest to $60$ GB/day, storage autonomy collapses to $33$ days and becomes co-binding, while a $10$-day outage creates $600$ GB backlog that drains over a $50$ Mbps link with $30$ Mbps live traffic at spare $20$ Mbps $\approx 2.5$ MB/s, taking about $67$ hours — during which analytics are stale and a second outage risks overflow. Edge filtering that cuts ingest to exception events at $5\%$ restores every margin at once, which is why filtering usually beats bigger disks.
+
+### Hybrid edge cases
+
+Vendor-managed racks still need local power, cooling and physical access procedures; a failed component waits on a site visit, not a ticket SLA alone. Management-plane projection (Arc-style) reports compliance centrally while remediation remains a local human task. Split configuration during disconnection needs a stated winner per setting, or reconnection becomes a merge conflict at fleet scale. Time synchronisation is a security dependency: skewed clocks break token validation and log correlation simultaneously. Spares and hardware refresh are capital planning that cloud budgets forget. Finally, data classified as local-only has a habit of appearing in cloud-side support bundles and crash reports unless those paths are explicitly filtered. Remote-access tooling for vendor support is another boundary crossing that needs session recording and time-boxed credentials, especially at sites whose whole justification is isolation. Test the disconnection story by actually pulling the link during a maintenance window, not by reading the design.
+
+### Decision rules
+
+- If required autonomy exceeds the minimum clock, then fix the binding term first; do not spend on non-binding budgets.
+- If drain time after a plausible outage exceeds $24$ hours, then add edge filtering or link capacity before adding sensors.
+- If certificates cannot be renewed offline, then autonomy claims must not exceed $\tau_c$ in any customer-facing document.
+- If a site is air-gapped, then set bundle interval from patch-risk tolerance and rehearse import failure, not just success.
+- If local hardware has no spares or refresh budget line, then the hybrid business case is incomplete; add it before approval.
+
+### Sources
+
+- [AWS Outposts user guide introduction](https://docs.aws.amazon.com/outposts/latest/userguide/what-is-outposts.html)
+- [Microsoft Azure Arc overview](https://learn.microsoft.com/en-us/azure/azure-arc/overview)
+
 ## Cheat sheet
 
 - Placement drivers: latency, residency, disconnection, legacy adjacency, egress cost.

@@ -62,6 +62,35 @@ Hypothetical: a coding assistant on a 70B-class model, batch sizes modest (inter
 **Q: When does speculation hurt?** A: Low acceptance workloads and high-batch compute-bound regimes; adapt k or disable per route.
 **Q: N-gram speculation sweet spot?** A: Outputs that copy input — code edits, document revision, templated generation — with zero draft cost.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Choosing speculation length at the margin
+
+Expected tokens per verification step, $(1-\alpha^{k+1})/(1-\alpha)$ for acceptance rate $\alpha$ and speculation length $k$, has diminishing returns built in: each extra proposed token contributes only if all previous tokens were accepted, probability $\alpha^k$. The marginal rule is to extend $k$ while the expected gain exceeds the marginal cost in draft time, verification compute and scheduler budget. With step cost modelled as $t_{\text{step}}(k)=t_{\text{target}}(1+\epsilon k)+k\,t_{\text{draft}}$, effective TPOT is
+
+$$
+\text{TPOT}_{\text{eff}}(k)=
+\frac{t_{\text{target}}(1+\epsilon k)+k\,t_{\text{draft}}}{(1-\alpha^{k+1})/(1-\alpha)},
+$$
+
+and the optimum is where this curve bottoms out, which moves with $\alpha$, batch size and draft cost. At high batch, $\epsilon$ grows because verification tokens compete for real compute, pushing the optimum toward small $k$ or off.
+
+Take a hypothetical legal-drafting assistant on a 32B target with baseline TPOT 30 ms at moderate batch. A draft head costs 1.2 ms per proposed token and verification adds $\epsilon=0.04$ per token. Measured acceptance is $\alpha=0.62$. For $k=3$, expected tokens per step are $(1-0.62^4)/0.38\approx2.24$, step time is $30(1.12)+3.6=37.2$ ms, and effective TPOT is about 16.6 ms. For $k=5$, expected tokens rise to about 2.47, step time to 42 ms, TPOT to 17.0 ms, slightly worse. For $k=2$, tokens per step are 1.99, step time 34.8 ms, TPOT 17.5 ms. So $k=3$ is the sweet spot, a 1.8x latency improvement. Sensitivity to acceptance is sharp: if a new document type drops $\alpha$ to 0.45, $k=3$ yields 1.74 tokens per step and TPOT near 21.4 ms, still useful; at $\alpha=0.30$, tokens per step fall to 1.42 and TPOT is about 26 ms, barely better than baseline while consuming extra compute. If temperature rises for creative drafting, acceptance typically falls because the target distribution flattens, so a $k$ tuned on deterministic contract clauses misleads elsewhere.
+
+Tree speculation complicates the same maths: verifying several branches raises the chance that some continuation survives, but every branch token occupies scheduler budget and attention compute. The governing metric remains accepted tokens per unit step time, measured per route, not headline acceptance.
+
+Edge cases include logprob and structured-output requirements that constrain verification, draft vocabularies that tokenise numbers or citations differently from the target, and acceptance collapse on rare terminology precisely where accuracy matters most. Speculation also interacts with prefix caching and chunked prefill through the shared token budget, so enabling it can shift TPOT for non-speculative neighbours.
+
+Rules: if measured $\alpha$ on a route is below about 0.35, then disable speculation there or use a near-free n-gram proposer. If batch size regularly exceeds the point where decode becomes compute-bound, then shrink $k$ adaptively with concurrency. If draft cost exceeds roughly 10% of target step time per token, then demand high acceptance before enabling. If acceptance varies strongly by document type, language or temperature, then tune $k$ per segment and alert on acceptance drift after model updates. If structured output is required, then verify the combination explicitly, because constraint masking and speculative verification interact in implementation-specific ways.
+
+Acceptance measurement itself needs guarding against selection effects. Teams often benchmark speculation on prompts where the draft was trained or tuned, inflating $\alpha$ relative to live traffic, then enable it globally. Report acceptance by route, language, temperature band and output-length band from production sampling before rollout, and keep a small non-speculative control slice to compare TPOT honestly. If acceptance decays after a target-model update while draft artefacts stay fixed, then retrain or replace the proposer rather than raising $k$ to compensate.
+
+One more interaction is worth pricing: speculation increases KV writes per step because verified positions, including rejected ones, may allocate blocks that are then freed. Under tight KV space this churn can trigger preemptions that erase latency gains, so acceptance alone does not prove the feature healthy. If preemption rate rises after enabling speculation at fixed concurrency, then reduce $k$, cap speculative routes by KV headroom, or reserve block space for verification bursts.
+
+### Sources
+- [EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty](https://arxiv.org/abs/2401.15077)
+- [Fast Inference from Transformers via Speculative Decoding](https://arxiv.org/abs/2211.17192)
+
 ## Cheat sheet
 - Propose k tokens cheaply, verify in parallel, rejection-sample to preserve target distribution.
 - Speedup governed by acceptance α, k, draft overhead, batch size.

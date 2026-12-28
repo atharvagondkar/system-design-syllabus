@@ -74,6 +74,45 @@ Hypothetical: "Compare five vendors for our data platform" — the orchestrator 
 
 **Q: How is this different from a swarm?** A: Control never leaves the orchestrator; workers cannot route to each other. That gives a global plan and budget at the price of a central bottleneck.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Where the parallelism actually saturates
+
+Let a job split into $n$ worker slices, with serial orchestrator time $T_s$ (planning plus synthesis), mean worker time $T_w$, and concurrency cap $c$. Ignoring stragglers, makespan is approximately
+
+$$T(n,c) \approx T_s + \left\lceil \frac{n}{c} \right\rceil T_w + T_{\text{gap}}$$
+
+where $T_{\text{gap}}$ is any second round. The synthesis side imposes a harder ceiling than scheduling: if each worker returns $r$ tokens and the orchestrator can devote $S$ tokens to results after reserving space for its own reasoning and output, then $n \le S/r$. With $S = 60{,}000$ and $r = 4{,}000$, at most 15 reports fit. Raising $n$ therefore forces smaller $r$, trading depth per slice for breadth. Cost has the opposite shape: every worker repays a fixed brief-and-instructions overhead $h$, so total tokens grow as $n(h + w)$ for useful work $w$ per worker. The useful fraction $w/(h+w)$ is why slicing a 6k-token subtask behind a 3k-token brief is wasteful: a third of spend is repeated framing.
+
+Stragglers bend the curve further. If worker durations are independent with a 10% chance each of exceeding twice the median, the probability that at least one of $n$ workers is such a straggler is $1 - 0.9^n$: 41% at $n=5$, 65% at $n=10$, 88% at $n=20$. Parallel makespan is set by the maximum, not the mean, so wide fan-outs need per-worker deadlines and a policy for synthesising from $n-1$ results rather than waiting indefinitely for the last report.
+
+### Second example: auditing a monorepo migration
+
+Hypothetical: an orchestrator audits 12 services for a database-driver migration, one worker per service. Each worker uses 18k tokens and about 50 seconds; planning plus synthesis takes 35k tokens and 40 seconds. At concurrency $c=6$, workers run in two waves, giving roughly $40 + 2 \times 50 = 140$ seconds and $35 + 12 \times 18 = 251$k tokens. A single agent doing the same reading sequentially might use 150k tokens (no repeated briefs) but take about 10 minutes and risk losing early services from context.
+
+Sensitivity: drop concurrency to $c=3$ because of a provider limit and makespan rises to $40 + 4 \times 50 = 240$ seconds, while token cost is unchanged — concurrency buys latency, not efficiency. Alternatively keep $c=6$ but split each service in two ($n=24$, each worker 11k tokens because briefs repeat): tokens climb to $35 + 24 \times 11 = 299$k, four waves make latency worse at 240 seconds, and synthesis must reconcile 24 partial reports. Finer slicing only pays if it unlocks otherwise-idle concurrency or isolates a genuinely hard service.
+
+### Edge cases worth designing for
+
+- **Correlated slices:** if services share a library, twelve workers may each report the same root cause as twelve findings; deduplication keys (file path, symbol) must be part of the result schema.
+- **One slice dominates:** a service ten times larger than the rest sets makespan alone; split by measured size, not by organisational unit.
+- **Synthesis contradiction:** workers using different driver versions as reference produce incompatible recommendations; pin versions in every brief.
+- **Partial completion presented as coverage:** a worker that timed out on tests must return an explicit unknown, and synthesis must list unaudited services by name.
+- **Write conflicts during fixes:** read-only audit workers are safe in parallel, but remediation workers editing shared files need serialisation or disjoint file ownership.
+
+### Decision rules
+
+- If $n \times r$ would exceed the synthesis budget $S$, then shrink report size or add a summarisation layer; do not let truncation choose what survives.
+- If useful work per worker $w < 2h$, then merge slices until framing overhead falls below roughly a third of worker spend.
+- If p95 worker time exceeds $2\times$ the median, then set worker deadlines near p90 and synthesise with flagged gaps instead of blocking on the tail.
+- If slices share mutable state or a common dependency, then assign one owner for the shared part and make other workers read-only consumers of its report.
+- If a second gap round is proposed, then require it to name uncovered questions whose expected value exceeds another $n(h+w)$ spend; otherwise ship with stated uncertainty.
+
+### Sources
+
+- [Anthropic — How we built our multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)
+- [Anthropic — Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)
+
 ## Cheat sheet
 
 - Hub-and-spoke: orchestrator plans, briefs, budgets, synthesises; workers execute statelessly.

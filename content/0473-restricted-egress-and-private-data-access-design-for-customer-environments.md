@@ -81,6 +81,41 @@ The right posture is the strictest one the product can operate under without bre
 
 Time and name services are easy to forget: workloads still need trustworthy NTP, private DNS resolution, and certificate renewal inside the boundary, so the design includes internal time sources, split-horizon DNS zones, and a private certificate authority or pre-provisioned certificates with monitored expiry. A restricted-egress deployment that fails because certificates expired and renewal required the internet has confused strictness with fragility.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mirror freshness versus bandwidth
+
+Restricted egress turns artifact distribution into a synchronisation budget. If the internal registry mirror must receive $D$ GB of changed images weekly over a link or transfer window allowing $B$ Mbps for $H$ hours, feasibility requires
+
+$$
+\frac{8D}{3600\,H} \le B \quad\text{(Mbps)},\qquad T_{sync}=\frac{8D}{B}\ \text{seconds}
+$$
+
+A platform with $14$ container images averaging $1.9$ GB, rebuilt weekly with $35\%$ layer churn, changes about $9.3$ GB weekly. Over a $25$ Mbps allow-listed path that transfers in roughly $50$ minutes, fine for a nightly window. Sensitivity: adding a self-hosted model of $140$ GB changes the picture completely; even at $100$ Mbps the initial transfer needs about $3.1$ hours, and monthly model updates of similar size collide with change freezes. Delta updates, quantised weights, or shipping the model on encrypted media for first install become architectural choices, not optimisations. The same arithmetic governs log export: verbose agent traces at $60$ GB daily cannot leave through a $10$ Mbps reviewed channel, which caps at about $108$ GB daily before overhead and would consume most of it, forcing summarisation at source.
+
+### A second environment: pharmaceutical research platform
+
+Imagine a drug-discovery agent inside a pharmaceutical company's Azure tenant, reaching literature and compound data through private endpoints, with no public internet route. Research queries average $1{,}900$ daily, each retrieving about $40$ documents of $60$ KB, so internal retrieval traffic is roughly $4.6$ GB daily, trivial beside the compound database scans behind it. The sensitive flow is outbound: scientists want weekly exports of aggregated findings, reviewed by data governance, capped at $50$ MB per export. Designing the product around that cap means aggregation and redaction happen inside, with export manifests listing every field. Sensitivity: if query volume grows tenfold through automation, private-endpoint throughput still holds, but per-query audit logging at $25$ KB per query reaches $475$ MB daily and retention of seven years implies about $1.2$ TB of audit data, which must be budgeted and lifecycle-managed. If a new external literature source is approved, it enters through a one-way ingestion staging area with malware scanning, not by opening egress from the agent subnet.
+
+### Subtle leaks and breakages
+
+DNS tunnelling and overly permissive resolver forwarding can exfiltrate data in query names even when HTTP egress is denied, so resolver logs deserve the same review as firewall logs. Certificate revocation checks, licence beacons in third-party libraries, and crash-reporting SDKs create hidden dependencies that either fail noisily or, worse, succeed through an overlooked path. Private endpoints shift failure modes to DNS: a misconfigured private zone silently routes traffic to public endpoints or nowhere. Backup replication to another region may violate residency even when primary processing is compliant. Support screen-sharing sessions can become an unmonitored data channel unless contractually and technically constrained.
+
+### Egress thresholds
+
+- If weekly artifact churn cannot sync inside the approved window at $70\%$ of link capacity, then adopt delta updates or reduce image count before go-live.
+- If denied-egress attempts exceed a baseline of a few per day, then investigate as a security signal rather than tuning the allow-list reflexively.
+- If audit and trace volume would exceed the reviewed export channel, then summarise and redact inside the boundary by design.
+- If a dependency requires public DNS, revocation, or telemetry endpoints, then mirror or disable it explicitly in the deployment manifest.
+- If private-endpoint DNS resolution is not tested from every subnet, then block release; silent public routing is a residency breach.
+
+Key management follows the same boundary logic: customer-held keys with rotation tested inside the account prevent a vendor-side compromise from decrypting stored data, but they also create a failure mode where key-policy mistakes lock the product out of its own database, so break-glass key recovery must be rehearsed with the customer present.
+
+### Sources
+
+- [AWS PrivateLink VPC endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints.html)
+- [Google Cloud VPC Service Controls overview](https://cloud.google.com/vpc-service-controls/docs/overview)
+
 ## Cheat sheet
 
 - Classify every outbound dependency: eliminate, mirror, allow-list, optional.

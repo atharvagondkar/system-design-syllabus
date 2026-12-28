@@ -65,6 +65,38 @@ Hypothetical: a claims-processing assistant builds a 1,500-case golden set: 600 
 **Q: A case is ambiguous and annotators split?** A: Fix the rubric or split the case; persistent ambiguity means the product behaviour itself is undefined — escalate to policy owners.
 **Q: Can synthetic data replace production cases?** A: For coverage of rare combinations yes, after human filtering; for measuring real distribution performance, no.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Coverage cells multiply faster than budgets
+
+A coverage matrix with $I$ intents and $M$ modifiers has $IM$ cells. Requiring $r$ cases per cell implies $N=rIM$ before risk weighting. With 24 intents, 8 modifiers and $r=25$, the set already needs 4,800 cases. Full factorial coverage is usually impossible, so allocation should follow expected loss: cases in a cell reduce uncertainty roughly as $1/\sqrt{n_c}$, while harm scales with traffic share $w_c$ and severity $h_c$. A useful allocation heuristic is
+
+$$
+n_c \propto \sqrt{w_c h_c},
+$$
+
+which concentrates cases where uncertainty reduction buys the most risk reduction, rather than spreading them evenly. Label agreement needs similar care. Cohen's $\kappa=(p_o-p_e)/(1-p_e)$ can look low when one label dominates, because expected agreement $p_e$ is high. A set with $94\%$ raw agreement but $p_e=0.90$ yields $\kappa=0.40$, signalling that rare-class agreement, not overall diligence, is the problem. Contamination risk compounds through reuse: if each tuning round has even a $2\%$ chance of leaking a sealed case into prompts or training, after 30 rounds the chance at least one leak occurred is $1-0.98^{30}\approx45\%$. Access control is therefore a statistical safeguard, not bureaucratic decoration.
+
+### Multilingual banking chatbot, rebuilt by risk
+
+Consider a hypothetical banking assistant whose golden set has 2,400 cases across payments, cards, loans and account access in five languages. Traffic analysis shows one language is $18\%$ of conversations but only $4\%$ of cases, while fraud-adjacent card-freeze requests are $1\%$ of traffic and $3\%$ of cases. Applying $n_c\propto\sqrt{w_ch_c}$ with severity weights might move 260 cases toward the underrepresented language and keep card-freeze coverage high despite low traffic. Sensitivity to severity is instructive. If card-freeze severity weight rises from 5 to 20, its allocation multiplier doubles because $\sqrt{20/5}=2$, potentially crowding out loan-disclosure cases whose errors create regulatory exposure. The matrix must therefore cap any single cell and reserve minimums for regulated slices. Refresh dynamics also matter. If $8\%$ of cases become obsolete each quarter through policy or product changes, only $0.92^4\approx72\%$ of an untouched set remains current after a year. Replacing 200 cases quarterly costs, at a hypothetical USD 6 per fully adjudicated case, USD 1,200 per quarter, far less than misreading a release decision caused by stale labels. A sealed 400-case holdout refreshed semiannually provides the adaptive-overfitting check: tuning-set gains exceeding sealed gains by more than two points trigger investigation.
+
+### Contamination and decay in disguise
+
+Near-duplicates can contaminate without exact overlap when synthetic variants share account numbers, phrasing templates or solution structure with tuning examples. Public benchmark cases may enter through vendor model updates even if the team never trained on them. Labels decay when a fee schedule changes but expected answers still cite the old amount; version metadata must bind each case to policy effective dates. Sampling production failures overrepresents users who complain, underrepresenting silent abandonment. Expert-authored cases can encode one specialist's interpretation where policy is genuinely ambiguous, turning a product decision into a hidden label. Provenance fields should record source, policy version, author, language origin and whether the case was translated, because translated cases often lose ambiguity present in native phrasing.
+
+### Dataset governance rules
+
+- If a slice exceeds $10\%$ of traffic but holds under $5\%$ of cases, then rebalance before the next release gate.
+- If raw agreement is high but $\kappa$ is low due to prevalence, then report rare-class precision and recall instead of retraining annotators blindly.
+- If tuning gains exceed sealed-holdout gains by over two points, then freeze tuning against the main set and audit leakage paths.
+- If a case's policy version is superseded, then quarantine it until relabelled, even when models still pass it.
+- If any coverage cell lacks an owner and refresh date, then treat its cases as expired for gating purposes.
+
+### Sources
+- [Datasheets for Datasets](https://arxiv.org/abs/1803.09010)
+- [Data Cards Playbook](https://github.com/PAIR-code/datacardsplaybook)
+
 ## Cheat sheet
 - Golden = trusted labels + provenance + versioning; used for gating, not training.
 - Build from failures first, then stratified production, experts, filtered synthetic.

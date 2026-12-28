@@ -75,6 +75,28 @@ Subnet IP exhaustion from pod-IP networking; etcd/API limits hit by chatty contr
 
 **Q: Cost levers?** A: Bin-packing, spot/preemptible pools for stateless tiers, scale-to-zero node pools, right-sized requests (VPA recommendations), auto-tier premium weighed against ops time.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Consider a GPU batch-inference cluster as the second scenario, rather than the general microservice fleet sized earlier. It runs $60$ nodes, each with $4$ GPUs and $192$ GB RAM, serving offline scoring jobs that arrive in bursts after data pipelines finish. Pods request one GPU plus $24$ GB RAM, so memory permits eight pods per node while GPUs permit four; the binding resource is the accelerator, and half the RAM is stranded unless CPU-only sidecar work is co-scheduled. This resource-vector mismatch, not raw node count, determines whether auto-provisioning saves money.
+
+Bin-packing efficiency can be written per resource dimension:
+
+$$\eta=\min_d \frac{\sum_i r_{i,d}}{N\cdot C_d},\qquad N_{\text{surge}}=\left\lceil\frac{N}{1-f_{\text{unavailable}}}\right\rceil$$
+
+Suppose peak demand is $210$ GPU pods. At four per node, $53$ nodes suffice arithmetically; keeping $60$ gives $88\%$ GPU utilisation at peak. During a rolling upgrade that cordons $10\%$ of nodes, capacity falls to $216$ GPU slots, still above $210$ but with almost no room for a node failure. If one AZ holding a third of the fleet is lost, slots drop to $160$, queueing $50$ pods. Sensitivity to pod shape is severe: if a new model needs $40$ GB RAM per GPU pod, memory allows only four pods anyway, so nothing changes; at $56$ GB, only three pods fit, node count for the same peak jumps to $70$, and GPU utilisation per node falls to $75\%$ before any failure headroom.
+
+Auto tiers complicate this arithmetic in useful and dangerous ways. Provider-managed provisioning can select node shapes per pending pod, potentially mixing GPU types that fragment the fleet into pools too small for large jobs. A gang-scheduled training job needing $32$ GPUs simultaneously may wait while smaller inference pods backfill every gap, unless queues, priorities and preemption reserve contiguous capacity. Spot or preemptible GPU nodes add another dimension: a $5\%$ hourly interruption rate is tolerable for checkpointed scoring, but correlated reclamation during a regional capacity crunch can remove the burst pool exactly when pipelines finish. Pod IP consumption also matters in overlay versus VPC-native modes; $210$ pods is trivial, yet a neighbouring CPU cluster with $20{,}000$ pods can exhaust subnet addresses and block node joins for unrelated teams sharing address space.
+
+Upgrade mechanics deserve explicit rehearsal. Control-plane version skew, deprecated APIs removed in the target minor version, and GPU driver or device-plugin incompatibilities can stall node replacement midway, leaving a mixed fleet. PodDisruptionBudgets that are too strict prevent voluntary drains; too loose, and an upgrade evicts every replica of a stateful service at once. Autoscalers reacting to pending pods may also fight the upgrade surge logic, provisioning nodes that are immediately cordoned.
+
+Rules: if one resource dimension strands more than $30\%$ of another, then change pod shape or co-schedule complementary work before buying nodes. If gang jobs exceed $25\%$ of GPU hours, then reserve a dedicated pool with queue-based admission. If AZ loss leaves capacity below peak demand, then either accept documented queueing delay or spread pools deliberately, not accidentally. If auto-mode restrictions block required drivers, DaemonSets or topology controls, then run that pool in standard mode while keeping stateless services automatic. If upgrade surge plus one node failure breaches capacity, then raise surge headroom or schedule upgrades off-peak.
+
+Cost comparison needs the same resource-vector honesty. If auto-provisioned GPU nodes carry a hypothetical $12\%$ premium but raise GPU utilisation from $70\%$ to $85\%$ through better shape matching, effective cost per used GPU-hour falls despite the premium: $1.12/0.85\approx1.32$ versus $1/0.70\approx1.43$ in normalised units. If utilisation only reaches $75\%$, the premium loses. Measure utilisation per resource dimension over full pipeline cycles, including idle gaps between bursts, because peak-hour snapshots flatter every provisioning model. Scale-to-zero pools help only if node provisioning latency, often several minutes for GPU nodes with driver setup, fits inside the burst deadline.
+
+### Sources
+- [Amazon EKS Auto Mode](https://docs.aws.amazon.com/eks/latest/userguide/automode.html)
+- [GKE Autopilot overview](https://cloud.google.com/kubernetes-engine/docs/concepts/autopilot-overview)
+
 ## Cheat sheet
 
 - Auto tiers: EKS Auto Mode, GKE Autopilot, AKS Automatic — provider owns nodes + core add-ons.

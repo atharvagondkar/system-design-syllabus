@@ -80,6 +80,37 @@ The common failure is choosing refactor for everything, which converts a migrati
 
 **Q: When is retain the right answer?** A: Latency to local equipment, residency or air-gap rules, or a system near end-of-life where migration spend cannot be recovered.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Payback horizon decides the R, application by application
+
+For one application, compare rehost and refactor over horizon $H$ years. Refactor costs extra effort $\Delta E$ up front, saves $\Delta r$ per year in run cost, and adds velocity value $v$ per year (faster change, fewer incidents). It pays when
+
+$$H \, (\Delta r + v) > \Delta E \qquad\Longleftrightarrow\qquad H^{*} = \frac{\Delta E}{\Delta r + v}$$
+
+with $H^{*}$ the break-even horizon. Discounting and dual-run costs push $H^{*}$ out; a hard data-centre exit date caps $H$ effectively, because refactor value arriving after the lease ends does not help meet it. Strangler-fig slicing has its own rate equation: if the monolith has $K$ capabilities and each slice takes $t$ weeks including data sync and shadow validation, total migration is $K t$ only if slices are independent; coupling adds a coordination term that grows with the number of slices simultaneously in flight, which is why parallelism beyond two or three slices often slows the programme. Dual-run cost is the integral of running both sides, so every month of slice slippage costs the full dual-run rate, not a fraction.
+
+### Second example: a hospital group's application portfolio
+
+Hypothetical: a hospital group must exit its data centre in $24$ months and assesses three systems. The rostering application: refactor extra effort $\Delta E = $ USD 380k, run saving $\Delta r = $ USD 40k/yr, velocity value $v = $ USD 25k/yr, so $H^{*} = 380/65 \approx 5.8$ years — rehost it. The patient-portal: $\Delta E = $ USD 520k, $\Delta r = $ USD 90k/yr from elasticity, $v = $ USD 160k/yr from release velocity on a differentiating product, $H^{*} \approx 2.1$ years — refactor, but slice it strangler-style so the exit deadline is not hostage. The billing engine: licence terms make cloud cores cost USD 210k/yr more unless replatformed onto a managed database, flipping $\Delta r$ negative for pure rehost; replatform effort USD 140k with saving USD 120k/yr gives $H^{*} \approx 1.2$ years. Sensitivity: if velocity value for the portal is really USD 60k/yr because releases are gated by clinical approval anyway, $H^{*}$ stretches to $3.5$ years and replatform-then-refactor-later wins; if dual-run for the portal slips six months at USD 28k/month, that is USD 168k added to $\Delta E$, moving $H^{*}$ to about $2.8$ years. Velocity value is the softest number in the room and the one that flips decisions, so evidence it from release history.
+
+### Migration traps with teeth
+
+Change data capture lag during cutover weekends turns a planned four-hour window into an open-ended one. Shadow-traffic comparison that checks status codes but not monetary totals misses rounding and tax-rule divergences. Rehosted systems keep on-premises assumptions: static IPs, licence dongles, batch jobs expecting local file shares. Wave plans that move applications without their integration partners create temporary interfaces that become permanent. Retire candidates turn out to feed one quarterly regulatory report. Refactor slices that share a database with the monolith indefinitely are a distributed monolith, not progress.
+
+### Decision rules
+
+- If $H^{*}$ exceeds the facility-exit horizon, then rehost or replatform now and schedule refactor as a separate, later decision.
+- If velocity value $v$ is asserted without release-frequency evidence, then halve it and re-run the comparison before approving refactor.
+- If dual-run has no funded end date, then do not start the wave; open-ended dual-run is the most expensive pattern.
+- If a strangler slice shares write access to legacy tables after cutover, then it is not cut over; enforce single-writer per capability.
+- If licence cost on cloud shapes is unverified, then block the wave plan until the vendor confirms terms in writing.
+
+### Sources
+
+- [AWS migration strategies prescriptive guidance](https://docs.aws.amazon.com/prescriptive-guidance/latest/strategy-migration/migration-strategies.html)
+- [Microsoft Azure Migrate overview](https://learn.microsoft.com/en-us/azure/migrate/migrate-services-overview)
+
 ## Cheat sheet
 
 - 7 Rs: retire, retain, rehost, relocate, replatform, repurchase, refactor.

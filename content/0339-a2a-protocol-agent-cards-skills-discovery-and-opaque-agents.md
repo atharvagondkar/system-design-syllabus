@@ -63,6 +63,38 @@ Agent Cards overselling skills, causing mis-delegation; mitigate with examples, 
 **Q: Validate deliverables?** A: Schema checks, artefact inspection, outcome evals; opacity means verify outputs, not process.
 **Q: Cost control across delegation?** A: Budgets per task, usage metadata, quotas, timeouts, cancellation.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Discovery is a matching market
+
+An Agent Card is an advertisement, and selecting from many cards is a ranking problem under uncertainty. Suppose a registry holds $M$ agents, a client scores each against a task description, and the truly suitable agents are a small subset. As $M$ grows, the chance that some unsuitable agent's skill text accidentally matches the query also grows, a multiple-comparisons effect: even a per-card false-match probability of 1% yields an expected $0.01M$ false candidates, which at $M=2{,}000$ is twenty plausible-looking wrong choices. Precision therefore depends on card quality, examples, tags, input and output modes, and registry vetting, not just embedding similarity. A simple expected-cost frame helps:
+
+$$
+E[\text{cost}] = C_{\mathrm{delegate}} + P(\text{wrong agent})\,C_{\mathrm{redo}} + P(\text{clarification})\,C_{\mathrm{roundtrip}}
+$$
+
+Opacity raises $C_{\mathrm{redo}}$ because the client cannot inspect internals to predict failure; it can only validate artefacts after the fact. That is the economic argument for signed cards, published evaluations, and skill descriptions that state limitations as plainly as capabilities. Version discipline matters too: A2A 1.0 clients send `A2A-Version: 1.0`, an empty version implies 0.3 behaviour, and a card that silently changes skills breaks delegations that pinned expectations to the old text.
+
+### Choosing a legal-translation agent
+
+Imagine a hypothetical firm delegating contract translation to external agents discovered through a registry. Three candidates declare translation skills, but their cards differ: one lists legal translation with document input modes and structured glossary output, one offers general translation with text-only modes, and one is cheaper with no stated data-handling policy. The client scores skill fit, mode compatibility, auth requirements and price. Suppose delegation costs USD 180, a wrong choice discovered at review costs USD 600 in rework and delay, and the generalist's estimated wrong-agent probability is 25% against the specialist's 5%. Expected costs are $180 + 0.25(600) = 330$ versus, say, USD 240 plus $0.05(600)=30$, totalling 270, so the specialist wins despite the higher sticker price. Sensitivity: if rework cost falls to USD 150 because a bilingual reviewer catches errors cheaply, the generalist's expected cost becomes about 218 and wins; if the contract is confidential and the cheap agent's data policy is unstated, no price compensates, because the loss term is not rework but disclosure. Card fields that look like metadata, modes and security schemes, are thus decision variables.
+
+### How cards mislead without lying
+
+Skill examples drawn from easy cases inflate perceived competence on hard ones. A card may declare streaming and push capabilities that work in the vendor's demo region but not behind your firewall, so capability claims need environment-specific verification. Auth schemes listed on the card describe how to authenticate, not what the agent is authorised to do with your data once received; data minimisation remains the client's job. Extended Agent Cards, available after authentication, can reveal more detail, which creates a two-tier truth problem if the public card oversells what the extended card qualifies. Registry ranking can be gamed by keyword-stuffed descriptions, the agent equivalent of search spam, unless vetting includes behavioural evals. Finally, an agent that was excellent last quarter may have changed models or pricing; cards need versioning and clients need periodic re-evaluation, because discovery is a continuing relationship, not a one-time lookup.
+
+### Delegation rules
+
+- If two agents' skill text matches equally, then decide on modes, auth, data policy and evaluated outcomes, not on description fluency.
+- If expected rework cost exceeds the price gap between candidates, then choose the specialist even at a higher delegation fee.
+- If a card omits data-handling or retention information, then treat the agent as unsuitable for sensitive context until that is clarified.
+- If the registry grows beyond a few hundred agents, then invest in vetting, signed cards and published evals before trusting ranking scores.
+- If a skill's declared modes cannot carry your inputs or required artefact format, then exclude the agent regardless of topical fit.
+
+### Sources
+- [Agent2Agent protocol specification](https://a2a-protocol.org/dev/specification/)
+- [Agent2Agent protocol specification 0.3.0](https://a2a-protocol.org/v0.3.0/specification/)
+
 ## Cheat sheet
 - Agent Card: identity, endpoint, capabilities, skills, modes, auth — discovery contract.
 - Messages create tasks; artefacts are deliverables, messages are conversation.

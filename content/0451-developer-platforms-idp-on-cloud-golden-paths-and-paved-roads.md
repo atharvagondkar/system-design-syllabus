@@ -80,6 +80,37 @@ Platform as mandate without usability, breeding shadow infrastructure; templates
 
 **Q: Success metrics?** A: Lead time, deployment frequency, time-to-first-deploy, golden-path adoption, developer satisfaction, incident rate on vs off path.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Break-even adoption, derived rather than asserted
+
+Treat the platform as a fixed-cost asset whose return scales with the share of services actually on the paved road. Let $F$ be annual platform cost (team, tooling, licences), $N$ the service count, $a$ the adoption fraction, $s$ the engineer-hours saved per adopted service per year across provisioning, upgrades, audits and incident toil, and $w$ the loaded hourly cost. Net value is
+
+$$V(a) = a \cdot N \cdot s \cdot w - F, \qquad a^{*} = \frac{F}{N \cdot s \cdot w}$$
+
+where $a^{*}$ is break-even adoption. The derivation exposes the usual planning error: quoting $s$ from a pilot of enthusiastic teams, then assuming $a \approx 1$. Both inputs are endogenous — $s$ falls as reluctant, atypical services are forced on, and $a$ stalls where the path fits poorly. A second mechanism is queueing at the platform team itself: if $ \lambda$ requests per week arrive for path exceptions and each takes $1/\mu$ weeks of platform effort, utilisation $\rho = \lambda/\mu$ above roughly $0.8$ makes exception lead time explode nonlinearly, which teams experience as "the platform is slow" and route around. Staffing the exception queue is therefore part of capacity planning, not an afterthought.
+
+### Second example: a 60-service fintech, sensitivity on adoption
+
+Hypothetical: a payments firm runs $N = 60$ services, platform team of four costing USD 720k per year fully loaded plus USD 80k tooling, so $F = 800$k. Measured savings are $s = 140$ hours per service-year (environment requests, base-image patching, audit evidence, dashboard upkeep) at $w = $ USD 95 per hour, worth USD 13.3k per adopted service. Break-even is $a^{*} = 800 / (60 \times 13.3) \approx 1.00$ — the platform only just pays for itself at full adoption, a red flag the original business case, which assumed 200 services, concealed. Sensitivity: if template automation raises $s$ to 220 hours by absorbing certificate rotation and dependency upgrades, $a^{*}$ drops to $0.64$, comfortably reachable; if adoption plateaus at $0.55$ because 27 services need GPU or vendor runtimes, value is $0.55 \times 60 \times 13.3 - 800 \approx -$USD 361k per year, and the correct move is shrinking $F$ (buy the portal, keep two engineers on modules) rather than mandating migration. Note the asymmetry: $V$ is linear in $a$ but $s$ is not, since the last services onboarded are precisely the awkward ones.
+
+### Where paved roads crack
+
+Template generation without a module-dependency mechanism freezes each service at its birth version, so a critical base-image fix becomes 60 manual pull requests. Scorecards gamed by owners marking themselves compliant destroy the signal leadership reviews. Preview environments per pull request can quietly become the largest non-production cost line if they lack TTLs and shared data fixtures. A golden path that pins one runtime version forces big-bang upgrades across the estate. Catalogue ownership data decays when reorganisations are not wired into it, misrouting pages during incidents. Finally, measuring deployment frequency alone rewards trivial changes; pair it with change-failure rate per path version.
+
+### Decision rules
+
+- If projected $a^{*}$ exceeds $0.7$ under conservative $s$, then buy commodity portal/scaffolding and build only modules encoding your compliance rules.
+- If exception-queue utilisation $\rho$ stays above $0.8$ for a quarter, then either staff up or widen the path; do not tighten mandates.
+- If a service class exceeds $15\%$ of the estate and cannot use the path, then fund a second supported path instead of permanent exceptions.
+- If median time-to-first-deploy exceeds one working day, then fix vending and identity before adding catalogue features.
+- If a path version is more than two majors behind on over $20\%$ of services, then ship automated upgrade pull requests before releasing new features.
+
+### Sources
+
+- [AWS Control Tower Account Factory documentation](https://docs.aws.amazon.com/controltower/latest/userguide/account-factory.html)
+- [Microsoft Azure landing zone design areas](https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/)
+
 ## Cheat sheet
 
 - IDP = catalogue + templates + environments + golden-path runtime + observability defaults.

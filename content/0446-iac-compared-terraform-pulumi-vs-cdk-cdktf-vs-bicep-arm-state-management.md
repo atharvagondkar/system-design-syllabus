@@ -79,6 +79,38 @@ Local state files committed to git; one mega-state for the whole estate; apply f
 
 **Q: Drift response?** A: Detect nightly, classify (emergency fix vs unauthorised), codify or revert within SLA, alert on security-relevant drift immediately.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Plan time, graph width, and lock contention
+
+IaC engines walk a dependency graph; apply time is bounded below by the critical path, not total resource count. With parallelism $P$ (Terraform's default graph walk is commonly tuned around $10$ concurrent operations) and per-resource API latency $t_i$,
+
+$$T_{apply} \ge \max\left(\text{critical path},\; \frac{\sum_i t_i}{P}\right), \qquad \Pr[\text{lock wait}] \approx \frac{\text{applies/day} \times T_{apply}}{86{,}400}$$
+
+The second relation explains state-splitting quantitatively: one shared state applied $30$ times/day with $12$-minute applies is locked $360$ minutes/day, so a random emergency change has roughly a $25\%$ chance of queueing behind someone else's apply. Splitting into $10$ component states cuts each lock's busy fraction roughly tenfold and shrinks blast radius, at the cost of cross-state references that must be versioned like APIs. Bicep/ARM and CloudFormation avoid file-state locking because the cloud service holds state, but they substitute deployment-scope and stack-operation serialisation; the contention moves, it does not vanish. Pulumi and CDK add a compile/synthesis step whose nondeterminism (timestamps, map iteration order) can produce phantom diffs that erode trust in plans.
+
+### Second example: multi-account network rollout
+
+Imagine a hypothetical platform team rolling a firewall-rule change to $140$ AWS accounts plus $30$ Azure subscriptions. As one Terraform state, the plan touches $1{,}900$ resources, takes $25$ minutes, and a single failed account blocks the rest; applied as per-account states from a pipeline matrix, each apply touches about $14$ resources and finishes in $90$ seconds, so $170$ applies at parallelism $20$ complete in roughly $13$ minutes with failures isolated per account. Sensitivity: if the change instead touches a shared transit-gateway state that every account depends on, that one state becomes the critical path and its $18$-minute apply gates the whole rollout no matter how the rest is sharded — dependency topology, not state count, sets the floor. Drift compounds the picture: if console edits touch $2\%$ of resources monthly, a $1{,}900$-resource state shows about $38$ drifted resources per plan, burying the intended change in noise, whereas per-account states surface drift where the owning team can act on it.
+
+### Failure modes in state itself
+
+State files contain sensitive values in plaintext-equivalent form, so backend access is effectively secret access. A force-unlock during a genuinely running apply can interleave two writers and corrupt state lineage. Renaming a module without moved blocks plans a destroy-and-recreate of production resources that looks innocuous in a long plan. Provider upgrades can change default arguments, producing diffs across hundreds of resources that nobody intended. Importing resources without matching configuration generates perpetual diffs that train teams to ignore plan output — the most dangerous cultural failure in IaC.
+
+### Decision rules
+
+- If a state's lock is busy more than $10\%$ of the working day, then split it by component or environment before adding more resources.
+- If a plan routinely exceeds $200$ resource changes, then shard the state or stage the rollout; reviewers cannot meaningfully approve larger diffs.
+- If drift exceeds $1\%$ of resources monthly, then enforce preventive policy and nightly drift alerts before expanding IaC coverage.
+- If a module change renames resources, then require moved/import blocks and a plan showing zero destroys as a merge gate.
+
+Module supply-chain hygiene mirrors application dependencies. Pin module and provider versions, review changelogs for major bumps, and mirror critical modules internally if registry availability is a concern. A provider release that changes a default — public access, encryption, logging — can alter hundreds of resources on the next plan, so provider upgrades deserve their own pull request with plan review, separate from feature changes. Treat the plan output of a provider bump as a security review, because in effect it is one: defaults are policy, whether or not anyone voted on them.
+
+### Sources
+
+- [HashiCorp Terraform state documentation](https://developer.hashicorp.com/terraform/language/state)
+- [Azure Bicep overview](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/overview)
+
 ## Cheat sheet
 
 - Terraform/OpenTofu multi-cloud; Pulumi code-first; CDK→CloudFormation; Bicep→ARM.

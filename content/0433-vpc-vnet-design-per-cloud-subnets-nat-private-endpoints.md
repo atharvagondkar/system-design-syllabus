@@ -78,6 +78,30 @@ Overlapping CIDRs discovered during peering or acquisition; subnets too small fo
 
 **Q: Micro-segmentation approach?** A: Security groups/NSGs referencing groups not CIDRs, network policies in Kubernetes, identity-aware proxies for admin access; zero standing inbound rules.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A second network design problem is a data platform whose workers call one external API aggressively, exposing NAT port exhaustion rather than subnet size. Each NAT gateway public IP offers $65{,}536$ ports per destination IP, protocol and destination port combination. If $2{,}000$ workers each open $40$ concurrent connections to the same API endpoint, demand is $80{,}000$ simultaneous port mappings, exceeding one NAT IP's capacity for that destination. Connections then fail intermittently with allocation errors that look like flaky upstream behaviour.
+
+Port demand follows concurrency, which follows latency:
+
+$$P=\lambda_{\text{conn}}\cdot T_{\text{hold}},\qquad N_{\text{NAT IPs}}=\left\lceil\frac{P}{65{,}536\cdot u_{\text{safe}}}\right\rceil$$
+
+If workers open $500$ new connections/s and each mapping is held $180$ seconds including idle timeout, $P=90{,}000$, requiring two NAT IPs at a safe utilisation $u_{\text{safe}}=0.7$. Sensitivity is dominated by hold time: connection reuse through keep-alive pools can cut new-connection rate tenfold, collapsing port demand without buying addresses. Conversely, an API that closes connections aggressively forces churn and multiplies mappings. Private endpoints remove this traffic from NAT entirely for cloud services, which is a capacity argument for PrivateLink-style access beyond the security argument.
+
+Address planning has a similar hidden multiplier with IPv6 transition and secondary CIDR ranges. A VPC allocated a $/16$ has $65{,}536$ addresses; three AZs with private subnets of $/19$ consume $24{,}576$, public and data subnets perhaps another $6{,}144$, leaving room to grow. But if Kubernetes pod networking, endpoint ENIs and a future second cluster each demand $/19$ blocks per AZ, the $/16$ exhausts in one expansion cycle. Adding secondary CIDR ranges later works only if they were reserved in IPAM and do not collide with on-premises or peered ranges; retrofitting overlapping space is where mergers stall.
+
+Private DNS failure modes deserve a drill, not a diagram. If endpoint DNS zones are linked to the hub but not to a new spoke, workloads resolve public addresses, route via NAT, and either fail policy checks or silently bypass private access. DNS query volume also scales: $20{,}000$ pods each resolving service names every $30$ seconds generate about $667$ queries/s before retries, enough to matter for resolver endpoint sizing and for cache TTL decisions inside applications.
+
+Rules: if NAT port utilisation toward one destination exceeds $60\%$, then add NAT IPs or enforce connection reuse. If a cloud service offers private endpoints, then route that traffic privately before scaling NAT. If forecast IP consumption exceeds $70\%$ of a VPC range within two years, then allocate larger or secondary ranges from IPAM now. If a new spoke is created, then verify private DNS resolution from inside it before workloads deploy. If egress destinations are few and known, then allowlist them at the firewall rather than permitting general internet access.
+
+Egress cost modelling belongs in the same review. If workers send $30$ TB/month through NAT to external APIs, per-GB NAT processing charges can exceed the hourly gateway cost by an order of magnitude, and private endpoints or VPC peering to the provider may be cheaper as well as safer. Conversely, centralising egress through a hub firewall adds cross-AZ traffic charges on every gigabyte. Model three paths — local NAT per AZ, centralised hub egress, private endpoints where available — with real traffic volumes per destination. The cheapest topology on a diagram is often the most expensive once data-processing charges are multiplied by actual flows.
+
+Flow logs close the loop on these calculations. Sampling NAT and VPC flow records by destination reveals which external endpoints consume ports and egress budget, often surprising teams who assumed traffic was mostly internal. Review top destinations monthly, because a new SaaS integration or telemetry exporter can change egress economics overnight. When a destination grows beyond a threshold, evaluate private connectivity or peering for that single flow rather than redesigning the whole network; targeted fixes beat wholesale topology changes.
+
+### Sources
+- [What is Amazon VPC](https://docs.aws.amazon.com/vpc/latest/userguide/what-is-amazon-vpc.html)
+- [Google Cloud VPC overview](https://cloud.google.com/vpc/docs/vpc)
+
 ## Cheat sheet
 
 - GCP VPC global; AWS/Azure regional. IPAM-governed, non-overlapping CIDRs.

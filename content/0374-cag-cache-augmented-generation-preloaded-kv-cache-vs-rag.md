@@ -77,6 +77,39 @@ Hypothetical: a support assistant over a 300k-token product documentation set th
 
 **Q: Can CAG and RAG combine?** A: Yes — preload stable core knowledge in cache, retrieve volatile or huge tail content per query.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Decode cost, not prefill, is the recurring bill
+
+CAG discussions emphasise amortised prefill, but every generated token attends over the whole cached corpus. With corpus length $L$ tokens, question $q$, and answer $a$, per-query attention work scales as
+
+$$
+W_{\text{CAG}} \approx a (L + q) + \text{prefill}(q), \qquad W_{\text{RAG}} \approx a (k c + q) + \text{prefill}(k c)
+$$
+
+for $k$ retrieved chunks of $c$ tokens. When $L = 400{,}000$ and $kc = 4{,}000$, decode attention per token is roughly a hundredfold larger under CAG; KV-cache reads from memory bandwidth, not arithmetic, usually bind first, so tokens-per-second falls accordingly. KV memory sets the other wall: bytes per token $= \text{layers} \times \text{kv\_heads} \times \text{head\_dim} \times 2 \times b$. A model with 80 layers, 8 KV heads, head dim 128, fp16 storage gives $80 \times 8 \times 128 \times 2 \times 2 \approx 328$ KB per token; a 400k-token corpus then needs about 131 GB of KV cache — beyond one GPU, forcing fp8 quantisation (about 65 GB), tensor-parallel sharding, or CPU-tiered cache with slower decode. Edit position matters too: changing token position $x$ in the corpus invalidates cache from $x$ onward, so an edit at 10% depth costs 90% of a rebuild, while appends cost almost nothing.
+
+### A second example: per-client contract review
+
+Hypothetical: a law firm preloads each client's contract set, averaging 180,000 tokens, and lawyers ask about 40 questions per client per week. Prefill amortisation is excellent: one 180k prefill serves 40 questions. The binding constraints are elsewhere. Holding caches for 60 active clients at roughly 59 GB each in fp16 is impossible; fp8 halves that to about 30 GB per client, still forcing an eviction policy where only a handful of client caches stay resident and others reload from CPU RAM or disk, adding tens of seconds on first question after eviction. Sensitivity: if questions per client fall to 4 per week, prefill amortisation weakens and RAG over the same contracts — indexing once, retrieving per question — wins on cost while losing some cross-clause synthesis quality. If contracts are amended mid-matter with edits early in the corpus, cache invalidation repeatedly destroys the amortisation; structuring the preload so volatile documents sit at the end converts most edits into cheap suffix recomputes.
+
+### CAG-specific hazards
+
+Lost-in-the-middle dilution grows with $L$: visibility is not attention, and facts buried mid-corpus are recalled less reliably than identical facts near the edges, so corpus ordering becomes a quality lever. Citation weakness is structural — without chunk boundaries and IDs woven into the preload, answers cannot point to sources, failing audit needs. Cache sharing across tenants is a confidentiality hazard if prefix-cache reuse crosses trust boundaries; salting or isolation per tenant is required. Model or tokenizer upgrades invalidate every cache simultaneously, creating a rebuild thundering herd. Quantised KV caches trade recall subtly: fp8 or int8 KV can degrade exact-number recall in long corpora, which matters precisely in contract and financial settings. Finally, a stale cache answers with full confidence from superseded text, and nothing in the generation signals the vintage unless version markers are preloaded and cited.
+
+### Decision rules
+
+- If $L$ exceeds roughly 50 times the RAG context $kc$ and decode latency matters, then measure tokens-per-second at full $L$ before committing to CAG.
+- If KV bytes for the corpus exceed about half of available accelerator memory, then quantise KV, shard, or shrink the preload to a stable core plus retrieval.
+- If edits land early in the corpus more than rarely, then order volatile material last or choose RAG; invalidation will eat the amortisation.
+- If per-tenant corpora multiply caches beyond resident capacity, then design eviction and reload latency explicitly, or share only the common prefix.
+- If citations are mandatory, then embed section markers in the preload and verify citation accuracy, or stay with chunk-based retrieval.
+
+### Sources
+
+- [Don't do RAG: when cache-augmented generation is all you need](https://arxiv.org/abs/2412.15605)
+- [vLLM automatic prefix caching](https://docs.vllm.ai/en/v0.34.0/features/automatic_prefix_caching/)
+
 ## Cheat sheet
 
 - CAG: corpus prefilled once into KV cache; queries attend over everything.

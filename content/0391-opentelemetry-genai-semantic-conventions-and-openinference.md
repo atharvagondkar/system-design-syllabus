@@ -71,6 +71,32 @@ Migration strategy matters in practice: dual-emit old and new attribute names du
 **Q: How do you survive convention churn?** A: Pin versions in shared wrappers, translate at the collector, contract-test required attributes in CI.
 **Q: Metrics vs spans for tokens?** A: Both: metrics for aggregate cost/alerting with low-cardinality labels, spans for per-task attribution and forensics.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Capacity is an attribute-design problem
+
+Treat a trace as a billable data structure before treating it as a debugging aid. If a service emits $S$ spans per task, each span carries $A$ attributes averaging $b$ encoded bytes, and the collector retains a fraction $r$ after sampling, daily retained volume is approximately
+
+$$
+V_{\text{day}} \approx N_{\text{tasks}}\,S\,r\,(c_{\text{span}}+A b)+V_{\text{content}},
+$$
+
+where $c_{\text{span}}$ covers ids, timestamps, names and status. The convention choice enters through $A$ and $V_{\text{content}}$: standard metadata is compact and predictable, whereas prompt and completion payloads dominate everything else. Metric cardinality has a sharper edge. A token-usage histogram labelled by provider, model, operation, feature and tenant tier multiplies series counts; adding a session or user identifier does not merely add storage, it makes the number of series grow with the user population, so aggregation stops compressing.
+
+Consider a hypothetical clinical dictation product handling 1.8 million notes per day. One note creates nine spans: workflow, retrieval, two model calls, three tools, a guardrail check and an export step. At roughly 700 bytes of metadata per span, unsampled metadata is $1.8\times10^6\times9\times700\approx11.3$ GB per day before replication and indexing. Enabling message content on only the two model spans, averaging 9 KB in and 1.2 KB out, adds about 36.7 GB daily, more than tripling ingest while contributing nothing to cost or latency dashboards. Sensitivity is asymmetric: halving span count saves 5.7 GB, but moving content capture from all traffic to a 2% diagnostic sample saves roughly 36 GB. Conversely, if average note length doubles, metadata barely moves while content volume doubles, so a budget approved on a pilot corpus silently expires.
+
+The same arithmetic governs migration. Dual-emitting two schemas for six weeks is not free: if legacy and standard attributes overlap on 60% of bytes, ingest rises by about that fraction on affected spans, and query layers may double-count tokens unless one schema is marked authoritative per service and date. A cutover ledger recording emitter version, convention version and authoritative attribute set prevents a finance dashboard from summing both copies during overlap.
+
+Edge cases are mostly accounting traps. Parent agent spans often aggregate child token usage; summing every span therefore double-counts. Cached input tokens may be a subset of total input tokens rather than an addition, and reasoning tokens may already sit inside output usage, depending on provider and convention version. Streaming calls can end with a partial usage record after client disconnect, embeddings have input but no generated output, and a retried HTTP attempt inside one logical operation should not look like two user tasks. Tool spans can also outlive their parent when asynchronous work continues after the response, producing orphaned traces that backends render misleadingly.
+
+Decision rules follow from those failure shapes. If a field is needed for cost, alerting or slicing, then emit it as a low-cardinality standard attribute or metric label and contract-test it. If a field identifies a person, session or document, then keep it off metric labels and pseudonymise it on spans. If content capture is enabled, then require a named purpose, redaction, short retention and a sampling rate justified by the volume equation. If two schemas coexist, then translate at the collector, declare one authoritative source for token sums, and set a removal date before dual emission begins.
+
+A subtler derivation concerns query correctness under schema evolution. Suppose 70% of traffic emits a renamed token attribute while 30% still emits the legacy name, and a dashboard sums only the new key. Reported tokens fall 30% overnight with no real change, and cost alerts fire on a bookkeeping artefact. The defence is a completeness metric: fraction of model spans carrying each required attribute, segmented by emitter version, with an alert when completeness drops below, say, 99%. If completeness falls, then treat token totals as untrusted until translation catches up, because a silent schema gap is indistinguishable from a genuine usage collapse in aggregate charts.
+
+### Sources
+- [OpenTelemetry GenAI semantic conventions repository](https://github.com/open-telemetry/semantic-conventions-genai)
+- [OpenInference semantic conventions specification](https://github.com/Arize-ai/openinference/blob/main/spec/semantic_conventions.md)
+
 ## Cheat sheet
 - Conventions standardise span/attribute names so traces are portable across frameworks/vendors.
 - OTel GenAI: gen_ai.* attributes, OTLP export, still stabilising — pin and translate.

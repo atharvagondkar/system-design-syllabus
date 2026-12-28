@@ -83,6 +83,37 @@ Unstructured logs without correlation IDs; metric labels with unbounded cardinal
 
 **Q: Observability for AI features?** A: Token, latency, cost, quality-score and guardrail metrics as first-class signals, joined by trace ID to infra telemetry.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Cardinality multiplies, sampling divides
+
+Metric storage scales with the number of distinct label combinations. For labels with cardinalities $c_1, c_2, \dots, c_k$, worst-case active series are
+
+$$S = \prod_{i=1}^{k} c_i$$
+
+so adding a tenant label with $2{,}000$ values to a metric already split by service ($80$), status ($5$) and region ($4$) jumps from $1{,}600$ series to a potential $3.2$ million — the multiplication, not any single label, is the hazard. Trace cost obeys the opposite lever: retained spans per second equal request rate $\times$ spans per trace $\times$ keep probability. Tail sampling changes the effective keep probability for interesting traces to near $1$ while holding the baseline low, but the collector must buffer complete traces for the decision window, so memory sizing is $\text{rate} \times \text{span size} \times \text{window}$; undersized buffers silently drop exactly the long, error-heavy traces the policy exists to keep. Log cost is simpler and crueller: bytes per request times request rate times retention days, with JSON field bloat acting as a hidden multiplier on every term.
+
+### Second example: a checkout platform's telemetry bill
+
+Hypothetical: an e-commerce platform serves $9{,}000$ requests per second at peak, averaging $4{,}000$. Each request emits $6$ log lines averaging $700$ bytes structured JSON: $4{,}000 \times 6 \times 700 \approx 16.8$ MB/s, about $1.45$ TB per day ingested. At a blended USD 0.35 per GB ingested and indexed, that is roughly USD 508 per day, USD 15k per month, before retention. Traces average $22$ spans of $1.2$ KB; full retention would be $4{,}000 \times 22 \times 1.2\text{ KB} \approx 105$ MB/s, clearly untenable, while $4\%$ head sampling plus tail-keep of errors ($0.6\%$ of requests) retains about $4.6\%$, near $4.9$ MB/s. Sensitivity: if a deploy adds request/response payload logging and line size doubles to $1.4$ KB, log cost doubles to USD 30k monthly with zero diagnostic gain; if health-check and load-balancer logs (here $38\%$ of lines) are sampled at $1\%$, ingestion falls to about $0.92$ TB per day and saves roughly USD 5.6k monthly. The collector buffer for a $30$-second tail window at peak needs $9{,}000 \times 22 \times 1.2\text{ KB} \times 30 \approx 7.1$ GB per collector shard — a number that must be provisioned, not discovered.
+
+### Edge cases in the pipeline itself
+
+Sampling decisions made per-service rather than per-trace fragment traces into useless partials. Clock skew across hosts makes span waterfalls lie about causality. Redaction applied in the backend instead of the collector means secrets already crossed the network and entered storage. Alert rules on sampled metrics undercount rare errors precisely when traffic is low. Retention tiers that delete logs at $14$ days while incident reviews run at $30$ days guarantee missing evidence. A single collector deployment for all clusters turns a telemetry outage into total blindness during the incident that caused it. Exemplar links from metrics to traces are cheap to keep and disproportionately valuable, because they connect an aggregate spike to one concrete request without a separate search. Deploy markers belong in the same unsampled category, since half of all incident timelines begin with a release.
+
+### Decision rules
+
+- If a proposed label has cardinality above $100$ or is user-derived, then put it in logs/traces as an attribute, never as a metric label.
+- If log ingestion per service exceeds $5\%$ of that service's compute spend, then require sampling, level or field reduction within one sprint.
+- If tail-sampling buffer memory cannot hold peak rate for the full decision window, then shard collectors before enabling the policy.
+- If an alert pages without a linked runbook and dashboard, then delete or downgrade it at the next monthly review.
+- If retention is shorter than the incident-review cycle plus $14$ days, then extend archive retention even if hot retention stays short.
+
+### Sources
+
+- [AWS Distro for OpenTelemetry introduction](https://aws-otel.github.io/docs/introduction)
+- [Microsoft Azure Monitor OpenTelemetry enablement](https://learn.microsoft.com/en-us/azure/azure-monitor/app/opentelemetry-enable)
+
 ## Cheat sheet
 
 - OpenTelemetry everywhere; backends CloudWatch/X-Ray, Monitoring/Trace, Azure Monitor/App Insights.

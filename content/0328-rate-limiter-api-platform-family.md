@@ -67,6 +67,26 @@ Limiter store outage taking the API down (no fail-open plan) or removing all pro
 ## Rubric & closing
 Strong answers pick token bucket/GCRA with reasoning, quantify the central-store hop, offer token leasing for scale, and separate metering from limiting. Closing: "Gateways enforce token buckets per key and endpoint tier, with counters in a sharded Redis using atomic scripts, or leased token chunks locally when latency demands. Responses carry limit headers and Retry-After, failure mode is chosen per endpoint class, and billing metering runs as its own accurate pipeline. The limiter adds milliseconds, not a single point of failure."
 
+## Deep dive — derivations, edge cases and decision rules
+
+Cost-weighted limiting needs a token price that tracks resource consumption. If request class $i$ consumes expected cost $c_i$ and a tenant receives budget rate $R$ cost units per second, admission follows a bucket whose refill is $R$ and whose debit is $c_i$:
+
+$$B(t)=\min\left(B_{max},\,B(t^-)+R\Delta t-c_i\right),\qquad \text{admit if }B(t^-)+R\Delta t\ge c_i$$
+
+The difficulty is that cost is often known only after execution, especially for generated tokens, search fan-out, or report size. Charging an estimate upfront and reconciling afterwards bounds abuse while preserving fairness, but reconciliation can drive a bucket negative and create debt. A maximum debit and a minimum charge prevent both free huge requests and death by tiny ones. Percentile cost, not mean cost, should set the estimate when tail requests dominate capacity.
+
+Consider an AI API with $3{,}000$ tenant keys and a shared inference fleet able to process $9$ million output tokens per minute. A standard tenant plan allows $60{,}000$ cost tokens per minute with burst to $120{,}000$. A short classification request debiting $200$ tokens permits $300$ requests per minute sustained, while a long report debiting $8{,}000$ permits only $7.5$ per minute. If estimates understate true cost by $25\%$ for report traffic, that tenant effectively receives $75{,}000$ tokens per minute and can crowd out others. Token leasing adds bounded error: if $40$ gateway nodes each lease $500$ tokens for a hot tenant, up to $20{,}000$ tokens may be spent beyond the central view before reconciliation, one third of the minute budget. Sensitivity improves by leasing smaller chunks to hot keys, at the price of more central calls; cold keys can lease larger chunks because contention is unlikely.
+
+Edge cases include clients splitting one job into many requests to exploit rounding, retries charged repeatedly for server failures, and streaming responses where the client disconnects after the model has done the work. Clock skew can refill buckets early on some nodes. A tenant may create many keys to multiply quotas unless limits also bind to the billing account. Emergency traffic from a hospital or payment provider may deserve priority, but priority without a separate capacity reservation merely steals from others unpredictably. Returning exact remaining budget can help attackers time bursts, while returning nothing harms legitimate client pacing.
+
+Make the accounting explicit. If request cost varies by more than an order of magnitude, then use cost-weighted debits rather than request counts. If post-hoc reconciliation can create large debt, then reserve the $95$th-percentile estimate upfront and refund the difference. If leased-token error exceeds a small fraction of a tenant's budget, then shrink leases for hot keys or check centrally. If server errors caused the retry, then do not debit the retry against the tenant. If many keys map to one payer, then enforce both per-key and per-account buckets so key creation cannot manufacture quota.
+
+Fairness under overload needs a policy beyond per-tenant buckets. If the inference fleet saturates, admitting requests strictly by arrival lets a tenant with many parallel clients capture capacity even inside its token budget, while interactive users wait behind batch reports. Weighted fair queueing by tenant class, with separate queues for interactive and batch work, protects latency-sensitive traffic. In the AI API example, reserving $70\%$ of the $9$ million tokens per minute for interactive requests leaves $2.7$ million for batch, which can be delayed or priced lower. Sensitivity depends on burst correlation: month-end reporting can make many tenants batch simultaneously, so admission should consider queue delay, not only bucket balance. Return a clear signal distinguishing rate limiting from capacity shedding, because clients should retry the former after a short interval and reschedule the latter. Metering must record admitted, rejected, and shed work separately for billing disputes.
+
+### Sources
+- [RFC 6585 additional status codes](https://www.rfc-editor.org/rfc/rfc6585)
+- [Envoy rate limit filter](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/rate_limit_filter)
+
 ## Cheat sheet
 - Token bucket: refill rate = sustained limit, bucket size = burst; GCRA equivalent.
 - Central counters accurate but a hop + dependency; token leasing bounds error.

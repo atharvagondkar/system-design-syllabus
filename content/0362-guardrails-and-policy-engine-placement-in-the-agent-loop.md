@@ -74,6 +74,39 @@ Hypothetical: a finance-operations agent can read invoices and initiate payments
 
 **Q: How is policy maintained?** A: Declarative, versioned, tested like code, decisions logged; policy changes reviewed separately from agent changes.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Compounding false positives set the placement budget
+
+Every guardrail has two error rates, and in a loop they compound differently. Suppose an agent makes $n$ tool calls per task and each pre-tool check falsely blocks a legitimate call with probability $f$. The chance a clean task survives untouched is
+
+$$
+P_{\text{clean}} = (1-f)^{n} \approx e^{-nf}
+$$
+
+so $f=0.01$ with $n=40$ calls already interrupts about 33% of legitimate tasks, while $f=0.001$ interrupts about 4%. This is why deterministic policy with near-zero false positives belongs on the hot path, and fuzzy classifiers — whose $f$ is rarely below 1% — belong at input and output, where they fire once per task. The mirror calculation governs missed attacks: if an injection must pass $k$ independent layers each with detection rate $d_i$, escape probability is $\prod_i (1-d_i)$; three mediocre layers at $d=0.7$ give $0.027$, better than one excellent layer at $d=0.95$ giving $0.05$, provided the layers are genuinely independent rather than three prompts sharing the same blind spot. Latency adds linearly across placements on the critical path, so the budget equation is $L = L_{\text{input}} + n(L_{\text{pre}} + L_{\text{post}}) + L_{\text{output}}$, which punishes anything model-based inside the $n$ term.
+
+### A second example: data-export agent in a SaaS product
+
+Hypothetical: a customer-success agent may export account data to CSV, email summaries externally, and update CRM fields — 25 tool calls per task on average. Input screening uses a 40 ms classifier; pre-tool policy is an embedded rules engine at 2 ms per call; post-tool scanning for secrets runs regex plus entropy checks at 8 ms; output review is a small model judge at 600 ms, once. Added latency is $40 + 25(2+8) + 600 = 890$ ms per task, acceptable against a 20-second task. Sensitivity: moving the model judge to pre-tool position, a design teams propose for "smarter" checks, adds $25 \times 600 = 15$ seconds and, at a plausible 2% false-block rate, stalls roughly $1-(0.98)^{25} \approx 40\%$ of clean tasks. Conversely, dropping post-tool scanning saves only 200 ms but removes the layer that catches a poisoned CRM note instructing the agent to email the export to an external address; pre-tool policy still blocks that send because the recipient domain is not allowlisted, illustrating why the deterministic gate is the load-bearing wall.
+
+### Where placements break
+
+Policy engines fail open through timeouts, stale data bundles, and attribute gaps: if the tenant tier attribute is missing and the rule treats absence as permissive, the check is decorative. Input classifiers are evaded by encoding, translation, and multi-turn gradual escalation, none of which a single-turn screen sees. Post-tool scanners miss secrets split across chunks or base64-wrapped, and over-redact legitimate identifiers until users route around the agent. Output guardrails cannot undo a tool call that already sent the email. Approval routing inside policy creates its own hazard when approvers see only the policy's summary rather than exact arguments. Finally, policy written against tool names rather than capabilities breaks when a new tool offers the same capability under a fresh name and inherits no rules.
+
+### Decision rules
+
+- If an action is irreversible or leaves the trust boundary, then gate it pre-tool with deterministic policy and fail closed on engine error or missing attributes.
+- If $nf > 0.05$ for a proposed check, then its false positives will interrupt over 5% of clean tasks; move it off the per-call path or tighten it.
+- If a check needs semantic judgement and fires once per task, then a classifier or judge is affordable; if it fires per tool call, then it must be rules or regex.
+- If tool output can contain third-party text, then scan and label it post-tool before it enters context, regardless of input screening strength.
+- If a new tool duplicates an existing capability, then map it to the same policy action before enabling it, or default-deny until mapped.
+
+### Sources
+
+- [Open Policy Agent documentation](https://www.openpolicyagent.org/docs)
+- [Cedar policy language reference](https://docs.cedarpolicy.com/)
+
 ## Cheat sheet
 
 - Five placements: input, context assembly, pre-tool, post-tool, output.

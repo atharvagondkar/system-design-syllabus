@@ -57,6 +57,30 @@ Label leakage: features computed after the outcome inflate offline scores. Train
 **Q: Model service down mid-peak?** A: Cached rules, step-up for high value, allow low value with post-hoc review — segment economics decided in advance.
 **Q: Why keep rules if ML is better?** A: Compliance hard blocks, instant response to a live attack, guardrails when the model drifts.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Thresholds from loss asymmetry and review capacity
+Let $p$ be calibrated fraud probability, $L$ loss if fraud succeeds, $M$ margin if a legitimate transaction completes, and $F$ friction cost of challenging. Challenging is worthwhile when expected fraud loss avoided exceeds friction plus lost legitimate margin. A simplified boundary is:
+
+$$pL > (1-p)(M+F)\quad\Longrightarrow\quad p^*=\frac{M+F}{L+M+F}$$
+
+Calibration is essential: if scores are rank-ordered but not probabilities, this formula misplaces the threshold. Review capacity imposes a second constraint. If analysts can review $C$ cases/day from $N$ transactions, the review band can contain at most $C/N$ of traffic, so thresholds must be chosen by expected loss per review, $pL$, rather than arrival order. Velocity features obey counting limits too. A counter window of length $w$ with event rate $\lambda$ has Poisson noise $\sqrt{\lambda w}$; very short windows detect bursts quickly but produce noisy rates for low-volume accounts. Feature stores must therefore carry counts, window lengths, and timestamps so models can distinguish “three events in a minute” from stale aggregates.
+
+### Marketplace payouts, varying loss size
+Consider a hypothetical marketplace releasing seller payouts, where fraud means funds leave and cannot be recovered. Daily payouts number $400{,}000$, average margin retained is USD $9$, and challenge friction plus support cost is USD $3$. For a typical payout with potential loss $L=\text{USD }600$, the threshold is $p^*=12/612\approx1.96\%$. Sensitivity to amount is strong: for a USD $60$ payout, $p^*=12/72\approx16.7\%$, so most small payouts should flow unless signals are damning. For a USD $6{,}000$ payout, $p^*=12/6012\approx0.2\%$, meaning even weak suspicion justifies delay or verification. Review capacity sharpens the policy. If $60$ analysts each resolve $80$ cases/day, capacity is $4{,}800$ reviews, only $1.2\%$ of payouts. Sorting that queue by $pL$ ensures a $2\%$ risk on USD $6{,}000$ (expected loss USD $120$) outranks a $20\%$ risk on USD $100$ (expected loss USD $20$). A single global probability threshold would invert that priority.
+
+### Adversarial and operational edge cases
+Attackers perform card testing with tiny transactions, then strike before velocity windows mature. Account-takeover fraud may use the victim's own device and history, defeating novelty features. Friendly fraud and first-party misuse blur labels, because the authorised user later disputes a genuine purchase. Feature outages are dangerous if missing values default to zero, making risky transactions look clean; missingness itself should be a feature and a policy trigger. Model feedback censors outcomes: blocked attempts never reveal whether they were fraud, inflating apparent precision. Seasonal traffic shifts, such as holiday travel, mimic anomalies and can cause mass false declines. Finally, reason codes generated from correlated features may misstate the true driver, creating regulatory and support problems.
+
+### Decision rules by expected value and failure state
+If $pL$ exceeds the cost of step-up verification by a factor of three, then challenge even when $p$ itself looks small. If payout or transfer amount rises tenfold, then recompute the threshold rather than reusing the retail-payment cutoff. If review queue volume exceeds capacity for two consecutive hours, then raise the review band by expected loss and auto-challenge the remainder instead of letting cases age. If velocity features are stale by more than $60$ seconds during peak traffic, then treat high-value transactions as higher risk until freshness recovers. If the model service times out, then fail to step-up for amounts above the segment median and allow only low-value transactions with post-hoc review. If score distribution shifts sharply without a known traffic cause, then freeze threshold loosening and investigate drift before celebrating approval-rate gains.
+
+Calibration monitoring closes the loop between score and threshold. If predicted $2\%$ risk buckets actually produce $4\%$ fraud after labels mature, the economics formula is operating on fiction. Recalibration, isotonic or Platt scaling on recent matured data, should precede threshold changes so policy responds to risk rather than score drift.
+
+### Sources
+- [Stripe Radar documentation](https://docs.stripe.com/radar)
+- [XGBoost documentation](https://xgboost.readthedocs.io/en/stable/)
+
 ## Cheat sheet
 - Score = probability; decision = expected value: block when P(fraud)·loss > margin + friction.
 - Velocity windows 1m/1h/24h, device, novelty, mismatch features; streaming updates in seconds.

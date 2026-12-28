@@ -79,6 +79,45 @@ Hypothetical: a data-analysis agent executes Python over uploaded CSVs for 500 u
 
 **Q: How are secrets handled?** A: Never resident in the sandbox; short-lived, narrowly scoped tokens injected per authorised tool call by the runtime.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Expected loss, capacity packing, and approval queues
+
+Sandbox design is expected-loss arithmetic. If an agent session has probability $p$ of attempting a harmful action (error or injection), and the sandbox limits damage to $D$ when it succeeds, expected loss per session is roughly
+
+$$E[\text{loss}] \approx p \times P(\text{escape or reach}) \times D$$
+
+with each control acting on a different factor. Permissions reduce $p$ for whole action classes; isolation reduces the reach term; removing resident credentials reduces $D$ by orders of magnitude, so credential hygiene dominates exotic isolation. Capacity packing: a 64 GB host with sessions capped at 4 GB fits at most 16 concurrent sessions by memory, but at 700 MB median use, caps waste capacity unless overcommit with pressure-based eviction is accepted. Startup latency amortises similarly: a 300 ms microVM boot is irrelevant in a 60-second analysis session and decisive in a 2-second snippet runner, where pre-warmed pools convert boot cost into idle capacity cost.
+
+Approval gates form a queue. If gated actions arrive at rate $\lambda$ per hour and reviewers clear $\mu$ per hour, utilisation $\rho = \lambda/\mu$ must stay below 1, and waiting grows sharply as $\rho$ approaches 1. Gating everything is not safer if the queue teaches reviewers to approve reflexively; measured reviewer catch rate is part of the control.
+
+### Second example: browser agent for travel research
+
+Hypothetical: a browser agent researches flights and hotels for employees, 800 sessions a day, in isolated browser profiles with egress allowlisted to travel sites and the corporate booking tool. It may search and compare freely, but purchase requires approval, and payment credentials are injected by the booking tool only after approval, never visible to the browser. Suppose injection attempts appear in 0.3% of sessions (about 2.4 a day) via poisoned listings urging the agent to book through an external site or reveal traveller details. Egress policy blocks the external booking domain, the profile holds no personal sessions or saved cards, and traveller details are supplied per task with only the fields needed. Expected successful exfiltrations are near zero structurally, not because the model reliably refuses.
+
+Sensitivity: widen egress to the open web "for better prices" and the same 2.4 daily attempts gain a reachable destination; even a 10% success rate means roughly 7 successful diversions a month. Tighten approvals so every search over a price threshold needs review, and if that gates 300 actions a day against reviewer capacity of 240, the queue grows unboundedly and travellers bypass the tool. Gate only the purchase step — about 90 approvals a day — and utilisation stays near 0.4 with review quality intact. Control placement determines both safety and adoption.
+
+### Edge cases isolation must survive
+
+- **Tool-path escape:** code execution is sandboxed, but a file-download tool writes outside the workspace; every execution and write path needs the same confinement.
+- **DNS exfiltration:** egress allowlists checked by hostname can be bypassed via DNS tunnelling or redirects to attacker domains; resolve, pin, and re-check on redirect.
+- **Resource exhaustion as denial of service:** a session fills disk with logs or spawns processes to the cap, starving neighbours; per-session quotas on all dimensions, enforced by the kernel.
+- **Screenshot injection:** computer-use agents read pixels containing instructions; treat screen content as untrusted input with the same status as web text.
+- **Snapshot contamination:** pre-warmed sandbox images containing cached credentials or prior tenant data; build images from clean bases and scrub between sessions.
+
+### Decision rules
+
+- If code is arbitrary and tenants are mutually untrusted, then use microVM-grade isolation; containers alone leave a shared-kernel escape class.
+- If a credential is not needed inside the sandbox, then it must not exist there; inject short-lived scoped tokens per authorised call.
+- If egress destinations cannot be enumerated, then proxy and log all egress and treat the session as high-risk with tighter resource and data limits.
+- If approval utilisation $\rho$ exceeds about 0.7 sustained, then narrow gating to irreversible actions or add reviewers; queue pressure destroys review quality.
+- If startup latency exceeds 10% of median session duration, then pre-warm pools, but only from scrubbed images with no resident secrets.
+
+### Sources
+
+- [Firecracker — Secure and fast microVMs](https://firecracker-microvm.github.io/)
+- [gVisor documentation — Application kernel for containers](https://gvisor.dev/docs/)
+
 ## Cheat sheet
 
 - Assume compliance with injected instructions; bound blast radius structurally.

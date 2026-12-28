@@ -77,6 +77,45 @@ Hypothetical: an agent processes a 200-document compliance review over 3 hours, 
 
 **Q: How do you undo a partially completed run?** A: Saga compensations: each side-effecting step defines its inverse (cancel, refund, delete draft), executed in reverse order on abort.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Choosing checkpoint frequency from failure rates
+
+Checkpointing is insurance with a premium. Let a checkpoint cost $C$ seconds (serialise, write, fsync or commit), let failures arrive as a Poisson process with mean time between failures $M$, and let checkpoints be taken every $\tau$ seconds of work. Expected overhead per unit time is roughly the premium rate $C/\tau$ plus expected rework: a failure loses on average $\tau/2$ of work, and failures occur at rate $1/M$, giving
+
+$$f(\tau) = \frac{C}{\tau} + \frac{\tau}{2M}, \qquad \tau^{*} = \sqrt{2CM}$$
+
+This is the classic Young/Daly result. With $C = 0.2$ seconds for a database commit and $M = 6$ hours between process losses, $\tau^{*} = \sqrt{2 \times 0.2 \times 21600} \approx 93$ seconds. Agent steps usually take longer than that, so checkpointing every step is near-optimal; the formula bites when state is huge (multi-megabyte histories make $C$ seconds-scale) or when steps are sub-second tool calls. Storage grows linearly if each checkpoint snapshots full history: $n$ steps of average history $H$ is $nH$ bytes, versus $H + n \cdot \delta$ for incremental deltas of size $\delta$ — gigabytes versus megabytes on long runs.
+
+Ambiguity probability also has a shape: the dangerous window is the interval between side effect and result record. If that window is $w$ seconds per step and crashes arrive at rate $1/M$, the chance a given step is caught ambiguous is about $w/M$, tiny per step but multiplied across thousands of steps and runs it becomes a weekly event, so reconciliation must be automated.
+
+### Second example: procurement agent placing orders
+
+Hypothetical: an agent assembles purchase orders across 40 suppliers over two days, pausing for finance approval on orders above USD 5,000. Each supplier step costs about USD 0.90 in model and tool calls. Per-step checkpoints cost 150 ms and a few kilobytes of delta. A deploy kills the process at supplier 31: resume replays 30 recorded results, re-executes only the in-flight step, and loses under a dollar of work. The ambiguous step is "submit order to supplier 31": intent and idempotency key were recorded before submission, so recovery queries the supplier portal by key, finds order confirmation, and proceeds without a duplicate purchase order.
+
+Sensitivity: checkpoint only every 10 steps instead, and the same crash redoes up to 9 supplier steps — about USD 8 and, worse, re-sends 3 approval requests that finance already answered, because approvals were not yet durable. Conversely, snapshot the full 2 MB conversation at every step for 10,000 daily runs of 40 steps: storage churn is $10000 \times 40 \times 2$ MB $= 800$ GB per day of writes, versus roughly 8 GB with 20 KB deltas. Frequency is cheap; snapshot size is not.
+
+### Edge cases recovery must survive
+
+- **Key expiry at the provider:** idempotency keys retained 24 hours do not protect a run resumed after a three-day approval pause; re-check state by business identifier before resubmitting.
+- **Non-deterministic replay:** workflow code that reads the clock or a random source during replay diverges from recorded history; inject time and randomness as recorded inputs.
+- **Schema drift mid-run:** a checkpoint written by version 12 resumed by version 13 with renamed fields; version checkpoints and migrate explicitly.
+- **Approval arriving twice:** duplicate webhook deliveries resume a run twice; dedupe on event ID inside the same transaction that advances state.
+- **Compensation failure:** the undo step itself fails (refund API down), leaving a half-undone saga; compensations need their own retries and an operator queue.
+
+### Decision rules
+
+- If step duration exceeds $\sqrt{2CM}$ for your checkpoint cost and failure rate, then checkpoint every step; below that, batch checkpoints at phase boundaries.
+- If a side effect cannot be queried or deduplicated by key, then gate it behind human confirmation or design a reconciliation check before automating it.
+- If expected pause duration exceeds provider idempotency-key retention, then store business identifiers and verify state on resume instead of trusting the key.
+- If checkpoint deltas exceed roughly 100 KB per step, then store references to artefacts rather than embedding them in state.
+- If runs routinely span deploys or approvals, then adopt a workflow engine; hand-rolled resume logic fails on timers and signals first.
+
+### Sources
+
+- [Temporal documentation — Durable execution](https://docs.temporal.io/durable-execution)
+- [Stripe API documentation — Idempotent requests](https://docs.stripe.com/api/idempotent_requests)
+
 ## Cheat sheet
 
 - Intent before action, result after; reconcile ambiguous steps by idempotency key.

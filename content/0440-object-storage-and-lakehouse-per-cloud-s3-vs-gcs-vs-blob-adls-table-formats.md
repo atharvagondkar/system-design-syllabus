@@ -80,6 +80,38 @@ Thousands of tiny files from streaming writers without compaction; partition exp
 
 **Q: Cost control?** A: Lifecycle tiers, compaction, partition pruning, query result caching, per-team scan budgets and alerts.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### File size is the hidden query-plan input
+
+Object storage charges per request and engines pay per file opened, so total scan time for a table is roughly
+
+$$T_{scan} \approx \frac{B}{\text{aggregate bandwidth}} + N_{files} \times t_{open} + T_{metadata}$$
+
+With $t_{open}$ around $5$–$20$ ms of listing, footer reads, and scheduling per Parquet file, a $10$ TB table stored as $100$ MB files ($100{,}000$ files) spends far longer opening files than reading bytes, while the same table at $512$ MB files ($20{,}000$ files) parallelises cleanly. Iceberg, Delta, and Hudi metadata (manifests, transaction logs) prune which files a query touches, but pruning quality depends on partition and clustering alignment with filters; a filter on an unclustered column still opens every file in the pruned partitions. Compaction is therefore not housekeeping: it directly sets $N_{files}$, and its cost must be compared against repeated query savings. Lifecycle tiering has a similar break-even: archive classes cut storage price by an order of magnitude but add retrieval fees and latency, so data accessed even monthly can cost more archived than infrequent-access.
+
+### Second example: insurance document lake
+
+Consider a hypothetical insurer landing $4$ million scanned claim documents per month, averaging $2$ MB PDFs ($8$ TB/month), plus extracted text in Iceberg partitioned by claim month and region. Raw PDFs belong in S3/GCS/Blob with lifecycle to infrequent access after $180$ days and archive after $2$ years; at hypothetical standard pricing of USD 0.023 per GB-month, one month's cohort costs about USD 184/month hot versus roughly USD 8/month in deep archive, but a regulator-driven retrieval of $500{,}000$ documents ($1$ TB) from archive incurs per-request and per-GB retrieval charges plus hours of latency. Sensitivity: if average document size doubles to $4$ MB through higher-resolution scans, storage doubles while request counts stay flat, favouring aggressive tiering; if instead document count doubles at the same size, request and listing costs dominate and prefix design plus inventory reports matter more than tier choice. The extracted-text table, at $30$ KB per document compressed to about $8$ KB, is only $32$ GB/month, so analysts scan text cheaply and fetch PDFs by key only for the handful of claims they inspect — the claim-check pattern applied to a lake.
+
+### Failure modes beyond the swamp
+
+Object Lock and retention policies that protect against ransomware also block legitimate GDPR erasure until retention expires, a legal conflict to resolve before enabling them. Pre-signed URLs leak through logs and referrer headers, granting bearer access until expiry. Iceberg snapshot expiry run too aggressively deletes files still referenced by a long-running query or a time-travel audit. Cross-region replication of a lake doubles storage and can replicate deletions or corruption faithfully. Finally, small-file compaction competing with ingest for the same compute quota can fall behind during peak, after which query latency degrades gradually and is misdiagnosed as engine slowness.
+
+### Decision rules
+
+- If median Parquet file size is under $64$ MB in a queried table, then schedule compaction before tuning queries or buying bigger engines.
+- If a dataset is read less than once per quarter and retrieval latency of hours is acceptable, then archive it; if reads are monthly, keep infrequent-access.
+- If legal erasure duties exist, then set retention locks shorter than the erasure deadline or use crypto-shredding per subject.
+- If compute and data sit in different regions, then move compute first; egress on repeated scans dwarfs storage savings.
+
+Request pricing quietly shapes prefix and partitioning choices at scale. Listing a bucket with hundreds of millions of objects to find yesterday's data is slow and billed per request, whereas inventory reports and table-format metadata answer the same question from a manifest. Partitioning by date first, then by a low-cardinality dimension such as region, keeps both listing and pruning efficient; partitioning by a high-cardinality identifier first fragments data into millions of prefixes and defeats compaction. Design prefixes for the queries and lifecycle rules you actually run, because repartitioning a petabyte lake later is a migration project, not a settings change.
+
+### Sources
+
+- [Amazon S3 storage classes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html)
+- [Azure Data Lake Storage introduction](https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-introduction)
+
 ## Cheat sheet
 
 - S3/GCS/Blob: 11-nines durability design, strong consistency, lifecycle tiers.

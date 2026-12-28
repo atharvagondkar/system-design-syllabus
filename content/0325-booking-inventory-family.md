@@ -67,6 +67,26 @@ Check-then-book race without atomic conditional update oversells under concurren
 ## Rubric & closing
 Strong answers separate approximate search availability from authoritative booking, use atomic conditional updates, and design hold expiry plus idempotency. Closing: "Search runs on cached, event-refreshed availability for scale, while booking serialises on the authoritative inventory record with a conditional update that makes oversell impossible. Holds with TTL bridge payment, idempotency keys make retries safe, and queues plus purchase limits absorb on-sale contention. The invariant — never confirm more than capacity plus an explicit overbooking allowance — holds under concurrency and partial failure."
 
+## Deep dive — derivations, edge cases and decision rules
+
+Hold duration converts checkout friction into lost inventory. By Little's law, average units trapped in holds equal hold arrival rate multiplied by mean hold time, $H=\lambda_h T_h$. Only a fraction $p$ of holds convert, so inventory denied to other buyers per confirmed booking is approximately
+
+$$\frac{H}{\lambda_h p}=\frac{T_h}{p}$$
+
+in unit-minutes. Halving hold time and doubling conversion have similar effects on waste, but different user consequences. A long hold protects a payer completing bank authentication; it also lets bots or indecisive shoppers sterilise scarce stock. The optimal TTL therefore varies by scarcity, payment method, and observed completion-time distribution, rather than being one global constant copied from another product.
+
+Take electric-vehicle fast chargers on a holiday corridor: $120$ connectors at a site cluster, drivers reserve a $30$-minute slot, and peak hold requests reach $300$ per hour. With a $12$-minute mean hold, Little's law gives $H=5$ chargers' worth of reservation capacity trapped on average, about $4\%$ of the cluster. If only $55\%$ convert, each confirmed booking carries roughly $22$ unit-minutes of hold waste. Shortening the free hold to $6$ minutes halves trapped capacity, but if bank authentication pushes the $90$th-percentile completion time to $8$ minutes, legitimate conversion may fall. Sensitivity is local: at a rural site with $20\%$ utilisation, a generous hold costs almost nothing; at the corridor bottleneck during a storm, the same policy creates queues and phantom scarcity. Dynamic policy can shorten holds as remaining inventory falls, while extending them after payment initiation proves intent.
+
+Edge cases include a driver reserving overlapping slots at several sites, a charger faulting after confirmation, and time-zone or daylight-saving errors in slot boundaries. Payment may succeed after hold expiry, creating a paid customer with no connector. A partner channel may cache availability and sell against an allotment already consumed. No-show policy interacts with fairness: releasing a slot too eagerly punishes a delayed driver, while waiting wastes a scarce charger. Accessibility needs complicate pooled inventory because not every connector fits every vehicle, cable length, or mobility requirement.
+
+Set policy from scarcity and intent signals. If remaining inventory falls below a threshold such as $10\%$, then shorten new holds and require payment authorisation earlier. If a user has started strong authentication, then extend that specific hold once rather than lengthening all holds. If payment confirmation arrives after expiry, then automatically rebook, refund, or escalate; never leave the state ambiguous. If one identity holds overlapping scarce slots, then cancel the extras or charge a refundable deposit. If a unit faults, then remap confirmed bookings before opening its capacity to new search traffic.
+
+Overbooking and waitlists should be modelled as probabilistic inventory, not as a fudge factor. If each confirmed reservation independently no-shows with probability $q$, the number arriving follows a binomial distribution, and the operator chooses capacity plus allowance so that overflow probability stays below a service target. For $120$ chargers with a $12\%$ no-show rate, confirming $132$ reservations gives expected arrivals near $116$, yet the upper tail can still exceed $120$ on an unlucky peak; the exact tail, not the mean, determines how many drivers are turned away. Independence is the fragile assumption: weather, a road closure, or a concert ending makes arrivals correlated, fattening the tail. Waitlist conversion also depends on notice time, because a driver offered a slot two minutes before arrival may already have chosen another site. Measure no-show by lead time, deposit status, weather, and channel, then set allowance per segment. Compensation, priority rebooking, and honest messaging must be budgeted as part of the overbooking decision, because the saving from higher utilisation is paid for by the customers who draw the bad tail. A policy that looks optimal on average can still be unfair if the same group repeatedly bears denial.
+
+### Sources
+- [PostgreSQL explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+- [DynamoDB working with items](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/WorkingWithItems.html)
+
 ## Cheat sheet
 - Atomic conditional decrement: held+confirmed < total, or no booking.
 - Hold TTL 5-15 min + idempotent sweeper release.

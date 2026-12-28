@@ -74,6 +74,39 @@ Hypothetical: a 10,000-document policy corpus, average 4,000 tokens each. Fixed 
 
 **Q: How does chunking affect prompt budget?** A: Returned unit size × k is context spend; parent expansion must be budgeted like any other section.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Overlap, boundaries, and the index-size equation
+
+For a corpus of $T$ tokens chunked at size $c$ with overlap $o$, chunk count is approximately
+
+$$
+N \approx \frac{T}{c - o}, \qquad \text{index bytes} \approx N \times d \times b
+$$
+
+for embedding dimension $d$ and $b$ bytes per component. Overlap is insurance against boundary cuts: a fact of length $\ell$ tokens survives intact in some chunk with probability rising in $o$, and once $o \geq \ell$ it is guaranteed a home — but the premium is steep, since $o = c/2$ doubles $N$. Parent–child designs break the precision-versus-context tension by decoupling match unit from return unit, at the cost of storing both granularities and deduplicating parents when several children match. Contextual prefixes add a per-chunk ingestion term: total indexing cost becomes $N \times (c_{\text{embed}} + c_{\text{context}})$, where prompt caching of the parent document can cut $c_{\text{context}}$ dramatically because the document tokens are read once per chunk batch rather than once per chunk. Semantic chunking replaces the fixed $c$ with a similarity threshold $\theta$; chunk count then becomes a random variable of corpus style, which complicates capacity planning and makes $\theta$ a per-corpus tuning parameter rather than a constant. Prompt-side, returned context is $k \times c_{\text{returned}}$, so parent size directly taxes every query.
+
+### A second example: API documentation and code comments
+
+Hypothetical: a platform team indexes 2.4 million tokens of API docs plus 800,000 tokens of code comments. Fixed 400-token chunks with 80-token overlap give $N \approx 3.2\text{M}/320 = 10{,}000$ chunks; recall@5 on developer questions is 0.72, with failures concentrated where a parameter table is severed from its heading. Structure-aware splitting that keeps each endpoint section intact, with 150-token children pointing at section parents, lifts recall to 0.85 in this illustration. Sensitivity: halving child size to 75 tokens sharpens matching slightly but doubles child count and increases duplicate-parent returns, so effective distinct evidence in top-5 falls unless deduplication collapses siblings. Adding contextual prefixes to children costs 10,000 small model calls; with document caching that is a one-off expense measured in tens of USD, but the docs regenerate nightly from source, so the bill recurs daily and the freshness window includes prefix regeneration — for this churn profile the team keeps structure-aware parent–child and skips contextual prefixes, reversing the choice a stable corpus would justify.
+
+### Chunking pathologies
+
+Tables are the canonical casualty: rows without headers are uninterpretable, and headers repeated per row-chunk fix matching while inflating size. Code chunked by tokens splits function signatures from bodies; AST-aware splitting is the structural answer. Semantic chunkers over-merge list-like content where adjacent items are similar but independently relevant, and under-merge narrative with deliberate topic shifts. Parent expansion can flood context when one huge section parents many children and several match, returning the same 3,000 tokens repeatedly. Contextual blurbs occasionally hallucinate the situating detail — wrong product version, wrong jurisdiction — and then embedding and BM25 both index the error, making the chunk confidently retrievable for the wrong question. Metadata loss is silent: chunks stripped of date or ACL labels cannot be filtered, and no downstream stage can restore that.
+
+### Decision rules
+
+- If documents have reliable structure (headings, sections, AST), then split on structure first and treat fixed-size as fallback for unstructured residue.
+- If overlap $o$ exceeds about 25% of chunk size $c$, then justify it with boundary-failure measurements, since index size grows as $1/(c-o)$.
+- If returned parents would exceed roughly a third of the context budget at target $k$, then shrink parents, reduce $k$, or compress after retrieval.
+- If corpus churn re-indexes more than about 10% of chunks weekly, then favour cheap chunking over per-chunk contextual generation.
+- If eval failures show orphan fragments ("the limit is 30 days" without a subject), then add parent expansion or contextual prefixes before tuning anything else.
+
+### Sources
+
+- [Anthropic: introducing contextual retrieval](https://www.anthropic.com/news/contextual-retrieval)
+- [LlamaIndex node parsers documentation](https://docs.llamaindex.ai/en/stable/module_guides/loading/node_parsers/)
+
 ## Cheat sheet
 
 - Chunk = unit of relevance; too big blurs, too small orphans.

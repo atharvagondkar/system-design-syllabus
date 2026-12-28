@@ -67,6 +67,26 @@ Double-charge on client retry without idempotency keys. Float arithmetic roundin
 ## Rubric & closing
 Strong answers lead with double-entry invariants, idempotency, integer money, state machines, and reconciliation — not scale theatre. Closing: "Every movement is a balanced, append-only journal entry; balances are derived and cached under per-account serialisation. Idempotency keys make retries safe, provider interactions run as persisted state machines reconciled nightly, and corrections are reversing entries, never edits. The system scales by account partitioning when volume demands, but correctness — no double-spend, full audit — is the design's centre."
 
+## Deep dive — derivations, edge cases and decision rules
+
+A hot ledger account turns serialisation into a queueing problem. If every posting to one account must pass through a single ordered writer with service time $s$, maximum throughput is $1/s$, and mean delay grows sharply as arrival rate $\lambda$ approaches that ceiling. Sharding the account into $k$ sub-accounts raises posting capacity toward $k/s$, but the spendable balance becomes an aggregate:
+
+$$B=\sum_{i=1}^{k}B_i,\qquad \text{debit allowed only if }B-\text{holds}\ge\text{amount}$$
+
+That global check reintroduces coordination unless debits are assigned to sub-accounts with pre-allocated allowances. Netting is the alternative: record many obligations, settle only the net movement periodically, and accept intraday exposure limits. The design question is therefore not "can the database handle TPS?" but "where is the serial point, and what risk buys its removal?"
+
+Consider a marketplace escrow account receiving $9{,}000$ buyer payments per minute during a sale, each requiring a balanced posting. If a single account row lock is held for $4$ ms including index updates, ceiling throughput is $250$ postings per second, or $15{,}000$ per minute, so utilisation is $60\%$ and delay is manageable. If fraud checks or balance-cache updates stretch lock hold to $10$ ms, capacity falls to $6{,}000$ per minute and the queue grows by $3{,}000$ payments per minute. Splitting escrow into $32$ seller-category sub-accounts, each with its own writer, restores headroom, but payout requires summing sub-balances and proving none is negative after refunds. Sensitivity is unforgiving: a $2$ ms increase in lock hold from $4$ to $6$ ms cuts capacity by one third. Moving non-ledger work outside the transaction is thus a correctness-preserving performance lever, whereas weakening isolation invites double-spend.
+
+Edge cases include refunds arriving before capture settles, partial captures, chargebacks months later, and FX conversion where debit and credit currencies differ and rounding must land in a named rounding account. A provider webhook can report success for a payment the internal state machine marked expired. Manual adjustments bypassing journal rules destroy reconciliation. Idempotency keys reused with a different amount must be rejected, not replayed. Sanctions screening may freeze funds after authorisation, requiring a hold state that finance and support can explain. End-of-day cutoffs differ by currency and banking partner, so "settled" needs a jurisdiction-specific definition.
+
+Use thresholds tied to contention and exposure. If one account's lock utilisation exceeds roughly $70\%$ at peak, then shard it, net obligations, or shorten the transaction before adding application servers. If sub-account allowances can be overdrawn in aggregate, then enforce a global reservation or accept and cap the credit exposure explicitly. If a provider response is ambiguous, then keep funds in a pending state and query status rather than guessing. If reconciliation breaks exceed a value or age threshold, then halt automated payouts for the affected rail until finance clears them. If a correction cannot be expressed as a reversing entry, then treat the request as a control failure requiring dual approval.
+
+Reconciliation needs its own capacity model because breaks arrive in bursts after provider incidents. Suppose the marketplace processes $9{,}000$ payments per minute at peak and a settlement file contains $2.1$ million rows. Matching by provider reference, amount, currency, and value date should clear the overwhelming majority automatically; a break rate of $0.05\%$ still leaves about $1{,}050$ exceptions. If analysts clear $40$ breaks per hour each, that is roughly $26$ analyst-hours, manageable only if breaks are classified by cause and bulk-resolved when a single file defect explains hundreds. Age matters more than count: a small break touching payout eligibility can block sellers, while a large timing difference may self-clear next cycle. Track break value, age, rail, and root cause, and feed recurring causes back into state-machine design. Sensitivity is sharp when break rate rises to $0.5\%$, producing $10{,}500$ exceptions and turning a finance queue into a customer-support crisis.
+
+### Sources
+- [PostgreSQL transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+- [Stripe idempotent requests](https://docs.stripe.com/api/idempotent_requests)
+
 ## Cheat sheet
 - Double-entry: Σ lines = 0 per entry; append-only; corrections reverse, never edit.
 - Integer minor units + currency; no floats for money.
