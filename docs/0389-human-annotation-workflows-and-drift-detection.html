@@ -4,6 +4,9 @@
 <title>Human annotation workflows and drift detection · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="human-annotation-workflows-and-drift-detection">Human annotation workflows and drift detection</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Human annotation workflows and drift detection</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,560 words · ~8 min read</div><article><h1 id="human-annotation-workflows-and-drift-detection">Human annotation workflows and drift detection</h1>
 <h2 id="definition">Definition</h2>
 <p>Human annotation workflows are the systems and processes by which people label AI outputs and cases — preference rankings, rubric scores, error tags, reference answers — to create calibration data, golden datasets and training signals. Drift detection is monitoring whether annotator behaviour, label distributions or the underlying task distribution changes over time, which silently invalidates comparisons made against older labels.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">traces to label    |     | human annotation   |     | gold labels +</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; |                    | --&gt; | agreement</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | traces to label    |     | human annotation   |     | gold labels +      |
 |                    | --&gt; |                    | --&gt; | agreement          |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- drift detection ----+</code></pre>
+         +---- drift detection ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Human labels are treated as ground truth, but they are produced by a fallible, evolving measurement process. Annotators learn, tire, develop private heuristics, and interpret ambiguous rubrics differently; the product and user population also shift under them. Managing annotation means managing that measurement process: guidelines, training, quality checks, and statistical surveillance.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -576,6 +587,29 @@ anchor_delta = label_rate(anchor set, now) - label_rate(anchor set, baseline)</c
 <p><strong>Q: How much dual annotation?</strong> A: 100% for golden/calibration sets, sampled (10–20%) for bulk labelling with adjudication of disagreements.</p>
 <p><strong>Q: When can an LLM judge replace annotators?</strong> A: When calibrated agreement and false-pass rates meet the decision's risk bar, with ongoing human audit samples to catch judge drift.</p>
 <p><strong>Q: Annotator pool changes vendor mid-year?</strong> A: Overlap period with dual labelling, anchor-set comparison, and a dataset version bump if distributions shift.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="seed-items-measure-drift-with-binomial-precision">Seed items measure drift with binomial precision</h3>
+<p>If annotators label \(m\) seed items with known answers and true seed accuracy is \(a\), observed accuracy has standard error \(\sqrt{a(1-a)/m}\). At \(a=0.92\) and \(m=100\), that is \(2.7\) points, so a fall to \(88\%\) is suggestive but not conclusive for one annotator. Pooling across a cohort sharpens detection, while individual monitoring needs control limits that account for differing volumes. Anchor sets answer a different question: whether the same frozen items receive different labels over time. If anchor label rate moves from \(p_1\) to \(p_2\) on \(n\) items labelled in both periods, paired analysis uses discordant items and is more sensitive than comparing independent samples. Agreement coefficients add prevalence effects. With rare positive labels, two annotators can agree \(96\%\) overall while disagreeing on half the positives; \(\kappa\) or \(\alpha\) will expose some of that, but per-class agreement remains clearer for operations. A compact drift statistic is</p>
+<div class="math-display">\[z=\frac{\hat p_{\mathrm{now}}-\hat p_{\mathrm{base}}}
+{\sqrt{\hat p(1-\hat p)(1/n_{\mathrm{now}}+1/n_{\mathrm{base}})}},\]</div>
+<p>useful for label-rate surveillance provided case mix is stable or adjusted. When mix shifts, stratify before declaring annotator drift.</p>
+<h3 id="medical-summary-annotation-programme">Medical-summary annotation programme</h3>
+<p>Suppose a hypothetical programme labels AI-generated discharge summaries for factual errors. Forty annotators each label 250 summaries weekly, with \(8\%\) seeds. Each annotator therefore sees 20 seeds weekly, far too few to judge individual accuracy weekly; monthly pooling gives about 80 seeds and a standard error near \(3\) points at \(92\%\) accuracy. The programme instead uses cohort control charts weekly and individual review monthly. Over two months, the serious-error label rate falls from \(6.4\%\) to \(4.9\%\). A frozen anchor set of 500 summaries, relabelled blind, moves from \(6.2\%\) to \(5.0\%\) serious errors, indicating ruler drift rather than pure model improvement. Sensitivity to anchor size is material: with 500 anchors, an unpaired difference of \(1.2\) points has standard error around \(1.45\) points, weak evidence alone; paired discordance analysis strengthens it if most movement is one-directional. Expanding anchors to 1,500 would cut standard error by about \(42\%\), at the cost of relabelling effort. The team chooses 900 anchors quarterly and adds boundary examples distinguishing omission of a medication change from harmless compression. Dual annotation is reserved for serious-error positives and a \(15\%\) random sample, because full dual labelling would double cost while mostly confirming easy negatives.</p>
+<h3 id="drift-disguises-and-human-factors">Drift disguises and human factors</h3>
+<p>Annotators may learn the seed items if the pool is small, inflating measured accuracy while ordinary judgement drifts. Pay per label encourages speed, but pay per hour without quality gates can encourage slow, idiosyncratic work. Exposure to distressing content changes thresholds through desensitisation or heightened vigilance, both of which are drift mechanisms and welfare issues. Rubric clarifications delivered in chat but not versioned create multiple invisible standards. Majority vote can erase minority expertise when one specialist correctly flags a rare hazard that generalists miss. Model-score visibility anchors annotators, destroying independence needed for calibration. Language and cultural interpretation differences may be genuine construct variation, not error; forcing consensus can hide product ambiguity that should be resolved by policy.</p>
+<h3 id="annotation-control-rules">Annotation control rules</h3>
+<ul>
+<li>If an annotator has under 80 seed labels in a period, then do not make individual quality decisions from seed accuracy alone.</li>
+<li>If anchor labels move by more than two points while production mix is stable, then pause trend reporting and investigate rubric drift.</li>
+<li>If positive labels are under \(5\%\) prevalence, then report per-class agreement alongside \(\kappa\) or \(\alpha\).</li>
+<li>If a rubric clarification changes boundary decisions, then bump the dataset version and dual-label during transition.</li>
+<li>If seed accuracy decays within long shifts, then cap shift length and rotate content before retraining individuals.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://repository.upenn.edu/asc_papers/43">Computing Krippendorff's Alpha-Reliability</a></li>
+<li><a href="https://arxiv.org/abs/2103.14749">Pervasive Label Errors in Test Sets Destabilize Machine Learning Benchmarks</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Labels are measurements: rubric + examples, qualification, seeds (5–10%), adjudication.</li>
@@ -585,7 +619,7 @@ anchor_delta = label_rate(anchor set, now) - label_rate(anchor set, baseline)</c
 <li>Protect annotators: rotation, breaks, content warnings, accuracy-based pay.</li>
 </ul></article><nav class='pager'><a href='0388-regression-gates-in-ci-for-prompts-models-and-harness-changes.html'>&larr; Regression gates in CI for prompts, models and harness changes</a><a class='next' href='0390-agent-tracing-span-trees-across-agent-model-tool-retriever-subagent.html'>Agent tracing: span trees across agent, model, tool, retriever, subagent &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#seed-items-measure-drift-with-binomial-precision'>Seed items measure drift with binomial precision</a><a class='toc-3' href='#medical-summary-annotation-programme'>Medical-summary annotation programme</a><a class='toc-3' href='#drift-disguises-and-human-factors'>Drift disguises and human factors</a><a class='toc-3' href='#annotation-control-rules'>Annotation control rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

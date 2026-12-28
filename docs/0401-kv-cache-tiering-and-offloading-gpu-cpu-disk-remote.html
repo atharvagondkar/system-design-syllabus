@@ -4,6 +4,9 @@
 <title>KV-cache tiering and offloading: GPU → CPU → disk → remote · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="kv-cache-tiering-and-offloading-gpu-cpu-disk-remote">KV-cache tiering and offloading: GPU → CPU → disk → remote</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>KV-cache tiering and offloading: GPU → CPU → disk → remote</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,704 words · ~9 min read</div><article><h1 id="kv-cache-tiering-and-offloading-gpu-cpu-disk-remote">KV-cache tiering and offloading: GPU → CPU → disk → remote</h1>
 <h2 id="definition">Definition</h2>
 <p>KV-cache tiering stores attention key/value tensors across a memory hierarchy — GPU HBM, host CPU RAM, local NVMe, and remote/distributed stores — moving blocks between tiers based on reuse likelihood, instead of discarding them when GPU memory fills. Offloading is the movement mechanism; tiering is the policy. The goal is to preserve expensive prefill computation for prefixes, long contexts and multi-turn conversations that will be reused, at far lower cost per gigabyte than HBM.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">GPU KV cache</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">CPU / disk tier</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">remote KV store</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">evict / reload</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | GPU KV cache       | --&gt; | CPU / disk tier    | --&gt; | remote KV store    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- evict / reload ----+</code></pre>
+         +---- evict / reload ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>GPU memory is the scarcest, most expensive tier, yet most cached KV is idle most of the time: a conversation paused while the user reads, a shared system prompt between bursts, a document queried intermittently. Tiering treats HBM as a cache of a cache — hot blocks on GPU, warm blocks in CPU RAM (tens of GB, PCIe/NVLink bandwidth), cold blocks on disk or remote storage (cheap, slower). Reuse then costs a transfer instead of a full re-prefill.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -577,6 +594,25 @@ re-prefill of 10k tokens on a large model: often 0.5-2s of GPU time</code></pre>
 <p><strong>Q: How do GQA and KV quantisation change the design?</strong> A: They shrink bytes/token, making tiers hold more and transfers faster, but also make recompute relatively cheaper for short prefixes.</p>
 <p><strong>Q: Remote KV store risks?</strong> A: Network contention, serialisation overhead, consistency/versioning, tenant isolation, and tail latency on promotion.</p>
 <p><strong>Q: Metrics per tier?</strong> A: Hit-token fraction, promotion latency, bytes moved, eviction counts, and TTFT split by hit tier.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="the-promotion-threshold-length">The promotion threshold length</h3>
+<p>Tiering decisions reduce to comparing two times for a prefix of length \(n\): reload time, which grows linearly with KV bytes, and recompute time, which grows with prefill cost and, through attention, superlinearly at long context. With \(b\) KV bytes per token, effective tier bandwidth \(W\), fixed promotion overhead \(t_0\), and prefill rate \(R\) tokens per second,</p>
+<div class="math-display">\[t_{\text{reload}}=t_0+\frac{n b}{W},
+\qquad
+t_{\text{recompute}}\approx\frac{n}{R},
+\qquad
+n^{*}\approx\frac{t_0}{\frac{1}{R}-\frac{b}{W}}\]</div>
+<p>gives the break-even length \(n^{*}\) when the denominator is positive. Below \(n^{*}\), fixed overheads dominate and recompute wins; above it, transfer wins and the margin widens with length. If \(b/W \ge 1/R\), the tier is so slow relative to compute that reload never wins on latency, though it may still win on cost if it avoids holding GPU capacity for rare reuse.</p>
+<p>Take a hypothetical pair-programming service where sessions pause for minutes between turns and each carries 18,000 tokens of repository context. The model uses 64 KiB of KV per token in FP16, so one session context is about 1.18 GB. Reloading from host RAM at an effective 20 GB/s takes roughly 59 ms plus overhead; recomputing 18,000 tokens at 45,000 tokens per second takes 400 ms. CPU tiering is an obvious win. A 256 GB host tier holds about 217 such contexts, while GPU KV space of 40 GB holds 34, so tiering multiplies warm-session capacity roughly sixfold. Sensitivity: FP8 KV halves bytes, doubling tier capacity to about 434 contexts and halving reload time, but also making recompute relatively more attractive for short contexts. From NVMe at 3 GB/s, reload takes about 390 ms, comparable to recompute, so disk tiering only pays when GPU compute is saturated and its opportunity cost is counted, or when contexts are far longer. Remote storage over a 25 Gb/s link, about 3 GB/s before overheads, behaves like disk with worse tail latency.</p>
+<p>Admission policy should value blocks by expected saving: recompute cost multiplied by reuse probability, divided by bytes held. A short shared system prompt reused constantly may outrank a huge one-off context, while a long context with a scheduled return, such as a paused session, outranks both. Demotion bandwidth also competes with promotion and with tensor-parallel traffic; uncontrolled write-back during a burst can steal the interconnect that decode collectives need.</p>
+<p>Failure edges include host RAM pressure destabilising the node, pinned-memory limits capping transfer concurrency, stale blocks surviving a model change because tier keys omitted the model identity, and tenant data lingering in shared tiers after contract termination. Promotion storms after a deploy, when many replicas request the same warm prefixes simultaneously, can saturate the tier exactly when the fleet is coldest.</p>
+<p>Rules: if typical reused prefix length exceeds \(n^{*}\) for the CPU tier by a wide margin, then offload aggressively and size host RAM from warm-context count. If reload and recompute times are within 20%, then prefer recompute for simplicity unless GPU saturation makes compute the scarce resource. If promotion latency p95 grows while hit rate is flat, then bandwidth contention, not capacity, is the problem. If a tier cannot enforce tenant isolation and deletion, then restrict it to shared, non-sensitive prefixes. If KV quantisation is adopted, then recompute \(n^{*}\) and tier sizes, because both sides of the comparison moved.</p>
+<p>Consistency between tiers needs an explicit ownership rule. When a block is promoted, the GPU copy and tier copy must agree on model identity, adapter and salt, or a later match may silently reuse state computed under different conditions. Version-stamp tier entries and treat any mismatch as a miss, never as a partial hit. If tier hit rate looks unusually high after a model deploy, then suspect stale entries being served rather than celebrating efficiency, and audit a sample of promoted blocks against freshly computed equivalents.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.vllm.ai/en/latest/features/kv_offloading_usage/">vLLM KV offloading usage guide</a></li>
+<li><a href="https://arxiv.org/abs/2407.00079">Mooncake: A KVCache-centric Disaggregated Architecture for LLM Serving</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Tier KV across HBM → CPU → disk → remote; demote instead of drop, promote on match.</li>
@@ -586,7 +622,7 @@ re-prefill of 10k tokens on a large model: often 0.5-2s of GPU time</code></pre>
 <li>Isolate tenants per tier; key by model identity; measure hits per tier.</li>
 </ul></article><nav class='pager'><a href='0400-prefix-caching-mechanics-block-hashing-cache-salts-hit-economics.html'>&larr; Prefix caching mechanics: block hashing, cache salts, hit economics</a><a class='next' href='0402-disaggregated-prefill-decode-and-encode-serving-design.html'>Disaggregated prefill/decode (and encode) serving design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#the-promotion-threshold-length'>The promotion threshold length</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

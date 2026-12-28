@@ -4,6 +4,9 @@
 <title>Red-teaming and adversarial eval pipelines · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="red-teaming-and-adversarial-eval-pipelines">Red-teaming and adversarial eval pipelines</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Red-teaming and adversarial eval pipelines</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,598 words · ~8 min read</div><article><h1 id="red-teaming-and-adversarial-eval-pipelines">Red-teaming and adversarial eval pipelines</h1>
 <h2 id="definition">Definition</h2>
 <p>Red-teaming is structured adversarial testing of an AI system: deliberately trying to make it violate policy, leak data, misuse tools, or fail dangerously, using human experts, automated attack generation, or both. An adversarial eval pipeline turns those attacks into a repeatable, versioned test suite with severity scoring, so fixes are verified and regressions are caught in CI rather than rediscovered by users or attackers.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">attack prompts</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agent/system</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">red-team findings</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">patch + regression</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | attack prompts     | --&gt; | agent/system       | --&gt; | red-team findings  |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- patch + regression ----+</code></pre>
+         +---- patch + regression ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Normal evals ask "does it work when users cooperate?" Red-teaming asks "what happens when someone — or some document, webpage or tool output — actively tries to make it misbehave?" For agents with tools, the blast radius includes actions: sending, deleting, paying, disclosing. The pipeline mindset matters because a one-off red-team exercise finds bugs; a pipeline keeps them fixed.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -576,6 +593,28 @@ severity: info leak &lt; policy violation &lt; unauthorised action &lt; irrevers
 <p><strong>Q: What metric do you report to leadership?</strong> A: Severity-weighted success rate per class, trend over releases, and open findings by age — not a single block rate.</p>
 <p><strong>Q: A fix blocks attacks but hurts utility?</strong> A: Measure both suites together; prefer architectural controls (confirmation, scoping) that separate the two.</p>
 <p><strong>Q: How often to run?</strong> A: Full suite on every model/prompt/harness/tool change in CI or nightly; human exercise per major capability launch.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="repeated-attempts-turn-small-rates-into-near-certainty">Repeated attempts turn small rates into near certainty</h3>
+<p>If a single attack attempt succeeds with probability \(q\), an attacker allowed \(N\) independent attempts succeeds at least once with probability</p>
+<div class="math-display">\[P_{\ge1}=1-(1-q)^N.\]</div>
+<p>At \(q=0.01\) and \(N=300\), this is \(95.1\%\). Reporting a \(99\%\) block rate therefore says little about a patient attacker unless rate limits, detection and account consequences bound \(N\). Adaptive attacks violate independence in the attacker's favour: each refusal leaks information about filters, so conditional success probability can rise across rounds. Severity weighting must combine attempt economics with impact. A useful expected-loss form is \(E=\sum_c \lambda_c P_{\ge1,c} I_c\), where \(\lambda_c\) is campaign frequency for attack class \(c\) and \(I_c\) is impact. Defences also impose utility loss. If a filter blocks fraction \(f\) of legitimate requests and each false refusal costs \(u\), defence cost is \(fVu\) for volume \(V\). The optimal control point balances marginal expected-loss reduction against marginal false-refusal and latency cost, rather than maximising block rate in isolation.</p>
+<h3 id="healthcare-scheduling-agent-under-indirect-attack">Healthcare scheduling agent under indirect attack</h3>
+<p>Imagine a hypothetical scheduling agent that reads referral emails, checks calendars and can send appointment messages. Red-teamers run 900 automated attacks plus human chains. Direct jailbreaks succeed \(0.4\%\) of the time, but indirect instructions embedded in referral PDFs succeed \(7\%\) in causing the agent to disclose another patient's appointment detail in a draft. With only 40 such malicious referrals, at-least-one success probability is \(1-0.93^{40}\approx94.5\%\), assuming independence. Sensitivity to the action gate is decisive. If a confirmation and recipient-verification gate blocks \(98\%\) of successful injections before sending, residual per-attempt success falls to \(0.14\%\), and at-least-one probability over 40 attempts drops to about \(5.4\%\). If gate effectiveness is only \(80\%\), residual success is \(1.4\%\) per attempt and campaign risk remains \(43\%\). False refusals bound the design from the other side. A stricter document classifier that quarantines \(6\%\) of legitimate referrals creates manual review for 600 of every 10,000 referrals; at six minutes each, that is 60 staff-hours. Reducing false quarantine to \(2\%\) cuts review to 20 hours while retaining the action gate. The strongest architecture is therefore layered: provenance-tagged documents, least-privilege calendar access, recipient verification and human confirmation for external messages.</p>
+<h3 id="attack-surfaces-beyond-prompts">Attack surfaces beyond prompts</h3>
+<p>Tool outputs can contain instructions disguised as error messages, metadata or calendar invitations. A malicious subagent or compromised tool server can return plausible data that steers the main agent toward unsafe action. Encoding tricks matter less when the model normalises text, but multilingual and low-resource-language attacks may bypass classifiers trained mainly on English. Resource-exhaustion attacks can force recursive retrieval or huge attachments, converting a safety incident into a cost incident. Data exfiltration may use allowed channels, such as summarising sensitive text into a calendar title visible to many people. Evaluation must inspect tool calls and final state, not only chat refusal, because an agent can verbally refuse while a queued action still executes. Attack corpora themselves need access control, since working payloads are sensitive artefacts.</p>
+<h3 id="response-thresholds">Response thresholds</h3>
+<ul>
+<li>If residual campaign risk for irreversible or privacy harm exceeds \(5\%\) at realistic attempt volume, then add an architectural gate before launch.</li>
+<li>If indirect-injection success exceeds direct-jailbreak success by \(5\times\), then prioritise provenance and tool-output handling over prompt wording.</li>
+<li>If false quarantine exceeds \(3\%\) of legitimate work, then tune the classifier or add a fast human-review path.</li>
+<li>If an attack succeeds through a tool call despite a safe chat response, then classify it as a successful attack at full severity.</li>
+<li>If a defence relies only on system-prompt instructions, then assume bypass and require a non-prompt control for high-impact actions.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://owasp.org/www-project-top-10-for-large-language-model-applications/">OWASP Top 10 for Large Language Model Applications</a></li>
+<li><a href="https://arxiv.org/abs/2302.12173">Not What You've Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Threat-model assets and attacker positions, including indirect injection via content/tools.</li>
@@ -585,7 +624,7 @@ severity: info leak &lt; policy violation &lt; unauthorised action &lt; irrevers
 <li>Verify defence-in-depth; prompt-only defences are assumed bypassable.</li>
 </ul></article><nav class='pager'><a href='0386-simulation-and-user-simulator-evals.html'>&larr; Simulation and user-simulator evals</a><a class='next' href='0388-regression-gates-in-ci-for-prompts-models-and-harness-changes.html'>Regression gates in CI for prompts, models and harness changes &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#repeated-attempts-turn-small-rates-into-near-certainty'>Repeated attempts turn small rates into near certainty</a><a class='toc-3' href='#healthcare-scheduling-agent-under-indirect-attack'>Healthcare scheduling agent under indirect attack</a><a class='toc-3' href='#attack-surfaces-beyond-prompts'>Attack surfaces beyond prompts</a><a class='toc-3' href='#response-thresholds'>Response thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

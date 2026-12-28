@@ -4,6 +4,9 @@
 <title>Agent tracing: span trees across agent, model, tool, retriever, subagent · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="agent-tracing-span-trees-across-agent-model-tool-retriever-subagent">Agent tracing: span trees across agent, model, tool, retriever, subagent</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Agent tracing: span trees across agent, model, tool, retriever, subagent</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,567 words · ~8 min read</div><article><h1 id="agent-tracing-span-trees-across-agent-model-tool-retriever-subagent">Agent tracing: span trees across agent, model, tool, retriever, subagent</h1>
 <h2 id="definition">Definition</h2>
 <p>Agent tracing is recording a structured, hierarchical trace of everything an agent does to complete a task: a tree of spans where each span is a timed operation — agent run, model call, tool execution, retrieval, subagent delegation, guardrail check, human approval — with attributes (model, tokens, cost, arguments, results, errors) and parent-child relationships. It is distributed tracing (as in OpenTelemetry) adapted to non-deterministic, LLM-driven control flow.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agent run          |     | span tree (model/t |     | trace store</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | ool/subagent)      | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | agent run          |     | span tree (model/t |     | trace store        |
 |                    | --&gt; | ool/subagent)      | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- debug / eval ----+</code></pre>
+         +---- debug / eval ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Logs tell you what happened in order; a span tree tells you what caused what, where time and money went, and which branch of a multi-agent system produced the bad output. When an agent takes 40 steps and fails, the trace is the difference between debugging and guessing. It is also the raw material for evals, cost accounting and incident forensics.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -581,6 +592,28 @@
 <p><strong>Q: Trace volume is huge — strategy?</strong> A: Head sampling for routine successes, tail sampling to keep errors/slow/expensive/low-score traces, payload tiering and redaction.</p>
 <p><strong>Q: Traces vs evals relationship?</strong> A: Traces are the source: sampled production traces become eval cases; eval runs emit traces for failure analysis.</p>
 <p><strong>Q: Debugging a wrong answer with a trace?</strong> A: Walk the tree: retrieval quality, tool results, model inputs at each step, subagent outputs — find the first span where reality diverged from expectation.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="trace-volume-is-spans-multiplied-by-payload-discipline">Trace volume is spans multiplied by payload discipline</h3>
+<p>If a system handles \(Q\) tasks daily, each producing \(s\) spans with average stored size \(b\) bytes, daily trace volume is</p>
+<div class="math-display">\[V=Qsb.\]</div>
+<p>The equation looks trivial, yet each factor is a design lever. Span explosion raises \(s\); prompt and tool-result capture raises \(b\); sampling reduces effective \(Q\) for retained traces. Tail sampling changes the retained mix rather than merely shrinking volume: keeping all errors and \(1\%\) of successes preserves rare failures while discarding routine volume. Critical-path latency is not the sum of span durations when branches run in parallel. For a directed acyclic graph of spans, latency is the maximum path sum, so optimising a non-critical branch does not improve user-visible delay. Cost rollups behave differently: total cost sums across all branches, including parallel subagents whose work may be discarded. A trace system must therefore support both path queries for latency and subtree sums for cost. Cardinality is the hidden capacity constraint. Attributes such as raw user identifiers, full queries or document identifiers create unbounded label combinations in metrics derived from spans, even when trace storage itself can hold them.</p>
+<h3 id="incident-response-agents-and-retention-economics">Incident-response agents and retention economics</h3>
+<p>Consider a hypothetical incident-response platform running 120,000 agent tasks daily. Each task emits 85 spans averaging 2.4 KB of metadata, giving \(120{,}000\times85\times2.4\) KB \(\approx24.5\) GB daily before payloads. Capturing prompts and tool outputs at an average 18 KB per model or tool span, across 30 such spans, adds about \(64.8\) GB daily. Thirty days of full capture approaches \(2.7\) TB, manageable as storage but risky as a privacy and access-control surface. Sensitivity to span count is linear and unforgiving: instrumenting every retrieved chunk as a span could raise \(s\) from 85 to 400, multiplying metadata volume by \(4.7\times\) while adding little diagnostic value beyond a retriever span with chunk identifiers as events. A tiered policy keeps metadata for 90 days, payloads for 7 days, and tail-samples payload retention for errors, slow tasks and high-cost tasks beyond that window. If errors are \(2\%\) of tasks and slow or expensive tasks add another \(3\%\), long-term payload volume falls by roughly \(95\%\) while preserving the traces most likely to be investigated. The trade-off is that a subtle quality regression in ordinary successes may lack payloads after a week, so sampled success payloads and judge scores must be retained as a control set.</p>
+<h3 id="trace-integrity-failures">Trace integrity failures</h3>
+<p>Broken context propagation creates orphan subagent spans that look like independent tasks, inflating task counts and hiding cost attribution. Clock skew can make child spans appear to start before parents, confusing timeline views even when parentage is correct. Retries may reuse span identifiers or create siblings without attempt numbers, making loop detection unreliable. Redaction applied only at export can leave secrets in collector buffers or dead-letter queues. Sampling decisions made at trace start cannot know that a task will become expensive, hence the need for tail-based retention. Attribute inconsistency, such as model names with and without version suffixes, fragments dashboards. Finally, traces can become an attractive target because they aggregate prompts, tool arguments and outcomes across users; access should be narrower than ordinary application logs.</p>
+<h3 id="instrumentation-rules">Instrumentation rules</h3>
+<ul>
+<li>If average spans per task exceed 150, then audit span granularity before increasing trace-store capacity.</li>
+<li>If payload capture would retain sensitive text beyond seven days, then require tail-sampling justification and stricter access control.</li>
+<li>If orphan spans exceed \(0.5\%\) of subagent spans, then treat context propagation as a release-blocking defect.</li>
+<li>If a branch is not on the critical path, then do not claim latency improvement from optimising it.</li>
+<li>If an attribute has unbounded cardinality, then store it on spans for lookup but exclude it from metric labels.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://opentelemetry.io/docs/specs/otel/trace/">OpenTelemetry trace specification</a></li>
+<li><a href="https://www.w3.org/TR/trace-context/">W3C Trace Context</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Span tree: root task → model/tool/retriever/subagent/guardrail spans with parentage.</li>
@@ -590,7 +623,7 @@
 <li>Traces power debugging, cost attribution, eval mining and forensics.</li>
 </ul></article><nav class='pager'><a href='0389-human-annotation-workflows-and-drift-detection.html'>&larr; Human annotation workflows and drift detection</a><a class='next' href='0391-opentelemetry-genai-semantic-conventions-and-openinference.html'>OpenTelemetry GenAI semantic conventions and OpenInference &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#trace-volume-is-spans-multiplied-by-payload-discipline'>Trace volume is spans multiplied by payload discipline</a><a class='toc-3' href='#incident-response-agents-and-retention-economics'>Incident-response agents and retention economics</a><a class='toc-3' href='#trace-integrity-failures'>Trace integrity failures</a><a class='toc-3' href='#instrumentation-rules'>Instrumentation rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

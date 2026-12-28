@@ -4,6 +4,9 @@
 <title>Token, cost and latency telemetry: TTFT, TPOT, cost per task · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="token-cost-and-latency-telemetry-ttft-tpot-cost-per-task">Token, cost and latency telemetry: TTFT, TPOT, cost per task</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Token, cost and latency telemetry: TTFT, TPOT, cost per task</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,643 words · ~8 min read</div><article><h1 id="token-cost-and-latency-telemetry-ttft-tpot-cost-per-task">Token, cost and latency telemetry: TTFT, TPOT, cost per task</h1>
 <h2 id="definition">Definition</h2>
 <p>Token, cost and latency telemetry is the measurement layer for AI serving economics and responsiveness. TTFT (time to first token) is latency from request arrival to first generated token, dominated by queueing and prefill. TPOT (time per output token, also inter-token latency) is decode speed once generation starts. Cost per task is total spend — model tokens, tools, retrieval, retries, judge grading — divided by completed tasks, the unit that connects engineering to unit economics.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">model calls        |     | TTFT/TPOT/token    |     | cost per task</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | telemetry          | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | model calls        |     | TTFT/TPOT/token    |     | cost per task      |
 |                    | --&gt; | telemetry          | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- alerts ----+</code></pre>
+         +---- alerts ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Users feel TTFT (is it alive?) and TPOT (is it flowing?); finance feels cost per task; capacity planning feels tokens per second per GPU. Averages lie for all three: distributions, percentiles and segmentation by model, feature, tenant and context length are where the truth lives. A cheap model that retries three times is not cheap.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -582,6 +593,22 @@ goodput = requests meeting latency SLO / total requests</code></pre>
 <p><strong>Q: Latency SLO design?</strong> A: Per segment (feature × length class), TTFT and total separately, percentile-based with goodput reporting.</p>
 <p><strong>Q: Batching trade-off?</strong> A: Larger batches raise throughput and lower cost/token but worsen TPOT and TTFT; tune to SLO, consider chunked prefill and priority queues.</p>
 <p><strong>Q: Prompt got longer, quality up slightly, cost up 30%?</strong> A: Cost-per-successful-task by prompt version decides; try caching, trimming, or routing easy cases to a smaller model.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="from-percentiles-to-fleet-size">From percentiles to fleet size</h3>
+<p>TTFT and TPOT become capacity numbers through concurrency, not through averages. Little's law, \(L=\lambda W\), links arrival rate \(\lambda\), mean time in system \(W\) and mean concurrent requests \(L\). For a streaming workload, decode concurrency is approximately arrival rate multiplied by decode duration, while prefill load is arrival rate multiplied by uncached input tokens. Those are different resources, so one fleet figure derived from requests per second hides which phase saturates first:</p>
+<div class="math-display">\[L_{\text{decode}}\approx\lambda\,\text{TPOT}\,E[n_{\text{out}}],\qquad
+R_{\text{prefill}}\approx\lambda\,E[n_{\text{in}}(1-h)],\]</div>
+<p>with \(h\) the cached-prefix token fraction. Percentiles need similar care: p95 total latency is not p95 TTFT plus p95 TPOT times p95 output length, because the request suffering slow queueing is rarely the same request generating the longest answer. Compute total latency per request first, then take percentiles of that joined distribution.</p>
+<p>Take a hypothetical live language-tutoring service at 240 new turns per second during an evening peak. Mean input is 3,200 tokens with 75% served from prefix cache, mean output is 260 tokens, TTFT averages 0.55 s and TPOT averages 24 ms. Decode lasts about 6.24 s, so \(L_{\text{decode}}\approx240\times6.24\approx1{,}498\) concurrent streams. Prefill demand is \(240\times800=192{,}000\) uncached tokens per second. If one GPU sustains 55,000 prefill tokens per second at the latency target and 420 concurrent decode streams at 24 ms TPOT, prefill implies 3.5 GPUs while decode implies 3.6 GPUs, a balanced fleet of roughly five after headroom. Sensitivity changes the answer quickly: if cache hit fraction falls from 0.75 to 0.50, prefill demand doubles to 384,000 tokens per second and prefill alone needs about seven GPUs. If learners instead elicit 520-token answers, decode concurrency doubles while prefill is unchanged. A dashboard showing only requests per second would call both events identical traffic growth.</p>
+<p>Cost needs the same decomposition. Suppose input costs USD 0.40 per million uncached tokens, cached input USD 0.04, output USD 1.60, and speech synthesis adds USD 0.0011 per turn. Expected model cost per attempted turn is \(800(0.40)+2{,}400(0.04)+260(1.60)\) micro-USD, i.e. USD 0.000832, plus synthesis gives USD 0.001932. With a 94% successful-turn rate, cost per successful turn is about USD 0.00206. If a prompt change raises uncached input by 500 tokens but lifts success to 96%, unit cost becomes roughly USD 0.00222, so the apparently better prompt is worse economically unless retention value covers the gap.</p>
+<p>Failure modes cluster around definitions. TTFT measured at gateway arrival includes queueing; measured at engine admission it excludes the very delay users feel. TPOT computed over an agent turn that pauses for tools mixes model speed with external APIs. Tokeniser estimates drift from billed usage, especially for multilingual text and tool schemas. Client disconnects can leave generated tokens billable but invisible to success denominators.</p>
+<p>Use explicit rules. If TTFT p95 rises while TPOT and output length stay flat, then investigate queueing, prefill load and cache hits before buying decode capacity. If TPOT rises with batch size, then admission limits or more decode replicas are the lever. If cost per attempt falls but cost per successful task rises, then reliability, not token price, is the regression. If a segment is under 1% of traffic yet consumes over 10% of tokens, then give it its own SLO, routing pool and budget alert rather than letting it hide inside global percentiles.</p>
+<p>Instrumentation placement also changes the numbers being compared across providers. A hosted API may report first-token time from its own edge, excluding client network and gateway queueing, while a self-hosted engine reports from scheduler admission. The gap can be 100 to 300 ms under load, larger than many optimisation wins. Normalise by measuring TTFT at one owned boundary, typically the gateway, for every route, and keep provider-reported timings as diagnostic fields. If two routes are compared for routing decisions, then only measurements taken at the same boundary with the same success definition should enter the decision.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://github.com/open-telemetry/semantic-conventions-genai">OpenTelemetry GenAI semantic conventions repository</a></li>
+<li><a href="https://docs.vllm.ai/en/latest/design/metrics/">vLLM production metrics documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>TTFT = queue + prefill; total ≈ TTFT + TPOT × output tokens.</li>
@@ -591,7 +618,7 @@ goodput = requests meeting latency SLO / total requests</code></pre>
 <li>Telemetry feeds capacity: prefill token rate + concurrent decode streams.</li>
 </ul></article><nav class='pager'><a href='0391-opentelemetry-genai-semantic-conventions-and-openinference.html'>&larr; OpenTelemetry GenAI semantic conventions and OpenInference</a><a class='next' href='0393-prompt-model-and-harness-version-attribution.html'>Prompt, model and harness version attribution &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#from-percentiles-to-fleet-size'>From percentiles to fleet size</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

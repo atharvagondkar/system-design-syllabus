@@ -4,6 +4,9 @@
 <title>Prompt, model and harness version attribution · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="prompt-model-and-harness-version-attribution">Prompt, model and harness version attribution</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Prompt, model and harness version attribution</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,610 words · ~8 min read</div><article><h1 id="prompt-model-and-harness-version-attribution">Prompt, model and harness version attribution</h1>
 <h2 id="definition">Definition</h2>
 <p>Version attribution is stamping every AI execution — trace, eval result, cost record, user outcome — with the exact versions of all components that produced it: prompt template, model (requested and actually served), harness/agent framework code, tool definitions, retrieval index, guardrail policy, and decoding parameters. It makes behaviour changes attributable to causes, so regressions can be bisected and improvements can be credited rather than guessed at.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">prompt/model/harne |     | run attribution    |     | metrics by version</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">ss version         | --&gt; |                    | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | prompt/model/harne |     | run attribution    |     | metrics by version |
 | ss version         | --&gt; |                    | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- rollback decision ----+</code></pre>
+         +---- rollback decision ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>An AI feature is a composite artefact. When quality drops on Tuesday, the cause could be a prompt edit, a silent provider model update, a tool schema change, a re-indexed corpus, or a harness bug. Without version stamps on every record, incident response is archaeology. With them, it is a group-by query.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -583,6 +594,22 @@
 <p><strong>Q: Provider forces a model migration?</strong> A: Treat as a launch: deep eval suite, shadow comparison, canary with version-segmented metrics, rollback plan if snapshots remain available.</p>
 <p><strong>Q: What belongs in the attribution record?</strong> A: Prompt, model requested/served, harness, tool schema, index, guardrails, decoding params, experiment arms.</p>
 <p><strong>Q: Replay-based bisection limits?</strong> A: Non-determinism and live tool state; use recorded tool responses and multiple trials, treat results statistically.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="attribution-is-an-experimental-design-constraint">Attribution is an experimental-design constraint</h3>
+<p>Version stamps only help if each version cell receives enough traffic to estimate its outcome rate. For a binary quality metric near \(p\), the standard error in a cell of \(n\) tasks is \(\sqrt{p(1-p)/n}\). Comparing two cells therefore needs roughly</p>
+<div class="math-display">\[n_{\text{per cell}}\approx
+\frac{(z_{1-\alpha/2}+z_{1-\beta})^2\,[p_1(1-p_1)+p_2(1-p_2)]}{(p_1-p_2)^2}\]</div>
+<p>tasks per cell for a conventional two-sided test. This is why stamping seven dimensions is easy, while attributing an interaction among three of them is expensive: cells multiply, traffic fragments, and most combinations become anecdotes. The practical derivation is to decide in advance which dimensions are allowed to change together and which require staged rollouts so that the decisive cells fill quickly.</p>
+<p>Imagine an insurance claims-extraction service processing 90,000 documents daily, with a 96% field-accuracy baseline. Detecting a fall to 94% with 80% power needs about 1,900 documents per compared cell, trivial at this volume. Detecting a subtler fall to 95.5% needs roughly 26,000 per cell. Now suppose a release changes the prompt, the retrieval index snapshot and a document-classifier tool schema simultaneously, split across four regions with unequal traffic. The smallest region contributes 6% of volume, or 5,400 documents daily, so a half-point regression confined there needs about five days to confirm statistically, even though every record is perfectly stamped. Sensitivity is brutal because required sample grows with \(1/\Delta^2\): halving the effect size quadruples the wait. A staged rollout that changes the tool schema one day before the prompt converts an unidentifiable three-way interaction into two readable steps, at the cost of one extra release day.</p>
+<p>Confounding is the deeper trap. Enterprise tenants may receive a new index first and also submit cleaner scans, making the index look better than it is; this is Simpson's paradox wearing version labels. Time is another confounder, because a provider snapshot change at noon coincides with a traffic-mix shift. Guardrail policy versions can change the measured success rate by refusing hard cases, improving accuracy while worsening completion. Retrieval indexes that update continuously need snapshot identifiers captured at request time, since reconstructing yesterday's corpus from today's index is impossible. Seeds do not rescue reproducibility when hosted serving is nondeterministic or tools read live state.</p>
+<p>Replay bisection has limits worth quantifying. If a failing case passes on rerun with probability 30% because sampling varies, one replay proves little; ten replays estimate the pass rate only within about \(\pm28\) percentage points at 95% confidence near the worst case. Treat replay as a small experiment with repeated trials and recorded tool responses, not as a deterministic debugger.</p>
+<p>Rules can be stated sharply. If two components must change in one window, then stagger them by cohort or time so at least one clean contrast survives. If a version cell cannot reach the sample needed for the smallest regression worth paging on, then pool it deliberately or slow the rollout. If served-model distribution shifts without a deploy, then freeze prompt releases and run the probe suite before attributing anything to product changes. If a metric improves while refusal or escalation rates move the other way, then suspect denominator selection before celebrating quality.</p>
+<p>Hash-based prompt identity deserves care because templates render differently per tenant. Stamping only the template version hides the fact that feature flags inject different instruction blocks, so two requests sharing a version can follow materially different instructions. Record both template version and a hash of the rendered static portion, excluding user content, to separate template changes from flag changes. If rendered-static hashes proliferate beyond a handful per version, then flag combinations are effectively unreviewed prompt variants and should be enumerated, tested and pruned like code paths rather than treated as configuration trivia.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://github.com/open-telemetry/semantic-conventions-genai">OpenTelemetry GenAI semantic conventions repository</a></li>
+<li><a href="https://github.com/Arize-ai/openinference/blob/main/spec/semantic_conventions.md">OpenInference semantic conventions specification</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Stamp every trace/eval/cost record with prompt, model (requested+served), harness, tool, index, policy versions.</li>
@@ -592,7 +619,7 @@
 <li>Attribution turns incidents into group-by queries and enables bisection.</li>
 </ul></article><nav class='pager'><a href='0392-token-cost-and-latency-telemetry-ttft-tpot-cost-per-task.html'>&larr; Token, cost and latency telemetry: TTFT, TPOT, cost per task</a><a class='next' href='0394-ai-slos-dashboards-and-alerting-on-quality-cost-latency.html'>AI SLOs, dashboards and alerting on quality + cost + latency &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#attribution-is-an-experimental-design-constraint'>Attribution is an experimental-design constraint</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

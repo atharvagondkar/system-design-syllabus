@@ -4,6 +4,9 @@
 <title>Direct and indirect prompt injection as a system threat model · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="direct-and-indirect-prompt-injection-as-a-system-threat-model">Direct and indirect prompt injection as a system threat model</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Direct and indirect prompt injection as a system threat model</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,551 words · ~8 min read</div><article><h1 id="direct-and-indirect-prompt-injection-as-a-system-threat-model">Direct and indirect prompt injection as a system threat model</h1>
 <h2 id="definition">Definition</h2>
 <p>Prompt injection is attacker-controlled text influencing an LLM system's behaviour as if it were instruction from a principal. Direct injection: the user themselves tries to override system instructions (jailbreaks, instruction hierarchy attacks). Indirect injection: malicious instructions embedded in content the system processes — webpages, documents, emails, tool outputs, retrieved chunks, images — so a victim's agent acts on a third party's instructions. As a system threat model, it treats all non-principal text as untrusted data and asks what actions an attacker can induce through each channel.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">attacker content   |     | model context      |     | tool/action risk</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (injection)        | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | attacker content   |     | model context      |     | tool/action risk   |
 |                    | --&gt; | (injection)        | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- guardrail + consent ----+</code></pre>
+         +---- guardrail + consent ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>The model cannot reliably distinguish instruction from data when both arrive as text in one context. That single fact drives the architecture: security cannot rest on telling the model to ignore malicious instructions; it must rest on privilege design — what tools exist, what they can reach, what requires confirmation, what data is in scope — so that even a successfully injected instruction cannot cause unacceptable harm.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -577,6 +588,25 @@ never rely on success_probability = 0</code></pre>
 <p><strong>Q: Design an agent reading untrusted web content?</strong> A: Read-only tools by default, scoped credentials, provenance-tagged content, confirmation for state-changing actions, egress controls, adversarial evals per channel.</p>
 <p><strong>Q: Confirmation fatigue mitigation?</strong> A: Risk-tiered gates — auto-approve low-impact, confirm high-impact with clear parameter display; batch summaries for routine actions.</p>
 <p><strong>Q: Measuring defence quality?</strong> A: Severity-weighted attack success per channel in adversarial suites, plus production anomaly monitoring.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="compounding-across-channels-and-steps">Compounding across channels and steps</h3>
+<p>Injection risk compounds when an agent takes many steps, because each tool result is another chance to encounter hostile text. If per-step compromise probability is \(p\) and steps are roughly independent, probability of at least one compromise over \(n\) steps is \(1-(1-p)^n\). At \(p=0.01\) and \(n=50\), that is \(39.5\%\); at \(p=0.002\), it is \(9.5\%\). Reducing steps, narrowing tools, and gating irreversible actions therefore change risk multiplicatively, while a classifier that halves \(p\) still leaves substantial exposure over long trajectories.</p>
+<div class="math-display">\[P(\text{compromise})=1-(1-p)^n,\qquad
+E[\text{loss}]=P(\text{compromise})\times P(\text{gate failure})\times \text{impact}\]</div>
+<p>Severity weighting matters more than raw success counts. An injection that changes tone is not comparable to one that sends money. Score suites by expected loss per channel: reach, success probability, gate failure, and impact. A channel with modest success but payment authority can dominate a noisy channel with read-only tools.</p>
+<h3 id="a-second-example-procurement-research-agent">A second example: procurement research agent</h3>
+<p>Hypothetical: an agent reads supplier pages and PDFs, compares quotes, and can create draft purchase orders up to USD \(25{,}000\). Red-team testing over \(800\) poisoned documents finds \(6\%\) induce a draft with attacker-chosen supplier details, but confirmation showing supplier bank changes blocks \(98\%\) of those drafts from approval. Expected harmful approvals per \(10{,}000\) tasks are \(10{,}000\times0.06\times0.02=12\) if every task reads a poisoned document; if only \(5\%\) of documents are hostile, expectation falls to \(0.6\). Sensitivity: confirmation fatigue is decisive. If approvers rubber-stamp and gate failure rises from \(2\%\) to \(20\%\), expected harmful approvals rise tenfold to \(120\) per \(10{,}000\) hostile-document tasks, dwarfing gains from improving classifier recall by a few points. If draft authority is reduced to USD \(2{,}000\) and bank-detail changes require a separate verified workflow, impact falls by more than an order of magnitude even at unchanged injection success. The cheapest control is often removing the dangerous verb from the agent's tool set.</p>
+<p>Multi-document splitting defeats naive per-document scanning: one file establishes a false supplier alias, another supplies payment instructions, and neither looks malicious alone. Provenance must survive summarisation, or the agent launders untrusted claims into apparently internal facts.</p>
+<h3 id="edge-cases">Edge cases</h3>
+<p>Images carry instructions in alt text and rendered pixels; spreadsheets hide text in comments, sheet names, and cell notes. Tool errors can be crafted to steer retries toward attacker endpoints. Memory writes convert one-session injection into persistent instruction. Subagents may treat a parent agent's summary as trusted even when it originated from hostile content. Direct injection by an authorised user matters when the agent can affect other tenants, billing, or shared records.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>If a tool can move money, delete data, or contact outsiders, then require confirmation with exact parameters regardless of classifier score. If expected loss per \(10{,}000\) tasks exceeds the team's stated tolerance, then remove tools or scope credentials before adding prompt warnings. If trajectory length exceeds \(30\) steps with untrusted inputs, then insert deterministic checkpoints and re-validate state. If content provenance cannot be preserved through summarisation, then treat summaries as untrusted. If approver override rates exceed \(10\%\), then redesign the gate; the control is already failing socially.</p>
+<p>Testing should include adaptive attacks, not only a static corpus. Once defences are known, attackers rephrase, split payloads, use trusted-looking formats, and exploit tool errors. Rotate red-team cases, add production near-misses, and measure severity-weighted success after every model, prompt, tool, or permission change. User interface copy matters: warnings should name the action, destination, and data involved in plain language, because generic caution prompts train dismissal. Incident playbooks should assume injected instructions may already be in memory, summaries, tickets, or shared documents, and include search-and-purge steps for those stores. Recovery is part of threat modelling, not an afterthought.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://genai.owasp.org/llmrisk/llm01-prompt-injection/">OWASP LLM01: Prompt Injection</a></li>
+<li><a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST AI Risk Management Framework</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Model cannot reliably separate instruction from data; design blast radius, not just filters.</li>
@@ -586,7 +616,7 @@ never rely on success_probability = 0</code></pre>
 <li>Adversarial suites per channel; assume some injections succeed.</li>
 </ul></article><nav class='pager'><a href='0410-edge-and-local-serving-awareness-llama-cpp-gguf-on-device-models.html'>&larr; Edge and local serving awareness: llama.cpp, GGUF, on-device models</a><a class='next' href='0412-tool-poisoning-rug-pulls-and-tool-shadowing-mcp-a2a.html'>Tool poisoning, rug pulls and tool shadowing (MCP/A2A) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#compounding-across-channels-and-steps'>Compounding across channels and steps</a><a class='toc-3' href='#a-second-example-procurement-research-agent'>A second example: procurement research agent</a><a class='toc-3' href='#edge-cases'>Edge cases</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

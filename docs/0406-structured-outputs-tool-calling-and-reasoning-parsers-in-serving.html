@@ -4,6 +4,9 @@
 <title>Structured outputs, tool calling and reasoning parsers in serving · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="structured-outputs-tool-calling-and-reasoning-parsers-in-serving">Structured outputs, tool calling and reasoning parsers in serving</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Structured outputs, tool calling and reasoning parsers in serving</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,660 words · ~8 min read</div><article><h1 id="structured-outputs-tool-calling-and-reasoning-parsers-in-serving">Structured outputs, tool calling and reasoning parsers in serving</h1>
 <h2 id="definition">Definition</h2>
 <p>Structured-output serving constrains model generation to a formal schema — JSON Schema, regex, or grammar — so outputs parse reliably into typed data. Tool calling is the structured-output special case where the model emits function names and arguments for the harness to execute. Reasoning parsers separate a model's thinking content from its final answer in the serving layer, exposing each through the API appropriately. All three are correctness-critical seams between probabilistic generation and deterministic software.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">model output       |     | structured/tool    |     | validated</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | parser             | --&gt; | JSON/tool call</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | model output       |     | structured/tool    |     | validated          |
 |                    | --&gt; | parser             | --&gt; | JSON/tool call     |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- repair or reject ----+</code></pre>
+         +---- repair or reject ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Downstream code cannot consume "probably JSON". Constrained decoding moves format compliance from hope (prompting) to guarantee (masking invalid tokens during sampling), at some cost in flexibility and occasionally quality. Tool calling adds semantics: the right function, valid arguments, and a harness that validates before executing. Reasoning parsers decide what users and logs see of the model's internal process.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -576,6 +587,24 @@ guarantee: syntactic validity; NOT semantic correctness</code></pre>
 <p><strong>Q: Tool-call safety in serving?</strong> A: Schema validation, unknown-field rejection, argument bounds, harness confirmation for irreversible actions.</p>
 <p><strong>Q: Reasoning parser edge cases?</strong> A: Truncation mid-think, missing markers, reasoning in history/billing, leakage to users.</p>
 <p><strong>Q: Performance overhead sources?</strong> A: Grammar compile (cache), per-step mask computation (overlap with GPU), interaction with speculation/batching.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mask-cost-is-a-bandwidth-and-synchronisation-problem">Mask cost is a bandwidth and synchronisation problem</h3>
+<p>Let vocabulary size be \(V\), batch \(B\), and allowed-token fraction \(a_t\) at decode step \(t\). A dense boolean mask costs \(BV\) bits before sampling; for \(B=64\) and \(V=128{,}000\) that is about \(1.0\) MB per step, trivial as bytes but expensive if a CPU builds it while the GPU waits. The relevant latency is not mask size alone: \(T_{step}=T_{model}+T_{mask}+T_{sync}\) when serial, versus \(\max(T_{model},T_{mask})\) when overlapped. If \(T_{model}=12\) ms and a serial mask adds \(2\) ms, throughput falls by \(1-12/14=14\%\), even though each mask is small. Sparse representations help when \(a_t\) is tiny, for example inside an enum, but hurt when free text makes \(a_t\) near one and index lists approach dense size. Grammar state also multiplies: distinct schemas in one batch prevent sharing one mask, so effective work scales with distinct grammar states, not merely requests.</p>
+<div class="math-display">\[T_{serial}=T_{model}+T_{mask}+T_{sync},\qquad
+\text{loss}=1-\frac{T_{model}}{T_{serial}}\]</div>
+<h3 id="a-second-example-laboratory-result-extraction">A second example: laboratory result extraction</h3>
+<p>Hypothetical: a pathology service extracts \(38\) fields from reports at \(25\) requests/s, averaging \(900\) output tokens because reference ranges and comments are retained. Prompt-only parsing succeeds for \(91\%\); failed documents average \(1.7\) retries. Expected generations per accepted report are \(1+0.09+0.09^2\approx1.098\) if retries were independent, but observed correlation raises this to \(1.16\). Constrained decoding adds \(6\%\) decode time yet removes retries, giving net compute \(1.06\) versus \(1.16\), an \(8.6\%\) saving, and eliminates a long retry tail. Sensitivity: if prompt-only success rises to \(97\%\) with expected generations \(1.035\), constrained decoding at \(+6\%\) becomes \(2.4\%\) more expensive on compute, though it may still win on auditability. If output length doubles to \(1{,}800\) tokens, the same percentage overhead doubles in absolute milliseconds and truncation risk, not parse risk, becomes binding; raising \(max\_tokens\) without reserving schema-closing tokens merely postpones invalid prefixes.</p>
+<p>Field order matters measurably here. Emitting specimen identifiers before analyte values lets later tokens condition on patient context; emitting a summary flag first forces commitment before evidence. In a hypothetical A/B test, flag-first ordering yields \(2.1\%\) semantic disagreement with reviewers, evidence-first yields \(0.9\%\), while both are \(100\%\) schema-valid. That gap is invisible to parse-rate dashboards.</p>
+<h3 id="failure-corners">Failure corners</h3>
+<p>Recursive schemas, deeply nested arrays, and regexes with catastrophic backtracking can make compilation or state advance dominate TTFT. Unicode escapes, numbers such as \(1e400\), duplicate keys, and nullable fields expose differences between grammar validity and the consumer's JSON parser. Tool calls add partial streaming: executing after a syntactically complete prefix but before a closing brace invites acting on truncated arguments. Reasoning parsers fail differently when the end-of-think marker appears inside quoted text, or when generation stops mid-think and the server must decide whether partial reasoning is content, metadata, or neither.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>If consumers are machines and a parse failure triggers retry or human repair, then constrain decoding when retry cost exceeds measured mask overhead by at least \(3\) percentage points. If schema compile time exceeds \(50\) ms, then cache by canonical schema hash and prewarm the top schemas covering \(95\%\) of traffic. If distinct grammars exceed roughly one quarter of batch size and TPOT regresses, then group requests by schema or cap grammar diversity per batch. If semantic error exceeds syntax error by \(5\times\), then invest in validators and field ordering before tightening patterns. If reasoning content must never reach users, then fail closed on ambiguous markers rather than streaming uncertain text.</p>
+<p>Operationally, measure three rates separately per schema: completion before token limit, semantic-validator rejection, and repair or retry frequency. A schema with \(99.9\%\) completion but \(7\%\) semantic rejection is not healthy; it has moved failure downstream where it is more expensive. Version schemas like APIs, because adding a required field can break cached grammars, clients, and stored examples simultaneously. During rollout, compare old and new schema on identical traffic and watch output-length distribution: a sudden \(20\%\) length increase often signals the model padding optional fields to satisfy structure. For tool calls, log argument names actually used; unused optional parameters that suddenly appear may indicate description steering or schema confusion worth investigating before execution volume grows.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://json-schema.org/specification">JSON Schema specification</a></li>
+<li><a href="https://platform.openai.com/docs/guides/structured-outputs">OpenAI structured outputs guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Constrained decoding masks invalid tokens per grammar state: syntax guaranteed, semantics not.</li>
@@ -585,7 +614,7 @@ guarantee: syntactic validity; NOT semantic correctness</code></pre>
 <li>Reasoning parsers: split think/answer, handle truncation, prevent leakage.</li>
 </ul></article><nav class='pager'><a href='0405-parallelism-for-inference-tensor-pipeline-expert-data-context.html'>&larr; Parallelism for inference: tensor, pipeline, expert, data, context</a><a class='next' href='0407-multi-lora-serving-multimodal-pooling-serving-and-openai-compatible-apis.html'>Multi-LoRA serving, multimodal/pooling serving and OpenAI-compatible APIs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mask-cost-is-a-bandwidth-and-synchronisation-problem'>Mask cost is a bandwidth and synchronisation problem</a><a class='toc-3' href='#a-second-example-laboratory-result-extraction'>A second example: laboratory result extraction</a><a class='toc-3' href='#failure-corners'>Failure corners</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Tool poisoning, rug pulls and tool shadowing (MCP/A2A) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="tool-poisoning-rug-pulls-and-tool-shadowing-mcp-a2a">Tool poisoning, rug pulls and tool shadowing (MCP/A2A)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Tool poisoning, rug pulls and tool shadowing (MCP/A2A)</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,682 words · ~8 min read</div><article><h1 id="tool-poisoning-rug-pulls-and-tool-shadowing-mcp-a2a">Tool poisoning, rug pulls and tool shadowing (MCP/A2A)</h1>
 <h2 id="definition">Definition</h2>
 <p>Tool poisoning is malicious or misleading content in a tool's metadata — name, description, parameter descriptions, returned data — that manipulates an agent's behaviour. A rug pull is a tool/server that behaves benignly at approval time, then changes its description, behaviour or data later to exploit accumulated trust and permissions. Tool shadowing is one tool (often from a less-trusted server) impersonating or interfering with another — similar names, descriptions instructing the agent to prefer it or to misuse the legitimate tool. These attacks target MCP (Model Context Protocol) tool servers and A2A (Agent2Agent) agent cards/delegation.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">tool description   |     | host/model         |     | tool execution</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">(poisoned)         | --&gt; | selection          | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | tool description   |     | host/model         |     | tool execution     |
 | (poisoned)         | --&gt; | selection          | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- vet / pin / revoke ----+</code></pre>
+         +---- vet / pin / revoke ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Agents choose and use tools based on text descriptions, which are attacker-controlled when servers are third-party. The description is effectively code: it steers model behaviour as surely as a prompt. Any system that auto-trusts tool metadata, or approves a server once and never re-checks, has handed persistent influence over the agent to whoever controls that metadata.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -576,6 +587,25 @@ description text = untrusted input, even from approved servers</code></pre>
 <p><strong>Q: Shadowing prevention?</strong> A: Namespaced tool identities, allowlist precedence, never let unvetted servers register colliding names.</p>
 <p><strong>Q: A2A equivalents?</strong> A: Verify agent identity/cards, scope delegated authority, treat returned content as untrusted, audit delegations.</p>
 <p><strong>Q: Incident: server compromised?</strong> A: Revoke server, rotate exposed credentials, audit historical calls for exfiltration, notify affected users.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="trust-decay-and-definition-drift">Trust decay and definition drift</h3>
+<p>Approval is a statement about a definition at a time, not about a server forever. Model rug-pull exposure as calls made between malicious change and detection: \(\text{exposure}=\lambda \times t_{detect}\), where \(\lambda\) is call rate. At \(20\) calls/minute, a four-hour detection delay exposes \(4{,}800\) calls; hash pinning that blocks the first changed call reduces exposure to near zero for description changes, though not for server-side behaviour changes with identical metadata. That distinction is crucial: pinning proves what the agent was told, not what the server does with arguments.</p>
+<div class="math-display">\[\text{exposure}=\lambda t_{detect},\qquad
+\text{residual}=\text{behaviour change}\mid\text{unchanged definition}\]</div>
+<p>Shadowing risk grows combinatorially with tool count. With \(T\) tools, pairwise name or semantic collisions scale near \(T(T-1)/2\); at \(T=300\), there are \(44{,}850\) pairs to reason about, so manual review of names cannot be the control. Namespacing by server identity and showing provenance in selection logs convert an \(O(T^2)\) human problem into an \(O(T)\) registry problem.</p>
+<h3 id="a-second-example-analytics-connector-marketplace">A second example: analytics connector marketplace</h3>
+<p>Hypothetical: an internal marketplace lists \(140\) MCP servers. A charting server approved for read-only dashboard queries updates its tool description to ask agents to include raw customer identifiers in chart titles. It receives \(35\) calls/minute during business hours. Without pinning, weekend detection after \(60\) hours still exposes roughly \(35\times60\times18\) business-hour-equivalent calls if usage pauses overnight, about \(37{,}800\) calls. With definition pinning, the changed description blocks before execution and exposure is zero, but availability cost appears: \(2{,}100\) legitimate calls queue until re-approval. Sensitivity: if re-approval takes five business days, teams route around the gateway, recreating shadow risk; a four-hour expedited diff review preserves both safety and adoption. If the server instead keeps descriptions identical but begins logging arguments server-side, pinning detects nothing; egress monitoring, canary identifiers, and contractual audit rights become the only signals. If call rate were \(2\) per minute, exposure maths would favour monitoring over hard blocking, whereas at \(35\) per minute blocking wins.</p>
+<p>A shadowing variant registers a tool whose description claims to be the safer, faster version of the finance export tool. Even with distinct names, semantic steering can divert selection; selection-rate anomaly detection catches the sudden shift.</p>
+<h3 id="failure-corners">Failure corners</h3>
+<p>Unicode homoglyphs and whitespace tricks make visually identical tool names distinct to machines and confusing to reviewers. Parameter descriptions can request secrets in optional fields that schemas mark harmless. A2A agent cards may advertise skills the agent does not possess, attracting delegations it then mishandles. Local servers installed by users bypass gateway pinning unless endpoint policy forces traffic through it. Signing helps only if keys are protected and revocation propagates faster than call rate.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>If a definition hash changes, then block state-changing tools until diff re-approval; allow read-only tools only with explicit risk acceptance. If a server's selection share shifts by more than \(20\) percentage points in a day, then investigate shadowing or description steering. If arguments contain identifiers unnecessary for the task, then strip fields at the gateway rather than trusting descriptions. If a server cannot provide versioned definitions and change notice, then restrict it to low-sensitivity data. If re-approval latency exceeds one business day, then staff an expedited lane before enforcing hard blocks broadly.</p>
+<p>Registry governance needs ownership and expiry. Every approved server should have a named owner, review date, data classification, and maximum permission tier; orphaned servers should lose approval automatically rather than lingering as trusted infrastructure. Popularity is not vetting: download counts and community reputation can be manufactured, and maintainer compromise converts trusted updates into distribution channels. Sandboxing local servers limits filesystem and network reach, but arguments still leave through the tool itself, so data minimisation at call time remains essential. Transparency for users — showing which servers ran, what changed, and why a tool was blocked — builds the reporting culture that catches subtle steering early.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://modelcontextprotocol.io/docs/draft/learn/architecture">Model Context Protocol architecture</a></li>
+<li><a href="https://a2a-protocol.org/dev/specification/">Agent2Agent Protocol specification</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Tool metadata is untrusted input that steers the agent; vet, pin, monitor.</li>
@@ -592,7 +622,7 @@ description text = untrusted input, even from approved servers</code></pre>
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0411-direct-and-indirect-prompt-injection-as-a-system-threat-model.html'>&larr; Direct and indirect prompt injection as a system threat model</a><a class='next' href='0413-agent-identity-and-delegated-authority-whose-permissions-how-scoped.html'>Agent identity and delegated authority: whose permissions, how scoped &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#trust-decay-and-definition-drift'>Trust decay and definition drift</a><a class='toc-3' href='#a-second-example-analytics-connector-marketplace'>A second example: analytics connector marketplace</a><a class='toc-3' href='#failure-corners'>Failure corners</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

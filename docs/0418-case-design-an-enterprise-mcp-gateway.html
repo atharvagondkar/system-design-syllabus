@@ -4,6 +4,9 @@
 <title>Case: design an enterprise MCP gateway · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="case-design-an-enterprise-mcp-gateway">Case: design an enterprise MCP gateway</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Case: design an enterprise MCP gateway</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,862 words · ~9 min read</div><article><h1 id="case-design-an-enterprise-mcp-gateway">Case: design an enterprise MCP gateway</h1>
 <h2 id="prompt-objective-and-constraints">Prompt, objective and constraints</h2>
 <p>Design an enterprise gateway through which all AI agents and assistants access MCP (Model Context Protocol) tool servers — internal systems (CRM, ticketing, code, data warehouse) and approved third-party servers — with centralised security, policy, observability and cost control. Objective: enable broad tool access for agents without each team wiring credentials and security independently, and without shadow MCP servers bypassing controls. Constraints: regulated data, multiple identity providers/tenants, existing MCP clients (IDEs, chat assistants, agent frameworks), latency-sensitive interactive use, audit requirements.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">enterprise hosts   |     | MCP gateway +      |     | internal MCP</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | registry           | --&gt; | servers</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | enterprise hosts   |     | MCP gateway +      |     | internal MCP       |
 |                    | --&gt; | registry           | --&gt; | servers            |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- revoke in seconds ----+</code></pre>
+         +---- revoke in seconds ----+</code></pre></details></figure>
 <h2 id="clarifying-questions">Clarifying questions</h2>
 <ul>
 <li>Scale: users/agents, tool calls/day, servers count? Assume 20k employees, 150 approved servers, 3M tool calls/day, peak 300 calls/sec.</li>
@@ -590,9 +601,29 @@
 <li>AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html</li>
 <li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
 <li>Microsoft Learn, Microsoft Foundry capability reference (models, agents, observability, guardrails): https://learn.microsoft.com/en-us/azure/foundry/concepts/capability-reference</li>
+</ul>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="context-budget-and-policy-check-cost">Context budget and policy-check cost</h3>
+<p>Tool definitions consume model context before any work begins. If each visible tool costs \(180\) tokens of name, description, and schema, showing \(120\) tools costs \(21{,}600\) tokens per request. At \(2\) million requests/day, that is \(43.2\) billion definition tokens daily, mostly repeated. Filtering to \(12\) relevant tools cuts this to \(2{,}160\) tokens per request and \(4.32\) billion daily, while also reducing selection confusion. Gateway design is therefore partly a context-economics problem: registry size must not translate into prompt size.</p>
+<div class="math-display">\[\text{definition tokens}=T_{visible}\times \bar{s},\qquad
+\text{daily cost}\propto \text{requests}\times T_{visible}\times \bar{s}\]</div>
+<p>Policy cost scales differently. Auth, scope checks, schema validation, and DLP scanning add latency per call; DLP over a \(200\) KB result dominates a \(2\) KB argument check. Tiering inspection by payload size and data classification keeps p95 overhead bounded. Caching policy decisions is safe only when cache keys include caller, grant, tool version, and relevant argument classes.</p>
+<h3 id="a-second-example-hospital-network-gateway">A second example: hospital network gateway</h3>
+<p>Hypothetical: \(9{,}000\) clinicians and agents use \(85\) MCP servers for scheduling, records, billing, and research. Peak load is \(140\) calls/s; mean tool latency is \(420\) ms. Gateway checks add \(18\) ms p95 when DLP scans arguments only, but scanning full record results raises p95 added latency to \(95\) ms and CPU cost \(6\times\). Sensitivity: if research agents begin exporting \(5\) MB cohort files through tool results, DLP scanning becomes the bottleneck and queues form behind bulk transfers; streaming inspection, size caps, and a separate bulk-export path with approval restore interactive latency. If visible tools per clinician fall from \(90\) to \(15\) through role filtering, definition tokens per session drop from about \(16{,}200\) to \(2{,}700\), freeing context for patient history and reducing wrong-tool selection. If approval for new servers takes three weeks, shadow servers appear; a five-day standard lane plus \(24\)-hour read-only provisional lane changes incentives more than enforcement memos.</p>
+<p>Revocation propagation is a capacity number: policy caches with \(5\)-minute TTL leave up to \(300\) seconds of unauthorised calls; at \(140\) calls/s that is \(42{,}000\) potential calls, so high-risk revocations need push invalidation.</p>
+<h3 id="failure-corners">Failure corners</h3>
+<p>Stdio servers on laptops bypass network controls unless endpoint agents enforce gateway routing. Token brokering can mint overly broad downstream tokens if scopes are mapped lazily. Circuit breakers that fail open during gateway overload remove policy exactly under stress. Audit payloads containing clinical data become a high-value target. Tool-result DLP may redact legitimate identifiers needed for care, pushing users to unsafe workarounds.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>If visible tool definitions exceed \(4{,}000\) tokens for a role, then filter by task and role before adding model context. If DLP adds more than \(50\) ms p95 on interactive calls, then tier inspection and move bulk payloads to approved export paths. If revocation propagation exceeds \(60\) seconds, then use push invalidation for state-changing tools. If server approval exceeds five business days, then create a provisional read-only lane with enhanced monitoring. If a server cannot pin definitions and emit versioned audit events, then exclude it from regulated data tiers.</p>
+<p>Gateway operations need a fast lane and a firm lane. Low-risk read-only servers with pinned definitions can receive provisional approval quickly, while state-changing or regulated servers require deeper review, load testing, and incident contacts. Publish approval status, definition diffs, and deprecation notices where developers actually work, not only in a central wiki. Measure shadow-server discovery, bypass attempts, denial rates, and time-to-approval as gateway health metrics. Client configuration management should make the gateway the easiest path: preconfigured endpoints, single sign-on, and helpful errors when tools are blocked. Security that depends on developers choosing friction will lose.</p>
+<p>Quarterly reviews should revalidate server owners, scopes, egress destinations, and definition pins, removing dormant approvals before they become forgotten attack surface inside otherwise well-governed enterprise estates.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://modelcontextprotocol.io/docs/draft/learn/architecture">Model Context Protocol architecture</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc8693">RFC 8693: OAuth 2.0 Token Exchange</a></li>
 </ul></article><nav class='pager'><a href='0417-case-design-a-multi-agent-platform-a2a-mcp-gateway.html'>&larr; Case: design a multi-agent platform (A2A + MCP + gateway)</a><a class='next' href='0419-case-design-a-rag-platform-v2-hybrid-agentic-citations.html'>Case: design a RAG platform v2 (hybrid + agentic + citations) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-and-constraints'>Prompt, objective and constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#alternatives-and-when-each-wins'>Alternatives and when each wins</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-and-constraints'>Prompt, objective and constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#alternatives-and-when-each-wins'>Alternatives and when each wins</a><a class='toc-2' href='#scaling'>Scaling</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric'>Rubric</a><a class='toc-2' href='#60-90-second-closing'>60–90 second closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#context-budget-and-policy-check-cost'>Context budget and policy-check cost</a><a class='toc-3' href='#a-second-example-hospital-network-gateway'>A second example: hospital network gateway</a><a class='toc-3' href='#failure-corners'>Failure corners</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

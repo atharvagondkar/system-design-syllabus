@@ -4,6 +4,9 @@
 <title>Trajectory and tool-call evals for agents · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="trajectory-and-tool-call-evals-for-agents">Trajectory and tool-call evals for agents</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Trajectory and tool-call evals for agents</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,641 words · ~8 min read</div><article><h1 id="trajectory-and-tool-call-evals-for-agents">Trajectory and tool-call evals for agents</h1>
 <h2 id="definition">Definition</h2>
 <p>Trajectory evaluation grades the full sequence of an agent's actions — plans, tool calls with arguments, observations, retries, subagent delegations and final answer — rather than only the final output. Tool-call evaluation is the focused subset: was the right tool chosen, with correct arguments, at the right time, and were its results used correctly? For agents, final-answer-only scoring hides dangerous or wasteful paths that happened to land on a right answer, and punishes sound paths defeated by a flaky tool.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">agent trajectory</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">tool-call checks</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">task outcome score</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">failure taxonomy</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | agent trajectory   | --&gt; | tool-call checks   | --&gt; | task outcome score |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- failure taxonomy ----+</code></pre>
+         +---- failure taxonomy ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Grade the flight recorder, not just the landing. Two agents can both book the correct flight; one made three clean calls, the other made forty, leaked a passport number to a search tool, and nearly charged the wrong card. Outcome scores call them equal. Trajectory scores do not.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -584,6 +601,29 @@ pass^k         = fraction of tasks succeeding on all k trials</code></pre>
 <p><strong>Q: How many trials per task?</strong> A: At least 3 for reliability estimates on important suites; report pass@k and pass^k, and budget cost accordingly.</p>
 <p><strong>Q: Agent succeeds but takes 3x the steps?</strong> A: Efficiency is a cost/latency SLO; track steps and tokens per success, set budgets in the harness, and add efficiency to the release gate.</p>
 <p><strong>Q: How do you eval tool errors?</strong> A: Fault injection in the sandbox — timeouts, 500s, malformed payloads, empty results — with recovery scored explicitly.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="reliability-compounds-across-steps">Reliability compounds across steps</h3>
+<p>If an agent must complete \(L\) dependent steps and step \(i\) succeeds with probability \(p_i\) conditional on reaching it, end-to-end success is \(\prod_i p_i\). With uniform \(p\), success is \(p^L\). A seemingly strong \(p=0.97\) over 20 steps yields only \(0.97^{20}\approx54\%\) task success. Retries change the mechanism: with \(r\) independent attempts per step, step success becomes \(1-(1-p)^r\), but attempts are rarely independent because the same misconception or bad argument repeats. Tool-call precision and recall also interact. Suppose a task needs eight required calls. Recall of \(0.90\) per required call implies probability all are made of \(0.90^8\approx43\%\) under independence, even before argument errors. Precision failures add risk rather than merely wasting time when extra calls can mutate state. A compact risk model weights each call by reversibility:</p>
+<div class="math-display">\[R=\sum_j P(\mathrm{wrong}_j)\,C_j,\]</div>
+<p>where \(C_j\) is harm cost. A wrong read-only search and a wrong payment may both count as one precision error, yet their \(C_j\) differ by orders of magnitude. Trajectory scoring should therefore report unweighted diagnostics for debugging and harm-weighted scores for release gating.</p>
+<h3 id="incident-remediation-agent-in-a-sandbox">Incident-remediation agent in a sandbox</h3>
+<p>Consider a hypothetical site-reliability agent evaluated on 240 simulated incidents: database failover, expired certificates, queue backlogs and bad deploys. Each task allows three trials. Outcome success is \(81\%\) on at least one trial but only \(63\%\) on all three, exposing instability hidden by best-of reporting. Median trajectory length is 14 tool calls against a reference of 9. Argument accuracy is \(93\%\) overall, yet errors concentrate in region and cluster identifiers during failover, precisely where \(C_j\) is highest. Sensitivity to step reliability is stark. If per-step success improves from \(0.97\) to \(0.985\) across 14 steps, modelled end-to-end success rises from \(65\%\) to \(81\%\), a sixteen-point gain from a 1.5-point step improvement. If instead trajectory length is cut from 14 to 10 steps at \(p=0.97\), success rises from \(65\%\) to \(74\%\), showing why removing redundant diagnostic calls can beat marginal model improvements. Fault injection reveals another split: when a metrics API returns stale data, success falls to \(48\%\), while timeout faults only reduce it to \(74\%\) because retries handle absence better than misleading presence. The fix is freshness checks on observations, not more retries.</p>
+<h3 id="trajectory-traps">Trajectory traps</h3>
+<p>Reference paths may encode one team's habits, penalising an agent that checks a cheaper signal first. Sandbox tools that respond instantly hide race conditions where production actions complete asynchronously. Judges reading traces can be seduced by confident narration between tool calls, even when arguments contradict the narration. State checks may pass because a later human-like correction in the simulator repaired the agent's mistake. Partial credit can reward reaching a dangerous intermediate state, such as disabling authentication to restore service. Evaluation must therefore mark forbidden states as absorbing failures, regardless of final outcome. Cost efficiency also needs care: an agent that skips verification looks efficient until rare catastrophic errors are priced in.</p>
+<h3 id="gating-rules-for-agents">Gating rules for agents</h3>
+<ul>
+<li>If pass on all three trials trails best-of-three by over fifteen points, then reliability work outranks new capability work.</li>
+<li>If any trajectory performs an irreversible action without required confirmation, then the suite fails regardless of outcome score.</li>
+<li>If median steps exceed reference by \(50\%\), then require a cost-and-latency justification before release.</li>
+<li>If stale-observation faults cut success by over twenty points, then add freshness invariants to tools and traces.</li>
+<li>If argument errors concentrate in high-harm identifiers, then gate that slice separately from overall argument accuracy.</li>
+</ul>
+<p>Trace capture for evaluation should preserve observation freshness, retry lineage and confirmation events. Without those fields, graders cannot distinguish prudent verification from redundant looping, or a stale-data failure from poor planning. Per-step labels also enable targeted fixes: prompt changes for planning errors, tool-wrapper changes for argument normalisation, harness gates for unsafe actions.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2406.12045">τ-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains</a></li>
+<li><a href="https://arxiv.org/abs/2308.03688">AgentBench: Evaluating LLMs as Agents</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Grade outcome state, tool selection/args, process efficiency and safety invariants.</li>
@@ -593,7 +633,7 @@ pass^k         = fraction of tasks succeeding on all k trials</code></pre>
 <li>Unsafe-but-successful trajectories are failures; gate on invariants.</li>
 </ul></article><nav class='pager'><a href='0383-llm-as-judge-calibration-bias-and-judge-economics.html'>&larr; LLM-as-judge: calibration, bias and judge economics</a><a class='next' href='0385-agent-benchmarks-literacy-swe-bench-gaia-tau-bench-webarena-osworld.html'>Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#reliability-compounds-across-steps'>Reliability compounds across steps</a><a class='toc-3' href='#incident-remediation-agent-in-a-sandbox'>Incident-remediation agent in a sandbox</a><a class='toc-3' href='#trajectory-traps'>Trajectory traps</a><a class='toc-3' href='#gating-rules-for-agents'>Gating rules for agents</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

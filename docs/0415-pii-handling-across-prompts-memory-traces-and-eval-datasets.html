@@ -4,6 +4,9 @@
 <title>PII handling across prompts, memory, traces and eval datasets · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="pii-handling-across-prompts-memory-traces-and-eval-datasets">PII handling across prompts, memory, traces and eval datasets</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>PII handling across prompts, memory, traces and eval datasets</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,581 words · ~8 min read</div><article><h1 id="pii-handling-across-prompts-memory-traces-and-eval-datasets">PII handling across prompts, memory, traces and eval datasets</h1>
 <h2 id="definition">Definition</h2>
 <p>PII handling in AI systems is the lifecycle discipline for personally identifiable information as it flows through prompts, retrieved context, agent memory, traces/logs, eval datasets and fine-tuning data: minimisation, lawful basis and consent, redaction/tokenisation, access control, retention and deletion, and breach readiness. AI systems multiply PII copies — every trace, dataset and memory store is another database of personal data with its own risk.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">PII in prompt      |     | memory/trace/eval  |     | redact + retain</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | stores             | --&gt; | policy</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | PII in prompt      |     | memory/trace/eval  |     | redact + retain    |
 |                    | --&gt; | stores             | --&gt; | policy             |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- deletion ----+</code></pre>
+         +---- deletion ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A prompt containing a customer's details does not stay in the prompt. It lands in provider logs, your traces, judge-grading payloads, eval cases mined from failures, annotation queues and long-term memory. Each copy needs a purpose, a retention limit and a deletion path, or the organisation accumulates unmapped personal-data sprawl that privacy law and breach impact will eventually price.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -577,6 +588,27 @@ each copy needs: purpose + owner + retention + deletion path + access control</c
 <p><strong>Q: Eval data privacy?</strong> A: Scrub real cases, prefer synthetic, provenance + deletion propagation, restricted access.</p>
 <p><strong>Q: Memory design?</strong> A: Opt-in, visible/editable, expiring, sensitivity-filtered; never silently persist sensitive disclosures.</p>
 <p><strong>Q: Deletion request execution?</strong> A: Pseudonymous subject keys across stores, propagation to derived data and backups per policy, audit trail.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="copy-multiplication-and-detector-recall">Copy multiplication and detector recall</h3>
+<p>PII risk scales with copies and retention. If one conversation creates \(c\) stored copies each retained \(d\) days, exposure is proportional to \(c\times d\) record-days. Cutting trace retention from \(90\) to \(7\) days reduces that store's exposure by \(92\%\) even with identical access control. Detector recall compounds similarly: if redaction recall is \(98\%\) per identifier and a prompt contains \(20\) identifiers, probability all are caught is \(0.98^{20}\approx67\%\), so one third of such prompts leak at least one identifier into downstream stores. Reporting precision alone hides this.</p>
+<div class="math-display">\[P(\text{clean})=R^{n},\qquad
+\text{exposure}\propto\sum_{stores}\text{records}\times\text{retention days}\]</div>
+<p>Tokenisation changes the equation only if the mapping vault is separated, access-logged, and excluded from traces and eval exports. A placeholder that is stable across sessions is itself a pseudonymous identifier and can re-link behaviour.</p>
+<h3 id="a-second-example-retail-banking-chat">A second example: retail banking chat</h3>
+<p>Hypothetical: \(80{,}000\) chats/day contain an average of \(6\) identifiers. Input redaction recall is \(97\%\) per identifier, so \(P(\text{clean})=0.97^6\approx83\%\); about \(13{,}600\) chats/day still carry at least one identifier into traces. If traces retain \(30\) days, the exposed pool approaches \(408{,}000\) chats before deletion, ignoring backups. Sensitivity: raising recall to \(99.5\%\) makes clean probability \(97\%\) and cuts daily leakage to about \(2{,}400\) chats, a \(5.7\times\) improvement from \(2.5\) points of recall. Cutting retention to \(3\) days reduces the standing pool another \(10\times\) without any detector improvement. If eval mining samples \(2\%\) of failed chats into a dataset retained for two years, that small sample becomes the longest-lived copy: \(80{,}000\times0.02\times730\approx1.17\) million chat-days of exposure, potentially exceeding the trace store. Synthetic replacement for the highest-sensitivity slices attacks the tail that retention policy misses.</p>
+<p>Quality impact must be measured by slice. Redacting account numbers rarely harms intent classification, but redacting names and dates can harm dispute timelines; placeholders preserving type and relative order usually recover most utility.</p>
+<h3 id="edge-cases">Edge cases</h3>
+<p>Free-text disclosures contain relatives' data, health details, and credentials that pattern detectors miss. Embeddings and nearest-neighbour search can surface memorised text. Annotation vendors may retain screenshots outside the main contract. Backups and warehouse snapshots outlive deletion jobs. Memory features merge facts across contexts, creating sensitive inferences no single prompt contained. Subject keys themselves become targets because they join every store.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>If detector recall per identifier is below \(99\%\) for high-sensitivity fields, then combine redaction with short retention and restricted trace access; do not claim anonymisation. If a derived dataset retains data longer than its source, then require explicit approval and scrubbing evidence. If deletion cannot be demonstrated across traces, vectors, memory, and eval sets within policy time, then pause new PII collection features. If placeholders are stable across sessions, then treat them as personal data with vault controls. If synthetic data matches real-data eval conclusions within \(2\) points, then prefer synthetic for routine regression sets.</p>
+<p>Privacy reviews should sample real traces under controlled access to verify redaction claims, because synthetic tests miss messy human disclosure. Measure detector recall by field type, language, and channel; names in one language or account formats from a new region can collapse recall silently. Data-subject rights need rehearsed workflows with owners and deadlines, including propagation to annotation vendors and model providers. Purpose limitation should be enforced technically where possible: datasets created for support quality should not be queryable for marketing or training without a new approval record. Retention jobs need success metrics and alarms, since a silently failing deletion pipeline creates indefinite storage.</p>
+<p>Privacy metrics belong beside quality metrics in release reviews, with recall, retention-job success, deletion-drill duration, and vendor-copy counts reported for every material model, prompt, trace, or dataset change.</p>
+<p>Exceptions should expire automatically unless owners renew them with fresh evidence.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj">Regulation (EU) 2016/679, General Data Protection Regulation</a></li>
+<li><a href="https://www.nist.gov/privacy-framework">NIST Privacy Framework</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Map every PII copy; each needs purpose, retention, access control, deletion path.</li>
@@ -586,7 +618,7 @@ each copy needs: purpose + owner + retention + deletion path + access control</c
 <li>Memory: consent, visibility, expiry. Drill deletion end-to-end.</li>
 </ul></article><nav class='pager'><a href='0414-data-exfiltration-paths-through-allowed-tools-and-outputs.html'>&larr; Data exfiltration paths through allowed tools and outputs</a><a class='next' href='0416-audit-trails-and-accountability-for-agent-actions.html'>Audit trails and accountability for agent actions &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#copy-multiplication-and-detector-recall'>Copy multiplication and detector recall</a><a class='toc-3' href='#a-second-example-retail-banking-chat'>A second example: retail banking chat</a><a class='toc-3' href='#edge-cases'>Edge cases</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

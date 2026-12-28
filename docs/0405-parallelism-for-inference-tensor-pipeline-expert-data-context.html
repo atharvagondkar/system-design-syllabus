@@ -4,6 +4,9 @@
 <title>Parallelism for inference: tensor, pipeline, expert, data, context · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="parallelism-for-inference-tensor-pipeline-expert-data-context">Parallelism for inference: tensor, pipeline, expert, data, context</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Parallelism for inference: tensor, pipeline, expert, data, context</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,558 words · ~8 min read</div><article><h1 id="parallelism-for-inference-tensor-pipeline-expert-data-context">Parallelism for inference: tensor, pipeline, expert, data, context</h1>
 <h2 id="definition">Definition</h2>
 <p>Inference parallelism distributes a model and its workload across multiple GPUs. Tensor parallelism (TP) shards individual layers' matrices across GPUs that cooperate on every token. Pipeline parallelism (PP) assigns different layers to different GPUs, streaming requests through stages. Expert parallelism (EP) places mixture-of-experts (MoE) experts on different GPUs and routes tokens to them. Data parallelism (DP) replicates the whole model across replicas handling independent requests. Context/sequence parallelism shards long sequences or KV across GPUs.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">model shards       |     | tensor/pipeline/ex |     | collectives</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | pert parallel      | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | model shards       |     | tensor/pipeline/ex |     | collectives        |
 |                    | --&gt; | pert parallel      | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- throughput/latency ----+</code></pre>
+         +---- throughput/latency ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Each strategy attacks a different constraint: TP attacks per-token latency and single-GPU memory, PP attacks memory with cheaper interconnect, EP attacks MoE capacity, DP attacks throughput, context parallelism attacks very long sequences. They compose — a large MoE deployment might run DP across nodes, TP within a node, EP across a rack — and each composition adds communication that must be hidden or paid for.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -581,6 +592,20 @@ communication per token: TP all-reduce &gt;&gt; EP all-to-all &gt; PP point-to-p
 <p><strong>Q: MoE serving layout?</strong> A: Attention DP + expert EP commonly; manage all-to-all cost and expert load imbalance with capacity factors/redundant experts.</p>
 <p><strong>Q: Throughput scaling once model fits?</strong> A: DP replicas with prefix-aware routing; TP only as large as memory/latency requires.</p>
 <p><strong>Q: Extreme context serving?</strong> A: KV sharding via TP, context parallelism, KV quantisation/tiering; watch per-token communication.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="communication-time-inside-tpot">Communication time inside TPOT</h3>
+<p>Parallelism choices become concrete when communication is expressed in milliseconds per token. Tensor parallelism performs all-reduces whose volume per layer scales with batch tokens times hidden size; with ring all-reduce across \(T\) ranks, each rank moves roughly \(2(T-1)/T\) times the message size. Pipeline parallelism instead pays a bubble fraction near \((P-1)/(P-1+M)\) for \(P\) stages and \(M\) micro-batches, plus point-to-point activation transfers. Expert parallelism pays all-to-all volume proportional to tokens routed off-device. The design question is which of these terms fits inside the TPOT budget at the batch size and interconnect actually available:</p>
+<div class="math-display">\[t_{\text{TP}}\approx \frac{2(T-1)}{T}\cdot\frac{L\,B\,h\,b}{W_{\text{link}}}+L\,t_{\text{latency}},\]</div>
+<p>for \(L\) layers, \(B\) decode tokens per step, hidden size \(h\), element bytes \(b\) and effective link bandwidth \(W_{\text{link}}\), with two collectives per layer folded into the constants of a real implementation.</p>
+<p>Take a hypothetical 70B dense model, 80 layers, hidden size 8,192, served at decode batch 32. One all-reduce message per layer is \(32\times8{,}192\times2\) bytes \(=512\) KiB in FP16. Two collectives per layer across 80 layers move, per rank at TP \(=4\), about \(2\times80\times1.5\times512\) KiB \(\approx\) 120 MiB per decode step. Over NVLink-class bandwidth of 300 GB/s effective, that is roughly 0.4 ms, negligible beside a 25 ms TPOT, though per-collective latency of a few microseconds times 160 collectives adds a comparable term. Over 25 GB/s Ethernet-class links, transfer alone is about 4.8 ms and latency terms grow, eroding the TPOT gain that justified TP. Sensitivity to batch is linear in volume: at batch 256, the same maths gives about 3.2 ms even on NVLink, while compute per token has fallen, so communication share rises precisely when throughput looks best. This is why TP degree that wins at interactive batch can lose at bulk batch, where data-parallel replicas avoid collectives entirely.</p>
+<p>Expert parallelism has a different failure shape: imbalance. If routing sends 3x mean tokens to a hot expert, that rank's step time triples while others idle at the synchronisation point, so effective throughput is set by the maximum, not the mean. Redundant copies of hot experts, capacity factors and router load-balancing losses all trade memory or quality against that maximum. Pipeline parallelism's bubble shrinks with more micro-batches, but inference latency per request grows with stage count, suiting offline scoring better than interactive chat. Context parallelism pays ring-attention communication that grows with context length, justified only when KV for one sequence cannot fit or prefill latency dominates.</p>
+<p>Rules: if TP collectives would cross node boundaries on slow links, then prefer pipeline or data parallelism across nodes and keep TP inside the node. If the model fits on fewer GPUs after quantisation, then shrink TP and spend freed GPUs on replicas, unless TPOT targets demand otherwise. If expert load imbalance exceeds about 1.5x mean on hot ranks, then add redundant experts or revisit routing before adding GPUs. If batch sizes are large and latency tolerance is loose, then data parallelism usually beats wider TP on throughput per GPU. If a single sequence's KV exceeds per-GPU space even after quantisation and tiering, then context parallelism earns its communication cost.</p>
+<p>Failure domains should enter the parallelism decision alongside speed. A tensor-parallel group of eight loses the whole replica when one GPU faults, while eight data-parallel replicas lose an eighth of capacity. Expected capacity is similar, but tail behaviour during failures differs, and checkpoint or restart time for a large group is longer. If availability targets are strict, then prefer layouts whose failure unit is small, or provision spare capacity sized to the largest group. Price this redundancy explicitly instead of comparing layouts on healthy-fleet throughput alone.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1909.08053">Megatron-LM: Training Multi-Billion Parameter Language Models Using Model Parallelism</a></li>
+<li><a href="https://arxiv.org/abs/2006.16668">GShard: Scaling Giant Models with Conditional Computation and Automatic Sharding</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>TP: shard layers, all-reduce, NVLink, latency+memory. PP: shard layer stack, cheap comms, bubbles.</li>
@@ -590,7 +615,7 @@ communication per token: TP all-reduce &gt;&gt; EP all-to-all &gt; PP point-to-p
 <li>Right-size TP; extra GPUs usually earn more as DP replicas.</li>
 </ul></article><nav class='pager'><a href='0404-quantisation-latest-fp8-nvfp4-mxfp4-awq-gptq-and-kv-cache-quantisation.html'>&larr; Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation</a><a class='next' href='0406-structured-outputs-tool-calling-and-reasoning-parsers-in-serving.html'>Structured outputs, tool calling and reasoning parsers in serving &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#communication-time-inside-tpot'>Communication time inside TPOT</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

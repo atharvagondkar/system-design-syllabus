@@ -4,6 +4,9 @@
 <title>Case: design a RAG platform v2 (hybrid + agentic + citations) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="case-design-a-rag-platform-v2-hybrid-agentic-citations">Case: design a RAG platform v2 (hybrid + agentic + citations)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Case: design a RAG platform v2 (hybrid + agentic + citations)</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,266 words · ~6 min read</div><article><h1 id="case-design-a-rag-platform-v2-hybrid-agentic-citations">Case: design a RAG platform v2 (hybrid + agentic + citations)</h1>
 <blockquote>17.9 Latest AI case playbooks · Priority P0</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>Design an enterprise RAG platform serving 50,000 employees over 20M documents (wikis, tickets, code, PDFs, chat exports), where every answer carries verifiable citations, respects source ACLs, reflects edits within 15 minutes, and handles multi-hop questions ("which services owned by teams that migrated off X still page on Y?"). Constraints: p95 answer latency under 6s for simple queries, 20s for agentic ones; no answer may cite a document the asker cannot open; cost target under $0.05 per answered query at 200k queries/day (hypothetical scale).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">documents + ACLs   |     | hybrid/agentic     |     | grounded answer +</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | retrieval          | --&gt; | citations</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | documents + ACLs   |     | hybrid/agentic     |     | grounded answer +  |
 |                    | --&gt; | retrieval          | --&gt; | citations          |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- eval + freshness ----+</code></pre>
+         +---- eval + freshness ----+</code></pre></details></figure>
 <h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
 <ul>
 <li>Corpus mix and churn: how many documents change daily, and are deletions/ACL revocations in the freshness SLA or only additions?</li>
@@ -579,9 +590,28 @@
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 <li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
+</ul>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="recall-fusion-and-evidence-budgets">Recall, fusion, and evidence budgets</h3>
+<p>Hybrid retrieval wins when lexical and dense systems fail differently. Reciprocal rank fusion scores a document as \(\sum_i 1/(k+rank_i)\); with \(k=60\), rank \(1\) contributes \(0.0164\) and rank \(10\) contributes \(0.0143\), so fusion is forgiving of exact ordering and rewards appearing in both lists. That forgiveness is also a weakness: a document ranked first by BM25 for an exact error code can be beaten by mediocre documents present in both lists unless exact-match boosts or routing protect identifier queries.</p>
+<div class="math-display">\[RRF(d)=\sum_i\frac{1}{60+rank_i(d)},\qquad
+\text{evidence tokens}=k_{final}\times \bar{L}_{chunk}\]</div>
+<p>Evidence budget trades recall against generation cost and distraction. Eight chunks of \(700\) tokens give \(5{,}600\) evidence tokens; doubling to sixteen chunks doubles input cost and may lower answer precision if reranking is weak. Measure answer quality as a function of \(k\), not retrieval recall alone.</p>
+<h3 id="a-second-example-manufacturing-maintenance-knowledge">A second example: manufacturing maintenance knowledge</h3>
+<p>Hypothetical: \(2.4\) million manuals, work orders, and sensor notes support \(35{,}000\) queries/day from technicians. Chunks average \(550\) tokens, with \(9\) chunks per document, giving \(21.6\) million chunks. At \(1{,}024\) dimensions in fp16, vectors occupy about \(44\) GB before graph overhead; quantising to int8 halves that to \(22\) GB with a hypothetical recall@50 loss of \(0.8\) points. Sensitivity: if chunk size halves to \(275\) tokens to improve citation precision, chunk count doubles to \(43.2\) million, index size doubles, and retrieval must return more chunks to cover the same procedure, raising rerank cost. If instead parent-section expansion returns \(1{,}800\) tokens for each of six hits, evidence reaches \(10{,}800\) tokens and generation cost roughly doubles versus a \(5{,}400\)-token budget, while citation spans become less precise. ACL filtering changes effective recall: a technician authorised for \(12\%\) of the corpus needs pre-filtered search; post-filtering top \(50\) would retain only about six authorised results on average and miss the correct manual whenever restricted documents dominate ranking. Freshness sensitivity is operational: sensor notes update every minute, but manuals monthly, so one freshness SLA wastes pipeline capacity on static content while starving volatile notes.</p>
+<p>Agentic retrieval should earn its hops. A second hop that adds no new cited evidence is cost without information; track marginal evidence per hop.</p>
+<h3 id="edge-cases">Edge cases</h3>
+<p>Tables split across chunks lose row headers; code identifiers tokenise poorly in dense embeddings; scanned PDFs produce OCR errors that BM25 cannot match. Deleted documents persist in answer caches and parent stores. Citation verifiers may accept topical relevance as entailment. Multilingual queries retrieve English manuals but answer with mistranslated safety steps. ACL group expansion cached too long grants access after role removal.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>If exact identifiers, error codes, or part numbers exceed \(15\%\) of queries, then route or boost lexical retrieval for those intents. If increasing final chunks from \(8\) to \(16\) improves grounded accuracy by under \(1\) point, then keep \(8\) and spend on reranking. If authorised corpus fraction is under \(25\%\), then require in-index ACL pre-filtering and test recall per role. If citation precision falls below \(95\%\) on golden sets, then block release regardless of answer fluency. If agentic hops exceed two without new evidence in \(30\%\) of traces, then tighten routing to single-shot retrieval.</p>
+<p>Evaluation should separate retrieval, citation, and answer failures. A correct answer with wrong citations is untrustworthy; perfect citations to irrelevant chunks indicate ranking failure; missing evidence with fluent prose indicates abstention failure. Golden sets need slices by source system, language, ACL role, freshness, and query type, because aggregate scores hide the slices users complain about. Feedback from technicians or employees should capture whether the cited source actually resolved the task, not only thumbs-up sentiment. Index and embedding upgrades need shadow evaluation and alias cutover with rollback, since re-embedding millions of chunks is a release, not a configuration tweak.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1603.09320">Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs</a></li>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/knn-search.html">Elasticsearch k-nearest neighbor search</a></li>
 </ul></article><nav class='pager'><a href='0418-case-design-an-enterprise-mcp-gateway.html'>&larr; Case: design an enterprise MCP gateway</a><a class='next' href='0420-case-design-an-eval-and-observability-platform-for-agents.html'>Case: design an eval and observability platform for agents &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#two-alternates-and-when-each-wins'>Two alternates, and when each wins</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-and-60-90s-closing'>Rubric and 60–90s closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#two-alternates-and-when-each-wins'>Two alternates, and when each wins</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-and-60-90s-closing'>Rubric and 60–90s closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#recall-fusion-and-evidence-budgets'>Recall, fusion, and evidence budgets</a><a class='toc-3' href='#a-second-example-manufacturing-maintenance-knowledge'>A second example: manufacturing maintenance knowledge</a><a class='toc-3' href='#edge-cases'>Edge cases</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

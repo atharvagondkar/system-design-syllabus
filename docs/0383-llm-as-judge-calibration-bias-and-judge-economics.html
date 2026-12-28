@@ -4,6 +4,9 @@
 <title>LLM-as-judge: calibration, bias and judge economics · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="llm-as-judge-calibration-bias-and-judge-economics">LLM-as-judge: calibration, bias and judge economics</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>LLM-as-judge: calibration, bias and judge economics</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,591 words · ~8 min read</div><article><h1 id="llm-as-judge-calibration-bias-and-judge-economics">LLM-as-judge: calibration, bias and judge economics</h1>
 <h2 id="definition">Definition</h2>
 <p>LLM-as-judge is using a language model to grade outputs — assigning scores, pass/fail, or pairwise preferences — according to a rubric, instead of or alongside human annotation and deterministic checks. It is an evaluation instrument with its own error characteristics: calibration is measuring how well judge verdicts track human verdicts; bias is systematic distortion (position, verbosity, self-preference, style); judge economics is the cost/latency/accuracy trade-off of judge choice, sampling and cascading.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">candidate outputs  |     | LLM judge          |     | scores + rationale</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (calibrated)       | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | candidate outputs  |     | LLM judge          |     | scores + rationale |
 |                    | --&gt; | (calibrated)       | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- human audit sample ----+</code></pre>
+         +---- human audit sample ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A judge is a noisy sensor, not an oracle. Used well, it converts expensive human judgement into a cheap, fast approximation whose error you have measured. Used naively, it manufactures precise-looking numbers that encode the judge's tastes — longer, more confident, markdown-heavy answers — rather than user value.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -560,7 +571,7 @@ effective_sample_needed grows as judge accuracy falls:
   observed diff ≈ true diff * (sensitivity + specificity - 1)</code></pre>
 <p>That last relation matters: a judge with 85% sensitivity and 85% specificity shrinks observed differences by 30%, so you need ~2x the samples to detect the same true effect.</p>
 <h2 id="worked-example">Worked example</h2>
-<p>Hypothetical: grading support answers. Calibration on 400 human-labelled cases: large judge agrees 88%, kappa 0.74, false-pass 6%; small judge agrees 81%, kappa 0.58, false-pass 11%. Costs: large $0.018/case, small $0.002/case. Production grading of 20,000 cases/day with the large judge = $360/day. Cascade: small judge grades all; the 18% it marks fail or borderline go to the large judge → 20,000×0.002 + 3,600×0.018 ≈ $105/day, with agreement to large-only of 97% on an audit sample. Pairwise prompt comparison uses order-swapped judging; raw win rate 56% becomes 53% after swap-consistency filtering — the honest number reported to the team.</p>
+<p>Hypothetical: grading support answers. Calibration on 400 human-labelled cases: large judge agrees 88%, kappa 0.74, false-pass 6%; small judge agrees 81%, kappa 0.58, false-pass 11%. Costs: large \(0.018/case, small\)0.002/case. Production grading of 20,000 cases/day with the large judge = $360/day. Cascade: small judge grades all; the 18% it marks fail or borderline go to the large judge → 20,000×0.002 + 3,600×0.018 ≈ $105/day, with agreement to large-only of 97% on an audit sample. Pairwise prompt comparison uses order-swapped judging; raw win rate 56% becomes 53% after swap-consistency filtering — the honest number reported to the team.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Grader</th><th>Cost/case</th><th>Speed</th><th>Consistency</th><th>Weakness</th></tr></thead><tbody>
 <tr><td>Deterministic checks</td><td>~0</td><td>Instant</td><td>Perfect</td><td>Only verifiable properties</td></tr>
@@ -584,6 +595,29 @@ effective_sample_needed grows as judge accuracy falls:
 <p><strong>Q: Judge says quality rose, users say it fell?</strong> A: Trust users; mine disagreement cases, they usually reveal a rubric gap (e.g. correctness weighted below tone). Fix rubric, re-calibrate, backfill.</p>
 <p><strong>Q: Can the judge grade its own reasoning traces?</strong> A: Only with care — it shares blind spots; prefer outcome checks and cross-family judging for agent traces.</p>
 <p><strong>Q: How much judging is enough online?</strong> A: Size from detection target and judge accuracy shrinkage; stratify toward high-risk slices rather than uniform sampling.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="correcting-judge-prevalence-and-pairwise-wins">Correcting judge prevalence and pairwise wins</h3>
+<p>A judge with sensitivity \(Se\) and specificity \(Sp\) observes pass rate \(p_{\mathrm{obs}}=Se\,p+(1-Sp)(1-p)\), where \(p\) is the true pass rate. Inverting gives the Rogan–Gladen correction</p>
+<div class="math-display">\[\hat p=\frac{p_{\mathrm{obs}}+Sp-1}{Se+Sp-1}.\]</div>
+<p>The denominator is Youden's \(J\). When \(J\) is small, correction amplifies noise: variance scales roughly by \(1/J^2\). A judge with \(Se=Sp=0.80\) has \(J=0.60\), so corrected estimates have about \(2.78\times\) the variance of raw observed rates. Pairwise judging has a separate bias algebra. If position bias adds \(\delta\) to whichever answer appears first, running both orders and averaging cancels \(\delta\) only when bias is additive and symmetric. If the judge also prefers longer answers by \(\beta\) per hundred extra tokens, order swapping does nothing for length. Calibration must therefore estimate bias terms jointly, using designed probes where content is fixed and only order, length or formatting changes. Otherwise a candidate that becomes more verbose can appear better while factual quality is unchanged.</p>
+<h3 id="summarisation-judge-with-a-verbosity-leak">Summarisation judge with a verbosity leak</h3>
+<p>Imagine a hypothetical news-summarisation product grading 50,000 summaries daily. A large judge costs USD 0.02 per case, or USD 1,000 daily; a small judge costs USD 0.002, or USD 100. Calibration on 600 human-labelled summaries finds the small judge has \(Se=0.86\) and \(Sp=0.82\) for detecting unacceptable summaries, so \(J=0.68\). If it flags \(14\%\) as unacceptable, corrected prevalence is \((0.14+0.82-1)/0.68=-5.9\%\), an impossible value signalling calibration mismatch: either production summaries are better than the calibration mix, or specificity in production is higher. That negative estimate is useful diagnostics, not a number to clip silently. Sensitivity analysis shows why cascade design targets disagreement. Sending the \(14\%\) flagged plus a \(5\%\) random audit sample to the large judge costs \(50{,}000(0.002)+9{,}500(0.02)=\) USD 290 daily, saving \(71\%\) versus large-only judging. If flagged share rises to \(30\%\) during an incident, cost becomes USD 550 daily, still bounded. A verbosity probe then reveals the candidate's new summaries are 80 tokens longer and win \(57\%\) of pairwise comparisons, but after length-matched truncation the win rate falls to \(51\%\). The apparent six-point gain was mostly presentation, so the release decision should use the adjusted estimate and a factuality criterion.</p>
+<h3 id="judge-failure-modes-with-structure">Judge failure modes with structure</h3>
+<p>Reference-guided judges can penalise correct answers that add information beyond the reference. Rubrics with overlapping criteria double-count one flaw, making scores look more independent than they are. Judges may reward citations even when cited text does not support the claim, importing citation theatre into evaluation. Temperature zero does not guarantee stability across provider-side model updates or batching changes. Calibration sets drawn from easy cases overstate agreement on borderline production outputs, where decisions actually matter. Self-preference can appear through shared tokenisation or phrasing habits even when model names differ, so family separation is a heuristic, not proof of independence.</p>
+<h3 id="judge-deployment-rules">Judge deployment rules</h3>
+<ul>
+<li>If \(J=Se+Sp-1\) falls below \(0.50\) on a critical slice, then do not use corrected rates for release decisions.</li>
+<li>If order-swapped pairwise consistency is under \(85\%\), then report ties and inconsistency rather than a single win rate.</li>
+<li>If length differs by over \(15\%\) between candidates, then require length-controlled probes before claiming quality improvement.</li>
+<li>If corrected prevalence leaves the \([0,1]\) interval, then recalibrate on production-like cases instead of clipping the estimate.</li>
+<li>If judge version changes, then rerun calibration and backfill a bridge sample before comparing scores across the change.</li>
+</ul>
+<p>Judge prompts deserve version control and regression tests like production prompts. A rubric edit that clarifies one criterion can shift scores elsewhere, so bridge samples should be graded under old and new rubrics. Report agreement by slice and difficulty; global kappa can hide failure exactly where borderline decisions concentrate.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2306.05685">Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena</a></li>
+<li><a href="https://arxiv.org/abs/2303.16634">G-Eval: NLG Evaluation Using GPT-4 with Better Human Alignment</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Judge = measured noisy sensor; calibration set + kappa + false-pass rate before trusting scores.</li>
@@ -593,7 +627,7 @@ effective_sample_needed grows as judge accuracy falls:
 <li>Imperfect judge shrinks observed effects: budget more samples.</li>
 </ul></article><nav class='pager'><a href='0382-golden-datasets-construction-coverage-contamination-refresh.html'>&larr; Golden datasets: construction, coverage, contamination, refresh</a><a class='next' href='0384-trajectory-and-tool-call-evals-for-agents.html'>Trajectory and tool-call evals for agents &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#correcting-judge-prevalence-and-pairwise-wins'>Correcting judge prevalence and pairwise wins</a><a class='toc-3' href='#summarisation-judge-with-a-verbosity-leak'>Summarisation judge with a verbosity leak</a><a class='toc-3' href='#judge-failure-modes-with-structure'>Judge failure modes with structure</a><a class='toc-3' href='#judge-deployment-rules'>Judge deployment rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Disaggregated prefill/decode (and encode) serving design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="disaggregated-prefill-decode-and-encode-serving-design">Disaggregated prefill/decode (and encode) serving design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Disaggregated prefill/decode (and encode) serving design</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,620 words · ~8 min read</div><article><h1 id="disaggregated-prefill-decode-and-encode-serving-design">Disaggregated prefill/decode (and encode) serving design</h1>
 <h2 id="definition">Definition</h2>
 <p>Disaggregated serving splits LLM inference phases onto separate GPU pools: prefill workers process prompts and produce KV cache, decode workers generate tokens using that KV, transferred over high-speed interconnect. Encode disaggregation similarly separates multimodal encoders (vision/audio) from the language model. The alternative, colocated serving, runs all phases on the same GPUs with a shared scheduler. Systems such as DistServe, Splitwise, Mooncake and vLLM's disaggregated connectors implement variants of this split.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">prefill pool</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">KV transfer</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">decode pool</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">encode pool (multimodal)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | prefill pool       | --&gt; | KV transfer        | --&gt; | decode pool        |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- encode pool (multimodal) ----+</code></pre>
+         +---- encode pool (multimodal) ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Prefill and decode are different workloads sharing one GPU badly. Prefill is compute-bound, bursty and parallel; decode is memory-bandwidth-bound, steady and latency-sensitive. Colocated, long prefills stall decodes (TPOT spikes) and decode batches waste compute that prefill could use. Disaggregation lets each pool be sized, scheduled and even hardware-matched independently — at the cost of moving KV cache between pools and running a more complex system.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -578,6 +595,22 @@ at 100GB/s effective interconnect ≈ 100ms; at 12.5GB/s (100GbE) ≈ 800ms</cod
 <p><strong>Q: KV transfer cost estimation?</strong> A: Tokens × KV bytes/token ÷ effective interconnect bandwidth, with layer pipelining to overlap.</p>
 <p><strong>Q: Failure mid-transfer?</strong> A: Retry prefill or resume transfer idempotently; request state machine must tolerate worker loss before decode admission.</p>
 <p><strong>Q: Encode disaggregation rationale?</strong> A: Vision/audio encoders have different compute profiles; separate pools prevent interference and allow cheaper hardware.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="pool-ratio-from-phase-service-times">Pool ratio from phase service times</h3>
+<p>Disaggregation sizing starts by measuring each phase as a service demand per request. If prefill occupies a GPU for \(t_p\) seconds per request and decode occupies one for \(t_d\) seconds, then at arrival rate \(\lambda\) the pools need at least \(\lambda t_p\) and \(\lambda t_d\) GPUs respectively, before headroom for queueing targets. The ratio is therefore</p>
+<div class="math-display">\[\frac{G_p}{G_d}\approx\frac{t_p}{t_d}
+=\frac{n_{\text{in}}/R_{\text{prefill}}}{\text{TPOT}\times n_{\text{out}}/B_{\text{eff}}},\]</div>
+<p>where \(B_{\text{eff}}\) captures how decode batching shares a GPU across streams. This is why output length shifts the ratio as surely as prompt length: doubling generated tokens doubles decode demand while prefill demand is untouched. KV transfer adds a third demand, on interconnect, equal to \(\lambda \times n_{\text{in}} \times b_{\text{KV}}\) bytes per second, which must fit the fabric with headroom for bursts and other traffic.</p>
+<p>Consider a hypothetical product-image question-answering service: each request carries four images plus 3,800 prompt tokens and generates 180 tokens. Vision encoding takes 240 ms on a smaller GPU, prefill 310 ms, and decode at 22 ms TPOT with effective batch sharing equivalent to 25 streams per GPU gives per-request decode demand of \(180\times0.022/25\approx158\) ms of GPU time. At 90 requests per second, demands are roughly 22 encode GPUs, 28 prefill GPUs and 14 decode GPUs before headroom, a ratio nothing like the document-heavy case. KV transfer at 96 KiB per token moves \(3{,}800\times96\) KiB \(\approx\) 364 MB per request, or about 33 GB/s aggregate at that arrival rate, feasible on a fast fabric but not an afterthought. Sensitivity: if answers lengthen to 600 tokens because the product adds explanations, decode demand rises to about 47 GPUs and the fleet shape inverts, while encode and prefill pools idle unless autoscaling can rebalance across pools, which physical hardware often cannot do quickly.</p>
+<p>Statistical multiplexing is the hidden cost. Colocated replicas absorb a burst of long prompts by slowing decode slightly; disaggregated pools queue at whichever phase saturates, and idle capacity in the other pool cannot help. Headroom per pool must therefore be larger, or routing must spill overflow to a colocated fallback pool. Placement adds another constraint: decode workers need KV memory for admitted requests, so balancing by request count alone creates hot workers whose caches fill while neighbours sit empty.</p>
+<p>Failure handling spans the handoff. A prefill worker dying after computing KV but before transfer forces recompute; a decode worker dying mid-generation loses the request unless KV is checkpointed elsewhere. Backpressure must propagate from decode admission to prefill scheduling, otherwise prefill workers produce KV that has nowhere to land and memory pins accumulate.</p>
+<p>Rules: if measured \(t_p/t_d\) is near the colocated balance and prompts are short, then chunked prefill is probably the better complexity trade. If transfer time exceeds about a quarter of TTFT budget, then disaggregation needs faster interconnect or shorter effective prompts via prefix caching before it can win. If phase demands swing independently over the day, then size pools for their own peaks and price the idle capacity honestly. If encode demand rivals prefill, then separate encoders onto cheaper hardware rather than letting images stall text paths. If decode KV memory is the binding limit, then route by projected KV footprint, not by request count.</p>
+<p>Encode disaggregation follows the same demand maths with its own twist: image and audio encoders batch poorly across variable input sizes, so their effective throughput depends on resolution mix, not just request count. Bucketing inputs by size before encoding raises utilisation but adds queueing delay for rare shapes. If encode demand is spiky, then a shared encode pool serving several model replicas smooths bursts better than encoders attached to each replica. Measure encode time per megapixel or per audio second so capacity planning survives product changes in media size.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.vllm.ai/en/stable/features/disagg_prefill/">vLLM disaggregated prefilling documentation</a></li>
+<li><a href="https://arxiv.org/abs/2407.00023">DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Split prefill (compute-bound) and decode (bandwidth-bound) onto separate pools; transfer KV.</li>
@@ -587,7 +620,7 @@ at 100GB/s effective interconnect ≈ 100ms; at 12.5GB/s (100GbE) ≈ 800ms</cod
 <li>Encode pools similarly isolate multimodal encoders.</li>
 </ul></article><nav class='pager'><a href='0401-kv-cache-tiering-and-offloading-gpu-cpu-disk-remote.html'>&larr; KV-cache tiering and offloading: GPU → CPU → disk → remote</a><a class='next' href='0403-speculative-decoding-latest-eagle-mtp-n-gram-and-draft-models.html'>Speculative decoding latest: EAGLE, MTP, n-gram and draft models &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#pool-ratio-from-phase-service-times'>Pool ratio from phase service times</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Speculative decoding latest: EAGLE, MTP, n-gram and draft models · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="speculative-decoding-latest-eagle-mtp-n-gram-and-draft-models">Speculative decoding latest: EAGLE, MTP, n-gram and draft models</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Speculative decoding latest: EAGLE, MTP, n-gram and draft models</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,583 words · ~8 min read</div><article><h1 id="speculative-decoding-latest-eagle-mtp-n-gram-and-draft-models">Speculative decoding latest: EAGLE, MTP, n-gram and draft models</h1>
 <h2 id="definition">Definition</h2>
 <p>Speculative decoding accelerates autoregressive generation by proposing multiple candidate tokens cheaply, then verifying them in one parallel forward pass of the target model. Accepted tokens are kept; the first rejected position is resampled from the target distribution, preserving the target model's output distribution exactly (in the classic algorithm). Proposal methods include small draft models, EAGLE-style feature-level draft heads, multi-token prediction (MTP) heads trained into the model, Medusa-style parallel heads, and n-gram/prompt-lookup methods that propose tokens copied from context.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">draft model        |     | target model       |     | accepted tokens</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | verify             | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | draft model        |     | target model       |     | accepted tokens    |
 |                    | --&gt; | verify             | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- speedup vs cost ----+</code></pre>
+         +---- speedup vs cost ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Decode is memory-bandwidth-bound: generating one token requires reading all model weights, yet the arithmetic units sit mostly idle. Verifying k proposed tokens costs barely more than generating one, because the same weight reads serve k positions. Speculation converts idle compute into fewer sequential steps — when proposals are good. When acceptance is low, it wastes compute and can slow things down.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -575,6 +586,23 @@ speedup ≈ E[tokens/step] / (1 + draft_cost_ratio + verification_overhead)</cod
 <p><strong>Q: EAGLE vs draft model?</strong> A: EAGLE conditions on target features for higher acceptance and lower overhead, but needs per-model training; draft models are plug-and-play if a suitable small model exists.</p>
 <p><strong>Q: When does speculation hurt?</strong> A: Low acceptance workloads and high-batch compute-bound regimes; adapt k or disable per route.</p>
 <p><strong>Q: N-gram speculation sweet spot?</strong> A: Outputs that copy input — code edits, document revision, templated generation — with zero draft cost.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="choosing-speculation-length-at-the-margin">Choosing speculation length at the margin</h3>
+<p>Expected tokens per verification step, \((1-\alpha^{k+1})/(1-\alpha)\) for acceptance rate \(\alpha\) and speculation length \(k\), has diminishing returns built in: each extra proposed token contributes only if all previous tokens were accepted, probability \(\alpha^k\). The marginal rule is to extend \(k\) while the expected gain exceeds the marginal cost in draft time, verification compute and scheduler budget. With step cost modelled as \(t_{\text{step}}(k)=t_{\text{target}}(1+\epsilon k)+k\,t_{\text{draft}}\), effective TPOT is</p>
+<div class="math-display">\[\text{TPOT}_{\text{eff}}(k)=
+\frac{t_{\text{target}}(1+\epsilon k)+k\,t_{\text{draft}}}{(1-\alpha^{k+1})/(1-\alpha)},\]</div>
+<p>and the optimum is where this curve bottoms out, which moves with \(\alpha\), batch size and draft cost. At high batch, \(\epsilon\) grows because verification tokens compete for real compute, pushing the optimum toward small \(k\) or off.</p>
+<p>Take a hypothetical legal-drafting assistant on a 32B target with baseline TPOT 30 ms at moderate batch. A draft head costs 1.2 ms per proposed token and verification adds \(\epsilon=0.04\) per token. Measured acceptance is \(\alpha=0.62\). For \(k=3\), expected tokens per step are \((1-0.62^4)/0.38\approx2.24\), step time is \(30(1.12)+3.6=37.2\) ms, and effective TPOT is about 16.6 ms. For \(k=5\), expected tokens rise to about 2.47, step time to 42 ms, TPOT to 17.0 ms, slightly worse. For \(k=2\), tokens per step are 1.99, step time 34.8 ms, TPOT 17.5 ms. So \(k=3\) is the sweet spot, a 1.8x latency improvement. Sensitivity to acceptance is sharp: if a new document type drops \(\alpha\) to 0.45, \(k=3\) yields 1.74 tokens per step and TPOT near 21.4 ms, still useful; at \(\alpha=0.30\), tokens per step fall to 1.42 and TPOT is about 26 ms, barely better than baseline while consuming extra compute. If temperature rises for creative drafting, acceptance typically falls because the target distribution flattens, so a \(k\) tuned on deterministic contract clauses misleads elsewhere.</p>
+<p>Tree speculation complicates the same maths: verifying several branches raises the chance that some continuation survives, but every branch token occupies scheduler budget and attention compute. The governing metric remains accepted tokens per unit step time, measured per route, not headline acceptance.</p>
+<p>Edge cases include logprob and structured-output requirements that constrain verification, draft vocabularies that tokenise numbers or citations differently from the target, and acceptance collapse on rare terminology precisely where accuracy matters most. Speculation also interacts with prefix caching and chunked prefill through the shared token budget, so enabling it can shift TPOT for non-speculative neighbours.</p>
+<p>Rules: if measured \(\alpha\) on a route is below about 0.35, then disable speculation there or use a near-free n-gram proposer. If batch size regularly exceeds the point where decode becomes compute-bound, then shrink \(k\) adaptively with concurrency. If draft cost exceeds roughly 10% of target step time per token, then demand high acceptance before enabling. If acceptance varies strongly by document type, language or temperature, then tune \(k\) per segment and alert on acceptance drift after model updates. If structured output is required, then verify the combination explicitly, because constraint masking and speculative verification interact in implementation-specific ways.</p>
+<p>Acceptance measurement itself needs guarding against selection effects. Teams often benchmark speculation on prompts where the draft was trained or tuned, inflating \(\alpha\) relative to live traffic, then enable it globally. Report acceptance by route, language, temperature band and output-length band from production sampling before rollout, and keep a small non-speculative control slice to compare TPOT honestly. If acceptance decays after a target-model update while draft artefacts stay fixed, then retrain or replace the proposer rather than raising \(k\) to compensate.</p>
+<p>One more interaction is worth pricing: speculation increases KV writes per step because verified positions, including rejected ones, may allocate blocks that are then freed. Under tight KV space this churn can trigger preemptions that erase latency gains, so acceptance alone does not prove the feature healthy. If preemption rate rises after enabling speculation at fixed concurrency, then reduce \(k\), cap speculative routes by KV headroom, or reserve block space for verification bursts.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2401.15077">EAGLE: Speculative Sampling Requires Rethinking Feature Uncertainty</a></li>
+<li><a href="https://arxiv.org/abs/2211.17192">Fast Inference from Transformers via Speculative Decoding</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Propose k tokens cheaply, verify in parallel, rejection-sample to preserve target distribution.</li>
@@ -584,7 +612,7 @@ speedup ≈ E[tokens/step] / (1 + draft_cost_ratio + verification_overhead)</cod
 <li>Measure acceptance and TPOT per workload segment before enabling.</li>
 </ul></article><nav class='pager'><a href='0402-disaggregated-prefill-decode-and-encode-serving-design.html'>&larr; Disaggregated prefill/decode (and encode) serving design</a><a class='next' href='0404-quantisation-latest-fp8-nvfp4-mxfp4-awq-gptq-and-kv-cache-quantisation.html'>Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#choosing-speculation-length-at-the-margin'>Choosing speculation length at the margin</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

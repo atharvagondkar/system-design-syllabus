@@ -4,6 +4,9 @@
 <title>AI SLOs, dashboards and alerting on quality + cost + latency · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="ai-slos-dashboards-and-alerting-on-quality-cost-latency">AI SLOs, dashboards and alerting on quality + cost + latency</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>AI SLOs, dashboards and alerting on quality + cost + latency</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,616 words · ~8 min read</div><article><h1 id="ai-slos-dashboards-and-alerting-on-quality-cost-latency">AI SLOs, dashboards and alerting on quality + cost + latency</h1>
 <h2 id="definition">Definition</h2>
 <p>An AI SLO (service-level objective) is a target for a measurable service-level indicator (SLI) of an AI feature over a window — for example, 92% of tasks succeed, p95 TTFT under 1.5s, cost per successful task under $0.05 — with an error budget that governs release pace. Unlike classic uptime SLOs, AI SLOs must cover quality (stochastic, judge-measured), safety (invariant violations), latency and cost simultaneously, because a system can be up, fast and cheap while being wrong.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">quality+cost+laten |     | AI SLOs            |     | dashboards/alerts</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">cy signals         | --&gt; |                    | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | quality+cost+laten |     | AI SLOs            |     | dashboards/alerts  |
 | cy signals         | --&gt; |                    | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- error budget action ----+</code></pre>
+         +---- error budget action ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Dashboards answer "what is happening?"; SLOs answer "is it good enough, and what do we do when it is not?" The error-budget idea transfers: if quality budget is burning fast, freeze risky prompt/model changes and spend effort on reliability; if budget is healthy, ship faster. Without pre-agreed thresholds, every regression becomes a negotiation.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -578,6 +589,22 @@ alert if burn_rate &gt; 2 over 1h and &gt; 1 over 6h   # multi-window, classic p
 <p><strong>Q: Safety SLO formulation?</strong> A: Zero-tolerance for severe classes with immediate paging; rate-based budgets only for low-severity quality issues.</p>
 <p><strong>Q: Dashboard essentials?</strong> A: SLO/burn at top, slice and version breakdowns, latency decomposition, cost per success, failure exemplars, deploy markers.</p>
 <p><strong>Q: Cost SLO without punishing growth?</strong> A: Normalise per successful task by segment; alert on unit-cost burn, not total spend.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="budgets-in-requests-not-percentages">Budgets in requests, not percentages</h3>
+<p>An error budget becomes operational when converted into countable failures over a window. For \(N\) tasks and success target \(q\), allowed failures are \(N(1-q)\); burn rate compares the observed failure fraction with \(1-q\). Quality SLIs estimated from judged samples add a second constraint: the estimate \(\hat p\) has standard error \(\sqrt{\hat p(1-\hat p)/n}\), so an alert threshold must clear both the SLO line and sampling noise. A compact way to combine them is to alert on the lower confidence bound,</p>
+<div class="math-display">\[\hat p - z\sqrt{\frac{\hat p(1-\hat p)}{n}} &lt; q
+\quad\text{together with a minimum burn-rate condition,}\]</div>
+<p>rather than on the point estimate alone. Cost and latency SLIs have no sampling problem of this kind, since they are measured on all traffic, but they inherit segmentation problems: a cheap average can coexist with an enterprise slice breaching its unit-cost ceiling.</p>
+<p>Consider a hypothetical code-review assistant completing 1.2 million reviews per week, with a 93% useful-review SLO judged on a 1.5% sample. The weekly budget is 84,000 failed reviews. Judging yields 18,000 grades weekly, about 2,570 daily; near \(p=0.93\) the daily standard error is roughly 0.5 percentage points, so a one-day dip to 92% is only about two standard errors and deserves investigation, not a freeze. If sampling rises to 6%, daily grades reach about 10,300 and the standard error halves to 0.25 points, but judge spend quadruples. Sensitivity therefore trades detection speed against grading cost directly: to detect a one-point drop within six hours instead of a day, sampling must rise roughly fourfold during the incident window, which suggests adaptive sampling that increases when burn rate first moves.</p>
+<p>Suppose instead the failure is concentrated: reviews of infrastructure-as-code are 4% of traffic with 82% success, while everything else runs at 94%. The aggregate is about 93.5%, comfortably inside target, yet that slice burns its own implicit budget at \((0.18)/(0.07)\approx2.6\) times the allowed rate. Without a slice floor, the SLO system reports health while a strategically important segment fails one review in five.</p>
+<p>Other edge cases are quieter. Judge upgrades shift scores without any product change, so grader version belongs inside the SLI definition and re-baselining needs overlapping grades. Latency SLOs measured only on completed requests reward aggressive timeouts that convert slow successes into fast failures. Cost-per-success can be gamed by refusing expensive tasks, which is why completion rate must sit beside it. Safety signals should not be averaged into a budget at all when a single confirmed severe violation demands action.</p>
+<p>Decision rules: if burn exceeds 2 over one hour and 1 over six hours on a fully measured SLI, then page the owning team and halt risky releases. If a judged SLI breaches only on its point estimate while the confidence bound stays above target, then raise sampling temporarily instead of rolling back. If an aggregate is green but a named critical slice breaches its floor, then treat the feature as in breach. If cost burn rises with quality and latency flat, then look for retry loops, cache collapse or routing drift before touching prompts. If the budget is exhausted, then reliability work pre-empts feature launches until burn returns below 1 for a full window.</p>
+<p>Alert fatigue can be budgeted like any other error. If a team can actionably respond to perhaps eight pages per month, and each SLO alert has an estimated false-positive rate, the sum of expected false pages must stay well under that capacity or responders learn to ignore the channel. Track page precision per alert, meaning the fraction followed by a real mitigation, and demote alerts below an agreed precision to tickets. If precision cannot be measured because pages close without notes, then the alerting system lacks the feedback data needed to tune itself.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/workbook/alerting-on-slos/">Google SRE Workbook: Alerting on SLOs</a></li>
+<li><a href="https://sre.google/sre-book/service-level-objectives/">Google SRE Book: Service Level Objectives</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>AI SLOs span quality, safety, latency, cost, availability, freshness.</li>
@@ -587,7 +614,7 @@ alert if burn_rate &gt; 2 over 1h and &gt; 1 over 6h   # multi-window, classic p
 <li>Error budget must have agreed consequences or it is decoration.</li>
 </ul></article><nav class='pager'><a href='0393-prompt-model-and-harness-version-attribution.html'>&larr; Prompt, model and harness version attribution</a><a class='next' href='0395-trace-sampling-redaction-retention-and-privacy-for-ai-telemetry.html'>Trace sampling, redaction, retention and privacy for AI telemetry &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#budgets-in-requests-not-percentages'>Budgets in requests, not percentages</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

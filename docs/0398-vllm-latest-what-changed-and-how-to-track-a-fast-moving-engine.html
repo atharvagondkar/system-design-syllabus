@@ -4,6 +4,9 @@
 <title>vLLM latest: what changed and how to track a fast-moving engine · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="vllm-latest-what-changed-and-how-to-track-a-fast-moving-engine">vLLM latest: what changed and how to track a fast-moving engine</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>vLLM latest: what changed and how to track a fast-moving engine</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,629 words · ~8 min read</div><article><h1 id="vllm-latest-what-changed-and-how-to-track-a-fast-moving-engine">vLLM latest: what changed and how to track a fast-moving engine</h1>
 <h2 id="definition">Definition</h2>
 <p>vLLM is an open-source LLM inference engine built around PagedAttention (paged KV-cache management), continuous batching and, in its V1 architecture, a redesigned scheduler and execution core. "vLLM latest" as a topic means understanding its current capability set — chunked prefill, prefix caching, speculative decoding, quantisation formats, disaggregated serving, multi-LoRA, structured outputs, multimodal support — and having a process to evaluate frequent releases without destabilising production.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">requests</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">vLLM scheduler</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">GPU execution</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">track upstream changes</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | requests           | --&gt; | vLLM scheduler     | --&gt; | GPU execution      |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- track upstream changes ----+</code></pre>
+         +---- track upstream changes ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Inference engines now move like browsers, not databases: meaningful performance and feature changes land monthly, and yesterday's tuning advice can be obsolete or harmful. The skill is not memorising a changelog; it is knowing the architecture well enough to predict which changes matter for your workload, and running a disciplined upgrade pipeline — benchmark, canary, rollback — at a cadence that captures gains without chasing every release.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -574,6 +591,20 @@ benchmark must use production length mix + concurrency + cache patterns</code></
 <p><strong>Q: Upgrade cadence?</strong> A: Pinned versions, scheduled evaluation (monthly typical), fast-track only for security/model support.</p>
 <p><strong>Q: A release claims 2x throughput — scepticism checklist?</strong> A: Which model/GPU/lengths/batch, latency at that throughput, quality impact, whether defaults changed.</p>
 <p><strong>Q: When to switch engines entirely?</strong> A: When workload fit (e.g. prefix-heavy, specific hardware, disaggregation) or operational model clearly favours an alternative, proven on your benchmark.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="upgrade-economics-and-detection-power">Upgrade economics and detection power</h3>
+<p>Tracking a fast-moving engine is an investment decision with measurable terms. If a candidate release improves throughput at SLO by fraction \(g\) on a fleet of \(G\) GPUs costing \(c\) per GPU-hour, annualised saving at constant demand is roughly</p>
+<p><span class="math-display">\[\text{saving}\approx 8760\,G\,c\,\frac{g}{1+g},\qquad G_{\text{new}}=\frac{G}{1+g}.\]</span> Against that sit evaluation cost, canary risk and the option value of waiting for the next release. The other half is detection power: a canary receiving fraction \(f\) of traffic must run long enough to see regressions in the metrics that matter, and rare-path breakage, such as a specific quantisation kernel failing on long contexts, may need targeted tests rather than traffic share.</p>
+<p>Suppose a hypothetical team serves a 32B model on 24 GPUs at an internal cost of USD 2.40 per GPU-hour. A candidate engine release benchmarks 14% higher tokens per second at the same p95 TTFT on replayed production shapes. At constant demand that is worth about \(24\times0.14/1.14\approx2.9\) GPUs, roughly USD 61,000 per year. Evaluation takes two engineer-days plus a 5% canary for 48 hours. Sensitivity: if traffic grows 40% over the year, the saving is capacity deferred rather than GPUs removed, worth more if procurement lead time is long. If the true gain on live traffic is only 5% because replay under-represents long contexts, value falls to about USD 24,000 annually, still positive but no longer worth a risky migration window. If the gain arrives with a default change that shrinks KV blocks by 10%, preemptions under peak could erase it entirely, which is why benchmark reports must include KV capacity, preemption rate and hit rate alongside throughput.</p>
+<p>Version lag compounds differently. Skipping one release is usually cheap; skipping six turns the upgrade into a multi-variable jump where scheduler, kernels, defaults and API behaviour all change at once, and bisection across versions becomes the debugging method. The cost curve is convex in lag, while evaluation cost per release is roughly fixed, which argues for a steady cadence with a lightweight harness rather than heroic annual upgrades. The harness itself needs maintenance: replay corpora stale as prompts and length mixes evolve, so a benchmark that flattered last year's workload can mislead this year's decision. Refresh replay shapes from recent production telemetry, with privacy controls, on the same cadence as evaluations.</p>
+<p>Edge cases hide in defaults and numerics. A new attention backend can change outputs slightly at temperature zero, breaking snapshot tests that assumed bitwise stability. CUDA graph capture sizes interact with speculative decoding settings, inflating startup memory. Tokeniser or chat-template handling changes can alter prompts before the engine sees them. Metrics names change across versions, blinding dashboards precisely during the canary meant to prove safety, so metric compatibility checks belong in the upgrade checklist.</p>
+<p>Decision rules: if benchmark gain at SLO exceeds 8% with no quality or preemption regression, then canary promptly rather than batching the upgrade with other changes. If gain is under 3%, then defer unless the release carries a needed model, security fix or bug fix affecting your paths. If a release changes defaults touching memory, scheduling or sampling, then pin those settings explicitly in configuration before evaluating. If canary traffic cannot power detection of a 0.5-point quality drop within 48 hours, then add targeted eval traffic instead of extending a weak canary. If lag exceeds three evaluated releases, then schedule the upgrade as a project with rollback rehearsal, not as a routine bump.</p>
+<p>Benchmark design needs the same scepticism as production measurement. Replaying recorded prompts against a candidate engine changes cache behaviour, because replay timing rarely reproduces original inter-arrival gaps and prefix reuse. Report cold-cache and warm-cache results separately, and state concurrency, length distribution and sampling parameters beside every throughput claim. If a release improves throughput only under warm-cache replay while production hit rates are low, then the expected fleet saving should be discounted accordingly. A benchmark that cannot state its workload shape cannot support an upgrade decision.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.vllm.ai/en/latest/">vLLM documentation</a></li>
+<li><a href="https://github.com/vllm-project/vllm/releases">vLLM releases</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Anchors: PagedAttention blocks, continuous batching, token-budget scheduler, V1 core.</li>
@@ -583,7 +614,7 @@ benchmark must use production length mix + concurrency + cache patterns</code></
 <li>Headline throughput claims need length mix, latency and quality context.</li>
 </ul></article><nav class='pager'><a href='0397-gpu-and-serving-telemetry-utilisation-queueing-kv-cache-pressure.html'>&larr; GPU and serving telemetry: utilisation, queueing, KV-cache pressure</a><a class='next' href='0399-chunked-prefill-and-scheduler-token-budgets-in-vllm.html'>Chunked prefill and scheduler token budgets in vLLM &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#upgrade-economics-and-detection-power'>Upgrade economics and detection power</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

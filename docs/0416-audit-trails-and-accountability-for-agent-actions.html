@@ -4,6 +4,9 @@
 <title>Audit trails and accountability for agent actions · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="audit-trails-and-accountability-for-agent-actions">Audit trails and accountability for agent actions</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Audit trails and accountability for agent actions</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,626 words · ~8 min read</div><article><h1 id="audit-trails-and-accountability-for-agent-actions">Audit trails and accountability for agent actions</h1>
 <h2 id="definition">Definition</h2>
 <p>An audit trail for agents is an append-only, tamper-evident record of who/what did what, when, under what authority, with what inputs and outcomes — covering user requests, agent decisions, tool calls, approvals, delegations and administrative changes. Accountability is the organisational property it enables: any consequential action can be reconstructed, attributed to a responsible human/system, and reviewed after incidents, disputes or regulatory inquiry.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agent action       |     | audit trail        |     | accountability</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (immutable)        | --&gt; | review</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | agent action       |     | audit trail        |     | accountability     |
 |                    | --&gt; | (immutable)        | --&gt; | review             |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- incident response ----+</code></pre>
+         +---- incident response ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Agents act at machine speed across systems, sometimes irreversibly. When a payment goes to the wrong account or a customer receives a harmful message, "the model did it" is not an answer. The audit trail is what separates an operable system from an unaccountable one: it proves which version, which grant, which data and which approval produced the action — and whether controls were followed or bypassed.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -577,6 +588,25 @@ integrity: append-only + hash chain/WORM; completeness: fail-closed for conseque
 <p><strong>Q: Integrity mechanisms?</strong> A: Append-only/WORM storage, hash chaining, separate failure domain, fail-closed writes for consequential actions.</p>
 <p><strong>Q: Privacy balance?</strong> A: Redacted metadata by default, payload vault with break-glass, retention set by legal need vs minimisation.</p>
 <p><strong>Q: Control testing from audit data?</strong> A: Query for gate bypasses, duplicate state changes, dormant grant use, approval patterns; alert on anomalies.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="completeness-hash-chains-and-storage-maths">Completeness, hash chains, and storage maths</h3>
+<p>Audit value depends on completeness for consequential actions. If each action is recorded with probability \(q\), probability a chain of \(n\) actions is fully reconstructable is \(q^n\). At \(q=0.99\) and \(n=40\), completeness is only \(67\%\); sampling that looks harmless per record destroys reconstruction. Hash chaining makes tampering evident: each record commits to its predecessor, \(H_i=\text{hash}(H_{i-1}\parallel record_i)\), so altering history breaks every subsequent link unless the attacker rewrites the whole chain and any external anchors. Anchoring daily roots in separate storage bounds rewrite scope.</p>
+<div class="math-display">\[P(\text{complete chain})=q^n,\qquad H_i=\text{hash}(H_{i-1}\parallel record_i)\]</div>
+<p>Storage is rarely the constraint. At \(3\) million actions/day and \(2\) KB metadata per record, raw audit data is \(6\) GB/day, about \(2.2\) TB/year before compression and replication. Payload vaults dominate; separating metadata from encrypted payloads keeps queries fast and access tiered.</p>
+<h3 id="a-second-example-insurance-claims-agent">A second example: insurance claims agent</h3>
+<p>Hypothetical: an agent approves small claims, requests documents, and updates reserves. It performs \(450{,}000\) consequential actions/day. Audit metadata averages \(1.6\) KB, giving \(720\) MB/day and roughly \(263\) GB/year; payload references add \(4\) KB per action in object storage, another \(657\) GB/year. A dispute six months later requires proving which policy version, document set, grant, and approver produced a reserve change. Sensitivity: if payload retention is cut from seven years to one year for cost, metadata still proves sequence and authority but not exact document content, weakening regulatory defence precisely for late disputes. If audit writes are asynchronous with a \(30\)-second queue and the gateway crashes, up to \(450{,}000/86{,}400\times30\approx156\) actions may lack records unless writes are durable before action execution. Fail-closed design converts that gap into brief unavailability; for payment-like actions that trade is usually correct, while for read-only lookups it is not. If clock skew across regions reaches \(2\) seconds and actions occur every \(200\) ms, timestamp order alone cannot reconstruct causality; sequence numbers and parent IDs must carry ordering.</p>
+<p>Control testing turns storage into value: weekly queries for approvals without confirmation, dormant grants, and duplicate state changes catch design drift before incidents.</p>
+<h3 id="failure-corners">Failure corners</h3>
+<p>Administrators who can edit both actions and audit records defeat tamper evidence. Redaction that removes parameters makes records legally neat and operationally useless. Schema changes without versioning break historical queries. Legal holds applied to traces but not version artefacts leave gaps. Audit access itself needs auditing, especially break-glass payload reads. Retention deletion that is not logged creates suspicion of selective destruction.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>If an action is irreversible or regulated, then require durable audit write before or atomically with execution. If chain completeness for sampled reconstructions falls below \(99\%\), then treat it as a control failure, not a logging bug. If payload access exceeds a small named group, then move payloads to break-glass vaulting. If retention differs across metadata, payloads, and version artefacts, then document the weakest link as the true reconstruction horizon. If audit queries cannot answer who approved, under what grant, with which versions within one hour, then the schema is insufficient.</p>
+<p>Accountability reviews should sample consequential actions monthly and verify that approval, scope, versions, and outcome align with policy. Sampling here is for control testing, not a substitute for complete records. Findings need owners and deadlines, and repeat findings should trigger design changes such as narrower grants or mandatory idempotency. Audit schemas should be versioned with backward-compatible readers, and historical reconstruction drills should use old records, not only fresh ones. Legal, privacy, security, and product owners should agree retention tiers before launch, because each group optimises a different risk and unilateral deletion or hoarding creates organisational exposure.</p>
+<p>Reconstruction drills should time how long engineers need to answer a realistic dispute using only audit records, version artefacts, and approval evidence, then remove every manual archaeology step discovered.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://csrc.nist.gov/pubs/sp/800/92/final">NIST SP 800-92: Guide to Computer Security Log Management</a></li>
+<li><a href="https://opentelemetry.io/docs/specs/otel/">OpenTelemetry specification</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Complete, append-only, tamper-evident records for consequential actions and admin changes.</li>
@@ -586,7 +616,7 @@ integrity: append-only + hash chain/WORM; completeness: fail-closed for conseque
 <li>Use audit data for forensics, disputes, control testing and detection.</li>
 </ul></article><nav class='pager'><a href='0415-pii-handling-across-prompts-memory-traces-and-eval-datasets.html'>&larr; PII handling across prompts, memory, traces and eval datasets</a><a class='next' href='0417-case-design-a-multi-agent-platform-a2a-mcp-gateway.html'>Case: design a multi-agent platform (A2A + MCP + gateway) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#completeness-hash-chains-and-storage-maths'>Completeness, hash chains, and storage maths</a><a class='toc-3' href='#a-second-example-insurance-claims-agent'>A second example: insurance claims agent</a><a class='toc-3' href='#failure-corners'>Failure corners</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

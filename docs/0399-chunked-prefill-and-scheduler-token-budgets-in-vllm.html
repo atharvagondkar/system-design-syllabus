@@ -4,6 +4,9 @@
 <title>Chunked prefill and scheduler token budgets in vLLM · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="chunked-prefill-and-scheduler-token-budgets-in-vllm">Chunked prefill and scheduler token budgets in vLLM</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Chunked prefill and scheduler token budgets in vLLM</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,599 words · ~8 min read</div><article><h1 id="chunked-prefill-and-scheduler-token-budgets-in-vllm">Chunked prefill and scheduler token budgets in vLLM</h1>
 <h2 id="definition">Definition</h2>
 <p>Chunked prefill is splitting a long prompt's prefill computation into smaller pieces that are interleaved with decode steps of running requests, instead of processing the entire prompt in one blocking step. A scheduler token budget is the maximum number of tokens — prefill plus decode — the engine processes per iteration, the knob that balances throughput against latency. Together they prevent long prompts from stalling token generation for everyone else.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">long prompt        |     | chunked prefill    |     | decode steps</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | budget             | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | long prompt        |     | chunked prefill    |     | decode steps       |
 |                    | --&gt; | budget             | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- latency fairness ----+</code></pre>
+         +---- latency fairness ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Without chunking, one 32k-token prompt monopolises the GPU for its whole prefill; every streaming user sees a freeze (TPOT spike) and new requests wait. Chunking turns prefill into background work that shares each step with decodes: streaming stays smooth, at the cost of the long prompt's own TTFT stretching somewhat and some scheduling complexity.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -577,6 +588,21 @@
 <p><strong>Q: Chunked prefill vs disaggregation?</strong> A: Chunking is a scheduler feature on shared GPUs with a small throughput tax; disaggregation isolates fully but needs more fleet and KV transfer machinery.</p>
 <p><strong>Q: Effect on the long prompt itself?</strong> A: TTFT stretches because its prefill shares steps with decodes; usually acceptable and bounded by budget share.</p>
 <p><strong>Q: Interaction with prefix caching?</strong> A: Cached prefix tokens skip prefill entirely; chunking applies to the uncached remainder.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="step-time-is-the-real-budget">Step time is the real budget</h3>
+<p>A token budget is a proxy for step duration, and step duration is what streaming users feel as TPOT. A useful model splits step time into a fixed launch and scheduling term, a decode term growing with running sequences, and a prefill term growing with chunk size and context length through attention:</p>
+<div class="math-display">\[t_{\text{step}}\approx t_0+\alpha B_{\text{decode}}+\beta C_{\text{prefill}}\left(1+\gamma \bar n_{\text{ctx}}\right),\]</div>
+<p>where \(B_{\text{decode}}\) is decode batch size and \(C_{\text{prefill}}\) the chunk. The context term is why equal token budgets produce unequal step times: a 2,048-token chunk attending over a 60k context costs more than the same chunk near the start of a short prompt. Long-prompt TTFT under chunking is then roughly the number of chunks multiplied by step time, but shared with competing prefills, so fairness policy decides whose chunks advance.</p>
+<p>Consider a hypothetical code-completion service where most requests carry 1,500 tokens of file context, but repository-wide questions arrive with 64k tokens and need a first answer within 6 seconds. Decode concurrency is 96 sequences. With a 4,096-token budget, each step spends 96 tokens on decode and about 4,000 on prefill chunks, so one 64k prompt needs roughly 16 steps if it monopolises prefill allocation. At an illustrative 55 ms step time under that load, its prefill completes in about 0.9 s of scheduler time, but four simultaneous repository questions sharing the chunk allocation stretch each toward 3.5 s, before queueing. Halving the budget to 2,048 smooths TPOT, since prefill work per step falls, yet doubles chunk count and pushes the four-question case toward 7 s, breaching the target. Sensitivity to decode load is milder: doubling decode sequences to 192 consumes only 96 extra budget tokens, but raises \(\alpha B_{\text{decode}}\) and KV pressure, so TPOT degrades through batch physics rather than budget arithmetic.</p>
+<p>Speculative decoding changes the accounting because each sequence may verify several tokens per step; a budget tuned without speculation silently becomes a larger effective step when speculation is enabled. Prefix cache hits remove tokens from prefill entirely, so a workload with high hit rates can afford a larger nominal budget. Priority inversion is another edge: strict decode priority protects streaming, but a continuous stream of new decodes can starve a long prefill indefinitely, converting a TPOT problem into a TTFT timeout. Admission control interacts as well, since admitting more sequences than KV space supports causes preemptions that waste the very budget chunking was protecting.</p>
+<p>Measurement should therefore separate step time by composition: steps with no prefill, steps with small chunks, steps with large chunks at long context. A single TPOT percentile blends these regimes and hides which knob to turn.</p>
+<p>Rules: if TPOT p99 spikes correlate with long-prompt arrivals, then enable or tighten chunking before adding GPUs. If long-prompt TTFT breaches while TPOT has slack, then raise the budget or reserve a minimum prefill share per step. If step time grows faster than chunk size at long context, then cap chunks by context-aware cost rather than raw tokens. If speculative decoding is enabled, then re-sweep the budget, because per-step token counts changed meaning. If prefill starvation appears under sustained decode load, then add aging or guaranteed chunk allocation for waiting prompts.</p>
+<p>Fairness across tenants adds a second scheduling dimension beyond decode protection. A tenant submitting many long prompts can consume most prefill chunks while others wait, even though each individual request is legitimate. Per-tenant chunk quotas or weighted fair queueing over prefill allocation bound that capture, at the cost of idle budget when one tenant is absent. If quotas leave budget unused while prompts wait, then implement work-conserving borrowing so spare chunks flow to whoever can use them, with debt accounting to restore fairness when the starved tenant returns.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2308.16369">Sarathi: Efficient LLM Inference by Piggybacking Decodes with Chunked Prefills</a></li>
+<li><a href="https://arxiv.org/abs/2403.02310">Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Chunked prefill interleaves prompt processing with decodes under a per-step token budget.</li>
@@ -586,7 +612,7 @@
 <li>Alternatives: length-based pools, disaggregated prefill.</li>
 </ul></article><nav class='pager'><a href='0398-vllm-latest-what-changed-and-how-to-track-a-fast-moving-engine.html'>&larr; vLLM latest: what changed and how to track a fast-moving engine</a><a class='next' href='0400-prefix-caching-mechanics-block-hashing-cache-salts-hit-economics.html'>Prefix caching mechanics: block hashing, cache salts, hit economics &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#step-time-is-the-real-budget'>Step time is the real budget</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

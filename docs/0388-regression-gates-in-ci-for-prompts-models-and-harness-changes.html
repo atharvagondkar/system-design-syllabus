@@ -4,6 +4,9 @@
 <title>Regression gates in CI for prompts, models and harness changes · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="regression-gates-in-ci-for-prompts-models-and-harness-changes">Regression gates in CI for prompts, models and harness changes</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Regression gates in CI for prompts, models and harness changes</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,538 words · ~8 min read</div><article><h1 id="regression-gates-in-ci-for-prompts-models-and-harness-changes">Regression gates in CI for prompts, models and harness changes</h1>
 <h2 id="definition">Definition</h2>
 <p>A regression gate is an automated check in the delivery pipeline that blocks promotion of a change — prompt edit, model swap, harness/tool change, retrieval update — when evaluation results degrade beyond defined thresholds. It applies software CI discipline to AI components whose behaviour is stochastic and whose "tests" are statistical: suites of cases, graders, and pass criteria expressed as effect sizes with uncertainty, not exact assertions.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">prompt/model       |     | CI eval gate       |     | ship or block</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">change             | --&gt; |                    | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | prompt/model       |     | CI eval gate       |     | ship or block      |
 | change             | --&gt; |                    | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- prod monitoring ----+</code></pre>
+         +---- prod monitoring ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Prompts and models change behaviour everywhere at once, including places nobody thought to look. Without gates, every improvement is a gamble and every incident is a surprise. With gates, the question "is this change safe to ship?" has a pre-agreed, evidence-based answer that does not depend on who is on call or how convincing the demo looked.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -578,6 +589,28 @@ warn if: delta negative but CI includes 0  -&gt; require human review / larger r
 <p><strong>Q: Prompt change vs model change gating?</strong> A: Model change is higher blast radius: deep suite + shadow + canary. Prompt changes get core suite, escalating if they touch policy/safety text.</p>
 <p><strong>Q: Gate blocks a launch deadline?</strong> A: Pre-agreed override path with named approver, documented risk and follow-up; track override rate as a health metric.</p>
 <p><strong>Q: How do you keep CI eval cost sane?</strong> A: Tiering, judge cascades, caching graded outputs, running deep suites nightly rather than per commit.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="many-slices-create-many-chances-to-false-block">Many slices create many chances to false-block</h3>
+<p>A gate that tests \(S\) slices at per-slice false-block rate \(\alpha\) has family-wise false-block probability approximately</p>
+<div class="math-display">\[P(\mathrm{any\ false\ block})=1-(1-\alpha)^S.\]</div>
+<p>With \(S=40\) slices and \(\alpha=0.05\), that probability is \(87\%\): the gate will almost always block something by chance. Bonferroni correction uses \(\alpha/S\), controlling family-wise error but reducing power for small slices. A better design separates critical slices, where hard floors justify strong protection, from exploratory slices reported with false-discovery control. Sequential reruns create the mirror problem. If a failing change can be rerun until it passes, and each run has false-pass probability \(\beta\) under a real regression, then \(r\) reruns give pass probability \(1-(1-\beta)^r\). Gate policy must therefore fix rerun rules in advance, log every attempt and distinguish infrastructure retries from statistical re-rolls. Cost follows tiering: expected spend per change is smoke cost plus probability of reaching core multiplied by core cost, plus probability of reaching deep multiplied by deep cost. Cheap early tiers save money only when they catch failures without false-blocking good changes into repeated expensive runs.</p>
+<h3 id="embedding-migration-for-enterprise-search">Embedding migration for enterprise search</h3>
+<p>Consider a hypothetical enterprise-search team migrating embedding models. The core gate runs 1,600 paired queries; candidate recall at ten improves overall from \(78.4\%\) to \(79.6\%\). Discordance is \(11\%\), giving paired standard error near \(\sqrt{0.11/1600}=0.83\) points, so the \(1.2\)-point gain is not yet decisive. Slice analysis shows legal-contract queries, \(n=180\), falling by \(4.1\) points, while general policy queries rise. If legal is a critical slice with a two-point floor, the gate blocks despite the aggregate gain. Sensitivity to slice size matters: at \(n=180\) and discordance \(14\%\), standard error is about \(2.8\) points, so the observed drop could be noise; expanding legal cases to \(720\) would halve standard error to \(1.4\) points and make the decision firmer. The team instead runs a targeted legal expansion plus shadow traffic, finding a real \(3.4\)-point drop caused by chunking changes bundled with the embedding migration. Separating those changes lets the embedding ship with old chunking for legal collections. Gate economics are favourable: core runs cost a hypothetical USD 38, targeted expansion USD 22, while a bad migration would degrade search for 30,000 employees. The expensive option is not evaluation; it is an unmeasured rollback.</p>
+<h3 id="gate-pathologies">Gate pathologies</h3>
+<p>Teams can game thresholds by splitting a failing slice into smaller pieces until each lacks statistical power. Judge upgrades bundled with candidate changes move the ruler. Caching graded outputs by prompt hash can accidentally reuse scores after tool or retrieval changes if the cache key omits those versions. Flaky cases near \(50\%\) pass rate consume rerun budget and teach engineers to ignore red gates. Latency gates measured on idle CI runners miss production queueing, while cost gates using list prices miss cache-hit changes. Overrides without expiry become permanent policy. A healthy gate reports its own metrics: false-block investigations, override rate, rerun count, flaky-case age and time from red gate to diagnosis. Without those, the organisation cannot tell whether the gate is strict, noisy or merely slow.</p>
+<h3 id="pipeline-rules">Pipeline rules</h3>
+<ul>
+<li>If more than twenty slices are gated, then separate critical hard floors from exploratory false-discovery reporting.</li>
+<li>If a critical slice has under 200 paired cases, then expand it before using its delta as a blocking decision.</li>
+<li>If a change is rerun for statistical reasons, then count every attempt in the gate record and cap reruns at two.</li>
+<li>If judge, dataset, retrieval or tool versions change, then include them in cache keys and comparison identity.</li>
+<li>If override rate exceeds \(10\%\) of merges in a month, then recalibrate thresholds or suite quality before adding new gates.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.github.com/en/actions">GitHub Actions documentation</a></li>
+<li><a href="https://github.com/openai/evals">OpenAI Evals framework</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Tier gates: smoke per commit, core pre-merge, deep nightly/release, shadow/canary for reality.</li>
@@ -587,7 +620,7 @@ warn if: delta negative but CI includes 0  -&gt; require human review / larger r
 <li>Track overrides and flaky cases; both are gate-health metrics.</li>
 </ul></article><nav class='pager'><a href='0387-red-teaming-and-adversarial-eval-pipelines.html'>&larr; Red-teaming and adversarial eval pipelines</a><a class='next' href='0389-human-annotation-workflows-and-drift-detection.html'>Human annotation workflows and drift detection &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#many-slices-create-many-chances-to-false-block'>Many slices create many chances to false-block</a><a class='toc-3' href='#embedding-migration-for-enterprise-search'>Embedding migration for enterprise search</a><a class='toc-3' href='#gate-pathologies'>Gate pathologies</a><a class='toc-3' href='#pipeline-rules'>Pipeline rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

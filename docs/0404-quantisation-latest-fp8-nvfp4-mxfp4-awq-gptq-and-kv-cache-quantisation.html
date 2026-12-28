@@ -4,6 +4,9 @@
 <title>Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="quantisation-latest-fp8-nvfp4-mxfp4-awq-gptq-and-kv-cache-quantisation">Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,570 words · ~8 min read</div><article><h1 id="quantisation-latest-fp8-nvfp4-mxfp4-awq-gptq-and-kv-cache-quantisation">Quantisation latest: FP8, NVFP4/MXFP4, AWQ/GPTQ and KV-cache quantisation</h1>
 <h2 id="definition">Definition</h2>
 <p>Quantisation reduces the numeric precision of model weights, activations and/or KV cache — from BF16/FP16 down to FP8, INT8, INT4 or 4-bit floating-point formats such as NVFP4 and MXFP4 — to cut memory footprint, increase throughput and fit larger models or batches on given GPUs. Weight-only methods (AWQ, GPTQ) quantise weights to 4 bits while activations stay higher precision; FP8 quantises weights and activations for tensor-core acceleration; KV-cache quantisation stores attention state in FP8/INT8 to expand context capacity.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">weights/KV         |     | quantised kernels  |     | inference</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">(FP8/NVFP4)        | --&gt; |                    | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | weights/KV         |     | quantised kernels  |     | inference          |
 | (FP8/NVFP4)        | --&gt; |                    | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- quality regression check ----+</code></pre>
+         +---- quality regression check ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Weights dominate memory and decode bandwidth: halving bytes per weight roughly doubles decode speed headroom and halves the GPUs needed to hold the model — if quality survives. The art is in where precision matters: a few outlier channels/activations carry disproportionate importance, and naive rounding destroys them. Modern methods are mostly about protecting the sensitive parts while crushing the rest.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -577,6 +588,21 @@ quality validation: perplexity is necessary, task evals are decisive</code></pre
 <p><strong>Q: KV-cache quantisation trade-off?</strong> A: More context/batch/cache capacity for small quality risk that grows with context length; validate long-context evals.</p>
 <p><strong>Q: How do you validate a quantised deployment?</strong> A: Full eval suite with slice breakdowns vs BF16 baseline, long-context and reasoning checks, canary with quality monitoring.</p>
 <p><strong>Q: NVFP4/MXFP4 significance?</strong> A: Microscaling 4-bit floats with block scales aim for INT4 footprint with float range and native tensor-core speed on new hardware; maturity is the gating factor.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="error-scales-overheads-and-the-fit-calculation">Error scales, overheads and the fit calculation</h3>
+<p>Quantisation error for a uniform quantiser with step size \(\Delta\) has variance near \(\Delta^2/12\) under the usual high-resolution approximation, and \(\Delta\) is set by the range covered divided by the number of levels. That single relation explains most design choices: per-channel or per-block scales shrink the effective range each \(\Delta\) must cover, microscaling formats share a scale over tiny blocks so outliers poison fewer neighbours, and activation outliers are dangerous because one large value stretches \(\Delta\) for every element sharing its scale. Memory maths must include the scales themselves:</p>
+<div class="math-display">\[M \approx P\,\frac{\text{bits}}{8}\left(1+\frac{\text{scale bytes}}{\text{group size}\times\text{bits}/8}\right),\]</div>
+<p>so 4-bit weights with a 2-byte scale per 128 weights add about 3% overhead, while a scale per 16 weights adds roughly 25% unless scales are themselves compressed, as microscaling formats arrange.</p>
+<p>Consider a hypothetical multilingual support model of 32B parameters that must fit a 48 GB GPU with room for KV cache. BF16 weights need 64 GB and do not fit. FP8 needs about 32 GB, leaving roughly 14 GB for KV and runtime after fragmentation. INT4 weight-only needs about 16.5 GB with group-128 scales, leaving over 29 GB, enough to roughly double resident context or batch. The decision is therefore not only quality per format but what the freed memory buys: at 64 KiB KV per token in FP16, 14 GB holds about 219,000 tokens, while 29 GB holds about 453,000, and FP8 KV doubles both figures. Sensitivity: if traffic is short-chat with small batches, the extra KV space is worthless and FP8's lower quality risk wins; if traffic is long-document with queueing from KV pressure, INT4 plus FP8 KV may deliver better p95 latency despite slightly worse per-token quality, because fewer requests wait or preempt.</p>
+<p>Calibration representativeness can be tested rather than assumed. Quantise with one calibration set, then evaluate perplexity and task slices on held-out traffic from each language and domain; a format whose error concentrates in one slice will show it there. Reasoning-heavy outputs amplify small numeric perturbations over many generated steps, so short-answer benchmarks understate risk for chain-of-thought workloads. Embedding and output-head layers are often kept at higher precision because their errors hit every token directly.</p>
+<p>Kernel reality overrides format theory. A 4-bit checkpoint served by a dequantise-to-BF16 path saves memory but little time; activation-quantised formats need tensor-core support on the actual GPU generation; small batch sizes may be launch-bound so bandwidth savings do not appear. Measure TPOT and tokens per second at production batch sizes, not peak benchmark shapes.</p>
+<p>Rules: if the model fits comfortably and quality is paramount, then FP8 weights with FP8 KV is the conservative default on supporting hardware. If KV pressure or fleet cost binds, then evaluate INT4 or NVFP4 by what the freed memory buys in concurrency, with slice evals as the gate. If a slice such as maths, code or a low-resource language degrades beyond the agreed threshold, then route that slice to a higher-precision replica rather than rejecting quantisation globally. If calibration data cannot cover production languages and domains, then delay aggressive formats until it can. If measured speedup is far below byte-ratio predictions, then suspect kernels and batch shape before blaming the format.</p>
+<p>Serving topology changes with quantisation in ways that feed back into latency. A model that needed tensor parallelism at BF16 may fit one GPU at FP8, removing all-reduce communication from every token and improving TPOT beyond the bandwidth saving alone. Conversely, packing a larger batch onto freed memory raises attention cost per step. If a quantised deployment shows disappointing speed, then check whether parallelism, batch limits and KV allocation were re-tuned for the new footprint, because settings inherited from the BF16 layout often waste exactly what quantisation bought.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.vllm.ai/en/stable/features/quantization/">vLLM quantization documentation</a></li>
+<li><a href="https://arxiv.org/abs/2306.00978">AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Quantisation trades precision for memory, bandwidth and tensor-core speed.</li>
@@ -586,7 +612,7 @@ quality validation: perplexity is necessary, task evals are decisive</code></pre
 <li>Validate combined stack on task evals by slice, never perplexity alone.</li>
 </ul></article><nav class='pager'><a href='0403-speculative-decoding-latest-eagle-mtp-n-gram-and-draft-models.html'>&larr; Speculative decoding latest: EAGLE, MTP, n-gram and draft models</a><a class='next' href='0405-parallelism-for-inference-tensor-pipeline-expert-data-context.html'>Parallelism for inference: tensor, pipeline, expert, data, context &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#error-scales-overheads-and-the-fit-calculation'>Error scales, overheads and the fit calculation</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

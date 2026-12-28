@@ -4,6 +4,9 @@
 <title>GPU and serving telemetry: utilisation, queueing, KV-cache pressure · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="gpu-and-serving-telemetry-utilisation-queueing-kv-cache-pressure">GPU and serving telemetry: utilisation, queueing, KV-cache pressure</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>GPU and serving telemetry: utilisation, queueing, KV-cache pressure</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,647 words · ~8 min read</div><article><h1 id="gpu-and-serving-telemetry-utilisation-queueing-kv-cache-pressure">GPU and serving telemetry: utilisation, queueing, KV-cache pressure</h1>
 <h2 id="definition">Definition</h2>
 <p>GPU and serving telemetry is the infrastructure measurement layer for LLM inference: GPU compute and memory utilisation, request queueing, batch composition, KV-cache occupancy and eviction, prefix-cache hit rates, and per-engine throughput/latency counters exported by serving systems such as vLLM, SGLang or TensorRT-LLM. It explains why user-visible latency and cost move, and when the fleet is about to saturate.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">GPU fleet          |     | utilisation/queue/ |     | autoscale / route</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | KV telemetry       | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | GPU fleet          |     | utilisation/queue/ |     | autoscale / route  |
 |                    | --&gt; | KV telemetry       | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- capacity plan ----+</code></pre>
+         +---- capacity plan ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>"GPU utilisation 95%" is nearly meaningless for LLM serving: decode is memory-bandwidth-bound, so SM utilisation can look modest while the GPU is effectively full, and a busy GPU can still be wasting work on preemptions and recomputation. The signals that matter are queue wait, running vs waiting requests, KV-cache pressure, and tokens per second per GPU at a given latency SLO — the serving system's own view of its bottlenecks.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -579,6 +590,21 @@ TPOT rising with batch size -&gt; decode bandwidth saturation</code></pre>
 <p><strong>Q: Capacity unit for fleet sizing?</strong> A: Sustainable tokens/sec/GPU at latency SLO for your actual length mix, plus headroom; re-measure per model/engine change.</p>
 <p><strong>Q: Why is GPU utilisation a weak signal?</strong> A: Decode is memory-bandwidth-bound; SM activity does not capture bandwidth or KV limits.</p>
 <p><strong>Q: Protect short requests from long prefills?</strong> A: Chunked prefill, priority/length-aware scheduling, separate pools by length class.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="capacity-from-kv-arithmetic-not-utilisation">Capacity from KV arithmetic, not utilisation</h3>
+<p>A serving GPU admits concurrency until one of three ceilings binds: compute, memory bandwidth, or KV space. The KV ceiling is derivable from model geometry. Bytes per token equal \(2\,L\,H_{kv}\,d\,b\) for \(L\) layers, \(H_{kv}\) KV heads, head dimension \(d\) and \(b\) bytes per element. Dividing usable KV memory by that figure gives resident tokens; dividing again by mean context length gives the concurrency the memory system can actually hold:</p>
+<div class="math-display">\[C_{\text{KV}}=\frac{M_{\text{KV}}}{2\,L\,H_{kv}\,d\,b\;\bar n_{\text{ctx}}}.\]</div>
+<p>Queueing then converts headroom into latency. In the simplest \(M/M/1\) intuition, mean wait scales as \(\rho/(1-\rho)\) times service time, so moving utilisation \(\rho\) from 0.80 to 0.90 raises the multiplier from 4 to 9, and 0.95 gives 19. Real schedulers with continuous batching soften this, but the convexity is real: the last increment of throughput is bought with disproportionate queue wait, which is why tokens per second must always be quoted at a latency SLO.</p>
+<p>Take a hypothetical advertising-copy generator running a 32-layer model with 8 KV heads, head dimension 128 and FP16 KV. Bytes per token are \(2\times32\times8\times128\times2=131{,}072\), about 128 KiB. With 38 GB reserved for KV on each GPU, resident capacity is roughly 290,000 tokens. At a mean live context of 2,400 tokens, that is about 121 concurrent requests, before prefix sharing. If a product change adds brand-guideline documents and mean context rises to 4,800 tokens, concurrency halves to about 60 even though request rate and output length are unchanged. Sensitivity runs the other way with FP8 KV: bytes per token halve, resident tokens double, and the binding constraint may move to decode bandwidth, at which point TPOT rather than preemption becomes the signal to watch. Prefix sharing complicates the division because shared blocks count once; effective capacity is resident tokens divided by unshared tokens per request, so hit rate belongs inside the capacity formula, not beside it.</p>
+<p>Preemption waste can be priced similarly. If 3% of requests are preempted after generating an average of 40% of a 500-token output, recomputed decode work is roughly \(0.03\times200=6\) tokens per admitted request on average, plus repeated prefill of their contexts, which usually dominates. A fleet can therefore show healthy output throughput while burning several percent of capacity on work that is thrown away, and tail latency suffers because preempted requests restart behind newer arrivals unless priority is preserved.</p>
+<p>Telemetry blind spots follow. Scrape intervals of 15 seconds average away bursts that queue users for two seconds. Per-GPU gauges hide a single hot replica behind fleet means, so percentiles across replicas matter. Power or thermal throttling presents as mysteriously worse TPOT at identical batch size. Fragmentation can leave free blocks scattered so that a long request cannot allocate despite apparently sufficient total space.</p>
+<p>Rules: if KV usage is pinned high and preemptions exceed about 1% of requests, then treat the fleet as memory-bound and add capacity, shorten contexts, quantise KV or tighten admission before tuning kernels. If queue wait rises while KV usage is moderate, then prefill throughput or routing imbalance is the suspect. If TPOT degrades at fixed batch size on some replicas only, then check throttling and noisy neighbours. If mean context grows by more than 20% after a prompt change, then recompute \(C_{\text{KV}}\) and re-derive fleet size before the next peak rather than discovering the new ceiling in production.</p>
+<p>Autoscaling signals should anticipate KV exhaustion rather than react to queueing alone. Projected minutes until KV saturation can be estimated from net block allocation rate: free blocks divided by allocation minus release per second. If that projection falls below replica startup time, scale-out must already be under way, because a cold replica also needs model loading and prefix warming before it relieves pressure. If allocation rate spikes from a prompt-length shift rather than request growth, then admission limits or length-based routing may restore headroom faster than new capacity can arrive.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.vllm.ai/en/latest/design/metrics/">vLLM production metrics documentation</a></li>
+<li><a href="https://arxiv.org/abs/2309.06180">Efficient Memory Management for Large Language Model Serving with PagedAttention</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Watch queue wait, running/waiting, KV usage, preemptions, prefix hit rate, tokens/sec/GPU at SLO.</li>
@@ -588,7 +614,7 @@ TPOT rising with batch size -&gt; decode bandwidth saturation</code></pre>
 <li>Size fleets from measured tokens/sec/GPU at SLO on your length mix.</li>
 </ul></article><nav class='pager'><a href='0396-feedback-loops-production-traces-to-datasets-evals-and-fixes.html'>&larr; Feedback loops: production traces to datasets, evals and fixes</a><a class='next' href='0398-vllm-latest-what-changed-and-how-to-track-a-fast-moving-engine.html'>vLLM latest: what changed and how to track a fast-moving engine &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#capacity-from-kv-arithmetic-not-utilisation'>Capacity from KV arithmetic, not utilisation</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

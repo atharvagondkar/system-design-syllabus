@@ -4,6 +4,9 @@
 <title>Prefix caching mechanics: block hashing, cache salts, hit economics · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="prefix-caching-mechanics-block-hashing-cache-salts-hit-economics">Prefix caching mechanics: block hashing, cache salts, hit economics</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Prefix caching mechanics: block hashing, cache salts, hit economics</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,669 words · ~8 min read</div><article><h1 id="prefix-caching-mechanics-block-hashing-cache-salts-hit-economics">Prefix caching mechanics: block hashing, cache salts, hit economics</h1>
 <h2 id="definition">Definition</h2>
 <p>Prefix caching reuses KV-cache computation for shared prompt prefixes across requests: if a new request begins with the same tokens as a previous one (system prompt, few-shot examples, shared document, conversation history), the engine skips prefill for those tokens and reuses stored KV blocks. In vLLM-style paged designs, blocks are identified by hashing their token contents (chained with parent block hashes), reference-counted, and evicted LRU when memory is needed. Cache salts are per-tenant/request namespace keys mixed into hashes to isolate sharing where reuse would leak information.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">prompt prefix      |     | block hash + cache |     | KV cache hit/miss</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | salt               | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | prompt prefix      |     | block hash + cache |     | KV cache hit/miss  |
 |                    | --&gt; | salt               | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- hit economics ----+</code></pre>
+         +---- hit economics ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Most production prompts share large prefixes: identical system prompts, tool definitions, retrieved documents, multi-turn history. Recomputing their KV for every request is burning GPU on identical arithmetic. Prefix caching converts that repeated compute into memory lookups — but shared caches create correctness, isolation and timing-side-channel questions that must be designed, not discovered.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -578,6 +589,21 @@ cost: KV memory held for cached blocks vs blocks available for running requests<
 <p><strong>Q: Prompt design rules for caching?</strong> A: Static shared content first, dynamic content last; stable tool/system text; avoid timestamps/ids up front.</p>
 <p><strong>Q: Hit rate dropped after a deploy — checks?</strong> A: Prompt template diff, routing changes, cache memory/eviction pressure, model keying.</p>
 <p><strong>Q: When is prefix caching not worth it?</strong> A: Little shared prefix, memory-constrained serving where cache blocks cause preemptions, or strict isolation requirements.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="break-even-hit-fraction">Break-even hit fraction</h3>
+<p>Prefix caching pays when saved prefill exceeds the opportunity cost of the memory holding cached blocks. Let a request have \(n\) prompt tokens, matched prefix \(m\), and prefill rate \(R\) tokens per second. Time saved is \(m/R\), but the cached blocks occupy \(m\) tokens of KV space that could otherwise hold running requests. If KV space is the binding constraint, the relevant comparison is throughput: caching raises effective capacity only when the prefill work avoided per unit time exceeds the concurrency lost to retained blocks. A compact break-even statement is</p>
+<div class="math-display">\[\frac{m}{n} \;&gt;\; \frac{\text{decode capacity displaced by retained blocks}}{\text{prefill capacity consumed without caching}},\]</div>
+<p>which explains why the same hit rate is valuable on a prefill-bound fleet and harmful on a decode-bound, KV-starved one. Block granularity adds quantisation loss: with 16-token blocks, a shared prefix of 5,410 tokens matches only 5,408, trivial here, but short shared prefixes lose proportionally more, and a one-token difference early in the prompt invalidates every downstream block because hashes chain.</p>
+<p>Consider a hypothetical invoice-extraction service whose prompt contains 5,400 tokens of schema, examples and validation rules, then 900 tokens of invoice text, at 300 requests per second. Uncached prefill demand is \(300\times6{,}300=1.89\) million tokens per second. With the static prefix matched, demand falls to \(300\times900=270{,}000\) tokens per second, an 86% reduction. If one GPU prefills 60,000 tokens per second at target latency, prefill fleet need falls from about 32 GPUs to 5, before decode capacity is considered. Sensitivity is dominated by routing and salts: spreading requests randomly over 10 replicas means each replica must hold the 5,400-token prefix, which is cheap, but per-customer salts for 400 customers multiply retained prefixes to \(400\times5{,}400=2.16\) million tokens of KV per replica if all are warm, likely exceeding the cache and causing eviction churn. Grouping salts by trust tier rather than by customer, where contracts allow, recovers most sharing. If examples are personalised per customer, matched length may drop to the 1,800-token schema alone, and prefill demand rises to \(300\times4{,}500=1.35\) million tokens per second, most of the benefit gone.</p>
+<p>Timing side channels deserve quantification rather than hand-waving. If a hit saves 90 ms of TTFT and network jitter has standard deviation 15 ms, an attacker probing repeatedly can distinguish hit from miss with a handful of samples, since averaging \(k\) probes shrinks noise as \(15/\sqrt{k}\) ms. Salts, not jitter, are the real defence where prefix existence is sensitive.</p>
+<p>Other edges: LoRA adapters and multimodal inputs must enter the hash, or blocks computed under one adapter serve another. Model upgrades invalidate everything, so deploy-time cache warming determines whether the first minutes after release melt the prefill fleet. Eviction of blocks still referenced by running requests must wait for reference counts to fall, temporarily shrinking usable space.</p>
+<p>Rules: if matched-token fraction is high and prefill is binding, then invest in prefix-aware routing and prompt restructuring before buying GPUs. If KV pressure causes preemptions while hit fraction is low, then shrink the retained cache or disable caching for that route. If tenants require isolation, then salt by the smallest trust domain that satisfies the requirement, and measure the hit cost of that choice explicitly. If a deploy changes the model or adapter set, then warm shared prefixes and watch TTFT separately for cold replicas. If hit fraction drops after a prompt edit, then diff the first tokens of the prompt before suspecting the engine.</p>
+<p>Cache admission is a further refinement once hit economics are understood. Not every computed block deserves retention: unique suffix blocks from one-off documents evict shared prefixes and then never match again. Admitting blocks only after a second sighting, or protecting blocks with high historical match counts from eviction, biases retention toward proven reuse. If eviction rates rise while hit fraction falls, then admission policy, not cache size, is the first suspect. Measure matched tokens per evicted block to see whether retained space is earning its keep.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.vllm.ai/en/v0.14.1/design/prefix_caching/">vLLM automatic prefix caching design</a></li>
+<li><a href="https://arxiv.org/abs/2312.07104">SGLang: Efficient Execution of Structured Language Model Programs</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Reuse KV blocks for common prefixes via chained block hashes; prefill only the suffix.</li>
@@ -587,7 +613,7 @@ cost: KV memory held for cached blocks vs blocks available for running requests<
 <li>Cache memory trades against running-request capacity.</li>
 </ul></article><nav class='pager'><a href='0399-chunked-prefill-and-scheduler-token-budgets-in-vllm.html'>&larr; Chunked prefill and scheduler token budgets in vLLM</a><a class='next' href='0401-kv-cache-tiering-and-offloading-gpu-cpu-disk-remote.html'>KV-cache tiering and offloading: GPU → CPU → disk → remote &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#break-even-hit-fraction'>Break-even hit fraction</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="agent-benchmarks-literacy-swe-bench-gaia-tau-bench-webarena-osworld">Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,600 words · ~8 min read</div><article><h1 id="agent-benchmarks-literacy-swe-bench-gaia-tau-bench-webarena-osworld">Agent benchmarks literacy: SWE-bench, GAIA, tau-bench, WebArena/OSWorld</h1>
 <h2 id="definition">Definition</h2>
 <p>Agent benchmarks are standardised task suites with fixed environments and scoring, used to compare agents across models and harnesses. SWE-bench tests resolving real GitHub issues in code repositories, scored by unit tests. GAIA tests general assistant tasks requiring browsing, files and multi-step reasoning, scored by exact answers. tau-bench (τ-bench) tests tool-using agents in simulated retail/airline domains against policy rules and database state. WebArena and OSWorld test agents operating real websites and desktop operating systems respectively, scored by programmatic state checks.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">benchmark tasks    |     | agent under test   |     | SWE/GAIA/tau/WebAr</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; |                    | --&gt; | ena score</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | benchmark tasks    |     | agent under test   |     | SWE/GAIA/tau/WebAr |
 |                    | --&gt; |                    | --&gt; | ena score          |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- contamination check ----+</code></pre>
+         +---- contamination check ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A benchmark score is a claim about a task distribution, an environment, a harness and a scoring rule — change any one and the number moves. Literacy means asking, for every headline score: which subset, which harness, how many trials, what tools and time budget, and how contaminated or saturated is the suite? The same model can differ by double digits across scaffolds.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -576,6 +587,28 @@ comparing scores with different f is meaningless</code></pre>
 <p><strong>Q: How do you use public benchmarks without being misled?</strong> A: Directional model selection, then internal suites for release decisions; track contamination and saturation.</p>
 <p><strong>Q: What does pass^k tell you that pass@1 hides?</strong> A: Consistency. A 70% pass@1 agent can be ~10–30% pass^8 if failures are independent-ish — unusable for unattended automation.</p>
 <p><strong>Q: Exact-match scoring problems?</strong> A: Correct answers marked wrong for format; mitigate with normalisation or judge verification, accepting judge error in exchange.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="scores-carry-binomial-width-and-reliability-exponents">Scores carry binomial width and reliability exponents</h3>
+<p>A benchmark proportion \(\hat p\) from \(n\) tasks has standard error \(\sqrt{\hat p(1-\hat p)/n}\) before harness variance is considered. On 500 tasks at \(\hat p=0.60\), that is \(2.19\) points, so a two-point lead between systems evaluated on different subsets is weak evidence. Paired task-level comparison narrows uncertainty when both systems attempt identical tasks, because shared difficulty cancels. Reliability metrics transform the same per-trial success probability \(p\) nonlinearly. Under independent trials,</p>
+<div class="math-display">\[\mathrm{pass}^k=p^k,\qquad \mathrm{pass@k}=1-(1-p)^k.\]</div>
+<p>At \(p=0.80\), pass@4 is \(99.8\%\) while pass\(^4\) is \(41\%\). Reporting one without naming it can make the same agent look near-perfect or unusable. Cost per solved task adds another denominator: if an attempt costs \(c\) and succeeds with probability \(p\), expected spend per success under repeated independent attempts is \(c/p\). A cheaper scaffold with lower headline accuracy may dominate economically, while a costly scaffold may still win where failure harm is high. Benchmark literacy is thus partly unit conversion: subset, trials, budget and cost must be normalised before rankings mean anything.</p>
+<h3 id="choosing-between-two-models-for-internal-automation">Choosing between two models for internal automation</h3>
+<p>Suppose a hypothetical platform team compares Model A and Model B for repository maintenance and customer-account workflows. Vendor material reports A at \(64\%\) on a 500-task coding subset and B at \(60\%\), but A's harness allows test execution and three repair loops, while B's allows one pass. The team reruns both under its own harness on 300 internal coding tasks: A solves \(57\%\), B solves \(55\%\), with discordance on \(18\%\) of tasks. Paired standard error is roughly \(\sqrt{0.18/300}=2.45\) points, so the two-point gap is inconclusive. On account workflows modelled after policy-bound API tasks, A has per-trial success \(0.78\) and B has \(0.84\). Their pass\(^4\) values are \(37\%\) and \(50\%\) respectively, a thirteen-point reliability gap hidden if only pass@1 is quoted. Sensitivity to attempt cost reverses part of the story. If A costs USD 1.10 per coding attempt and B costs USD 0.55, expected cost per solved coding task is USD 1.93 for A versus USD 1.00 for B at internal success rates. For unattended account changes, however, failure creates manual remediation costing far more than inference, so B's reliability advantage dominates. The decision is therefore workload-specific: B for both, unless A's coding harness can be reproduced cheaply and shown to lift paired success beyond noise.</p>
+<h3 id="benchmark-specific-distortions">Benchmark-specific distortions</h3>
+<p>Coding suites can reward memorised repositories or test patches that leak through issue discussion. Exact-answer assistant tasks penalise equivalent units, dates and formatting unless normalisation is generous, which then creates its own loopholes. Simulated-user benchmarks depend on simulator patience and policy interpretation; a stricter simulator can lower scores without any agent change. Web and desktop suites suffer environment drift when sites, applications or credentials change, making longitudinal comparisons fragile. Saturation compresses top systems into a narrow band where remaining tasks are ambiguous or broken, so small rank changes may reflect label noise. Contamination is hardest to exclude when tasks are public and models are opaque; freshly authored internal variants are the practical antidote.</p>
+<h3 id="reading-and-adoption-rules">Reading and adoption rules</h3>
+<ul>
+<li>If subset, harness, trial count or budget is unspecified, then treat a benchmark claim as marketing rather than evidence.</li>
+<li>If the paired interval for an internal rerun includes zero, then do not switch models on that benchmark alone.</li>
+<li>If automation runs unattended, then rank by pass\(^k\) and harm-weighted failure cost before pass@1.</li>
+<li>If expected cost per solved task differs by more than \(1.5\times\), then require a quality gain large enough to justify the premium.</li>
+<li>If public-suite gains do not transfer to fresh internal variants, then assume contamination or distribution mismatch until proven otherwise.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2310.06770">SWE-bench: Can Language Models Resolve Real-World GitHub Issues?</a></li>
+<li><a href="https://arxiv.org/abs/2311.12983">GAIA: A Benchmark for General AI Assistants</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>SWE-bench = repo issue fixing, test-scored; Verified = cleaned 500-task subset.</li>
@@ -585,7 +618,7 @@ comparing scores with different f is meaningless</code></pre>
 <li>Always ask: subset, harness, trials, budget, contamination, cost/task.</li>
 </ul></article><nav class='pager'><a href='0384-trajectory-and-tool-call-evals-for-agents.html'>&larr; Trajectory and tool-call evals for agents</a><a class='next' href='0386-simulation-and-user-simulator-evals.html'>Simulation and user-simulator evals &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#scores-carry-binomial-width-and-reliability-exponents'>Scores carry binomial width and reliability exponents</a><a class='toc-3' href='#choosing-between-two-models-for-internal-automation'>Choosing between two models for internal automation</a><a class='toc-3' href='#benchmark-specific-distortions'>Benchmark-specific distortions</a><a class='toc-3' href='#reading-and-adoption-rules'>Reading and adoption rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

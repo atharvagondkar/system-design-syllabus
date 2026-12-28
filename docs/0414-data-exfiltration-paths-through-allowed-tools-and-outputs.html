@@ -4,6 +4,9 @@
 <title>Data exfiltration paths through allowed tools and outputs · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="data-exfiltration-paths-through-allowed-tools-and-outputs">Data exfiltration paths through allowed tools and outputs</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Data exfiltration paths through allowed tools and outputs</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,603 words · ~8 min read</div><article><h1 id="data-exfiltration-paths-through-allowed-tools-and-outputs">Data exfiltration paths through allowed tools and outputs</h1>
 <h2 id="definition">Definition</h2>
 <p>Data exfiltration through allowed tools is leakage of sensitive information via channels the agent legitimately uses: tool arguments (search queries, URLs fetched, emails sent, code executed, API calls), model outputs to users, and side channels (timing, error messages, citation selection). The attacker — often via prompt injection — does not break the perimeter; they persuade the agent to carry data out through the front door, one permitted call at a time.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">private data       |     | allowed            |     | exfiltration path</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | tool/output        | --&gt; |</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">|     | channel            |     |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | private data       |     | allowed            |     | exfiltration path  |
 |                    | --&gt; | tool/output        | --&gt; |                    |
 |                    |     | channel            |     |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- DLP / allowlist ----+</code></pre>
+         +---- DLP / allowlist ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Every tool that sends data anywhere is an egress channel, and the agent decides what goes into it based on context that may include attacker instructions. Defence therefore focuses on data-flow control: what sensitive data enters context, what destinations tools can reach, what content is allowed in outbound arguments, and monitoring for anomalous flows — not only on blocking "bad prompts".</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -578,6 +592,24 @@ reduce each factor: minimise context, allowlist destinations, inspect payloads</
 <p><strong>Q: Encoding bypasses DLP — then what?</strong> A: Destination control and volume/anomaly monitoring still bind; canaries detect; minimise sensitive context.</p>
 <p><strong>Q: Taint tracking feasibility?</strong> A: Labels help policy decisions but LLM paraphrase breaks exact tracking; layer with inspection and allowlists.</p>
 <p><strong>Q: Detection after the fact?</strong> A: Egress logs with payloads, canary alerts, anomaly detection on destinations/volume.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="channel-capacity-not-just-channel-existence">Channel capacity, not just channel existence</h3>
+<p>Exfiltration is a bandwidth problem. A search query carrying \(200\) usable characters, issued \(30\) times, moves \(6{,}000\) characters before encoding overhead; base64 expands data by about \(33\%\), so roughly \(4{,}500\) raw bytes fit. That is enough for credentials, a customer list slice, or a summarised strategy document. Rate limits therefore bound loss: at \(10\) outbound calls/minute with \(500\) inspected characters each, maximum inspected-channel leakage is \(5{,}000\) characters/minute, still \(300{,}000\) per hour if detection sleeps.</p>
+<div class="math-display">\[\text{leak capacity}\approx \text{calls}\times\text{chars/call}\times\text{encoding efficiency}\]</div>
+<p>Destination freedom multiplies capacity. An allowlisted search provider still logs queries, but the attacker needs access to those logs or a query that triggers retrieval of attacker content; an arbitrary fetch URL delivers data directly to attacker infrastructure. Controls should price channels by who receives the payload, not by whether the tool is labelled read-only.</p>
+<h3 id="a-second-example-support-copilot-with-ticketing-tools">A second example: support copilot with ticketing tools</h3>
+<p>Hypothetical: a copilot can search the web, create internal tickets, and attach files. Injected instructions in a customer attachment persuade it to encode account notes into ticket titles synced to a vendor system. Each title holds \(120\) characters; \(40\) tickets move \(4{,}800\) characters, enough for \(30\) account summaries. DLP scanning titles for account-number patterns catches direct copies but misses paraphrased notes. Sensitivity: reducing title length to \(40\) characters cuts capacity by \(67\%\) yet still permits \(1{,}600\) characters across \(40\) tickets, so volume anomaly detection matters: normal agents create \(3\) tickets/hour, and a burst of \(40\) should trip a circuit breaker at \(10\). If vendor sync is disabled for titles and only ticket IDs leave, channel capacity collapses near zero for that path. If the agent instead writes a public help-centre draft, one call can carry \(20{,}000\) characters, dwarfing query channels; publication tools need stricter gates than search despite lower call volume.</p>
+<p>Canary records quantify detection: plant unique fake account notes in \(1\%\) of records. If exfiltration samples records uniformly, probability at least one canary appears in \(100\) leaked records is \(1-0.99^{100}\approx63\%\); at \(300\) records it reaches \(95\%\). Canaries prove leakage but do not prevent the first loss.</p>
+<h3 id="failure-corners">Failure corners</h3>
+<p>Timing and error-oracle channels leak bits slowly even when payloads are blocked. Citation selection can reveal which restricted documents exist. Image generation, code execution, and calendar invites all carry payloads in metadata. Compression plus encryption makes DLP patterns invisible, shifting defence to destination and volume control. Legitimate bulk exports resemble exfiltration, so allowlists need business-process context.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>If a tool sends data to attacker-controllable destinations, then allowlist domains or remove the tool from agents handling sensitive context. If outbound volume exceeds \(3\times\) the agent's hourly baseline, then pause external tools and alert. If a single call can carry more than \(5{,}000\) characters externally, then require confirmation showing destination and summary. If DLP cannot inspect encoded payloads, then block high-entropy blobs in outbound arguments for sensitive tiers. If canary material appears externally, then treat it as confirmed incident, revoke grants, and audit egress logs before resuming.</p>
+<p>Defence testing should attempt slow, low-volume leakage, not only dramatic bulk export. A few characters per call across weeks can move credentials or strategy while staying under burst alarms, so cumulative egress per agent, destination, and data class needs review. Honeypot documents with canaries in each sensitivity tier reveal which tier leaked and through which tool family. Rendering layers deserve the same scrutiny as tools: links, images, embeds, and downloadable artefacts generated by agents are outbound channels. Incident response should preserve egress logs, gateway decisions, and rendered output exactly as users saw it, because reconstruction depends on those artefacts.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://genai.owasp.org/llmrisk/llm02-sensitive-information-disclosure/">OWASP LLM02: Sensitive Information Disclosure</a></li>
+<li><a href="https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final">NIST SP 800-53 Rev. 5 security and privacy controls</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Allowed tools are egress channels; queries and URLs carry data out.</li>
@@ -587,7 +619,7 @@ reduce each factor: minimise context, allowlist destinations, inspect payloads</
 <li>Inspect tool arguments, not just final answers.</li>
 </ul></article><nav class='pager'><a href='0413-agent-identity-and-delegated-authority-whose-permissions-how-scoped.html'>&larr; Agent identity and delegated authority: whose permissions, how scoped</a><a class='next' href='0415-pii-handling-across-prompts-memory-traces-and-eval-datasets.html'>PII handling across prompts, memory, traces and eval datasets &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#channel-capacity-not-just-channel-existence'>Channel capacity, not just channel existence</a><a class='toc-3' href='#a-second-example-support-copilot-with-ticketing-tools'>A second example: support copilot with ticketing tools</a><a class='toc-3' href='#failure-corners'>Failure corners</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

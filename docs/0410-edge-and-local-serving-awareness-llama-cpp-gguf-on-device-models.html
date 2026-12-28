@@ -4,6 +4,9 @@
 <title>Edge and local serving awareness: llama.cpp, GGUF, on-device models · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="edge-and-local-serving-awareness-llama-cpp-gguf-on-device-models">Edge and local serving awareness: llama.cpp, GGUF, on-device models</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Edge and local serving awareness: llama.cpp, GGUF, on-device models</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,584 words · ~8 min read</div><article><h1 id="edge-and-local-serving-awareness-llama-cpp-gguf-on-device-models">Edge and local serving awareness: llama.cpp, GGUF, on-device models</h1>
 <h2 id="definition">Definition</h2>
 <p>Edge/local serving runs language models on user devices or nearby hardware — phones, laptops, browsers, on-prem appliances — instead of cloud GPUs. llama.cpp is the dominant open-source local inference engine (C/C++, CPU and GPU backends, quantised models); GGUF is its model file format packaging weights, tokeniser and metadata, typically with 2–8 bit quantisation. On-device models from platform vendors (Apple, Google, Microsoft) provide OS-integrated small models with system APIs.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">device model       |     | llama.cpp local    |     | on-device answer</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">(GGUF)             | --&gt; | runtime            | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | device model       |     | llama.cpp local    |     | on-device answer   |
 | (GGUF)             | --&gt; | runtime            | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- cloud fallback ----+</code></pre>
+         +---- cloud fallback ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Local serving trades model capability for privacy, latency, offline availability and zero marginal cost. A 3–8B quantised model on a laptop will not match a frontier cloud model, but it answers instantly, works on a plane, never sends data anywhere, and costs nothing per token. The design skill is routing: what runs locally, what escalates to cloud, and how quality differences are managed.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -577,6 +588,25 @@ phone bandwidth ~50GB/s with 3B Q4 (~1.8GB) -&gt; ~25 tok/s before overheads/the
 <p><strong>Q: Speed estimation on device?</strong> A: Memory bandwidth divided by bytes/token, derated for overheads and thermals.</p>
 <p><strong>Q: Hybrid routing signals?</strong> A: Task type, confidence, context length, connectivity, user privacy settings.</p>
 <p><strong>Q: Update/versioning strategy?</strong> A: Model as versioned asset, staged rollout, capability detection, rollback, eval per artefact.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="bandwidth-kv-growth-and-thermal-derating">Bandwidth, KV growth, and thermal derating</h3>
+<p>Decode reads most weights for each generated token in small-batch local inference, so speed approximates memory bandwidth divided by bytes per token. Quantisation reduces both storage and read traffic, but KV cache grows with context and can rival weights. For a transformer, KV bytes are approximately \(2\times layers\times kv\_heads\times head\_dim\times context\times bytes\_per\_value\). A hypothetical \(32\)-layer model with \(8\) KV heads, head dimension \(128\), fp16 values, and \(8{,}192\) context needs \(2\times32\times8\times128\times8192\times2\approx1.07\) GB. At \(32{,}768\) context that becomes \(4.3\) GB, potentially exceeding a \(4\)-bit \(7\)B model's weights.</p>
+<div class="math-display">\[\text{tok/s}\approx\frac{BW_{effective}}{W_{bytes}+KV_{read}},\qquad
+KV\approx2LH_{kv}D\,C\,b\]</div>
+<p>Effective bandwidth is the derated figure after thermals, competing apps, and memory contention. A device advertising \(100\) GB/s may sustain \(65\) GB/s after ten minutes; planning on the advertised number overstates speed by \(54\%\) relative to sustained reality.</p>
+<h3 id="a-second-example-field-inspection-tablet">A second example: field-inspection tablet</h3>
+<p>Hypothetical: inspectors dictate notes offline and need structured defect extraction on rugged tablets with \(8\) GB RAM. A \(4\)B model at roughly \(4.5\) bits per weight occupies about \(2.3\) GB; runtime, tokeniser, and a \(4{,}096\)-token KV cache add \(0.8\) GB, leaving headroom for the inspection app and camera. At sustained bandwidth \(38\) GB/s, ideal decode is \(38/2.3\approx16.5\) tokens/s; measured overhead gives \(12\) tokens/s. A \(350\)-token extraction therefore takes \(29\) seconds, too slow interactively but acceptable as background processing while the inspector photographs the next asset. Sensitivity: moving to an \(8\)B Q4 model doubles weight bytes to about \(4.6\) GB, halves ideal speed to \(8\) tokens/s, and pushes total memory near the limit once photos are buffered; quality gains must exceed the workflow cost. Reducing context from \(4{,}096\) to \(2{,}048\) saves only a few hundred MB here, while shortening output from \(350\) to \(160\) tokens cuts latency by \(54\%\) with no model change. If ambient heat derates bandwidth by \(35\%\), extraction stretches to about \(45\) seconds and queueing across inspections becomes the real constraint.</p>
+<p>Grammar-constrained extraction is valuable precisely because the small model is weakest at format discipline; the runtime feature can matter more than one quantisation step.</p>
+<h3 id="failure-corners">Failure corners</h3>
+<p>Memory-mapped GGUF files compete with page cache and can stutter when storage is slow or nearly full. GPU offload that splits layers across CPU and GPU may be slower than CPU-only if synchronisation dominates. Model downloads interrupted on metered links need resumable, checksummed delivery. Accessibility features, background sync, and OS updates can reclaim memory mid-generation. Silent cloud fallback breaks the privacy promise that justified local deployment.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>If sustained tokens/s on the lowest supported device is under \(8\), then restrict local use to background or short-output tasks. If model plus KV plus app exceeds \(65\%\) of RAM, then ship a smaller tier rather than relying on swap. If context beyond \(8{,}192\) tokens is required on phones, then quantise KV or summarise locally before generation. If download size exceeds \(500\) MB, then make it optional, resumable, and Wi-Fi-aware. If quality difference between Q4 and Q8 is under one point on target slices, then choose Q4 and spend remaining budget on grammar constraints and evals.</p>
+<p>Supportability deserves design attention equal to inference speed. Expose device tier, model version, quantisation, context limit, and thermal state in diagnostics that users can share voluntarily, so slow or wrong answers can be attributed without collecting content. Model assets need staged rollout with automatic halt when crash rate, out-of-memory kills, or extraction quality regress on a device slice. Battery accounting should be visible to product teams: background indexing that saves cloud cost but drains \(8\%\) battery daily will be disabled by users. Accessibility and language slices need on-device evals too, because small models often degrade unevenly across languages and dialects.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://github.com/ggml-org/llama.cpp">llama.cpp project</a></li>
+<li><a href="https://github.com/ggml-org/ggml/blob/master/docs/gguf.md">GGUF format specification</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>llama.cpp + GGUF: quantised local inference, CPU/GPU offload, grammar support, local server.</li>
@@ -586,7 +616,7 @@ phone bandwidth ~50GB/s with 3B Q4 (~1.8GB) -&gt; ~25 tok/s before overheads/the
 <li>Privacy is the feature: no silent cloud fallback or leaky telemetry.</li>
 </ul></article><nav class='pager'><a href='0409-gpu-fleet-autoscaling-and-capacity-maths-for-ai-apis.html'>&larr; GPU fleet autoscaling and capacity maths for AI APIs</a><a class='next' href='0411-direct-and-indirect-prompt-injection-as-a-system-threat-model.html'>Direct and indirect prompt injection as a system threat model &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#bandwidth-kv-growth-and-thermal-derating'>Bandwidth, KV growth, and thermal derating</a><a class='toc-3' href='#a-second-example-field-inspection-tablet'>A second example: field-inspection tablet</a><a class='toc-3' href='#failure-corners'>Failure corners</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
