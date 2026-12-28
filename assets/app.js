@@ -75,3 +75,26 @@ function renderMath(){
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){setTimeout(renderMath,0)})}
 else{setTimeout(renderMath,0)}
 })();
+
+// Cross-site navigation (injected on pages built before static nav existed)
+(function(){
+if(document.querySelector('.site-nav-side'))return;
+var CROSS_SITES=[
+["AI PM Syllabus","https://atharvagondkar.github.io/ai-pm-syllabus/"],
+["AI Engineering Syllabus","https://atharvagondkar.github.io/ai-engineering-syllabus/"],
+["System Design Syllabus","https://atharvagondkar.github.io/system-design-syllabus/"],
+["AI PM Case Studies","https://atharvagondkar.github.io/ai-pm-case-studies/"],
+["PM Case Studies","https://atharvagondkar.github.io/pm-case-studies/"],
+["AI Engineering Case Studies","https://atharvagondkar.github.io/ai-engineering-case-studies/"],
+["System Design Case Studies","https://atharvagondkar.github.io/system-design-case-studies/"],
+["AI Interview Questions","https://atharvagondkar.github.io/ai-interview-questions/"],
+["LinkedIn Creators","https://atharvagondkar.github.io/ai-interview-questions/creators-directory.html"]];
+var side=document.getElementById('sidebar');if(!side)return;
+var nav=document.createElement('nav');nav.className='site-nav site-nav-side';
+nav.setAttribute('aria-label','All study sites');
+var html='<div class="site-nav-title">All study sites</div><div class="site-nav-links">';
+CROSS_SITES.forEach(function(s){
+var cur=location.pathname.indexOf('/'+s[1].split('/')[3]+'/')===0 && s[0]!=='LinkedIn Creators';
+html+='<a'+(cur?' class="current" aria-current="page"':'')+' href="'+s[1]+'">'+s[0]+'</a>';});
+nav.innerHTML=html+'</div>';side.insertBefore(nav,side.firstChild);
+})();

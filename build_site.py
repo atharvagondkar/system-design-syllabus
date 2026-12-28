@@ -10,6 +10,31 @@ CONTENT = os.path.join(ROOT, "content")
 OUT = os.path.join(ROOT, "_site")
 META = json.load(open(os.path.join(ROOT, "site.json")))
 
+# Cross-site navigation: every site home page, on every home page (static)
+# and in the sidebar of every page (static here, JS-injected by app.js on
+# pages built before this nav existed).
+CROSS_SITES = [
+    ("AI PM Syllabus", "https://atharvagondkar.github.io/ai-pm-syllabus/"),
+    ("AI Engineering Syllabus", "https://atharvagondkar.github.io/ai-engineering-syllabus/"),
+    ("System Design Syllabus", "https://atharvagondkar.github.io/system-design-syllabus/"),
+    ("AI PM Case Studies", "https://atharvagondkar.github.io/ai-pm-case-studies/"),
+    ("PM Case Studies", "https://atharvagondkar.github.io/pm-case-studies/"),
+    ("AI Engineering Case Studies", "https://atharvagondkar.github.io/ai-engineering-case-studies/"),
+    ("System Design Case Studies", "https://atharvagondkar.github.io/system-design-case-studies/"),
+    ("AI Interview Questions", "https://atharvagondkar.github.io/ai-interview-questions/"),
+    ("LinkedIn Creators", "https://atharvagondkar.github.io/ai-interview-questions/creators-directory.html"),
+]
+
+def cross_nav(cls):
+    links = []
+    for name, url in CROSS_SITES:
+        cur = ' class="current" aria-current="page"' if name == META.get("title") else ""
+        links.append(f'<a{cur} href="{url}">{esc(name)}</a>')
+    return (f'<nav class="{cls}" aria-label="All study sites">'
+            f'<div class="site-nav-title">All study sites</div>'
+            f'<div class="site-nav-links">{"".join(links)}</div></nav>')
+
+
 def esc(s): return html.escape(s, quote=False)
 
 def fix_tex(s):
@@ -283,6 +308,7 @@ def render(page, pages):
     if nxt: pager += f"<a class='next' href='{prefix}{nxt['url']}'>{esc(nxt['title'])} &rarr;</a>"
     pager += "</nav>"
     words = len(re.sub(r"<[^>]+>", " ", page["body"]).split())
+    home_nav = cross_nav("site-nav site-nav-home") if page["url"] == "index.html" else ""
     meta_line = (f"<div class='page-meta'>{esc(page['group'])} · {words:,} words · "
                  f"~{max(1, round(words / 200))} min read</div>") if page["url"] != "index.html" else ""
     return f"""<!DOCTYPE html>
@@ -303,10 +329,10 @@ def render(page, pages):
 <button id="themeBtn" aria-label="Toggle theme">&#9789;</button>
 </header>
 <div class="layout">
-<aside id="sidebar"><nav>{sidebar(pages, page['url'], prefix)}</nav>
+<aside id="sidebar">{cross_nav('site-nav site-nav-side')}<nav>{sidebar(pages, page['url'], prefix)}</nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><div id="progress"></div><nav class="crumbs"><a href="{prefix}index.html">Home</a> &rsaquo; {esc(page['group'])} &rsaquo; <span>{esc(page['title'])}</span></nav>{meta_line}<article>{body_html}</article>{pager}
+<main><div id="progress"></div><nav class="crumbs"><a href="{prefix}index.html">Home</a> &rsaquo; {esc(page['group'])} &rsaquo; <span>{esc(page['title'])}</span></nav>{meta_line}{home_nav}<article>{body_html}</article>{pager}
 <footer>{esc(META.get('footer', ''))}</footer></main>
 <aside id="toc"><div class="toc-title">On this page</div>{toc_html}</aside>
 </div>
