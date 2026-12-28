@@ -4,6 +4,9 @@
 <title>SQL vs NoSQL decision framework · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,20 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="sql-vs-nosql-decision-framework">SQL vs NoSQL decision framework</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>SQL vs NoSQL decision framework</span></nav><div class='page-meta'>5 · Databases · 1,935 words · ~10 min read</div><article><h1 id="sql-vs-nosql-decision-framework">SQL vs NoSQL decision framework</h1>
 <blockquote>5.1 Relational internals · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>The SQL vs NoSQL decision is choosing a data model and consistency/scaling profile that matches your access patterns, not picking a fashionable product. Relational databases (Postgres, MySQL) store normalised tables, enforce schema and constraints, and answer ad-hoc queries with joins and ACID transactions on a single node (or a carefully sharded cluster). NoSQL is an umbrella for key–value, document, wide-column, and graph stores that typically trade joins and multi-row transactions for horizontal write scaling, flexible schema, and predictable single-key or single-partition access. The framework: start from queries and invariants, then let scale shape and consistency needs eliminate options.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Ask what questions the data must answer. If the questions are known in advance and always fetch by one key or one partition — get user by ID, get messages by conversation, get orders by customer — a NoSQL store shaped exactly around those questions is fast and scales by adding nodes. If the questions are open-ended — finance wants revenue by region by product category by month, with filters nobody predicted — you need a query engine that can compose joins and aggregations at read time, which is what relational databases (and warehouses) are for. Schema rigidity cuts the same way: enforced schema is a liability when the shape genuinely varies per record, and an asset when ten services must agree on what an order is.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Access pattern + consistency + scale shape
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Access pattern + consistency + scale shape</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Relational (SQL) Document/wide-column Key-value/search/vector</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">joins, txns, partition-key access, single-key, inverted</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">constraints high write scale index, ANN</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Hybrid is normal: Postgres record + Redis cache + search index.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Access pattern + consistency + scale shape
    |                    |                     |
    v                    v                     v
 Relational (SQL)   Document/wide-column   Key-value/search/vector
 joins, txns,       partition-key access,  single-key, inverted
 constraints        high write scale       index, ANN
-Hybrid is normal: Postgres record + Redis cache + search index.</code></pre>
+Hybrid is normal: Postgres record + Redis cache + search index.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Decision axes, in the order that usually decides:</strong></p>
 <ol>
@@ -588,6 +608,18 @@ Hybrid is normal: Postgres record + Redis cache + search index.</code></pre>
 <p><strong>Q: Can NoSQL do transactions?</strong> A: Modern stores offer single-partition and sometimes limited multi-item transactions (DynamoDB, MongoDB), but with cost/latency constraints; cross-partition atomicity at scale still usually means sagas.</p>
 <p><strong>Q: What about schema changes in SQL?</strong> A: Expand–contract migrations with backward-compatible steps handle most evolution online; rigidity is a real cost mainly for genuinely heterogeneous records.</p>
 <p><strong>Q: One database for everything — defend or attack?</strong> A: Attack gently: different datasets have different access patterns; but each extra store adds sync and ops burden, so add stores only when a dataset's pattern clearly mismatches the primary.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A useful formalisation treats the choice as minimising total cost subject to correctness constraints, not as a popularity contest. Let \(Q\) be the set of query shapes with frequencies \(q_i\), and let \(c_i(S)\) be the cost of serving shape \(i\) on store \(S\). The running cost is roughly \(C(S)=\sum_i q_i c_i(S) + C_{\text{write}}(S) + C_{\text{sync}}(S) + C_{\text{ops}}(S)\), but the minimisation is constrained: any invariant that must hold atomically (a balance never negative, a seat sold once) either is enforceable inside one transaction/partition of \(S\), or it forces compensating machinery whose failure modes enter \(C_{\text{sync}}\). This is why access-pattern analysis comes first: for a partition-key store, \(c_i\) is near-constant when the query supplies the partition key and explodes into scatter-gather over \(P\) partitions when it does not, so a single frequent query missing the key can dominate the sum. For a relational store, \(c_i\) grows gently with join fan-out because the planner can choose join order at read time, but \(C_{\text{write}}\) hits a ceiling when one primary must serialise all commits through its WAL and buffer pool.</p>
+<p>The partition-key side has its own derivation. If traffic is spread over \(K\) keys with shares \(p_1,\dots,p_K\), the hottest partition receives fraction \(p_{\max}\) of writes, so sustainable throughput is bounded by \(\text{capacity}_{\text{partition}} / p_{\max}\), regardless of how many nodes you add. Uniform traffic over a million keys makes \(p_{\max}\approx 10^{-6}\) and scaling looks linear; Zipf-like tenant traffic with one tenant at \(p_{\max}=0.08\) caps you at \(12.5\times\) a single partition's capacity and adding nodes does nothing for that tenant.</p>
+<div class="math-display">\[C(S)=\sum_i q_i c_i(S) + C_{\text{write}}(S) + C_{\text{sync}}(S) + C_{\text{ops}}(S), \qquad \text{throughput} \leq \frac{\text{capacity}_{\text{partition}}}{p_{\max}}\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Consider a hypothetical multi-tenant SaaS audit log: 40,000 tenants, 900 million events/day (\(\approx 10{,}400\) writes/sec average, \(35{,}000\)/sec peak), queries almost always "events for tenant \(T\) in time range", retention 400 days, plus a monthly compliance report grouping by event type across all tenants. The write rate alone does not force NoSQL — a large Postgres primary can absorb \(35{,}000\) simple inserts/sec with partitioning by month — but \(900\text{M}\times 400 = 360\) billion rows and \(\approx 180\) TB at 500 bytes/row makes single-node storage, vacuum, and index maintenance the binding constraint. A wide-column store partitioned by \((\text{tenant\_id}, \text{month})\) with clustering by timestamp serves the dominant query in one partition and scales storage by adding nodes. Sensitivity: if the largest tenant generates 8% of events, its monthly partition receives \(0.08\times 27\) billion \(\approx 2.2\) billion rows/month, a hot partition; splitting the key to \((\text{tenant\_id}, \text{month}, \text{bucket})\) with 16 buckets cuts that to \(\approx 135\) million rows per bucket at the cost of merging 16 sorted streams per query. The compliance report, which has no tenant key, should not run as scatter-gather over the operational store at all; stream events to a warehouse and pay \(C_{\text{sync}}\) once.</p>
+<p>Edge cases are where frameworks mislead. "Eventual consistency is fine" fails when users read their own writes (profile update then immediate read showing the old value reads as data loss). Flexible schema fails when ten writers invent ten spellings of the same field and every reader must handle all of them. Conversely, relational purity fails for genuinely polymorphic payloads — forcing 200 sparse attribute columns into a table is worse than a document or JSONB column with validated shape. Geo-distribution cuts both ways: multi-region active-active writes genuinely favour Dynamo/Cassandra-style systems, but if 95% of users sit in one region, a regional primary with read replicas is simpler and strongly consistent. Finally, managed-service limits (item size caps, partition throughput quotas, transaction item limits) are part of the data model, not fine print; a design that needs 500 KB items or unbounded partition scans is wrong for that store however elegant.</p>
+<p>Decision rules with numbers: default to Postgres/MySQL when peak writes are under roughly \(10{,}000\)–\(30{,}000\) simple transactions/sec, data fits in a few terabytes, and any query needs joins or ad-hoc filtering — benchmark rather than trusting these bounds. Reach for a partitioned NoSQL store when a named axis demands it: sustained writes or storage beyond one primary, a dominant single-partition access pattern at very high volume, or multi-region active-active writes. Reject any partition-key design where the hottest key would exceed about 20–30% of a partition's provisioned throughput, or where a top-five query lacks the partition key. Add a second store only when its dataset's pattern clearly mismatches the primary and you can name the CDC/outbox mechanism and its lag budget.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/">PostgreSQL documentation</a></li>
+<li><a href="https://www.mongodb.com/docs/">MongoDB documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Decide from access patterns + invariants + scale shape, in that order.</li>
@@ -596,7 +628,7 @@ Hybrid is normal: Postgres record + Redis cache + search index.</code></pre>
 <li>Polyglot is normal; name the CDC/outbox sync between stores.</li>
 </ul></article><nav class='pager'><a href='0080-negative-caching-and-bloom-filter-guard.html'>&larr; Negative caching and bloom-filter guard</a><a class='next' href='0082-b-tree-indexes-structure-fanout-range-scans.html'>B-tree indexes: structure, fanout, range scans &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

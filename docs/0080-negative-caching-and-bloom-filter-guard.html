@@ -4,6 +4,9 @@
 <title>Negative caching and bloom-filter guard · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,19 +534,48 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="negative-caching-and-bloom-filter-guard">Negative caching and bloom-filter guard</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Negative caching and bloom-filter guard</span></nav><div class='page-meta'>4 · Caching · 1,923 words · ~10 min read</div><article><h1 id="negative-caching-and-bloom-filter-guard">Negative caching and bloom-filter guard</h1>
 <blockquote>4.2 Cache failure modes &amp; Redis · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Negative caching means caching the absence of data: when a lookup finds nothing — no such user, product, or row — you store a sentinel "not found" entry with a short TTL so repeated lookups for the same missing key stop at the cache instead of hitting the database every time. A bloom-filter guard is the complementary defence: a compact probabilistic set of all keys that do exist, checked before the database, so requests for keys that definitely do not exist are rejected without a database query. Both exist to stop cache penetration — traffic for non-existent keys bypassing the cache entirely and landing on the database.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A normal cache only helps for things that exist. An attacker, a buggy client retrying a deleted ID, or a crawler walking sequential IDs can generate unlimited distinct missing keys, each one a guaranteed cache miss and a database query. It is like a bouncer with a guest list: negative caching remembers "this specific person was already turned away", while a bloom filter is the bouncer glancing at a compact summary of the guest list and saying "definitely not on it" for most strangers, occasionally waving through someone who then gets checked properly at the door.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Request key --&gt; Cache hit? --yes--&gt; return
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Request key</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Cache hit? --yes</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">return</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">no</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Bloom filter: definitely absent</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">return not-found</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">maybe present</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">&gt; DB query</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Negative cache entry (short TTL) absorbs repeat probes for absent keys.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Request key --&gt; Cache hit? --yes--&gt; return
                   | no
                   v
              Bloom filter: definitely absent --&gt; return not-found
                            maybe present -----&gt; DB query
-Negative cache entry (short TTL) absorbs repeat probes for absent keys.</code></pre>
+Negative cache entry (short TTL) absorbs repeat probes for absent keys.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Negative caching mechanics.</strong> On a database miss, write a sentinel value (e.g. empty string or a typed NULL marker) under the key with a shorter TTL than positive entries — commonly 30–300 seconds. The short TTL bounds the damage when the entity is created moments later: until expiry, reads wrongly report absence. Mitigate by explicitly deleting/overwriting the negative entry on creation, which most write paths can do since they know the key. Distinguish "not found" from "error": never negative-cache timeouts or 5xx responses, or a transient outage becomes a self-inflicted denial of service for its TTL.</p>
 <p><strong>Bloom filter mechanics.</strong> A bloom filter is a bit array of m bits with k hash functions. Adding a key sets k bits; checking a key tests those k bits. If any is 0, the key was definitely never added. If all are 1, the key is probably present, with false-positive probability:</p>
@@ -579,6 +611,17 @@ optimal k = (m/n) * ln 2
 <p><strong>Q: Bloom filter says present but DB says absent — bug?</strong> A: No, that is a false positive by design; handle it by returning not-found and negative-caching. The dangerous direction is filter says absent for a real key, which means the filter was not maintained.</p>
 <p><strong>Q: How do you size a bloom filter?</strong> A: Choose acceptable false-positive rate, derive bits per key (~10 bits for ~1%), multiply by expected key count with growth headroom, and plan rebuilds before saturation.</p>
 <p><strong>Q: What TTL for negative entries?</strong> A: Short — tens of seconds to a few minutes — balancing database protection against hiding newly created entities; always invalidate explicitly on creation.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The Bloom guard's mathematics follows from bit occupancy. Inserting \(n\) keys with \(k\) hash functions into \(m\) bits leaves a given bit unset with probability approximately \(e^{-kn/m}\), so a non-member passes only if all \(k\) of its bits happen to be set, giving false-positive rate \(p \approx (1 - e^{-kn/m})^k\). Minimising over \(k\) yields \(k = (m/n)\ln 2\) and the compact result \(p \approx 0.6185^{m/n}\): each additional bit per key multiplies the false-positive rate by about 0.62, so going from 8 to 16 bits per key cuts false positives roughly fiftyfold. The same derivation shows the saturation cliff — as \(n\) grows beyond design capacity at fixed \(m\), occupancy rises and \(p\) climbs superlinearly, so a filter sized exactly for today's key count is already degrading. Negative caching obeys a different equation: it converts repeated misses for the same key into hits, so its benefit depends on repeat rate within the negative TTL, while its cost is the stale-absence window, expected to hide a newly created entity for half the TTL on average if creation is uniform in time and no invalidation occurs.</p>
+<div class="math-display">\[p \approx \left(1 - e^{-kn/m}\right)^k, \qquad k_{opt} = \frac{m}{n}\ln 2, \qquad p_{min} \approx 0.6185^{m/n}\]</div>
+<p>Hypothetical second example: an API-key lookup service holds 60 million valid keys and faces credential-stuffing probes at 45,000/s, almost all invalid. A Bloom filter at 12 bits per key needs \(60 \times 10^6 \times 12 / 8 = 90\) MB and yields \(p \approx 0.6185^{12} \approx 0.3\%\), so about 135 probes/s reach the database — trivially absorbed and negative-cached. Sensitivity: shrinking to 8 bits per key saves 30 MB but raises false positives to about 2.1%, roughly 950 database queries/s, still survivable yet seven times worse for a modest saving. Growth is the sharper risk: if valid keys double to 120 million without resizing, bits per key halves to 6 and false positives jump to about 5.6%, over 2,500 queries/s, while fill-ratio monitoring would have warned months earlier. Negative caching alone, by contrast, does almost nothing here because each probed key is distinct; it earns its place on the legitimate path, where a deleted key retried by a buggy client would otherwise cost a database query per retry.</p>
+<p>Edge cases are about synchronisation and adversarial adaptation. A filter built from a snapshot but not fed by the write path rejects new keys — false negatives the design promises never occur — so insertion must happen before or atomically with the key becoming visible, ideally via the same change stream that populates the cache. Deletions cannot be removed from a plain filter, so churn-heavy keyspaces accumulate false positives until rebuild; counting or cuckoo filters trade memory for deletability. Attackers who learn the guard exists can probe for keys that pass it, though finding false positives by brute force still costs them about \(1/p\) probes per pass. Negative entries themselves are an attack surface: minting distinct missing keys fills cache memory with sentinels and evicts real data, so cap their share or keep them in a separate pool with its own eviction. Timing and response differences between definitely-absent and maybe-present paths can leak existence information where that matters.</p>
+<p>Decision rules: deploy a Bloom guard when non-existent-key traffic exceeds roughly 5–10% of origin capacity or shows enumeration patterns, and size it at 10–16 bits per key with at least twofold growth headroom. Monitor fill ratio and rebuild or swap filters before occupancy pushes projected false positives above the origin's spare capacity. Keep negative TTLs at 30–300 s, invalidate on creation, never negative-cache errors, and cap negative entries at a fixed fraction of cache memory. Treat filter synchronisation as a correctness requirement with the same rigour as the write path itself, including replay during rebuilds. If keyspace churn is high and deletions must take effect promptly, prefer a counting or cuckoo filter, or rely on negative caching with short TTLs instead of a guard that cannot forget.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://dl.acm.org/doi/10.1145/362686.362692">Bloom, "Space/Time Trade-offs in Hash Coding with Allowable Errors"</a></li>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Penetration = non-existent keys reaching DB; negative cache for repeats, bloom for random probing.</li>
@@ -587,7 +630,7 @@ optimal k = (m/n) * ln 2
 <li>Watch filter fill and negative-entry memory; rebuild/swap filters atomically.</li>
 </ul></article><nav class='pager'><a href='0079-cache-sizing-and-hit-ratio-estimation.html'>&larr; Cache sizing and hit-ratio estimation</a><a class='next' href='0081-sql-vs-nosql-decision-framework.html'>SQL vs NoSQL decision framework &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

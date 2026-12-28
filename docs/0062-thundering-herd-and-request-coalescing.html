@@ -4,6 +4,9 @@
 <title>Thundering herd and request coalescing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,36 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="thundering-herd-and-request-coalescing">Thundering herd and request coalescing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>Thundering herd and request coalescing</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,687 words · ~8 min read</div><article><h1 id="thundering-herd-and-request-coalescing">Thundering herd and request coalescing</h1>
 <h2 id="definition">Definition</h2>
 <p>A thundering herd is a synchronised surge of requests triggered by a shared event: a cache entry expiring, a service restarting, a cron boundary, a popular item dropping, or thousands of clients retrying at the same instant. Request coalescing (also called request collapsing or single-flight) is the primary defence at cache/origin boundaries: concurrent identical requests are merged so one executes against the backend and all waiters share its result, converting a herd of N into load of 1.</p>
 <h2 id="intuition">Intuition</h2>
 <p>When a stadium gate opens, everyone surges at once; when a cache key expires, every waiting request misses simultaneously and stampedes the database for the same row. The herd is rarely caused by total traffic volume — average load may be trivial — but by synchronisation: independent actors aligned by a shared clock, TTL, or failure. Defences therefore attack synchronisation itself: jitter the triggers, coalesce the duplicates, and serve stale while one request refreshes.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Hot key expires --&gt; 10k requests miss at once --&gt; Origin (crushed)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Hot key expires</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">10k requests miss at once</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Origin (crushed)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Fix: request coalescing / lock: 1 fetcher, 9,999 wait or serve stale</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">TTL jitter so keys do not expire together</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">stale-while-revalidate refreshes before expiry</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Hot key expires --&gt; 10k requests miss at once --&gt; Origin (crushed)
 Fix: request coalescing / lock: 1 fetcher, 9,999 wait or serve stale
      + TTL jitter so keys do not expire together
-     + stale-while-revalidate refreshes before expiry</code></pre>
+     + stale-while-revalidate refreshes before expiry</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Coalescing mechanics: the first request for a key becomes the leader and executes; subsequent identical requests attach as waiters to the leader's in-flight result (Go's singleflight, CDN request collapsing, cache-lock patterns). Waiters need timeouts — if the leader hangs, waiters must not hang forever; typically they wait a bounded time then either serve stale or execute independently. Coalescing works per instance naturally; across a fleet, each instance coalesces its own herd, so origin load becomes fleet-size rather than client-count, and an origin shield coalesces again to near one. Key correctness matters: coalesce only truly identical requests (same cache key, same authorisation scope), never merge personalised responses across users.</p>
 <p>Desynchronisation is the complementary defence: jitter TTLs so keys set together do not expire together (TTL ± 10–20% random), jitter retry backoffs, jitter cron schedules and client polling intervals, and stagger cache warming. Probabilistic early refresh (refresh a hot key before expiry with probability increasing as expiry approaches) spreads refresh load. Serving stale-while-revalidate means expiry never blocks readers at all: one background refresh, everyone else serves the slightly stale copy.</p>
@@ -579,6 +602,17 @@ without coalescing: 50k simultaneous origin fetches for the same row</code></pre
 <p>Cron jobs at midnight, certificate/token refresh at fixed expiry, connection re-establishment after failover, and cache warming after deploys. Jitter every synchronised trigger.</p>
 <p><strong>Q: How do you detect herd risk before an incident?</strong></p>
 <p>Look for hot keys with aligned TTLs, graph origin request rate at fine granularity around expiry boundaries, and load-test cache-cold scenarios, not just steady state.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Treat expiry as a renewal process. A hot key read at rate \(r\) with TTL \(T\) and no coalescing generates origin fetches only in the miss window \(w\) between expiry and repopulation; the expected herd size is approximately \(r \cdot w\), and \(w\) itself grows under load because origin latency rises with concurrent fetches. That positive feedback is the mathematical core of a stampede: if origin latency \(L(n)\) increases with concurrency \(n\), then \(w \approx L(n)\) and \(n \approx r \cdot L(n)\), which can have no stable fixed point once \(r \cdot L'(n) &gt; 1\). Coalescing breaks the loop by fixing \(n = 1\) per coalescing domain regardless of \(r\). Probabilistic early refresh attacks it differently: refresh with probability increasing as remaining TTL shrinks, for example when \(-\beta \cdot \delta \cdot \ln(\text{random})\) exceeds time-to-expiry, where \(\delta\) is recompute time and \(\beta\) tunes earliness, so the expected refresh happens before expiry and the miss window rarely opens. Jitter spreads \(M\) keys expiring together over a window \(J\), cutting peak refresh rate from roughly \(M/w\) to \(M/J\).</p>
+<div class="math-display">\[n_{herd} \approx r \cdot L(n_{herd}), \qquad \text{stable only if } r \cdot L'(n) &lt; 1; \qquad \text{peak refresh} \approx \frac{M}{J}\]</div>
+<p>Hypothetical sensitivity example, unlike the homepage object above: a live-sports score key is read \(r = 8{,}000\) times/s, recompute takes \(120\) ms unloaded, and TTL is \(10\) s. Uncoalesced, the first miss window admits about \(8000 \times 0.12 = 960\) concurrent recomputes; if each recompute scans a table and origin CPU saturates, latency stretches to \(2\) s, admitting \(16{,}000\) waiters-turned-fetchers, a textbook runaway. Per-instance coalescing across \(25\) instances caps origin concurrency at \(25\), keeping latency near \(150\) ms. Sensitivity to TTL: shortening TTL to \(2\) s for fresher scores raises steady refresh rate only from \(0.1\)/s to \(0.5\)/s per key with coalescing, trivial, but multiplies stampede opportunities fivefold without it. Sensitivity to jitter: \(400{,}000\) match keys warmed at kickoff with identical \(60\) s TTLs would refresh within one miss window; \(\pm 20\%\) jitter spreads them over \(24\) s, so peak refresh falls to about \(400000/24 \approx 16{,}700\)/s, still large, which argues for jitter plus a refresh rate limiter rather than jitter alone.</p>
+<p>Failure analysis: leader failure is the sharp edge. If the single-flight leader crashes or its origin call hangs, waiters need a timeout strictly below their own deadline, after which exactly a bounded few should retry as new leaders, not all of them, or the herd re-forms at the timeout instant; randomised waiter timeouts desynchronise that second herd. Coalescing across authorisation scopes or A/B variants leaks or corrupts responses, so the coalescing key must include every dimension that changes the payload. Negative results coalesce too, but caching a coalesced error for the full TTL converts a transient origin blip into a sustained outage for that key. Clock-based triggers beyond caches, such as token refresh at fixed expiry across a fleet, produce identical mathematics with \(r\) equal to fleet size.</p>
+<p>Decision rules: enable coalescing for any key whose \(r \cdot L\) could exceed \(20\) concurrent origin fetches, i.e. whenever read rate times recompute latency is non-trivial. Set waiter timeout to at most half the request deadline and jitter it by \(\pm 25\%\). Jitter every bulk-set TTL by at least \(\pm 10\%\), and \(\pm 20\%\) when more than \(10{,}000\) keys are warmed together. Serve stale for up to a stated bound, such as \(30\) s for scores or \(5\) minutes for configuration, while one refresh proceeds; beyond that bound fail rather than silently serve ancient data. Alarm on origin concurrency per key and on refresh rate, not only on total origin QPS, because herds are per-key events. Load-test the cold-cache and mass-expiry case at \(2\times\) expected peak before launch.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc5861">RFC 5861: HTTP Cache-Control extensions for stale content</a></li>
+<li><a href="https://pkg.go.dev/golang.org/x/sync/singleflight">Go singleflight package</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Herds are synchronisation failures, not volume failures.</li>
@@ -588,7 +622,7 @@ without coalescing: 50k simultaneous origin fetches for the same row</code></pre
 <li>Jitter retries, polls, crons, reconnects — every shared trigger.</li>
 </ul></article><nav class='pager'><a href='0061-backpressure-in-request-paths.html'>&larr; Backpressure in request paths</a><a class='next' href='0063-hot-key-celebrity-problem-in-traffic.html'>Hot key / celebrity problem in traffic &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

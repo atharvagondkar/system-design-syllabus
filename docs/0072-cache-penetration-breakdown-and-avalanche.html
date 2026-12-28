@@ -4,6 +4,9 @@
 <title>Cache penetration, breakdown and avalanche · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,44 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cache-penetration-breakdown-and-avalanche">Cache penetration, breakdown and avalanche</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Cache penetration, breakdown and avalanche</span></nav><div class='page-meta'>4 · Caching · 1,646 words · ~8 min read</div><article><h1 id="cache-penetration-breakdown-and-avalanche">Cache penetration, breakdown and avalanche</h1>
 <h2 id="definition">Definition</h2>
 <p>Cache penetration is repeated requests for data that does not exist, so every request misses cache and hits the database. Cache breakdown is a hot key expiring and stampeding the backend (the stampede failure). Cache avalanche is mass simultaneous expiry or cache-tier failure sending the entire working set's load to the database at once. The three are often taught together because they share a symptom — database overload despite having a cache — but have distinct causes and fixes.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Three ways a dam fails to protect the town. Penetration: water flows through holes that were never plugged — requests for non-existent data bypass cache by design. Breakdown: one section of the dam gives way under concentrated pressure — the hot key. Avalanche: the whole dam disappears at once — every key expires together or the cache tier dies. Diagnosing which failure you have matters, because plugging holes, reinforcing a section, and building a second dam are different work.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Penetration: queries for non-existent keys always miss --&gt; DB
+<figure class="diagram"><svg viewBox="0 0 860 414" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="208" y="35" text-anchor="middle">Penetration: queries for non-existent keys always</text>
+<text class="dg-text" x="208" y="52" text-anchor="middle">miss</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="44" text-anchor="middle">DB</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">fix: negative caching, bloom filter guard</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">Breakdown: one hot key expires</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">stampede (see coalescing)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="300" text-anchor="middle">Avalanche: many keys expire together / cache dies</text>
+<line class="dg-arrow" x1="406" y1="296" x2="454" y2="296" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="276" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="300" text-anchor="middle">DB flood</text>
+<line class="dg-arrow" x1="430" y1="320" x2="430" y2="354" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="360" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="384" text-anchor="middle">fix: TTL jitter, multi-layer cache, admission control</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Penetration: queries for non-existent keys always miss --&gt; DB
              fix: negative caching, bloom filter guard
 Breakdown:   one hot key expires --&gt; stampede (see coalescing)
 Avalanche:   many keys expire together / cache dies --&gt; DB flood
-             fix: TTL jitter, multi-layer cache, admission control</code></pre>
+             fix: TTL jitter, multi-layer cache, admission control</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Penetration defences: negative caching (store 'not found' with short TTL, invalidate on creation), request validation (reject malformed IDs before cache/DB), and Bloom filters guarding the keyspace — a compact probabilistic set of existing keys; if the filter says absent, return not-found without touching DB, accepting false positives (saying present when absent) at a tuned rate around 0.1–1% for ~10 bits per key. Bloom filters need rebuilding/updates as keys are created (counting Bloom or periodic rebuilds) and suit large, relatively stable keyspaces. Attack traffic enumerating random IDs is the adversarial form; rate limiting and authentication help at the edge.</p>
 <p>Breakdown is the hot-key stampede: coalescing, SWR, early refresh, and never expiring the hottest keys without protection (or replicating them). Avalanche defences: TTL jitter so mass-written keys do not expire together, cache tier HA (replication, clustering, multi-AZ) so one node loss is partial, admission control and load shedding toward the database, circuit breakers that serve degraded responses when DB is saturated, and cache warming/gradual traffic ramping after incidents. The database must be sized or protected for plausible cache-miss rates, not just steady-state hit ratio — a 95% hit ratio means cache loss is a 20× DB load multiplier.</p>
@@ -579,6 +609,17 @@ All TTLs aligned ─▶ simultaneous expiry ─▶ DB flood (avalanche)   jitter
 <p>±10–20% typically spreads mass expiry enough without materially changing staleness budgets. Larger jitter for bulk-warmed sets.</p>
 <p><strong>Q: Which metrics separate the three failures?</strong></p>
 <p>Miss rate by key cardinality, empty-result rate, hot-key miss concurrency, and correlation with cache node events or expiry alignment.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The three failures differ in which term of the miss equation explodes. Origin load is \(L = \lambda(1-h)\) for request rate \(\lambda\) and hit ratio \(h\), but penetration adds a term that no hit ratio on real keys can reduce: requests for keys that cannot exist contribute \(\lambda_{bogus}\) directly to the origin, so effective load is \(\lambda_{real}(1-h) + \lambda_{bogus}(1-b)\), where \(b\) is the fraction rejected by a Bloom guard or negative cache. Breakdown is a transient in \(h\) for one key: \(h\) falls to zero for that key for one regeneration interval, and duplicated regeneration multiplies the cost. Avalanche is a correlated fall in \(h\) across the keyspace, either because expiry times were synchronised at write time or because the cache tier itself failed, in which case \(h \to 0\) everywhere and origin load multiplies by \(1/(1-h_{steady})\). Jitter works because it convolves a delta-function expiry distribution with a uniform spread, flattening peak miss rate roughly in proportion to the jitter width.</p>
+<div class="math-display">\[L_{origin} = \lambda_{real}(1-h) + \lambda_{bogus}(1-b), \qquad \text{avalanche multiplier} = \frac{1}{1-h_{steady}}\]</div>
+<p>Hypothetical second example: a ticketing API serves 60,000 reads/s at \(h = 0.97\), so the database sees 1,800 queries/s and is provisioned for 6,000. Sensitivity analysis separates the threats. Penetration: an enumerator adding 8,000 bogus seat-map requests/s overwhelms the database even though real-key caching is healthy; a Bloom guard rejecting 99% cuts that to 80/s. Breakdown: one final-match key at 12,000 reads/s expiring with 100 ms regeneration creates about 1,200 duplicate queries in a burst — painful but brief if coalesced. Avalanche: losing the cache tier sends all 60,000 reads/s to a 6,000-query/s database, a 33-fold jump over steady miss load, which no database tuning survives; only admission control shedding to a degraded seat map, plus gradual rewarming, keeps the service up. The same dashboard symptom — database CPU at 100% — thus demands three different first actions, and applying the wrong one wastes the incident.</p>
+<p>Edge cases blur the taxonomy. A deploy that flushes local caches while also warming shared keys with identical TTLs manufactures an avalanche one TTL later, long after the deploy is forgotten. Negative caching a key that is then created converts penetration defence into a correctness bug unless creation invalidates the sentinel. Bloom guards built from a stale snapshot reject newly created entities, which looks like penetration in reverse. Partial cache-tier failure is subtler than total loss: consistent hashing remaps only the dead node's keys, so miss rate rises by roughly that node's share, but if the surviving nodes then saturate and evict, the failure cascades node by node. Retry storms amplify all three: clients retrying timed-out bogus or hot-key requests multiply \(\lambda\) precisely when \(h\) is lowest, so retry budgets and jittered backoff are part of cache defence, not an afterthought.</p>
+<p>Decision rules: instrument miss rate split by empty-result rate, distinct-key cardinality and top-key concentration before choosing a fix; empty results above about 20% of misses indicate penetration, one key above 10% of misses indicates breakdown, and a fleet-wide step change indicates avalanche. Size origin protection for the multiplier, not the steady state: if \(1/(1-h)\) exceeds the database's headroom factor, admission control and a degraded response are mandatory, not optional. Jitter TTLs by at least \(\pm 10\%\), and \(\pm 25\%\) or more for bulk-warmed sets. Cap negative-cache TTL at 60–300 s with invalidation on create. Rehearse total cache loss quarterly; if the database cannot survive 60 s at \(h = 0\) with shedding enabled, the design, not the incident response, is what needs fixing.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+<li><a href="https://datatracker.ietf.org/doc/html/rfc9111">RFC 9111: HTTP Caching</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Penetration: non-existent keys → negative cache + Bloom filter + validation.</li>
@@ -588,7 +629,7 @@ All TTLs aligned ─▶ simultaneous expiry ─▶ DB flood (avalanche)   jitter
 <li>Diagnose by signature before applying fixes; they do not substitute.</li>
 </ul></article><nav class='pager'><a href='0071-cache-stampede-dogpile-and-mitigations.html'>&larr; Cache stampede / dogpile and mitigations</a><a class='next' href='0073-hot-keys-in-distributed-caches.html'>Hot keys in distributed caches &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

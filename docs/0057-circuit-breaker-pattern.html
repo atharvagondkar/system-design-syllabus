@@ -4,6 +4,9 @@
 <title>Circuit breaker pattern · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,36 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="circuit-breaker-pattern">Circuit breaker pattern</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>Circuit breaker pattern</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,870 words · ~9 min read</div><article><h1 id="circuit-breaker-pattern">Circuit breaker pattern</h1>
 <h2 id="definition">Definition</h2>
 <p>A circuit breaker wraps calls to a dependency and tracks failures; when the failure rate crosses a threshold over a rolling window, the breaker opens and subsequent calls fail fast (or return a fallback) without touching the dependency, for a cooldown period. After the cooldown it enters half-open, allowing a small probe volume; success closes it, failure reopens it. Named for the electrical device, it prevents a sick dependency from consuming caller threads, connections, and latency budget, and gives the dependency room to recover instead of being hammered by retries.</p>
 <h2 id="intuition">Intuition</h2>
 <p>When a fuse blows at home, the circuit is cut instantly rather than letting wires heat until something melts; you fix the fault, then reset. Software breakers do the same for call graphs: a dependency timing out at 5 s per call will otherwise fill every caller's thread pool with waiting threads, turning one service's outage into a fleet-wide cascade. Failing fast in microseconds preserves caller capacity for work that can still succeed, and the half-open probe is the cautious test of whether the fault has cleared.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Caller --&gt; Circuit breaker --&gt; Dependency
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Caller</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Circuit breaker</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Dependency</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">CLOSED: calls pass, count errors/slow calls</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">OPEN: fail fast / fallback, no calls for cooldown</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">HALF-OPEN: probe few calls; success closes, failure reopens</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Caller --&gt; Circuit breaker --&gt; Dependency
              CLOSED: calls pass, count errors/slow calls
              OPEN:   fail fast / fallback, no calls for cooldown
-             HALF-OPEN: probe few calls; success closes, failure reopens</code></pre>
+             HALF-OPEN: probe few calls; success closes, failure reopens</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Mechanics: the breaker maintains counts over a sliding window (e.g., last 20 calls or last 10 s, with a minimum volume before tripping so 2 failures out of 2 early calls do not open it). Trip conditions combine error percentage (commonly 50%) and slow-call percentage (calls exceeding a duration threshold count as failures even if they eventually succeed, because latency is the resource being protected). Libraries such as Resilience4j, Polly, and Envoy's outlier detection implement variants; Envoy ejects individual hosts rather than breaking the whole dependency, which composes with load balancing.</p>
 <p>Fallback design is where breakers earn or lose their value. Options: return cached/stale data, return a degraded default (empty recommendations), queue the work for later, or fail the request fast with a clear error. The right choice is per-dependency and product-aware: a recommendations breaker opening should never fail checkout; a payments breaker opening should fail checkout fast rather than queue charges ambiguously. Breakers also interact with retries: retrying through an open breaker is pointless, and retries should count toward breaker statistics or they mask failure rates. Timeouts must be shorter than breaker slow-call thresholds to be coherent.</p>
@@ -578,6 +601,29 @@ protected capacity: threads freed = arrival_rate x (timeout - fail_fast_time)</c
 <p>Per dependency protects callers; per-host ejection (Envoy outlier detection) preserves capacity when one instance is sick. Mature setups use both layers.</p>
 <p><strong>Q: How do you avoid half-open thundering herd?</strong></p>
 <p>Allow only a few probe calls, ideally one at a time per instance, with jittered cooldowns so many callers do not probe simultaneously.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-and-capacity-derivation">Mechanism and capacity derivation</h3>
+<p>A breaker is a statistical detector, and its tuning is a detection-latency versus false-trip trade. Suppose the breaker evaluates the last \(W\) calls (or a time window containing about \(W\) calls at the current rate) and trips when the failure fraction exceeds threshold \(\theta\), with a minimum volume \(W_{\min}\). If a dependency fails completely, detection takes roughly the time to accumulate enough failing calls to cross \(\theta\) — at call rate \(\lambda\), on the order of \(\theta W / \lambda\) seconds if the window was previously healthy — during which the caller still pays full timeout cost per call. The capacity protected once open follows Little's law: threads (or connections, or in-flight slots) that would be held for the timeout duration \(T_{\text{out}}\) are instead held for the fail-fast duration \(T_{\text{ff}}\), freeing approximately</p>
+<div class="math-display">\[\lambda \times (T_{\text{out}} - T_{\text{ff}})\]</div>
+<p>concurrent slots — the difference between a caller that collapses and one that merely degrades. False trips are governed by binomial noise: if the healthy failure rate is \(p_0\), the observed fraction over \(W\) calls has standard deviation about \(\sqrt{p_0(1-p_0)/W}\), so \(\theta\) must sit several standard deviations above \(p_0\) or normal variance opens the breaker. Small windows detect fast but trip spuriously; large windows are stable but slow, and at low call rates a count-based window may take minutes to fill, which is why time-based windows with minimum volume are preferred for low-traffic dependencies. Slow-call detection adds a second statistic — fraction of calls exceeding a duration threshold — because a dependency that always succeeds in 4 s is as destructive to caller capacity as one that fails, via the same Little's-law term with \(T_{\text{out}}\) replaced by its actual latency.</p>
+<p>Half-open probing is a sampling problem: admitting \(k\) probe calls and closing on success risks closing into a partially recovered dependency (say one of five instances healthy, so probes succeed with probability \(1/5\) each and \(k\) probes may still pass by luck or by load-balancer preference). Host-level ejection and success-rate-based outlier detection handle partial failure better than a single global breaker state.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-analysis">Second worked example (hypothetical sensitivity analysis)</h3>
+<p>Hypothetical: a dependency is called at \(\lambda = 3\) requests/s from one instance, with a breaker window of 20 calls, minimum volume 20, threshold 50%. After a total failure begins, accumulating 20 calls takes about 6.7 s, and roughly half the window must turn over before the fraction crosses 50% — detection in the 4–7 s range, during which each call waits out a 2 s timeout. The same settings at \(\lambda = 2{,}000\)/s detect in well under a second. Sensitivity to threshold: with a healthy baseline failure rate \(p_0 = 5\%\) and \(W = 20\), the standard deviation of the observed fraction is about \(\sqrt{0.05 \times 0.95 / 20} \approx 4.9\%\), so a 50% threshold is over nine standard deviations away — false trips are essentially impossible, but a dependency degraded to 30% failures (still terrible) never trips it. Lowering \(\theta\) to 25% catches that degradation while remaining about four standard deviations above baseline. The lesson is that \(\theta\) should be set from measured baseline plus a multiple of window noise, not copied from a library default, and low-rate dependencies need either smaller windows, time-based windows, or aggregation across caller instances to detect in reasonable time.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Per-instance breakers multiply probes: with \(N\) caller instances each half-opening independently, a recovering dependency receives \(N \times k\) probes at once, which can knock it over again — jittered cooldowns and small \(k\) are the mitigation. Breakers that count only exceptions miss latency-based degradation; breakers whose slow-call threshold exceeds the call timeout never see slow calls at all because timeouts fire first — thresholds must be ordered coherently. Finally, an open breaker suppresses the very traffic that would signal recovery, so probe traffic must be representative — same endpoint mix and payload sizes — or it will certify a dependency that still fails real requests.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<ul>
+<li>Set \(\theta\) from measured baseline failure rate plus at least 3–4 window standard deviations; revisit after traffic or baseline changes.</li>
+<li>Choose window type by rate: count-based for high-rate dependencies, time-based with minimum volume for low-rate ones, targeting detection within a few seconds.</li>
+<li>Order timeouts coherently: slow-call threshold below call timeout, call timeout inside caller deadline.</li>
+<li>Jitter cooldowns, keep half-open probes few, and back off cooldown on repeated reopening.</li>
+<li>Alert on breaker open duration and fallback rate; a breaker open for an hour is an incident, not a steady state.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://resilience4j.readme.io/docs/circuitbreaker">Resilience4j: CircuitBreaker</a></li>
+<li><a href="https://martinfowler.com/bliki/CircuitBreaker.html">Martin Fowler: CircuitBreaker</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Closed → open on failure/slow rate over window with minimum volume; half-open probes recovery.</li>
@@ -587,7 +633,7 @@ protected capacity: threads freed = arrival_rate x (timeout - fail_fast_time)</c
 <li>Alert on breaker state; open is a symptom pointing at the dependency.</li>
 </ul></article><nav class='pager'><a href='0056-distributed-rate-limiting-design.html'>&larr; Distributed rate limiting design</a><a class='next' href='0058-retries-with-exponential-backoff-and-jitter.html'>Retries with exponential backoff and jitter &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-and-capacity-derivation'>Mechanism and capacity derivation</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-analysis'>Second worked example (hypothetical sensitivity analysis)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>API gateway responsibilities · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,41 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="api-gateway-responsibilities">API gateway responsibilities</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>API gateway responsibilities</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,822 words · ~9 min read</div><article><h1 id="api-gateway-responsibilities">API gateway responsibilities</h1>
 <h2 id="definition">Definition</h2>
 <p>An API gateway is the managed entry point for external (and sometimes internal) API traffic: it terminates TLS, authenticates and authorises callers, enforces rate limits and quotas, routes to backend services, transforms requests/responses, and emits the logs, metrics, and traces that make API usage observable and billable. It is a reverse proxy specialised for APIs, sitting between clients and a fleet of services so cross-cutting policy lives in one enforced place instead of being reimplemented, inconsistently, in every service.</p>
 <h2 id="intuition">Intuition</h2>
 <p>An airport terminal is the analogy: check-in and security (authentication), boarding-pass checks per gate (authorisation and quotas), departure boards and announcements (observability), and corridors to individual gates (routing). Airlines — the backend services — do not each run their own security line. But the terminal is also a chokepoint: if it is slow, under-provisioned, or its staff start making routing decisions that belong to airlines, everything suffers. Gateways succeed when they enforce policy and stay out of business logic.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Clients --&gt; API gateway --+--&gt; AuthN/Z (keys, OAuth, mTLS)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Clients</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">API gateway</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">&gt; AuthN/Z (keys, OAuth, mTLS)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">&gt; Rate limit / quota per client</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">&gt; Routing, timeouts, retries</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">&gt; Logging, metrics, tracing</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Backend services (business logic only)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Clients --&gt; API gateway --+--&gt; AuthN/Z (keys, OAuth, mTLS)
                           +--&gt; Rate limit / quota per client
                           +--&gt; Routing, timeouts, retries
                           +--&gt; Logging, metrics, tracing
                           v
-                    Backend services (business logic only)</code></pre>
+                    Backend services (business logic only)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Responsibilities divide into edge policy and traffic management. Authentication: API keys, OAuth2/OIDC token validation (signature, expiry, audience, scopes), mTLS for partners. Authorisation: scope/role checks per route, tenant identification. Traffic: per-client/per-tenant rate limiting and quotas, request size limits, timeouts, retries only where idempotent, circuit breaking toward sick backends, canary/weighted routing for new versions. Transformation: header injection (request ID, authenticated principal), protocol translation (REST to gRPC), response shaping for partner tiers. Observability: structured access logs with client identity, per-route latency/error metrics, trace context propagation — the data product and billing teams depend on.</p>
 <p>Capacity and latency: the gateway is on every request path, so its overhead budget is small — a few milliseconds — and its throughput must exceed peak API traffic with headroom, typically by running it stateless and horizontally scaled behind a load balancer, with rate-limit state in a shared store or approximated locally. Token validation should be local (cached JWKS) rather than a call to an auth service per request, which would add a dependency and latency to every call. Configuration is code: routes, limits, and policies versioned and deployed with canary, because a bad gateway config is a total API outage.</p>
@@ -581,6 +607,29 @@ quota state: shared store or local approximation with periodic sync</code></pre>
 <p>Managed for speed and compliance features; self-hosted for latency, cost at very high throughput, or unusual policy. Either way, config as code and canary deploys are non-negotiable.</p>
 <p><strong>Q: What belongs in a BFF instead of the gateway?</strong></p>
 <p>Client-specific aggregation and shaping for web/mobile. The gateway stays policy-focused; the BFF is a service owned by the client team.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-and-capacity-derivation">Mechanism and capacity derivation</h3>
+<p>A gateway's capacity is the sum of small per-request costs multiplied by peak rate, so derive it bottom-up. Let each request consume \(c_{\text{tls}}\) amortised TLS cost (handshakes divided by requests per connection), \(c_{\text{auth}}\) for token or key verification, \(c_{\text{limit}}\) for the quota check, \(c_{\text{route}}\) for matching and proxying, and \(c_{\text{log}}\) for emitting access logs and metrics, all in CPU-seconds. At peak rate \(R\) requests/s and target utilisation \(u\) per core, the cores required are</p>
+<div class="math-display">\[N_{\text{cores}} = \frac{R \times (c_{\text{tls}} + c_{\text{auth}} + c_{\text{limit}} + c_{\text{route}} + c_{\text{log}})}{u}.\]</div>
+<p>The terms differ wildly in character. Symmetric TLS record processing is cheap per byte; a full handshake with certificate signing is not, so connection reuse (keep-alive, HTTP/2 multiplexing) is a capacity feature, not a nicety. Verifying an RS256 JWT signature is a public-key operation costing tens of microseconds to a few hundred. The quota check is the dangerous term: a local token bucket costs nanoseconds, but a remote counter adds a network round trip whose <em>latency</em> matters more than its CPU, and whose failure mode must be chosen in advance. Concurrency, not just rate, sizes memory and file descriptors: by Little's law, in-flight requests equal \(R \times\) mean gateway residence time, so a backend that slows from 50 ms to 2 s multiplies gateway connection and buffer occupancy forty-fold at constant \(R\) — gateways must enforce backend timeouts and connection caps or they become the queue that hides the outage.</p>
+<p>Availability compounds multiplicatively. If the gateway tier is 99.95% available and sits in series with everything, no API behind it can exceed that figure, which is why gateway deploys, config pushes, and certificate rotations are availability events requiring canaries and instant rollback, and why headroom must survive losing one availability zone: with \(n\) equal zones, provisioned capacity must exceed peak by a factor of at least \(n/(n-1)\) before any growth margin.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-analysis">Second worked example (hypothetical sensitivity analysis)</h3>
+<p>Hypothetical: peak traffic is \(R = 80{,}000\) requests/s. Measured costs are \(c_{\text{auth}} = 0.25\) ms for JWT verification, \(c_{\text{route}} + c_{\text{log}} = 0.35\) ms, amortised TLS \(0.1\) ms, and a local limiter at \(0.02\) ms, totalling about \(0.72\) ms of CPU per request. That is \(80{,}000 \times 0.00072 \approx 58\) CPU-seconds per second; at \(u = 0.6\) to preserve latency headroom, roughly 96 cores, before AZ-loss margin. Sensitivity: if clients stop reusing connections and every request arrives on a fresh TLS handshake costing, say, 1.5 ms of signing and key exchange, \(c_{\text{tls}}\) dominates and core count roughly triples — a client-behaviour change becomes a gateway capacity incident. If instead auth is delegated to a remote introspection call adding 3 ms of latency (not CPU), p99 gateway overhead blows its budget and in-flight concurrency rises by \(80{,}000 \times 0.003 = 240\) extra held requests, plus a new serial dependency. The cheapest capacity lever is usually connection reuse and local verification, not bigger instances.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Long-lived connections break the stateless-request assumption: WebSockets and server-sent events pin clients to instances, so deploys drain slowly and per-instance connection counts, not request rate, become the scaling signal. Large request bodies and slow clients (slowloris-style) hold buffers; enforce header/body timeouts and size caps at the gateway before backends see them. JWKS rotation is a classic self-inflicted outage: if the identity provider rotates signing keys and the gateway caches the old set too aggressively, every token fails validation simultaneously — cache with a short TTL, refresh on unknown <code>kid</code>, and alert on validation-failure rate. Clock skew between gateway and issuer turns <code>exp</code> checks into intermittent 401s; allow a small, explicit leeway. Retries configured at the gateway multiply with client retries, so gateway retry policy should generally be off for non-idempotent methods and budgeted elsewhere.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<ul>
+<li>Keep gateway-added p99 latency under roughly 10% of the API's latency budget; measure it as its own histogram, not inferred from backend timing.</li>
+<li>Verify tokens locally with cached keys; treat any per-request remote auth call as a design smell requiring justification.</li>
+<li>Provision for peak \(\times\, n/(n-1)\) across zones at utilisation near 60%, and load-test with realistic connection reuse, not one connection per request.</li>
+<li>Rate limits and quotas are per identity from day one; a global bucket is an abuse amplifier, not a safeguard.</li>
+<li>Config changes canary like code, with automatic rollback on 5xx or auth-failure spikes.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/apigateway/latest/developerguide/welcome.html">Amazon API Gateway Developer Guide</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc6749.html">RFC 6749: The OAuth 2.0 Authorization Framework</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Gateway = TLS, authN/Z, quotas, routing, transformation, usage observability.</li>
@@ -590,7 +639,7 @@ quota state: shared store or local approximation with periodic sync</code></pre>
 <li>Keep business logic in services; internal traffic uses mesh/direct calls.</li>
 </ul></article><nav class='pager'><a href='0051-cdn-cache-keys-ttls-and-stale-while-revalidate.html'>&larr; CDN cache keys, TTLs and stale-while-revalidate</a><a class='next' href='0053-reverse-proxy-vs-forward-proxy.html'>Reverse proxy vs forward proxy &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-and-capacity-derivation'>Mechanism and capacity derivation</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-analysis'>Second worked example (hypothetical sensitivity analysis)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

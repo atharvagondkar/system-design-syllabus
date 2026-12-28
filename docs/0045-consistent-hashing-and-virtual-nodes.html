@@ -4,6 +4,9 @@
 <title>Consistent hashing and virtual nodes · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,20 +534,53 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="consistent-hashing-and-virtual-nodes">Consistent hashing and virtual nodes</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>Consistent hashing and virtual nodes</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,874 words · ~9 min read</div><article><h1 id="consistent-hashing-and-virtual-nodes">Consistent hashing and virtual nodes</h1>
 <h2 id="definition">Definition</h2>
 <p>Consistent hashing maps both keys and nodes onto a hash ring (a circular hash space, commonly 2^32 or 2^64 positions); a key belongs to the first node encountered clockwise from the key's hash. When a node joins or leaves, only keys in the affected arcs move — roughly 1/n of the keyspace for n nodes — instead of nearly all keys remapping as they would under hash(key) mod n. Virtual nodes (vnodes) place each physical node at many ring positions, smoothing the load distribution and making heterogeneous capacities expressible as vnode counts.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Imagine houses around a circular street, each responsible for deliveries to addresses after the previous house. A new house built between two others only takes over deliveries on its stretch; nobody else's route changes. Modulo hashing is the opposite: renumbering every house on the street whenever one is added. The ring metaphor also shows the weakness — if houses cluster on one side, some stretches are huge — which is exactly what virtual nodes fix by giving each owner many small stretches scattered around the circle.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Hash ring (0 .. 2^32):
+<figure class="diagram"><svg viewBox="0 0 860 666" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Hash ring (0 .. 2^32):</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Node A vnodes</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">. - - - - - .</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">/ key k</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">\</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Node C Node B</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">\ clockwise /</text>
+<line class="dg-arrow" x1="430" y1="478" x2="430" y2="512" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="518" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="542" text-anchor="middle">' - - - - - '</text>
+<line class="dg-arrow" x1="430" y1="562" x2="430" y2="596" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="607" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="632" text-anchor="middle">Key</text>
+<line class="dg-arrow" x1="406" y1="627" x2="454" y2="627" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="602" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="623" text-anchor="middle">first vnode clockwise. Node joins/leaves: only its</text>
+<text class="dg-text" x="652" y="640" text-anchor="middle">arcs move.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Hash ring (0 .. 2^32):
               Node A vnodes
            . - - - - - .
         /   key k -&gt;     \
    Node C               Node B
         \   clockwise    /
            ' - - - - - '
-Key -&gt; first vnode clockwise. Node joins/leaves: only its arcs move.</code></pre>
+Key -&gt; first vnode clockwise. Node joins/leaves: only its arcs move.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Balance quality depends on vnode count. With one position per node, arc sizes vary wildly (the largest arc can hold several times the average load). With v vnodes per node, the relative standard deviation of load falls roughly as 1/sqrt(v): more vnodes typically keep imbalance within a few percent (legacy Cassandra used 256 tokens/node; current Cassandra defaults to <code>num_tokens: 16</code> with token allocation — <a href="https://cassandra.apache.org/doc/4.0/cassandra/configuration/cass_yaml_file.html">Cassandra configuration docs</a>), at the cost of larger routing tables and more ranges to stream during rebalancing. Bounded-load variants (Google's consistent hashing with bounded loads) cap each node's share at (1+ε) times average and spill keys to the next node clockwise, trading strict key-to-node affinity for a hard imbalance bound.</p>
 <p>Replication and failure handling build naturally on the ring: a key's replicas are the next R distinct physical nodes clockwise, so replica sets are determined by ring position and every client computes them independently without a coordinator. When a node dies, its arcs' keys fall to successors, which suddenly carry extra load — capacity planning must assume the survivors absorb a dead peer's share, and vnodes spread that extra load across many nodes rather than dumping it on one successor. Hash function choice matters: use a fast, well-distributed hash (MurmurHash, xxHash, SHA-1 truncated in original Dynamo) and hash keys with enough entropy; sequential or low-entropy keys need the hash to avalanche properly.</p>
@@ -585,6 +621,18 @@ replicas(key) = next R distinct physical nodes clockwise from hash(key)</code></
 <p>It caps any node at (1+ε) of average load by spilling excess keys clockwise, protecting against hot arcs and skewed key popularity that vnodes alone cannot fix.</p>
 <p><strong>Q: Consistent hashing for load balancing vs data placement — same thing?</strong></p>
 <p>Same mechanism, different goal: for stateless backends it buys connection/key affinity with minimal remapping; for storage it determines ownership and replica sets. Affinity uses can tolerate spill; storage cannot.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The movement bound follows from arc ownership. Place \(n\) nodes on a unit ring and add one more; the new node claims arcs totalling an expected \(1/(n+1)\) of the ring, and only keys in those arcs change owner, because every other key's clockwise successor is unchanged. Removal is symmetric: the departing node's arcs, an expected \(1/n\) of the ring, pass to their successors. Contrast modulo hashing, where changing the divisor changes the residue of almost every key. The expectation hides variance, and variance is what virtual nodes control. If each physical node owns \(v\) arcs whose sizes behave roughly like independent exponential spacings, the coefficient of variation of its total share falls approximately as \(1/\sqrt{v}\), which is why going from 1 to 100 vnodes transforms balance while going from 400 to 500 barely matters.</p>
+<div class="math-display">\[E[\text{fraction moved}] \approx \frac{1}{n+1}, \qquad \frac{\sigma_{share}}{\mu_{share}} \approx \frac{1}{\sqrt{v}}\]</div>
+<p>Balance in key count is not balance in load. Request rate per key is usually skewed, so a node can own an average share of the keyspace and still be hot because a popular key landed in its arcs. Bounded-load consistent hashing addresses this by capping each node at \((1+\varepsilon)\) times average load and forwarding excess requests clockwise; the cost is that a key no longer has a single deterministic home under load, so caches must tolerate the same key being served, and possibly stored, by a spillover node. Replication interacts with vnode placement too: the next \(R\) distinct physical nodes clockwise must also be distinct failure domains, otherwise two replicas can share a rack or availability zone while appearing independent on the ring.</p>
+<p><strong>Hypothetical sensitivity analysis.</strong> Consider 120 nodes, 2.4 billion keys, and 20 million requests per second. Adding 12 nodes for a capacity expansion moves an expected \(12/132 \approx 9\%\) of keys, about 216 million keys; at 500 bytes average that is roughly 108 GB of streaming, which at an aggregate throttled 2 GB/s takes under a minute of transfer but far longer once compaction and read-repair during handoff are included. Balance sensitivity to vnode count is easy to tabulate: \(v=16\) gives a share standard deviation near 25% by the \(1/\sqrt{v}\) approximation, \(v=100\) near 10%, and \(v=400\) near 5%, while routing-table size and the number of ranges to stream grow linearly in \(v\). If the hottest 0.1% of keys attract 20% of requests, none of those vnode counts fixes request imbalance, and the design needs bounded loads, hot-key replication, or request coalescing instead. The decision variable is therefore not vnode count alone but which imbalance — keyspace, storage, or request rate — is actually binding.</p>
+<p>Edge cases arise during transitions. Two clients with different ring views route the same key to different owners, so writes need versioning and reads may need to consult both old and new owners until handoff completes. A node that flaps in and out of membership triggers repeated streaming of its arcs, which can cost more than the failure it represents; damping and graceful decommission states exist for this reason. Hash quality matters at the margins: hashing sequential IDs with a weak function, or hashing node names that differ only in a suffix without enough avalanche, clusters ring positions. Finally, successor overload after a death is concentrated by arc structure, and vnodes spread it only if the dead node's arcs have many distinct successors.</p>
+<p>Decision rules: pick vnode count from the imbalance your headroom tolerates, using \(v \approx 1/\text{CV}^2\) as a starting estimate, then measure actual share distribution rather than trusting the approximation. Provision successors for absorbing a peer's arcs at peak, not at average load. Add bounded loads or hot-key handling when request skew, not keyspace share, drives the hottest node. Treat ring-view dissemination and handoff states as part of the algorithm's correctness, and rehearse node addition and ungraceful loss at production key counts before depending on the \(1/n\) movement claim.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1608.01350">Consistent Hashing with Bounded Loads (arXiv:1608.01350)</a></li>
+<li><a href="https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf">Dynamo: Amazon's Highly Available Key-value Store (SOSP 2007)</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Ring ownership: key → first node clockwise; membership change moves ~1/n of keys.</li>
@@ -594,7 +642,7 @@ replicas(key) = next R distinct physical nodes clockwise from hash(key)</code></
 <li>Plan headroom for successors absorbing a dead node's arcs.</li>
 </ul></article><nav class='pager'><a href='0044-load-balancing-algorithms-round-robin-least-connections-weighted-power-of-two-ch.html'>&larr; Load-balancing algorithms: round-robin, least-connections, weighted, power-of-two-choices</a><a class='next' href='0046-rendezvous-hrw-hashing-and-maglev.html'>Rendezvous (HRW) hashing and Maglev &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

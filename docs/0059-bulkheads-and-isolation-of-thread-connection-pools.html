@@ -4,6 +4,9 @@
 <title>Bulkheads and isolation of thread/connection pools · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,43 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="bulkheads-and-isolation-of-thread-connection-pools">Bulkheads and isolation of thread/connection pools</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>Bulkheads and isolation of thread/connection pools</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,208 words · ~6 min read</div><article><h1 id="bulkheads-and-isolation-of-thread-connection-pools">Bulkheads and isolation of thread/connection pools</h1>
 <h2 id="definition">Definition</h2>
 <p>Bulkheads partition resources — thread pools, connection pools, queues, CPU/memory quotas — so that failure or saturation in one dependency or tenant cannot consume everything and starve unrelated work. The name comes from ship compartments that flood independently. In service design, each downstream dependency (or class of work) gets its own bounded pool with its own queue and timeouts, converting unbounded cascading failure into bounded, localised degradation.</p>
 <h2 id="intuition">Intuition</h2>
 <p>On a ship, watertight bulkheads mean one breached compartment floods while the rest stays afloat. In a service with one shared thread pool, a single hanging dependency is a breach with no compartments: its waiting threads fill the pool, and requests needing healthy dependencies queue behind them until everything times out. Separate pools per dependency mean the hanging dependency exhausts only its own compartment; the rest of the ship sails on, degraded in one feature rather than sunk.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Service
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Service</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Pool A (threads+conns)</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">Payments API (slow)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Pool B (threads+conns)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">Recommendations (slow)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">Pool C (threads+conns)</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">Core DB (protected)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">One dependency saturates only its pool; core path keeps capacity.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Service
   +-- Pool A (threads+conns) --&gt; Payments API (slow)
   +-- Pool B (threads+conns) --&gt; Recommendations (slow)
   +-- Pool C (threads+conns) --&gt; Core DB (protected)
-One dependency saturates only its pool; core path keeps capacity.</code></pre>
+One dependency saturates only its pool; core path keeps capacity.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Sizing pools is Little's Law plus policy: threads needed ≈ arrival rate × latency for that dependency, with headroom, but capped so the sum of caps fits the machine. A dependency called 500 times/s at 100 ms average needs about 50 concurrent slots; giving it 60 with a small queue bounds its blast radius, while a critical dependency gets a larger, protected share. Queues in front of pools must be bounded and short: a long queue converts overload into latency, and requests that wait longer than their deadline are wasted work. Rejecting fast when a bulkhead is full (with a fallback) is the point — it is load shedding scoped per dependency.</p>
 <p>Bulkheads apply beyond threads: separate connection pools per database/dependency so one slow database cannot exhaust connections to another; per-tenant concurrency limits so one tenant's batch job cannot starve interactive users; CPU isolation via separate processes/containers for noisy workloads (report generation versus request serving); memory limits per request class. Kubernetes resource requests/limits, cgroups, and separate node pools are bulkheads at infrastructure level; cell architecture is bulkheads at fleet level. The pattern recurses at every scale.</p>
@@ -580,6 +609,29 @@ Bulkheads:   [dep A pool][dep B pool][core pool] ─▶ A saturates, B and core 
 <p>Per-tenant or per-tier concurrency caps stop one tenant's burst from consuming shared capacity, enforcing fairness at the resource level rather than only request counts.</p>
 <p><strong>Q: When is shared capacity better than bulkheads?</strong></p>
 <p>When workloads are homogeneous and failure domains identical, statistical multiplexing wins. Bulkhead around genuine failure/criticality boundaries, not uniformly.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-and-capacity-derivation">Mechanism and capacity derivation</h3>
+<p>Pool sizing starts from offered load. For a dependency receiving arrival rate \(\lambda\) with mean service time \(S\), the mean concurrency (offered load in erlangs) is \(a = \lambda S\) by Little's law. A pool of exactly \(a\) slots is not enough, because arrivals and service times vary: queueing theory's square-root staffing rule says capacity \(c \approx a + \beta\sqrt{a}\) achieves a service level set by \(\beta\), capturing that larger pools need proportionally less headroom — statistical multiplexing. Bulkheads deliberately sacrifice some of that efficiency: splitting one pool of size \(c\) into compartments each needs its own \(\beta\sqrt{a_i}\) headroom, and since \(\sum \sqrt{a_i} &gt; \sqrt{\sum a_i}\), total provisioned capacity rises. That excess is the explicit price of isolation, and it grows as compartments multiply and shrink, which is why bulkheading every call site is wasteful while bulkheading a few failure domains is cheap.</p>
+<p>Queues in front of pools convert excess demand into waiting. If the pool is saturated, a queued request waits roughly (queue position / pool size) \(\times S\); any request whose expected wait plus service exceeds its deadline is doomed work that should be rejected immediately. Hence queue bounds should be derived from deadlines: maximum queue length about \(c \times (\text{deadline} - S)/S\), and often zero — a semaphore-style bulkhead that rejects when full — is correct for latency-sensitive paths. Connection pools add a fleet-wide constraint: total connections to a downstream are instances \(\times\) per-instance pool size, and must stay below the downstream's connection limit with room for admin and failover traffic:</p>
+<div class="math-display">\[N_{\text{instances}} \times c_{\text{pool}} \leq C_{\text{downstream max}}.\]</div>
+<p>This inequality is routinely violated during autoscaling, when instance count doubles and each new instance opens a full pool against a database that never agreed to it.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-analysis">Second worked example (hypothetical sensitivity analysis)</h3>
+<p>Hypothetical: a service calls a search dependency at \(\lambda = 600\)/s with mean latency \(S = 80\) ms, so offered load \(a = 48\) concurrent calls. Square-root staffing with \(\beta = 2\) suggests a pool near \(48 + 2\sqrt{48} \approx 62\). If latency degrades to 800 ms, offered load becomes 480 — the pool of 62 saturates, and with a queue of 200, the last queued request waits about \((200/62) \times 0.8 \approx 2.6\) s, beyond a typical 1 s deadline: most queued work is wasted, and a queue of 20 with fast rejection would serve users better. Sensitivity on the connection side: 40 instances each pooling 25 connections present 1,000 connections to a database capped at 800; autoscaling to 80 instances during the incident presents 2,000, and connection refusal becomes a second outage layered on the first. Capping per-instance pools at 8 keeps 80 instances at 640 connections, and because mean concurrency per instance is only \(48/40 \approx 1.2\) in normal times, the smaller pool costs nothing until degradation — exactly when the cap is doing its job. The general lesson: size pools from downstream limits and degraded latency, not from healthy averages.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Thread bulkheads do not isolate CPU: a dependency whose responses trigger expensive parsing or decompression can starve the whole process while respecting its thread cap, so CPU-bound work needs process or cgroup isolation, not just pools. In asynchronous/non-blocking stacks there are no per-call threads to partition; the equivalent bulkhead is a concurrency semaphore plus bounded queue, and teams that skip it because "we're async" discover that in-flight request count is unbounded. Per-tenant bulkheads face cardinality limits — a pool per tenant does not scale to 100,000 tenants, so tenant isolation usually means concurrency caps with a shared pool and fairness accounting. Bulkheads also interact with load balancing: a saturated pool rejecting fast can shift load to other instances and saturate them in cascade if rejection is not signalled upstream as backpressure. Finally, pool metrics must distinguish waiting-for-pool time from downstream latency, or every saturation event is misdiagnosed as a slow dependency.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<ul>
+<li>Size pools by \(a + \beta\sqrt{a}\) from measured \(\lambda\) and \(S\), then cap by criticality so non-critical compartments cannot grow into core capacity.</li>
+<li>Bound queues by deadline arithmetic; prefer reject-fast with fallback over queues whose tail wait exceeds the deadline.</li>
+<li>Enforce \(N_{\text{instances}} \times c_{\text{pool}} \leq C_{\text{downstream}}\) at maximum autoscaled instance count, not current count.</li>
+<li>Bulkhead around failure domains that matter — critical versus non-critical, per dependency, per tenant class — not every call site.</li>
+<li>Alert on pool saturation and queue wait as leading indicators, separately from downstream latency.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://resilience4j.readme.io/docs/bulkhead">Resilience4j: Bulkhead</a></li>
+<li><a href="https://github.com/Netflix/Hystrix/wiki/How-it-Works">Netflix Hystrix: How It Works</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Bulkheads bound blast radius per dependency/tenant/resource class.</li>
@@ -589,7 +641,7 @@ Bulkheads:   [dep A pool][dep B pool][core pool] ─▶ A saturates, B and core 
 <li>Trade-off: less statistical efficiency for failure isolation.</li>
 </ul></article><nav class='pager'><a href='0058-retries-with-exponential-backoff-and-jitter.html'>&larr; Retries with exponential backoff and jitter</a><a class='next' href='0060-load-shedding-and-admission-control.html'>Load shedding and admission control &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-and-capacity-derivation'>Mechanism and capacity derivation</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-analysis'>Second worked example (hypothetical sensitivity analysis)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

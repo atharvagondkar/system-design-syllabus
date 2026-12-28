@@ -4,6 +4,9 @@
 <title>Cache stampede / dogpile and mitigations · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,50 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cache-stampede-dogpile-and-mitigations">Cache stampede / dogpile and mitigations</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Cache stampede / dogpile and mitigations</span></nav><div class='page-meta'>4 · Caching · 1,639 words · ~8 min read</div><article><h1 id="cache-stampede-dogpile-and-mitigations">Cache stampede / dogpile and mitigations</h1>
 <h2 id="definition">Definition</h2>
 <p>A cache stampede (dogpile) occurs when a popular cached entry expires or is evicted and many concurrent requests miss simultaneously, all querying the backend for the same data and overwhelming it — potentially causing timeouts that prevent the cache from ever repopulating, sustaining the outage. Mitigations include request coalescing/single-flight, locking with stale serving, stale-while-revalidate, probabilistic early refresh, and TTL jitter. It is the cache-specific form of the thundering herd, focused on hot keys.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A single door into a shop with a queue outside: when the 'closed' sign flips, everyone pushes through at once and jams the doorway, so nobody gets in — including the person who would reopen the shop properly. The backend query that would repopulate the cache is that person. Stampede protection ensures one request does the repopulation work while others wait briefly or use the slightly stale copy already in hand.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Hot key TTL expires
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Hot key TTL expires</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Req1 --miss</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">DB fetch (slow)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">Req2 --miss</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">DB fetch</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">&gt; DB stampede</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">ReqN --miss</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">DB fetch</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Fix: lock/coalesce to 1 fetch, serve stale meanwhile, TTL jitter,</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="458" text-anchor="middle">refresh-ahead before expiry, probabilistic early refresh.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Hot key TTL expires
   Req1 --miss--&gt; DB fetch (slow) --+
   Req2 --miss--&gt; DB fetch ---------+--&gt; DB stampede
   ReqN --miss--&gt; DB fetch ---------+
 Fix: lock/coalesce to 1 fetch, serve stale meanwhile, TTL jitter,
-     refresh-ahead before expiry, probabilistic early refresh.</code></pre>
+     refresh-ahead before expiry, probabilistic early refresh.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>The arithmetic is brutal for hot keys: a key read 20,000 times/s whose regeneration query takes 200 ms will, on expiry without protection, launch up to 20,000 × 0.2 = 4,000 concurrent identical queries before the first completes — enough to saturate a database shard, slow the regeneration query itself, and cascade. Locking approaches (only lock holder regenerates, others wait or serve stale) must handle lock-holder death with lock TTLs, and waiters need timeouts with stale fallback. Single-flight coalescing achieves the same within a process; across instances, per-instance coalescing plus an origin shield or distributed lock bounds total regeneration concurrency.</p>
 <p>Probabilistic early expiration (PER algorithm) refreshes before expiry with probability increasing as expiry nears and scaled by regeneration cost: a request recomputes early if now − delta × beta × ln(random) ≥ expiry, where delta is regeneration time. This spreads refreshes and makes stampede probability negligible for hot keys at the cost of occasional early regeneration. Stale-while-revalidate is the HTTP-native equivalent: serve stale, one background revalidation. Both require tolerating bounded staleness, which is usually the right trade for hot display data.</p>
@@ -581,6 +616,17 @@ SWR/PER: refresh before/at expiry in background; readers never block</code></pre
 <p>Load-test hot-key expiry: prime the key, let it expire under load, and measure origin concurrency and p99. Also test cache-flush and cold-start scenarios.</p>
 <p><strong>Q: Does a longer TTL fix stampedes?</strong></p>
 <p>It makes them rarer, not smaller, and increases staleness. Coalescing/SWR fix the mechanism; TTL choice remains a freshness decision.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A stampede is a queueing instability, not merely duplicated work. Let a hot key receive \(\lambda\) reads per second and let regeneration take \(D\) seconds when the origin is unloaded. During one regeneration, \(\lambda D\) further requests arrive; if each starts its own regeneration, origin concurrency jumps to about \(\lambda D\) and, by Little's law, the effective service time stretches as those queries contend for CPU, buffer cache and connection slots. That stretch admits still more duplicates, so the fixed point can vanish: regeneration latency grows faster than completions drain it, timeouts discard finished work, and the cache never refills. Probabilistic early refresh (PER) attacks the trigger rather than the queue. Each reader independently decides to recompute before expiry with a hazard that rises as the deadline approaches, scaled by measured regeneration cost \(\delta\) and a tuning factor \(\beta\). The probability that no reader refreshes in the final window shrinks exponentially in the number of readers, which is why PER suits very hot keys and does little for keys read once a minute.</p>
+<div class="math-display">\[P(\text{no early refresh}) \approx \exp\left(-\int_{t_0}^{T} \lambda \, p(t)\, dt\right), \qquad \text{refresh if } t - \delta\beta\ln(u) \ge T,\ u\sim U(0,1)\]</div>
+<p>Hypothetical second example, deliberately different from a celebrity profile: a currency-conversion table is read 900 times/s, regeneration calls a pricing service taking 80 ms, and 25 application instances each coalesce locally. Unprotected, expiry admits roughly \(900 \times 0.08 = 72\) concurrent calls — survivable. Sensitivity matters more than that point estimate. If the pricing service degrades to 800 ms during the same expiry, concurrency becomes 720 and its own latency triples under load, pushing toward the unstable regime. With per-instance single-flight, worst-case concurrency is capped at 25 regardless of \(D\); with stale-while-revalidate (SWR) plus one global refresher, it is capped at 1 and readers pay no latency at all, at the price of serving rates up to the SWR window old. If \(\lambda\) were only 20/s, by contrast, even the degraded case yields 16 duplicates, and elaborate distributed locking would cost more failure modes than it removes.</p>
+<p>Edge cases cluster around the protector itself. A distributed lock whose holder dies mid-regeneration blocks refresh until lock expiry, so lock TTL must exceed p99 regeneration time yet stay short enough to recover; fencing tokens prevent a paused holder writing an older value after a successor. Waiters that block unboundedly convert origin overload into thread-pool exhaustion, so waiter timeouts should be a small multiple of normal regeneration time, after which serving stale or failing fast beats queueing. Negative results and errors must not be cached as if they were the value, or one origin blip becomes a TTL-long outage. Clock skew across instances distorts PER and expiry arithmetic. Finally, coalescing keyed only by cache key is wrong when the value depends on tenant, locale or authorisation scope: coalesced waiters must share the exact variant, or one tenant receives another's payload.</p>
+<p>Decision rules follow from the product \(\lambda D\), estimated per hot key from metrics rather than guessed. If \(\lambda D &lt; 5\), plain cache-aside is fine. Between roughly 5 and 50, per-instance single-flight plus short waiter timeouts suffice. Above 50, or when regeneration touches a scarce origin, require SWR or PER so readers never wait on regeneration, and cap global regeneration concurrency with a semaphore per key class. Set \(\beta = 1\) as the PER default and raise it only when regeneration is expensive relative to TTL; if \(\delta\) exceeds about 5% of TTL, refresh-ahead is usually cheaper than expiry handling. Alert when regeneration concurrency per key exceeds instance count, since that signals coalescing has broken, and load-test expiry at twice peak \(\lambda\) with origin latency artificially inflated tenfold.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://datatracker.ietf.org/doc/html/rfc9111">RFC 9111: HTTP Caching</a></li>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Stampede load ≈ read rate × regeneration time concurrent duplicates.</li>
@@ -590,7 +636,7 @@ SWR/PER: refresh before/at expiry in background; readers never block</code></pre
 <li>Protect hot keys from eviction as well as expiry.</li>
 </ul></article><nav class='pager'><a href='0070-cache-invalidation-strategies.html'>&larr; Cache invalidation strategies</a><a class='next' href='0072-cache-penetration-breakdown-and-avalanche.html'>Cache penetration, breakdown and avalanche &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

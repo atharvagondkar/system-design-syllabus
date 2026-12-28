@@ -4,6 +4,9 @@
 <title>Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="eviction-policies-lru-lfu-fifo-ttl-tinylfu">Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU</span></nav><div class='page-meta'>4 · Caching · 1,728 words · ~9 min read</div><article><h1 id="eviction-policies-lru-lfu-fifo-ttl-tinylfu">Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU</h1>
 <h2 id="definition">Definition</h2>
 <p>Eviction policies decide which entries a full cache discards to make room for new ones. LRU evicts the least recently used; LFU evicts the least frequently used; FIFO evicts oldest inserted regardless of use; TTL expiry removes entries by age; TinyLFU and its Window-TinyLFU variant (used in Caffeine) approximate frequency with a compact sketch and admission control, achieving near-optimal hit ratios on skewed workloads. Policy choice matters because cache size is finite and working sets rarely fit entirely.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A small desk can hold only so many files. LRU keeps what you touched recently, betting you will touch it again soon — usually right. LFU keeps what you use most often overall, protecting perennial references but also hoarding files from last month's project. FIFO is a conveyor belt, indifferent to usefulness. Modern policies combine recency and frequency because real workloads have both: a hot set that persists and a shifting frontier of recent items.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Cache full -&gt; evict by policy:
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Cache full</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">evict by policy:</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">LRU: least recently used LFU/TinyLFU: least frequently used</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">FIFO: oldest inserted TTL: expired first</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Scan of cold keys flushes LRU; LFU protects proven hot entries.</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Redis approximates LRU/LFU by sampling keys (default sample 5).</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Cache full -&gt; evict by policy:
   LRU: least recently used    LFU/TinyLFU: least frequently used
   FIFO: oldest inserted       TTL: expired first
 Scan of cold keys flushes LRU; LFU protects proven hot entries.
-Redis approximates LRU/LFU by sampling keys (default sample 5).</code></pre>
+Redis approximates LRU/LFU by sampling keys (default sample 5).</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Workload shape decides. Under Zipf-like popularity (a few hot keys, long tail), LFU-family policies protect hot entries from being flushed by one-hit wonders — a scan of many cold keys evicts the entire LRU cache (scan resistance problem), while TinyLFU admission rejects most scan entries because their estimated frequency is below incumbents'. Under shifting working sets (time-of-day patterns), pure LFU suffers cache pollution by formerly-hot entries; aging/decay of frequency counts (as in LFU with periodic halving, or W-TinyLFU's window) fixes this. LRU remains strong for recency-correlated workloads and is simple; segmented LRU and CLOCK approximations (used by operating systems and Redis's approximated LRU with sampled eviction) trade exactness for O(1) operation.</p>
 <p>Implementation realities: exact LRU needs a linked list updated on every access — contention under concurrency — so production systems approximate: Redis samples N random keys and evicts the idlest (maxmemory-samples, default 5), approaching true LRU quality as samples rise; Caffeine's W-TinyLFU uses a small recency window plus frequency sketch with admission filtering. Memory overhead per entry (key, value, TTL, metadata — often 50–100+ bytes in Redis) means eviction policy interacts with entry size: many tiny entries versus few large ones may warrant size-aware policies (evict by value density, GreedyDual-Size). TTL is orthogonal: expiry by freshness need, eviction by capacity pressure; both should be configured, with maxmemory policy chosen deliberately (allkeys-lru/lfu versus volatile-* variants that only evict TTL'd keys, versus noeviction which errors writes).</p>
@@ -581,6 +604,17 @@ Scan of cold keys: LRU flushes hot set; TinyLFU rejects cold candidates</code></
 <p>New entries must prove higher estimated frequency than a victim to enter the main cache, filtering one-hit wonders and scans. A small recency window still captures burst locality.</p>
 <p><strong>Q: When does policy not matter?</strong></p>
 <p>When the working set fits in cache with headroom, or access is uniform random. Spend effort on sizing and key design first, policy second.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Eviction quality is bounded by workload structure. Under independent reference model assumptions with Zipf popularity exponent \(s\), the optimal static cache of size \(C\) holding the \(C\) most popular of \(M\) keys achieves hit ratio approximately \(\sum_{k=1}^{C} k^{-s} / \sum_{k=1}^{M} k^{-s}\), which for \(s = 1\), \(M = 10^7\), and \(C = 10^5\) is about \(\ln(10^5)/\ln(10^7) \approx 0.71\). LRU approaches this bound when popularity is stable but degrades under scans because recency is a one-bit summary: a single pass over \(C\) cold keys evicts the entire resident set. LFU estimates the popularity ranking directly but needs aging, because counts integrate history; halving all counters every \(A\) accesses gives an effective memory horizon of order \(A\) accesses, trading stability against adaptability. TinyLFU's sketch estimates frequency in a few bits per key with periodic halving, and its admission test, admit candidate only if estimated frequency exceeds the victim's, approximates the optimal static set dynamically while a small recency window captures bursts that frequency has not yet learned. Redis-style sampled eviction has its own maths: sampling \(n\) keys and evicting the idlest yields expected victim rank improving with \(n\), with diminishing returns beyond \(n \approx 10\).</p>
+<div class="math-display">\[h_{opt}(C) \approx \frac{\sum_{k=1}^{C} k^{-s}}{\sum_{k=1}^{M} k^{-s}}, \qquad \text{admit candidate iff } \hat{f}(\text{candidate}) &gt; \hat{f}(\text{victim})\]</div>
+<p>Hypothetical sensitivity example, unlike the catalogue scan above: an image-thumbnail cache holds \(C = 2\) million entries from \(M = 200\) million images, popularity Zipf with \(s = 0.8\). The static-optimal hit ratio is roughly \((C/M)^{1-s} = (0.01)^{0.2} \approx 0.40\), so even perfect eviction misses \(60\%\) of requests; doubling cache size raises this only to about \(0.46\), while raising \(s\) effectively, by pre-generating thumbnails for trending images, helps more. Policy sensitivity at fixed size: a crawler sweep touching \(5\) million cold images daily would, under LRU, flush the resident set and drop hit ratio toward \(0.10\) for hours; under TinyLFU admission, crawler candidates with frequency \(1\) lose against incumbents and hit ratio stays near \(0.38\). If instead the workload shifts abruptly, a viral event making yesterday's cold images hot, pure LFU with slow aging resists admitting the new set, whereas a recency window of \(1\%\) of capacity admits bursts immediately and lets frequency confirm them.</p>
+<p>Edge cases: variable entry sizes break count-based policies; evicting one \(5\) MB entry frees room for thousands of small ones, so size-aware admission, comparing frequency per byte, matters when value sizes span orders of magnitude. TTL-heavy workloads interact oddly with volatile eviction policies: if only \(5\%\) of keys carry TTLs, a volatile policy can only evict from that small pool and may error or thrash while most memory is untouchable. Ghost entries and admission filters can be gamed by adversarial or buggy clients generating unique keys, turning cache memory into metadata for keys never re-read. Clock skew and lazy expiry mean expired entries still occupy space until sampled, so effective capacity is below nominal during expiry storms.</p>
+<p>Decision rules: default to LRU or W-TinyLFU where the library offers it; move to LFU-family admission when one-hit wonders exceed roughly \(30\%\) of insertions or scans share the cache. Set maxmemory explicitly with headroom of at least \(20\%\) below container limits, and choose allkeys policies unless TTL coverage is near total. Raise Redis eviction samples from \(5\) to \(10\) when hit ratio is revenue-critical and CPU headroom allows. Simulate candidate policies on a captured access trace before fleet changes, requiring at least a \(2\)-point hit-ratio gain to justify migration. Alarm on eviction rate and hit ratio by key class; a rising eviction rate with flat traffic signals working-set growth, not a policy problem.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+<li><a href="https://github.com/ben-manes/caffeine">Caffeine cache library</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>LRU = recency, LFU = frequency (needs aging), TinyLFU = sketch + admission.</li>
@@ -590,7 +624,7 @@ Scan of cold keys: LRU flushes hot set; TinyLFU rejects cold candidates</code></
 <li>Hit-ratio gains from policy equal origin capacity at scale; measure on traces.</li>
 </ul></article><nav class='pager'><a href='0067-read-through-and-refresh-ahead-caches.html'>&larr; Read-through and refresh-ahead caches</a><a class='next' href='0069-ttl-strategy-and-staleness-budgets.html'>TTL strategy and staleness budgets &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Cache layers: browser, CDN, app, distributed, DB buffer pool · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,42 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cache-layers-browser-cdn-app-distributed-db-buffer-pool">Cache layers: browser, CDN, app, distributed, DB buffer pool</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Cache layers: browser, CDN, app, distributed, DB buffer pool</span></nav><div class='page-meta'>4 · Caching · 1,799 words · ~9 min read</div><article><h1 id="cache-layers-browser-cdn-app-distributed-db-buffer-pool">Cache layers: browser, CDN, app, distributed, DB buffer pool</h1>
 <h2 id="definition">Definition</h2>
 <p>Cache layers are the successive stores between a user and the source of truth, each closer, smaller, and faster than the next: browser cache, CDN edge, application in-process cache, distributed cache (Redis/Memcached), and the database's own buffer pool. A request is served by the first layer that holds a fresh copy. Layering multiplies hit ratios — each layer filters the misses of the previous — while multiplying coherence complexity, because every layer is another place stale data can live.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Water filtration in stages: a coarse screen, then finer filters, each removing most of what reaches it, so the final stage handles a trickle. Caches work the same way for read load. But unlike filters, each cache layer also remembers — and memories disagree. The design skill is deciding what each layer may hold, for how long, and how invalidation or TTLs keep the stack honest enough for the product's freshness needs.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Browser cache -&gt; CDN edge -&gt; App-local cache -&gt; Redis -&gt; DB buffer pool
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="75" y="38" text-anchor="middle">Browser cache</text>
+<line class="dg-arrow" x1="140" y1="34" x2="188" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="192" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="252" y="38" text-anchor="middle">CDN edge</text>
+<line class="dg-arrow" x1="317" y1="34" x2="365" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="369" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">App-local cache</text>
+<line class="dg-arrow" x1="495" y1="34" x2="543" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="547" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="608" y="38" text-anchor="middle">Redis</text>
+<line class="dg-arrow" x1="672" y1="34" x2="720" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="724" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="785" y="38" text-anchor="middle">DB buffer pool</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">0 ms ~10 ms ~0.01 ms ~0.5 ms disk/RAM</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Each layer filters misses for the next; staleness can hide in any layer.</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">DB load = requests x product of (1 - hit ratio) per layer.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Browser cache -&gt; CDN edge -&gt; App-local cache -&gt; Redis -&gt; DB buffer pool
    0 ms           ~10 ms       ~0.01 ms        ~0.5 ms    disk/RAM
 Each layer filters misses for the next; staleness can hide in any layer.
-DB load = requests x product of (1 - hit ratio) per layer.</code></pre>
+DB load = requests x product of (1 - hit ratio) per layer.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Layer characteristics: browser cache (per user, zero network, controlled by Cache-Control/ETag, ideal for static assets with hashed URLs and immutable caching); CDN edge (shared across users in a region, milliseconds away, huge aggregate capacity, purgeable by tag); in-process app cache (nanosecond-to-microsecond access, no network, but per-instance coherence and memory pressure, sized in MBs to low GBs); distributed cache (shared across instances, sub-millisecond in-region, tens to hundreds of GB, the workhorse for sessions, computed results, and hot rows); database buffer pool (caches data pages/indexes transparently, hit ratio determines disk I/O, sized by RAM versus working set).</p>
 <p>Hit-ratio multiplication: if browser serves 40% of repeat requests, CDN hits 90% of the rest, app-local 50% of what remains, and Redis 90% of that, the database sees 0.6 × 0.1 × 0.5 × 0.1 = 0.3% of original request volume. The same multiplication applies to staleness risk and debugging difficulty: a stale response could come from any layer, so observability (cache-status headers, per-layer hit metrics) is essential. TTLs should generally shorten as layers get closer to the user for mutable data, or use validation (ETag/If-None-Match) to make freshness checks cheap.</p>
@@ -579,6 +608,17 @@ staleness worst case ≈ sum of TTLs along the path (if each layer re-caches)</c
 <p>Whether the DB working set fits in RAM. Low buffer-pool hit ratio means disk-bound queries; fix with RAM, indexing, or reducing working set — application caching reduces query count, not page misses per query.</p>
 <p><strong>Q: How do you debug a stale response across layers?</strong></p>
 <p>Cache-status/age headers per layer, request IDs in logs, and per-layer hit metrics. Design this observability in from the start.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Each layer is a filter with hit ratio \(h_i\) conditioned on reaching it, so origin load is \(R \prod_i (1 - h_i)\) for request rate \(R\), and expected latency is a sum over layers of reach probability times layer latency. The conditioning is the subtle part: hit ratios are not independent, because a layer only sees the previous layer's misses, which are biased toward colder, newer, or more personalised objects. A Redis hit ratio measured on all traffic therefore overstates its value behind a CDN that already absorbed the popular public objects; the marginal value of layer \(i\) is \(R \prod_{j&lt;i}(1-h_j) \cdot h_i\) requests removed, and that marginal figure, divided by the layer's cost and staleness risk, is the honest justification test. Freshness composes in the opposite direction: if layer \(i\) may serve data aged up to \(T_i\) and refills from the next layer at the end of its TTL, worst-case age at the user approaches \(\sum_i T_i\), while expected age is smaller but hard to promise. Validation changes the algebra: an ETag revalidation converts a full refetch into a \(304\) response, trading a round-trip for freshness, which suits layers where round-trips are cheap relative to payload size.</p>
+<div class="math-display">\[R_{origin} = R \prod_i (1 - h_i), \qquad \text{age}_{max} \approx \sum_i T_i, \qquad E[\text{latency}] = \sum_i P(\text{reach } i)\, L_i\]</div>
+<p>Hypothetical sensitivity example, unlike the news site above: a travel search API receives \(R = 40{,}000\) requests/s. Browser caching is irrelevant for API responses, a CDN caches public route pages with \(h = 0.70\), app-local caches hold airport metadata with conditional \(h = 0.80\), and Redis holds fare results with conditional \(h = 0.60\). Origin load is \(40000 \times 0.30 \times 0.20 \times 0.40 = 960\) requests/s. Sensitivity: if a marketing campaign shifts traffic to long-tail routes and CDN hit ratio falls to \(0.40\), origin load doubles to \(1{,}920\)/s even though total traffic is unchanged, showing that hit-ratio mix, not volume, is the fragile variable. If Redis is removed entirely, origin load rises to \(2{,}400\)/s; if instead the local layer is removed, Redis traffic rises fivefold and origin sees \(40000 \times 0.30 \times 0.40 = 4{,}800\)/s. The local layer is thus worth more origin protection than its small size suggests, because it sits in front of Redis for metadata-heavy requests, but it also adds up to its TTL of staleness on airport closures, a safety-relevant field that arguably should bypass it.</p>
+<p>Edge cases: negative and error responses cached at outer layers can mask recovery, for example a CDN caching a \(503\) or an empty search result for minutes after the origin heals, so error TTLs should be seconds. Personalisation leaking into shared layers is a correctness and privacy failure, not a performance one; <code>Vary</code> headers and cache keys must include every dimension that changes the response, and authenticated responses default to private. Buffer-pool behaviour interacts with application caching: if Redis absorbs hot reads, the database working set shifts toward writes and cold reads, and buffer-pool hit ratio can fall even as total DB load falls, confusing capacity dashboards. Cache-layer outages cascade downward: losing Redis sends its miss stream, already filtered for coldness, to the database at the worst possible moment.</p>
+<p>Decision rules: add a layer only if its measured marginal origin reduction exceeds \(20\%\) or it cuts p95 latency by at least \(30\%\) for a named request class; otherwise its staleness and debugging cost dominate. Allocate a written staleness budget across layers before setting TTLs, with \(\sum T_i\) inside budget and outer mutable layers at or below inner ones unless purge exists. Cache errors and empty results for at most \(5\)--\(30\) s. Emit per-layer hit, miss, and age headers on every response and alarm when any layer's conditional hit ratio drops \(10\) points week over week. Size the database to survive the loss of any single cache layer at \(70\%\) of peak traffic with admission control covering the rest.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://datatracker.ietf.org/doc/html/rfc9111">RFC 9111: HTTP Caching</a></li>
+<li><a href="https://www.postgresql.org/docs/">PostgreSQL documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Layers multiply hit ratios: DB sees product of miss fractions.</li>
@@ -588,7 +628,7 @@ staleness worst case ≈ sum of TTLs along the path (if each layer re-caches)</c
 <li>Per-layer metrics and cache-status headers are mandatory observability.</li>
 </ul></article><nav class='pager'><a href='0063-hot-key-celebrity-problem-in-traffic.html'>&larr; Hot key / celebrity problem in traffic</a><a class='next' href='0065-cache-aside-lazy-loading-pattern.html'>Cache-aside (lazy loading) pattern &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

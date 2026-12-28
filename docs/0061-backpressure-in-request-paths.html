@@ -4,6 +4,9 @@
 <title>Backpressure in request paths · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="backpressure-in-request-paths">Backpressure in request paths</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>Backpressure in request paths</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,183 words · ~6 min read</div><article><h1 id="backpressure-in-request-paths">Backpressure in request paths</h1>
 <h2 id="definition">Definition</h2>
 <p>Backpressure is the mechanism by which a slow consumer signals producers to slow down, instead of silently buffering unboundedly or dropping work. In request paths it appears as bounded queues with blocking/rejecting producers, TCP flow control, HTTP/2 flow-control windows, reactive-streams demand signalling, and concurrency limits propagated upstream. The core principle: every buffer between producer and consumer is finite, and when it fills, something explicit must happen — slow the producer, shed load, or spill to durable storage with eyes open.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A garden hose with a kink: pressure builds backward to the tap. If the tap ignores it, something bursts — in software, memory. Unbounded queues are the burst: a fast producer and slow consumer convert a rate mismatch into gigabytes of buffered messages and minutes of latency, then an OOM kill. Backpressure makes the mismatch visible at the producer, where the cheapest responses live: slow down, batch, shed low-priority work, or scale consumers.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Producer --&gt; [bounded buffer] --&gt; Consumer (slower)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Producer</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[bounded buffer]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Consumer (slower)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">full</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Backpressure signal: slow down / block / drop / spill to log</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Unbounded buffer = memory growth + stale work + OOM. Policy per stream.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Producer --&gt; [bounded buffer] --&gt; Consumer (slower)
                   | full
                   v
         Backpressure signal: slow down / block / drop / spill to log
-Unbounded buffer = memory growth + stale work + OOM. Policy per stream.</code></pre>
+Unbounded buffer = memory growth + stale work + OOM. Policy per stream.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Mechanisms by layer: TCP receive windows stop a sender when the receiver's buffer fills (but application-level queues behind the socket can still grow unboundedly if the app reads eagerly into memory). HTTP/2 and gRPC flow control credit-based windows per stream/connection. Reactive streams (Project Reactor, RxJava, Akka Streams) formalise demand: consumers request(n) items, producers must not exceed demand. Queue-based systems use bounded queues with producer blocking, rejection, or spill-to-disk policies; Kafka consumer lag is backpressure made visible, and producer rate limiting or partition scaling is the response. In request/response services, concurrency limits and load shedding are the backpressure signal, returned as fast 429/503s.</p>
 <p>Sizing buffers is latency arithmetic: a buffer of B items at consumer rate μ adds up to B/μ delay for the last item. A 100,000-message queue draining at 1,000/s means 100 s of added latency at full buffer — if the freshness budget is 5 s, the buffer should hold at most ~5,000 or producers must be throttled earlier. Little's Law again: in-flight = rate × latency, so bounding latency means bounding in-flight work end-to-end, not per hop. End-to-end backpressure chains matter: if the database slows, the service must slow its intake, and the gateway must shed — a single unbounded queue anywhere breaks the chain and hides the signal until it bursts.</p>
@@ -581,6 +604,17 @@ DB slows ─▶ service concurrency limit ─▶ gateway sheds ─▶ clients ba
 <p>The log is a durable, huge buffer, so producers rarely block; backpressure becomes consumer-lag management, retention sizing, and producer throttling when lag threatens freshness.</p>
 <p><strong>Q: What breaks backpressure chains in practice?</strong></p>
 <p>Thread pools with unbounded queues, fire-and-forget async calls, and retries that re-inject load. Audit every queue in the path for bounds and overflow policy.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Model one stage as a fluid queue. Let \(\lambda(t)\) be offered rate, \(\mu\) the sustainable service rate, and \(Q(t)\) queued items. Whenever the queue is non-empty, \(\frac{dQ}{dt} = \lambda(t) - \mu\); when it is empty, departures cannot exceed arrivals. Stability over any long window therefore requires average \(\lambda &lt; \mu\), not merely a large buffer: a buffer only buys time \(T_{fill} = B / (\lambda - \mu)\) before a sustained excess \(\lambda - \mu\) fills capacity \(B\). Credit-based flow control turns this into an invariant. If a consumer grants \(C\) credits and replenishes one credit per completed item, in-flight work satisfies \(N(t) \le C\) at all times, so by Little's law the queueing delay attributable to that stage is bounded by roughly \(C / \mu\). This is why HTTP/2 window size and reactive-streams <code>request(n)</code> are latency controls, not just memory controls: doubling credits doubles worst-case buffering delay at fixed throughput. Conversely, a credit pool smaller than the bandwidth-delay product, \(C &lt; \mu \cdot RTT_{feedback}\), starves the consumer, because credits return too slowly to keep it busy. The usable credit range is therefore bracketed on both sides.</p>
+<div class="math-display">\[T_{fill} = \frac{B}{\lambda - \mu}, \qquad \mu \cdot RTT_{feedback} \;\lesssim\; C \;\lesssim\; \mu \cdot D_{max}\]</div>
+<p>Hypothetical sensitivity example, distinct from the ingestion case above: a video-transcoding gateway accepts jobs at \(900\) jobs/min while workers finish \(600\)/min during a codec regression. With \(B = 3{,}000\) queued jobs, \(T_{fill} = 3000 / 300 = 10\) minutes of grace, and the last admitted job waits about \(3000/600 = 5\) minutes before starting. If the product promises start within \(2\) minutes, then \(C \le 600 \times 2 = 1{,}200\) credits is the honest cap, and \(1{,}800\) of those buffer slots should never have existed. Now vary the regression: at \(\mu = 300\)/min, the same \(1{,}200\) credits imply a \(4\)-minute wait, so a static credit pool silently breaks the promise when service rate halves. A delay-based controller that sheds when measured queueing delay exceeds \(2\) minutes adapts, whereas a count-based limit does not. If instead \(\lambda\) spikes to \(1{,}800\)/min for only \(90\) seconds with \(\mu\) healthy at \(600\)/min, excess volume is \((1800-600) \times 1.5 = 1{,}800\) jobs; absorbing that burst inside the \(2\)-minute promise is impossible, so some jobs must be rejected or deferred to a durable backlog with a different, explicitly longer promise.</p>
+<p>Edge cases concentrate where the signal is distorted. Head-of-line blocking: one slow stream consuming shared connection credits stalls unrelated streams unless credits are per-stream and per-tenant. Retry amplification: producers that respond to rejection with immediate retries raise \(\lambda\) precisely when \(\mu\) fell, so rejection without jittered backoff can convert backpressure into a self-sustaining overload. Priority inversion: a bounded queue filled with low-value batch jobs blocks interactive jobs behind them; separate queues or weighted admission per class are required, not one FIFO. Feedback delay: if the control loop's measurement lag approaches \(T_{fill}\), controllers oscillate between over-admission and starvation. Finally, spill-to-log is not free backpressure removal; it moves \(Q(t)\) to retention, and if consumer lag grows past retention, data loss replaces rejection.</p>
+<p>Decision rules: size every buffer from a delay budget, \(B \le \mu_{p10} \cdot D_{max}\), using a degraded service rate rather than peak; alarm when queueing delay, not depth, exceeds \(50\%\) of \(D_{max}\) for \(5\) minutes. Set credits at least \(\mu \cdot RTT_{feedback}\) plus \(20\%\) headroom, and no more than the delay cap. Reject fast, within \(10\) ms, with <code>Retry-After</code> plus jitter guidance, once predicted wait exceeds the promise; never accept work you already know will miss its deadline. Reserve at least \(10\%\) of admission capacity for interactive traffic separate from batch. Treat sustained \(\lambda &gt; 0.85\mu\) for \(15\) minutes as a scaling or shedding trigger, because queueing delay grows hyperbolically as utilisation approaches \(1\).</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://datatracker.ietf.org/doc/html/rfc9113">RFC 9113: HTTP/2</a></li>
+<li><a href="https://www.reactive-streams.org/">Reactive Streams specification</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Finite buffers everywhere; full buffer must trigger an explicit policy.</li>
@@ -590,7 +624,7 @@ DB slows ─▶ service concurrency limit ─▶ gateway sheds ─▶ clients ba
 <li>Consumer lag and drop rates are first-class health signals.</li>
 </ul></article><nav class='pager'><a href='0060-load-shedding-and-admission-control.html'>&larr; Load shedding and admission control</a><a class='next' href='0062-thundering-herd-and-request-coalescing.html'>Thundering herd and request coalescing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

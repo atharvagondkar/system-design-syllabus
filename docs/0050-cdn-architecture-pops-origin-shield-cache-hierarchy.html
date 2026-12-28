@@ -4,6 +4,9 @@
 <title>CDN architecture: PoPs, origin shield, cache hierarchy · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,46 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cdn-architecture-pops-origin-shield-cache-hierarchy">CDN architecture: PoPs, origin shield, cache hierarchy</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>CDN architecture: PoPs, origin shield, cache hierarchy</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,769 words · ~9 min read</div><article><h1 id="cdn-architecture-pops-origin-shield-cache-hierarchy">CDN architecture: PoPs, origin shield, cache hierarchy</h1>
 <h2 id="definition">Definition</h2>
 <p>A content delivery network is a globally distributed cache tier: points of presence (PoPs) near users serve content from edge caches, fetching misses from regional mid-tier caches or an origin shield, which in turn fetches from the origin servers. The hierarchy exists to maximise cache hit ratio and minimise origin load and user latency simultaneously: edges are numerous and close but small, shields are fewer and larger, and the origin sees only the aggregated miss stream of the whole network rather than per-user demand.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Think of a library system: neighbourhood branches (edge PoPs) hold popular books close to readers, a central warehouse (origin shield) holds everything and restocks branches, and the publisher (origin) only ships to the warehouse. Without the warehouse, every branch ordering the same new book hammers the publisher simultaneously. The shield's job is request collapsing at global scale — turning thousands of edge misses for the same object into one origin fetch.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>User --&gt; Edge PoP cache --miss--&gt; Origin shield --miss--&gt; Origin
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">User</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">Edge PoP cache --miss</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">Origin shield --miss</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">Origin</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">hit: near user | collapsing: many | truth</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">v v edge misses</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">1 v</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">response regional cache app + DB</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Origin load = user rate x (1-edge hit) x (1-shield hit)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>User --&gt; Edge PoP cache --miss--&gt; Origin shield --miss--&gt; Origin
             | hit: near user        | collapsing: many     | truth
             v                       v edge misses -&gt; 1     v
          response                regional cache        app + DB
-Origin load = user rate x (1-edge hit) x (1-shield hit)</code></pre>
+Origin load = user rate x (1-edge hit) x (1-shield hit)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Hit ratio maths drives the design. If edge hit ratio is 90% and shield hit ratio on the remaining misses is 80%, origin sees 2% of user requests: at a hypothetical 1 million requests/s, that is 20,000 origin requests/s instead of 100,000 without a shield. Bandwidth tells the same story: serving 95% of bytes from edge reduces origin egress — often the dominant cost — by 20×. Cacheability is the lever: static assets, images, video segments, and even HTML with short TTLs and stale-while-revalidate can be cached; personalised responses need cache-key design (vary on the right headers, strip cookies) or edge-side includes/fragment caching to separate cacheable shell from private fragments.</p>
 <p>PoP placement trades latency against hit ratio: more, smaller PoPs put content closer to users (often single-digit to tens of milliseconds, geography-dependent) but each holds less, so long-tail objects miss more often; fewer, larger PoPs raise hit ratio but add network distance. Tiered caching resolves the tension — small edges for latency, big shields for hit ratio. Anycast or DNS steering sends users to a PoP, and the CDN's private backbone often beats public internet paths between PoP and origin, so even cache misses can be faster via CDN than direct. TLS termination at the edge with session resumption and HTTP/3 further cut connection setup for distant users.</p>
@@ -579,6 +611,18 @@ latency_edge ≈ RTT(user, PoP) vs RTT(user, origin region)</code></pre>
 <p>Tag/surrogate-key purging for related objects, short TTLs with stale-while-revalidate for freshness, and versioned URLs for immutable assets so purging is rarely needed.</p>
 <p><strong>Q: What origin capacity should you provision behind a CDN?</strong></p>
 <p>For the miss stream at realistic worst-case hit ratio, including a cold-cache or purge event — not for average hit ratio. Shield and collapsing determine how bad that worst case is.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Cache hierarchy design is governed by how hit ratios compound and by which requests remain. If the edge serves fraction \(h_e\) of requests and the shield serves fraction \(h_s\) of edge misses, origin request rate is the user rate multiplied by \((1-h_e)(1-h_s)\). The multiplication is powerful but asymmetric: improving edge hit ratio from 90% to 95% halves edge misses, while the same absolute improvement at the shield applies only to the already-filtered stream. Byte hit ratio must be tracked separately from request hit ratio, because a small number of large objects can dominate egress cost while barely affecting request counts, and vice versa for tiny API responses. Object popularity usually follows a skewed distribution, so a modest edge cache captures most requests; the long tail is exactly what the shield exists to aggregate across PoPs.</p>
+<div class="math-display">\[\lambda_{origin} = \lambda_{user}(1-h_e)(1-h_s), \qquad \text{origin egress} \approx \text{user egress} \times (1 - h_{bytes})\]</div>
+<p>Request collapsing changes the origin's view of a miss storm. Without collapsing, an object expiring while \(k\) edge PoPs hold it can generate up to \(k\) near-simultaneous origin fetches; with collapsing at the shield, those become one fetch and \(k-1\) waiters. The waiters trade latency for origin protection, so collapsing windows and stale-while-revalidate policies decide whether users wait, receive slightly stale content, or trigger duplicate fetches. Cache-key design is the other multiplier: every unnecessary varying header or cookie fragment splits one logical object into many cached variants, dividing effective hit ratio. A key that varies on a session cookie can reduce a shared asset's hit ratio to near zero while every dashboard still shows the object as cacheable.</p>
+<p><strong>Hypothetical sensitivity analysis.</strong> Suppose user traffic is 800,000 requests per second, edge hit ratio is 92%, and shield hit ratio on misses is 75%, so origin sees \(800{,}000 \times 0.08 \times 0.25 = 16{,}000\) requests per second. A deploy that accidentally adds a per-user query parameter to asset URLs drops edge hit ratio to 70%; origin load becomes \(800{,}000 \times 0.30 \times 0.25 = 60{,}000\) requests per second, nearly four times higher with no change in user traffic. If the shield is bypassed during the same incident, origin load reaches 240,000 requests per second and a fleet provisioned for 20,000 collapses, which is why origin capacity should be planned against a degraded hit-ratio scenario rather than the average. Sensitivity to TTL runs through popularity: doubling TTL for a stable asset mainly helps long-tail objects at small PoPs, while for a rapidly changing object it mostly increases staleness and purge dependence.</p>
+<p>Edge cases include personalised content cached under a shared key, which is a data-leak incident rather than a performance bug; origin servers reachable directly, bypassing shield protection; purge storms that evict popular objects everywhere at once; and negative caching of error responses that keeps serving failures after the origin recovers. Geographic placement has its own tail: more PoPs reduce user latency but fragment caches, so hit ratio per PoP falls unless the shield tier compensates. TLS termination at the edge, HTTP/3, and connection reuse to origin help even uncacheable traffic, but they make the CDN part of the trusted path for private data.</p>
+<p>Decision rules: provision origin for a stated worst-case hit ratio, including cold-cache and purge events, and protect it with shield-only access and request collapsing. Audit cache keys so they vary only on inputs that change the response, and strip cookies for shared assets. Track request and byte hit ratios per content class, alerting on the class whose hit ratio moves, not only on the aggregate. Use versioned URLs for immutable assets, tag-based purging for related objects, and stale-while-revalidate or stale-if-error where bounded staleness beats origin load. Choose PoP count and shield topology together, since edge proximity without aggregation merely relocates the miss storm.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc9111">RFC 9111: HTTP Caching</a></li>
+<li><a href="https://developers.cloudflare.com/cache/how-to/tiered-cache/">Cloudflare Tiered Cache documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Edge = latency, shield = hit ratio + origin protection, origin = truth.</li>
@@ -588,7 +632,7 @@ latency_edge ≈ RTT(user, PoP) vs RTT(user, origin region)</code></pre>
 <li>Purge by tag, version immutable assets, serve stale on origin error.</li>
 </ul></article><nav class='pager'><a href='0049-sticky-sessions-and-their-costs.html'>&larr; Sticky sessions and their costs</a><a class='next' href='0051-cdn-cache-keys-ttls-and-stale-while-revalidate.html'>CDN cache keys, TTLs and stale-while-revalidate &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

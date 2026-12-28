@@ -4,6 +4,9 @@
 <title>Redis data structures for system design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="redis-data-structures-for-system-design">Redis data structures for system design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Redis data structures for system design</span></nav><div class='page-meta'>4 · Caching · 1,688 words · ~8 min read</div><article><h1 id="redis-data-structures-for-system-design">Redis data structures for system design</h1>
 <h2 id="definition">Definition</h2>
 <p>Redis is an in-memory data-structure server: beyond string key-value pairs it offers hashes, lists, sets, sorted sets, bitmaps, HyperLogLog, streams, and geospatial indexes, each with atomic operations executed server-side. For system design, the value is choosing the structure that makes the operation O(1) or O(log N) in one round-trip instead of shipping data to the application: sorted sets for leaderboards, streams for event logs with consumer groups, bitmaps for presence, HyperLogLog for approximate unique counts.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Redis is less a cache than a toolbox of shared, atomic data structures with network access. The design question shifts from 'where do I store this' to 'which structure makes my operation a single atomic step'. Counting unique visitors exactly needs a set per day; approximately needs 12 KB of HyperLogLog. A leaderboard maintained by application-side sorting is a race condition; a sorted set makes rank queries trivial and atomic.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>App --&gt; Redis (atomic ops, one round trip)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">App</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Redis (atomic ops, one round trip)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">String: INCR counter Hash: session fields</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Sorted set: ZINCRBY board List/Stream: queue, event log</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Set: unique visitors Bitmap/HLL: approx counts</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Lua/Functions: check-and-set atomically server-side</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>App --&gt; Redis (atomic ops, one round trip)
   String: INCR counter        Hash: session fields
   Sorted set: ZINCRBY board   List/Stream: queue, event log
   Set: unique visitors        Bitmap/HLL: approx counts
-  Lua/Functions: check-and-set atomically server-side</code></pre>
+  Lua/Functions: check-and-set atomically server-side</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Core structures and design uses: Strings (counters with INCR, cached blobs, distributed locks with SET NX PX); Hashes (objects with field-level updates, session data); Lists (queues with LPUSH/BRPOP, recent-activity feeds capped with LTRIM); Sets (unique members, set algebra SINTER/SUNION for mutual friends, tag indexes); Sorted sets (leaderboards ZADD/ZRANK/ZREVRANGE, priority queues, rate-limit sliding windows with timestamps as scores, delayed jobs); Bitmaps (daily active users per day as bits over user IDs, 1M users = 125 KB/day, BITOP for cohort intersections); HyperLogLog (unique counts with ~0.81% standard error in 12 KB regardless of cardinality); Streams (append-only log with consumer groups, pending-entry tracking, trimming — a lightweight Kafka for moderate scale); Geospatial (GEOADD/GEOSEARCH radius queries over sorted-set internals).</p>
 <p>Atomicity and scripting: single commands are atomic; MULTI/EXEC transactions queue commands without rollback; Lua scripts (EVAL) and Redis Functions execute atomically server-side for check-and-set patterns like token-bucket rate limiting or lock release with ownership verification. In Cluster mode, multi-key operations require keys in the same hash slot — hash tags {user:123} force co-location. Complexity awareness matters: O(N) commands (KEYS, SMEMBERS on huge sets, SUNION of large sets) block the single-threaded executor and stall all clients; use SCAN, SSCAN, and bounded ranges instead.</p>
@@ -583,6 +606,17 @@ App ─▶ Redis: SET lock NX PX 5000 / Lua release-if-owner</code></pre>
 <p>SET key token NX PX ttl; release via Lua comparing token; use fencing tokens downstream. Understand Redlock debate and clock/pause assumptions for correctness-critical locks.</p>
 <p><strong>Q: What blocks Redis and how do you avoid it?</strong></p>
 <p>Big O(N) commands, huge values, fork during persistence, and slow Lua scripts. Use SCAN family, bound ranges, monitor slowlog and latency doctor.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Each Redis structure is a bet on which operation must be atomic and what its complexity may depend on. Sorted sets maintain a hash table plus a skiplist, so membership is \(O(1)\) while rank and range operations cost \(O(\log N + M)\) for \(M\) returned members; that is why fetching the top 50 stays cheap as membership grows, but returning 500,000 members is expensive regardless of \(N\). HyperLogLog replaces exact counting with register maxima: with \(2^p\) registers the relative standard error is about \(1.04/\sqrt{2^p}\), and Redis's fixed configuration yields roughly 0.81% error in 12 KB, independent of cardinality — the derivation explains both the magic and the floor: error cannot be tuned down without more registers. Bitmaps trade the opposite way, costing exactly one bit per possible ID whether or not that user exists, so they win when ID space is dense and lose when IDs are sparse 64-bit values. Streams separate appending from consumption: consumer groups track a last-delivered ID plus a pending-entries list, giving at-least-once delivery whose redelivery cost depends on how promptly consumers acknowledge.</p>
+<div class="math-display">\[\sigma_{HLL} \approx \frac{1.04}{\sqrt{2^p}}, \qquad \text{bitmap bytes} = \frac{\text{ID space}}{8}, \qquad \text{sorted-set range} = O(\log N + M)\]</div>
+<p>Hypothetical second example: a music service tracks listening streaks and a weekly chart. Exact daily listeners per artist as sets would cost, hypothetically, 40 bytes per member; an artist with 8 million daily listeners needs about 320 MB for one day, and a thousand such artists is untenable. HyperLogLog per artist per day costs 12 KB, so a thousand artists cost 12 MB, with counts accurate to about \(\pm 0.81\%\) — fine for charts, wrong for royalty payouts. Sensitivity flips the choice at small scale: an indie artist with 500 listeners costs about 20 KB as an exact set, comparable to the HyperLogLog, while also answering membership questions the sketch cannot. The chart itself is a sorted set updated 30,000 times/s; each update is \(O(\log N)\), trivial, but a naive full-chart export returning all members nightly is an \(O(N)\) blocking operation that should be paged with range scans in batches.</p>
+<p>Edge cases are mostly complexity and encoding cliffs. Small hashes and lists use compact listpack encoding until entry-count or value-size thresholds are crossed, after which memory per element jumps; a session hash that grows past the threshold can double its footprint overnight as fields are added. <code>HGETALL</code> on a hash with a million fields, <code>SMEMBERS</code> on a huge set, or a Lua script looping over a large structure blocks the single-threaded executor for every client, turning one structure choice into a fleet-wide latency incident. Sorted-set scores are double-precision floats, so integer counters above \(2^{53}\) lose exactness and timestamps-as-scores need care with ties. Stream trimming by length can delete entries a slow consumer group has not yet read, silently breaking at-least-once expectations. Hash tags force co-location for multi-key atomicity but concentrate a whale tenant's structures onto one slot.</p>
+<p>Decision rules: choose the structure by the atomic operation, not the storage shape — if the design needs rank, use a sorted set; membership plus algebra, a set; approximate cardinality only, HyperLogLog; dense-ID cohorts, bitmaps. Require any command returning unbounded results to be replaced by a bounded range or scan with batch sizes in the hundreds. Budget memory from measured per-element cost at production cardinality, and re-measure after encoding thresholds. Use Lua or Functions only for short check-and-set logic, keeping script runtime well under a millisecond. If a structure's single-key size would exceed roughly 100 MB or its update rate a quarter of node capacity, shard it by tenant, region or time bucket before launch rather than after the first hot-key incident.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+<li><a href="https://redis.io/commands/">Redis commands</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Pick the structure that makes the operation atomic and O(1)/O(log N).</li>
@@ -592,7 +626,7 @@ App ─▶ Redis: SET lock NX PX 5000 / Lua release-if-owner</code></pre>
 <li>Avoid O(N) commands; set TTLs, maxmemory, eviction deliberately.</li>
 </ul></article><nav class='pager'><a href='0073-hot-keys-in-distributed-caches.html'>&larr; Hot keys in distributed caches</a><a class='next' href='0075-redis-persistence-rdb-vs-aof-and-eviction-config.html'>Redis persistence: RDB vs AOF and eviction config &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

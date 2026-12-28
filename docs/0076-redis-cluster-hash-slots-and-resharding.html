@@ -4,6 +4,9 @@
 <title>Redis Cluster: hash slots and resharding · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,36 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="redis-cluster-hash-slots-and-resharding">Redis Cluster: hash slots and resharding</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Redis Cluster: hash slots and resharding</span></nav><div class='page-meta'>4 · Caching · 1,758 words · ~9 min read</div><article><h1 id="redis-cluster-hash-slots-and-resharding">Redis Cluster: hash slots and resharding</h1>
 <h2 id="definition">Definition</h2>
 <p>Redis Cluster shards data across nodes using 16,384 hash slots: each key maps to a slot via CRC16(key) mod 16384, and slots are assigned to primary nodes, each optionally with replicas for failover. Clients that are cluster-aware cache the slot-to-node map and route commands directly, following MOVED/ASK redirections when the map changes. Resharding moves slots (and their keys) between nodes online. Hash tags — {tag} inside a key — force related keys into the same slot so multi-key operations and transactions work.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Think of 16,384 numbered pigeonholes distributed among post offices. Every letter's pigeonhole number is computed from its address, so any clerk can route it without a central directory — but the directory of which office holds which pigeonholes must stay consistent, and moving pigeonholes between offices while mail keeps arriving is the operational art. The fixed slot count is the key design choice: slots, not keys, are the unit of assignment and migration, so rebalancing moves slot ranges rather than rehashing the world.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Key --CRC16(key) mod 16384--&gt; hash slot --&gt; primary node (+replicas)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Key --CRC16(key) mod 16384</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">hash slot</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">primary node (+replicas)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">slots 0-5460: Node A 5461-10922: Node B 10923-16383: Node C</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Client caches slot map; MOVED/ASK redirects on resharding.</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Hash tags {user:1}: related keys share a slot for multi-key ops.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Key --CRC16(key) mod 16384--&gt; hash slot --&gt; primary node (+replicas)
   slots 0-5460: Node A    5461-10922: Node B    10923-16383: Node C
 Client caches slot map; MOVED/ASK redirects on resharding.
-Hash tags {user:1}: related keys share a slot for multi-key ops.</code></pre>
+Hash tags {user:1}: related keys share a slot for multi-key ops.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Slot maths: 16,384 slots across N primaries gives each about 16384/N slots; with 3 primaries about 5,461 each, with 100 primaries about 164 each. The slot count bounds useful cluster size (beyond a few hundred primaries, slot granularity and gossip overhead dominate; Redis documentation suggests up to ~1,000 nodes). Key distribution quality depends on CRC16 over key names — well-distributed for varied keys, but hash tags deliberately concentrate related keys, and a single hot key still pins to one slot/node regardless of cluster size. Multi-key commands, transactions, and Lua scripts require all keys in one slot, hence hash tags like {user:123}:profile and {user:123}:cart.</p>
 <p>Resharding moves slots from source to target: target imports the slot, source migrates keys in batches (MIGRATE), clients receive ASK redirections for keys already moved during transition, and finally the slot assignment flips cluster-wide with MOVED redirections updating client maps. Done well it is online with brief per-key pauses; done carelessly (huge values, hot slots) it causes latency spikes. Adding a node means resharding slots onto it; removing means emptying it first. Failover: replicas monitor primaries via gossip; on failure, a replica is promoted by election among primaries, and clients update slot maps via MOVED errors — brief write unavailability and possible loss of recently acknowledged writes are inherent to asynchronous replication.</p>
@@ -580,6 +603,17 @@ Reshard: slot 5798 B ──migrate keys, ASK redirects──▶ primary D, then 
 <p>Sentinel gives HA for a single-primary dataset that fits one node; Cluster adds sharding for datasets/throughput beyond one node, with multi-key restrictions.</p>
 <p><strong>Q: How do you add capacity safely?</strong></p>
 <p>Add nodes, reshard slots gradually with throttling, monitor per-node latency/memory skew, verify client redirection handling, and keep replicas balanced across AZs.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The fixed slot count is a compromise between balance granularity and gossip cost. With \(S = 16{,}384\) slots shared among \(N\) primaries, the finest rebalancing step is one slot, so the best achievable balance has residual imbalance of order \(N/S\) of total data; at \(N = 100\) primaries each holds about 164 slots and moving one slot shifts roughly 0.6% of a node's data, while at \(N = 1{,}000\) each holds about 16 slots and a single slot is over 6% of a node, making fine balance impossible. Slot assignment is also the unit of failure detection and failover: a replica promotes for a whole slot range, so data at risk from asynchronous replication is the write volume of those slots during the replication lag window. Key-to-slot mapping via CRC16 is uniform only if key names are varied; the effective load of a slot is the sum of its keys' popularity, so slot count balance does not guarantee load balance under Zipfian access — a slot containing several hot keys stays hot however evenly slots are counted.</p>
+<div class="math-display">\[\text{slots per primary} \approx \frac{16{,}384}{N}, \qquad \text{rebalance granularity} \approx \frac{N}{16{,}384}, \qquad \text{slot load} = \sum_{k \in slot} \lambda_k\]</div>
+<p>Hypothetical second example: a cluster of 9 primaries holds 270 GB, about 30 GB and 1,820 slots each, and one primary runs at 85% CPU while peers sit near 45% because several hot keys hash into its slots. Sensitivity analysis shows why generic resharding disappoints: moving 300 slots away cuts its memory by about 5 GB but, if the hot keys remain, CPU barely moves; the correct move is identifying the specific hot slots and migrating those, or replicating the hot keys themselves. Contrast growth-driven resharding: adding 3 primaries means each existing node sheds about a quarter of its slots, roughly 7.5 GB per node, and at a throttled 40 MB/s migration rate that is about three minutes of key transfer per source, during which ASK redirects add a round trip for migrating keys. If values are large, migration time scales with bytes; if keys are tiny and numerous, per-key MIGRATE overhead dominates and batching matters more than bandwidth.</p>
+<p>Edge cases concentrate on clients and topology. A client with a stale slot map after failover receives MOVED errors; well-behaved clients refresh and retry, but retry without backoff during a partition turns redirection into a self-inflicted load spike. Hash tags that embed a low-cardinality field, such as a country code, collapse a large fraction of the keyspace into a few slots, silently defeating sharding while slot counts look balanced. Resharding a slot containing a very large value can block migration and spike latency on both source and target. Minority partitions raise the classic trade-off: a primary cut off from the majority may keep accepting writes until it notices, and those writes are lost when the partition heals and the promoted replica wins. Announced-address misconfiguration in containers makes nodes redirect clients to unreachable IPs, an outage that looks like a cluster failure but is pure configuration.</p>
+<p>Decision rules: keep primaries in the range where slots per node stay in the hundreds — roughly 10 to 100 primaries for most workloads — and treat hundreds of primaries as a signal to reconsider key design or use a proxy tier. Monitor load skew per node and per slot, not just slot counts; investigate max-to-mean CPU above about 1.5. Throttle resharding so migration traffic stays a small fraction of node bandwidth, reshard during low-traffic windows, and verify client MOVED/ASK handling in staging before any production move. Use hash tags only at entity granularity, and audit the largest tags by memory and ops. Place replicas in different availability zones from primaries, and state explicitly in design docs that failover may lose the last replication-lag window of acknowledged writes; if that is unacceptable, Redis Cluster is the wrong store for that data.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+<li><a href="https://aws.amazon.com/elasticache/">Amazon ElastiCache</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>16,384 slots; slot = CRC16(key) mod 16384; slots are the migration unit.</li>
@@ -589,7 +623,7 @@ Reshard: slot 5798 B ──migrate keys, ASK redirects──▶ primary D, then 
 <li>Hot keys still pin to one node; cluster scale does not fix skew.</li>
 </ul></article><nav class='pager'><a href='0075-redis-persistence-rdb-vs-aof-and-eviction-config.html'>&larr; Redis persistence: RDB vs AOF and eviction config</a><a class='next' href='0077-memcached-vs-redis-trade-offs.html'>Memcached vs Redis trade-offs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

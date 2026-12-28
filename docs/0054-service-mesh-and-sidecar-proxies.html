@@ -4,6 +4,9 @@
 <title>Service mesh and sidecar proxies · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,44 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="service-mesh-and-sidecar-proxies">Service mesh and sidecar proxies</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>Service mesh and sidecar proxies</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,835 words · ~9 min read</div><article><h1 id="service-mesh-and-sidecar-proxies">Service mesh and sidecar proxies</h1>
 <h2 id="definition">Definition</h2>
 <p>A service mesh is an infrastructure layer that moves service-to-service communication concerns — mutual TLS, retries, timeouts, circuit breaking, load balancing, traffic splitting, and telemetry — out of application code into proxies deployed alongside each service. In the sidecar model (Istio/Envoy, Linkerd), every pod gets a proxy container intercepting inbound and outbound traffic; a control plane distributes configuration, certificates, and policy to all proxies. Ambient/sidecarless models (Istio ambient, Cilium) move some functions to per-node proxies to cut overhead.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Without a mesh, every service team reimplements the same networking plumbing in every language — like every house generating its own electricity with its own wiring standards. The mesh is the grid: uniform, centrally managed, observable. The cost is also grid-like: another layer that can fail, consume resources in every pod, and confuse debugging when a request's behaviour is decided by proxy configuration rather than visible code. Meshes pay off at organisational scale, not for three services.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Service A --&gt; [sidecar proxy] ==mTLS==&gt; [sidecar proxy] --&gt; Service B
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="44" text-anchor="middle">Service A</text>
+<line class="dg-arrow" x1="184" y1="39" x2="232" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="50" rx="10"/>
+<text class="dg-text" x="319" y="35" text-anchor="middle">[sidecar proxy]</text>
+<text class="dg-text" x="319" y="52" text-anchor="middle">==mTLS=</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="44" text-anchor="middle">[sidecar proxy]</text>
+<line class="dg-arrow" x1="628" y1="39" x2="676" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="44" text-anchor="middle">Service B</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="132" text-anchor="middle">Control plane</text>
+<line class="dg-arrow" x1="406" y1="128" x2="454" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="132" text-anchor="middle">config: routes, retries, policy, certs</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">Data plane (sidecars): traffic mgmt, telemetry, security per hop.</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Cost: extra hop latency + CPU per pod; ambient mode removes sidecar.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Service A --&gt; [sidecar proxy] ==mTLS==&gt; [sidecar proxy] --&gt; Service B
                     ^                            ^
 Control plane ------+-- config: routes, retries, policy, certs
 Data plane (sidecars): traffic mgmt, telemetry, security per hop.
-Cost: extra hop latency + CPU per pod; ambient mode removes sidecar.</code></pre>
+Cost: extra hop latency + CPU per pod; ambient mode removes sidecar.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Data plane mechanics: traffic is redirected (iptables/eBPF) through the sidecar, which terminates mTLS from peers, applies routing rules (weights for canary, header-based routing), enforces retries/timeouts/circuit breaking, balances across endpoints with outlier detection, and emits metrics/traces with consistent labels. Identity is cryptographic: SPIFFE-style workload identities in certificates, rotated automatically by the control plane, enabling authorisation policy like 'only checkout may call payments' enforced at the proxy regardless of application bugs. This uniform mTLS-everywhere is often the primary adoption driver for compliance.</p>
 <p>Costs are measurable. Each hop adds proxy processing — typically 0.5–3 ms latency and meaningful CPU/memory per pod; a sidecar requesting 100–500 MB RAM across 1,000 pods is 100–500 GB of fleet memory for plumbing. Two proxies per hop (source and destination sidecars) double the tax. Operational complexity is real: control-plane upgrades, config debugging (why did this route 503?), and version skew between sidecars. Ambient mode and eBPF-based meshes reduce per-pod overhead by sharing node-level proxies, trading some isolation granularity.</p>
@@ -580,6 +610,29 @@ control plane: config + certs + policy; data plane: Envoy/Linkerd proxies</code>
 <p>Sidecars isolate per pod but cost RAM/CPU per pod; ambient shares node-level proxies (ztunnel) with optional waypoint proxies for L7 policy, cutting overhead at some granularity cost.</p>
 <p><strong>Q: What is the mesh's blast radius?</strong></p>
 <p>A bad global policy or control-plane bug can affect all service communication. Mitigate with staged config rollout, policy testing in CI, and keeping the data plane running on last-known config if the control plane dies.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-and-capacity-derivation">Mechanism and capacity derivation</h3>
+<p>Mesh overhead compounds along the call graph, so derive it per user request, not per hop. If a request traverses \(H\) service hops and each hop passes through two sidecars (source and destination) each adding processing latency \(s\) and CPU cost, added latency is about \(2Hs\) and added CPU is \(2H\) times the per-proxy cost of TLS, policy checks, and telemetry emission. Latency percentiles compound worse than means: if each sidecar adds a p99 spike independently with small probability, the chance that at least one of \(2H\) proxies spikes on a given request grows toward \(1-(1-p)^{2H}\), so deep call graphs feel mesh tail latency even when median overhead looks trivial. Memory overhead is simpler and often decisive: fleet RAM consumed by sidecars is pod count times per-sidecar resident memory, and because requests (not usage) determine scheduling, an over-provisioned sidecar request strands node capacity even if the proxy idles.</p>
+<p>The control plane has its own scaling law. Configuration state — endpoints, clusters, routes, policies — grows with services and instances, and naive full-mesh distribution pushes every service's endpoints to every proxy, making total pushed state grow roughly as the product of proxies and endpoints. Scoping (only send a proxy the upstreams its workload actually calls) converts that product into something closer to the call graph's edge count. Certificate issuance is another rate: with short-lived workload certificates, the control plane signs pod-count certificates per rotation interval, so rotation period and fleet size jointly set signing load and the blast radius of a control-plane outage — proxies keep working on last-known config and unexpired certificates, which means the mesh degrades on a timer set by certificate lifetime.</p>
+<div class="math-display">\[\Delta L \approx 2Hs, \qquad M_{\text{fleet}} = P \times m_{\text{sidecar}}, \qquad \sum_{\text{hops}} (\text{attempts} \times T_{\text{attempt}}) \leq T_{\text{deadline}}\]</div>
+<p>Retry and timeout policy in the mesh obeys a budget equation: the sum over hops of (attempts \(\times\) per-attempt timeout) along the critical path must fit inside the caller's deadline, or the mesh will diligently retry work whose answer can no longer be used.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-analysis">Second worked example (hypothetical sensitivity analysis)</h3>
+<p>Hypothetical: 3,000 pods run sidecars requesting 256 MiB each, reserving about 768 GiB fleet-wide; measured resident use is 90 MiB, so roughly 500 GiB is stranded by requests alone — capacity that could run hundreds of application pods. Right-sizing requests to 128 MiB halves the reservation with no behaviour change. Latency sensitivity: with \(H = 6\) hops and \(s = 0.7\) ms median per sidecar, median added latency is about \(2 \times 6 \times 0.7 \approx 8.4\) ms, acceptable inside a 300 ms budget; but if one hop's sidecar is CPU-throttled by a tight limit, its \(s\) can jump to 10 ms under load, and that single hop adds 20 ms while dashboards blame the destination service. Ambient mode changes the memory term fundamentally — per-node proxies amortise over all pods on the node — while keeping the per-hop latency term similar, which is why the sidecar-versus-ambient decision is mostly a memory and isolation decision, not a latency one.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Traffic that bypasses the sidecar breaks every guarantee silently: jobs that start before the proxy is ready, UDP and DNS paths that interception rules miss, and pods using host networking all communicate outside policy. Certificate expiry is the mesh's scheduled outage — if the control plane is down longer than certificate lifetime, mTLS begins failing fleet-wide, so expiry must be alarmed as a countdown, not discovered as errors. Version skew during upgrades means proxies of two generations must interoperate; a policy feature understood by only one generation can blackhole traffic for upgraded pods. Finally, mesh-wide policy is a fleet-wide blast radius: an authorisation policy typo can deny a critical path everywhere at once, which is why policy needs staged rollout by namespace with automatic rollback, exactly like code.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<ul>
+<li>Adopt when uniformity needs (mTLS coverage, policy, telemetry) across many services outweigh a measured per-hop tax; pilot on one namespace and publish the tax numbers.</li>
+<li>Budget sidecar requests from measured resident memory plus headroom, and alert on CPU throttling of proxies separately from applications.</li>
+<li>Scope configuration distribution to actual call-graph edges once fleet size makes full-mesh pushes visible in control-plane CPU.</li>
+<li>Set retry/timeout policy so worst-case attempts along any path fit the end-to-end deadline; default mesh retries off for non-idempotent routes.</li>
+<li>Alarm on certificate time-to-expiry and control-plane config staleness as first-class SLOs.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://istio.io/latest/docs/concepts/what-is-istio/">Istio: What is Istio?</a></li>
+<li><a href="https://spiffe.io/docs/latest/spiffe-about/overview/">SPIFFE: Overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Mesh = sidecar/node proxies + control plane for mTLS, traffic policy, telemetry.</li>
@@ -589,7 +642,7 @@ control plane: config + certs + policy; data plane: Envoy/Linkerd proxies</code>
 <li>Operate config like code: canary, test, and plan control-plane failure.</li>
 </ul></article><nav class='pager'><a href='0053-reverse-proxy-vs-forward-proxy.html'>&larr; Reverse proxy vs forward proxy</a><a class='next' href='0055-rate-limiting-algorithms-token-bucket-leaky-bucket-fixed-sliding-window.html'>Rate limiting algorithms: token bucket, leaky bucket, fixed/sliding window &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-and-capacity-derivation'>Mechanism and capacity derivation</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-analysis'>Second worked example (hypothetical sensitivity analysis)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

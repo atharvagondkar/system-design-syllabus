@@ -4,6 +4,9 @@
 <title>CDN cache keys, TTLs and stale-while-revalidate · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,46 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cdn-cache-keys-ttls-and-stale-while-revalidate">CDN cache keys, TTLs and stale-while-revalidate</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>CDN cache keys, TTLs and stale-while-revalidate</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,949 words · ~10 min read</div><article><h1 id="cdn-cache-keys-ttls-and-stale-while-revalidate">CDN cache keys, TTLs and stale-while-revalidate</h1>
 <h2 id="definition">Definition</h2>
 <p>A CDN cache key is the normalised identity under which a response is stored and looked up — typically scheme, host, path, and selected query parameters and headers. Two requests with the same key share a cached response; differing keys are different objects. TTLs (Cache-Control max-age/s-maxage) bound how long a stored response is fresh, and stale-while-revalidate (SWR) permits serving a stale response for a defined window while asynchronously refreshing it, trading bounded staleness for latency and origin protection.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The cache key is the label on a warehouse shelf. Too coarse a label and customers receive each other's parcels; too fine and every parcel gets its own shelf, so nothing is ever found twice. Most CDN incidents and most disappointing hit ratios are labelling problems: a tracking parameter in every URL fragmenting the cache, or a cookie that should have partitioned responses being ignored. TTL and SWR then decide how long the shelf contents can be trusted before someone checks the warehouse again.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Request URL + headers/cookies --&gt; cache key (normalised?)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Request URL + headers/cookies</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">cache key (normalised?)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">key hit + fresh</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">serve from edge</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">key hit + stale (SWR)</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">serve stale, revalidate in background</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="290" text-anchor="middle">key miss / purge</text>
+<line class="dg-arrow" x1="406" y1="286" x2="454" y2="286" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="266" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="290" text-anchor="middle">fetch origin, store with TTL</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Wrong key (cookie in key, or missing) = no hits, or leaked data.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Request URL + headers/cookies --&gt; cache key (normalised?)
    key hit + fresh        -&gt; serve from edge
    key hit + stale (SWR)  -&gt; serve stale, revalidate in background
    key miss / purge       -&gt; fetch origin, store with TTL
-Wrong key (cookie in key, or missing) = no hits, or leaked data.</code></pre>
+Wrong key (cookie in key, or missing) = no hits, or leaked data.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Key design starts from variance: include exactly the inputs that change the response. Query strings are the classic trap — utm_* marketing parameters, click IDs, and cache-busting tokens make every URL unique and destroy hit ratio, so CDNs allow query-parameter allowlists or sorting/normalisation. Headers named in Vary (Accept-Encoding, Accept-Language, sometimes User-Agent classes) multiply variants; each variant is a separate cached object with its own hit ratio, so varying on full User-Agent can fragment a popular object into thousands of cold copies. Cookies usually bypass cache entirely unless the CDN is configured to strip or selectively include them; getting this wrong in one direction kills hit ratio, in the other leaks personalised content.</p>
 <p>Freshness controls layer: browser TTL (max-age) versus shared-cache TTL (s-maxage), stale-while-revalidate=60 meaning serve stale up to 60 s past expiry while one background revalidation runs, and stale-if-error=86400 meaning serve stale for a day if origin errors. SWR converts expiry from a latency cliff (first request after TTL pays full origin latency, and under load many do) into a background refresh, and combined with request collapsing means origin sees roughly one revalidation per object per TTL window per shield. Effective staleness is TTL + SWR window in the worst case, which must fit the product's freshness budget — a price page might allow 30 s, a news homepage 60 s, an account balance zero.</p>
@@ -581,6 +613,29 @@ variants = product of Vary dimensions (each fragments hit ratio)</code></pre>
 <p>Cache the anonymous shell/fragments and fetch private fragments separately, or use short TTLs with per-user keys only where safe. Never share-cache private responses.</p>
 <p><strong>Q: Purge or short TTL for price changes?</strong></p>
 <p>Versioned URLs for assets, tag purge for known changes, short TTL+SWR as the safety net. Purge alone is not a freshness guarantee because propagation takes time.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-and-capacity-derivation">Mechanism and capacity derivation</h3>
+<p>Treat one shield (or one edge cache that actually shares stored objects) as the unit of analysis, because a global request rate is irrelevant if it is split across caches that never see each other's copies. Suppose a single cache key receives requests as a roughly Poisson stream at rate \(\lambda\) requests per second at that shield, and a stored copy stays fresh for \(T\) seconds. A miss starts a cycle: the first request fetches from origin, and during the following \(T\) seconds an expected \(\lambda T\) further requests hit. The expected number of requests per cycle is therefore \(1+\lambda T\), of which exactly one reaches origin, giving</p>
+<div class="math-display">\[\text{hit ratio} \approx \frac{\lambda T}{1+\lambda T}, \qquad \lambda_{\text{origin}} \approx \frac{\lambda}{1+\lambda T} \xrightarrow{\lambda T \gg 1} \frac{1}{T}.\]</div>
+<p>Two consequences follow that intuition often misses. First, origin load for a hot object is set by \(1/T\), not by user demand: doubling traffic to an already-hot object costs origin almost nothing, while halving \(T\) doubles revalidations. Second, hit ratio depends on the product \(\lambda T\) per key per shield, so anything that divides \(\lambda\) — more shields, more <code>Vary</code> variants, more surviving query parameters — hurts exactly as much as shortening the TTL. If a response varies over \(V\) roughly equally popular variants, each variant sees \(\lambda/V\), and the hit ratio becomes \((\lambda T/V)/(1+\lambda T/V)\). Fragmentation is therefore not a linear tax; near \(\lambda T \approx 1\) it pushes objects off the knee of the curve where most requests become misses.</p>
+<p>Stale-while-revalidate alters the latency distribution, not the freshness bound. Without SWR, the first request after expiry pays full origin latency and, absent collapsing, so do its contemporaries. With SWR window \(W\), that request is served the stale copy and triggers one background revalidation; subsequent requests are stale only for the revalidation duration \(d\), typically far less than \(W\). So the <em>expected</em> staleness of a served response is close to the age distribution within the TTL, while the <em>worst case</em> remains \(T+W\), reached only if revalidation keeps failing or is suppressed. Design reviews should quote both numbers: product promises bind the worst case, user experience reflects the expectation.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-analysis">Second worked example (hypothetical sensitivity analysis)</h3>
+<p>Hypothetical: a regional shield sees a catalogue object at \(\lambda = 2\) requests/s. With \(T = 30\) s, \(\lambda T = 60\), hit ratio is about \(60/61 \approx 98.4\%\), and origin sees roughly one fetch per 30 s. Now add <code>Vary: Accept-Language</code> with 25 languages of equal share: each variant has \(\lambda = 0.08\)/s, \(\lambda T = 2.4\), hit ratio falls to about \(71\%\), and origin fetches rise to \(25/30 \approx 0.83\)/s for this one object — a 25-fold increase caused purely by key design. Extending \(T\) to 300 s restores \(\lambda T = 24\) per variant and a hit ratio near \(96\%\), at the price of ten times the worst-case staleness. The sensitivity lesson: measure \(\lambda T\) per variant before debating TTLs, because a TTL change and a variant change are interchangeable in the formula but very different in product cost.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Normalisation bugs are correctness bugs. Query-parameter order, percent-encoding (<code>%2F</code> versus <code>/</code>), host casing, default ports, and trailing slashes must canonicalise identically at every tier, or the same object fragments silently; conversely, over-normalising — decoding a path segment that the origin treats as distinct — merges different objects and serves wrong content. <code>Vary: *</code> effectively disables reuse and usually signals an origin that does not understand its own variance. Responses carrying <code>Set-Cookie</code> are treated cautiously by many CDNs and may bypass or be stored per-cookie; either behaviour surprises teams that never tested with real cookies. Purges race with in-flight revalidations: a revalidation that started before a purge can write the old object back afterwards, so purge APIs need generation checks or a short post-purge TTL.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<ul>
+<li>Aim for \(\lambda T \geq 9\) per key per shield on objects you care about (about 90% hits); below \(\lambda T \approx 1\), caching is mostly overhead and origin protection must come from elsewhere.</li>
+<li>Budget staleness as \(T + W \leq\) the product's freshness promise, and set <code>stale-if-error</code> separately as an availability decision with alerting attached.</li>
+<li>Allowlist query parameters explicitly; default-deny unknown parameters in the key, and audit top keys by cardinality weekly.</li>
+<li>Never vary on a header whose cardinality you have not measured; bucket user agents and languages into a few classes first.</li>
+<li>Cache 404s briefly, 5xx almost never, and treat any <code>private</code>/<code>no-store</code> response as untouchable regardless of hit-ratio pressure.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc9111.html">RFC 9111: HTTP Caching</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc5861.html">RFC 5861: HTTP Cache-Control Extensions for Stale Content</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Cache key = normalised identity; include exactly what changes the response.</li>
@@ -590,7 +645,7 @@ variants = product of Vary dimensions (each fragments hit ratio)</code></pre>
 <li>With collapsing, origin fetches per object ≈ shields/TTL, not user rate.</li>
 </ul></article><nav class='pager'><a href='0050-cdn-architecture-pops-origin-shield-cache-hierarchy.html'>&larr; CDN architecture: PoPs, origin shield, cache hierarchy</a><a class='next' href='0052-api-gateway-responsibilities.html'>API gateway responsibilities &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-and-capacity-derivation'>Mechanism and capacity derivation</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-analysis'>Second worked example (hypothetical sensitivity analysis)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

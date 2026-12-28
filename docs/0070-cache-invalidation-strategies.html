@@ -4,6 +4,9 @@
 <title>Cache invalidation strategies · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cache-invalidation-strategies">Cache invalidation strategies</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Cache invalidation strategies</span></nav><div class='page-meta'>4 · Caching · 1,706 words · ~9 min read</div><article><h1 id="cache-invalidation-strategies">Cache invalidation strategies</h1>
 <h2 id="definition">Definition</h2>
 <p>Cache invalidation is removing or updating cached copies when source data changes, so readers stop seeing stale values. Strategies include TTL expiry (passive), explicit delete/update on write, versioned keys (change the key instead of the value), tag-based purging (invalidate groups), and event-driven invalidation via change streams or pub/sub. The famous difficulty is not the mechanism but completeness: every write path, every cache layer, and every replica must be covered, or some reader somewhere sees the old value.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Updating a phone number is easy; ensuring every printed directory, sticky note, and contact list reflects it is the hard part. Caches are sticky notes at scale. TTLs are agreeing sticky notes expire weekly. Explicit invalidation is phoning everyone who has a note. Versioned keys are issuing a new directory edition and telling people to use it. Each strategy trades freshness, complexity, and failure modes differently, and real systems layer several.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Write --&gt; DB updated --&gt; invalidate: delete key / purge tag / bump version
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Write</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">DB updated</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">invalidate: delete key / purge</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">tag / bump version</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">Readers: next read repopulates (cache-aside) or sees new versioned key</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">Layers to cover: local, Redis, CDN, search index, derived aggregates</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">TTL is the safety net when an invalidation is missed.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Write --&gt; DB updated --&gt; invalidate: delete key / purge tag / bump version
 Readers: next read repopulates (cache-aside) or sees new versioned key
 Layers to cover: local, Redis, CDN, search index, derived aggregates
-TTL is the safety net when an invalidation is missed.</code></pre>
+TTL is the safety net when an invalidation is missed.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Delete-on-write with cache-aside is the baseline: update DB, delete cache key, next read repopulates. Its gaps: other layers (CDN, local caches) need their own invalidation or short TTLs; derived/aggregated entries (lists containing the entity, search results, counts) must also be invalidated, which requires knowing dependencies — tag-based invalidation (surrogate keys in CDNs, tag sets in Redis) exists precisely for this: entries carry tags like product:123, and purging the tag evicts all entries containing it. The cost is tag-index memory and purge fan-out for popular tags.</p>
 <p>Versioned keys avoid invalidation races: key includes a version (product:123:v42) bumped on write, or content hash for immutable assets; old versions age out via TTL/eviction. This is how static assets and CDN objects achieve perfect freshness without purge propagation delays, at the cost of storing versions and updating pointers. Event-driven invalidation via CDC (Debezium streaming DB changes) or transactional outbox events decouples writers from cache topology: any write, from any path, emits a change event that invalidates all layers — the most complete approach, with eventual consistency bounded by stream lag (usually sub-second to seconds).</p>
@@ -579,6 +603,17 @@ Fallback: TTL bounds staleness if any invalidation path fails</code></pre>
 <p>New content gets a new URL/key, so no purge propagation is needed and old copies are harmless. Requires pointer updates (HTML referencing new asset URLs) and storage for old versions.</p>
 <p><strong>Q: What freshness can you honestly promise?</strong></p>
 <p>Worst case = max over layers of (invalidation lag or TTL). State it as a budget, measure stale-read rate, and revalidate synchronously where correctness demands it.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Invalidation completeness can be modelled as a coverage problem. Suppose a value lives in \(L\) places, counting derived entries, and each place is invalidated correctly with probability \(p_i\) per write, independently. The probability that at least one stale copy survives a write is \(1 - \prod_i p_i\), which grows quickly: five layers at \(99\%\) each still leave about \(4.9\%\) of writes with a surviving stale copy somewhere. TTL backstops convert that survival into bounded staleness rather than permanence, so expected stale exposure per write is roughly survival probability times residual TTL times read rate of the surviving copy. Tag-based purging changes the unit of work: purging a tag with fan-out \(F\) evicts \(F\) entries, and repopulation load afterwards is bounded by read rate into those entries, so purge rate limits must satisfy \(\text{purge rate} \times F \le\) origin repopulation capacity. Versioned keys sidestep coverage by making stale copies unreachable, shifting the problem to pointer propagation, whose lag is usually smaller and easier to measure than purge completeness. CDC-based invalidation raises every \(p_i\) toward \(1\) by deriving events from the database commit itself, at the cost of stream lag \(\ell\), so freshness becomes \(\ell\) plus per-layer apply time.</p>
+<div class="math-display">\[P(\text{stale copy survives}) = 1 - \prod_{i=1}^{L} p_i, \qquad \text{purge load} \approx \text{purge rate} \times F\]</div>
+<p>Hypothetical sensitivity example, unlike the marketplace price case above: a university portal caches student records in Redis, a CDN-served profile page, app-local fragments, a search index, and a reporting aggregate, so \(L = 5\). Application-level delete-on-write covers Redis reliably, \(p = 0.999\), but CDN purge succeeds \(98\%\) within a minute, local fragments rely on \(10\) s TTL, search indexing lags, and the aggregate rebuilds hourly. A grade correction therefore has a surviving stale copy with probability of at least a few percent, dominated by the weakest layers, and the aggregate guarantees up to an hour of stale reporting regardless. Sensitivity: adding CDC events that invalidate Redis, CDN tags, and local pub/sub raises those \(p_i\) to about \(0.999\) with lag under \(2\) s, but the hourly aggregate still caps reporting freshness; the honest promise becomes seconds for student-facing views and one hour for reports, stated separately. If enrolment week multiplies writes by \(20\), purge fan-out for popular course tags, \(F\) up to \(40{,}000\) cached pages, forces purge rate limiting to a few tags per second or origin repopulation becomes the outage.</p>
+<p>Edge cases: invalidation messages can arrive out of order, so a delayed delete for version \(v\) must not evict a freshly repopulated version \(v+1\); version-stamped deletes or compare-and-delete semantics prevent this. Dual-write inconsistency, updating database and publishing invalidation non-atomically, loses events on crash between the two; the transactional outbox exists precisely to close that gap. Bulk invalidation after a schema or pricing change can evict a large fraction of the cache at once, converting a correctness operation into a self-inflicted cold start; staged purges with SWR are mandatory. Derived data with many-to-many dependencies, such as recommendation lists, may have tag fan-out so large that invalidation is impractical, pushing design toward short TTLs or versioned generations instead. Privacy deletions are the hard edge: erasure requests must reach every layer including backups and indexes, where TTL backstops are not an acceptable answer.</p>
+<p>Decision rules: enumerate every place a value lives, including derived entries, before choosing a strategy, and assign each a mechanism and a measured lag. Pair every explicit invalidation with a TTL backstop sized to the staleness budget. Rate-limit purges so purge rate times fan-out stays below \(50\%\) of origin repopulation capacity, and enable stale-while-revalidate during bulk purges. Adopt CDC or outbox events when writers exceed a handful of services or when bypassing write paths exist. Use versioned keys for assets, documents, and configuration where pointer updates are cheap. Measure stale-read rate and invalidation lag as product metrics with alerts, and revalidate synchronously at any point where a stale value would cause a wrong transaction.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://debezium.io/documentation/">Debezium documentation</a></li>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Layer strategies: TTL backstop + delete-on-write + tags/versioning + CDC events.</li>
@@ -588,7 +623,7 @@ Fallback: TTL bounds staleness if any invalidation path fails</code></pre>
 <li>Promise a staleness budget; revalidate synchronously for correctness.</li>
 </ul></article><nav class='pager'><a href='0069-ttl-strategy-and-staleness-budgets.html'>&larr; TTL strategy and staleness budgets</a><a class='next' href='0071-cache-stampede-dogpile-and-mitigations.html'>Cache stampede / dogpile and mitigations &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Write-through, write-back and write-around · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,49 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="write-through-write-back-and-write-around">Write-through, write-back and write-around</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Write-through, write-back and write-around</span></nav><div class='page-meta'>4 · Caching · 1,647 words · ~8 min read</div><article><h1 id="write-through-write-back-and-write-around">Write-through, write-back and write-around</h1>
 <h2 id="definition">Definition</h2>
 <p>Write-through, write-back (write-behind), and write-around are policies for how writes interact with a cache. Write-through updates cache and database synchronously before acknowledging, keeping cache always fresh at the cost of write latency. Write-back acknowledges after updating cache only, flushing to the database asynchronously, gaining write speed and batching at the risk of data loss if the cache dies before flushing. Write-around writes directly to the database, bypassing cache, so cache is populated only on reads — avoiding pollution by write-once-read-never data.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Three ways to handle updating a reference book. Write-through: update the desk copy and the archive copy before telling anyone it is done — slow, always consistent. Write-back: update the desk copy, tell everyone immediately, and send corrections to the archive in batches later — fast, but if the desk burns down, corrections are lost. Write-around: send the update straight to the archive and leave the desk copy absent or stale until someone actually asks for it — sensible for material nobody may read.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Write-through: App --&gt; Cache --&gt; DB (sync) --&gt; ack   [fresh, slower]
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">Write-through: App</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">Cache</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">DB (sync)</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">ack [fresh, slower]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="128" text-anchor="middle">Write-back: App</text>
+<line class="dg-arrow" x1="258" y1="123" x2="306" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="128" text-anchor="middle">Cache</text>
+<line class="dg-arrow" x1="554" y1="123" x2="602" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="119" text-anchor="middle">ack; flush to DB async [fast,</text>
+<text class="dg-text" x="726" y="136" text-anchor="middle">loss risk]</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">Write-around: App</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">DB; cache filled on read miss [cold cache]</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Pick per data: correctness vs write latency vs read pattern.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Write-through: App --&gt; Cache --&gt; DB (sync) --&gt; ack   [fresh, slower]
 Write-back:    App --&gt; Cache --&gt; ack; flush to DB async [fast, loss risk]
 Write-around:  App --&gt; DB; cache filled on read miss   [cold cache]
-Pick per data: correctness vs write latency vs read pattern.</code></pre>
+Pick per data: correctness vs write latency vs read pattern.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Write-through suits read-after-write consistency needs and moderate write rates: cache hit ratio stays high because written data is present, and no stale reads occur. Costs: every write pays cache + DB latency, and write-heavy workloads pollute cache with data that may never be read, evicting hot entries. Implementations include cache libraries with write-through loaders and some distributed caches; the application or cache layer must handle partial failure (cache updated, DB failed) with retries/rollback semantics, which is where real complexity hides.</p>
 <p>Write-back is how CPU caches, storage controllers, and some databases (with WAL protection) achieve write performance: coalescing repeated writes to the same key, batching flushes, and absorbing bursts. In application caching (Redis as write-back buffer) it is dangerous without durability: Redis persistence (AOF) narrows but does not close the loss window, and ordering/flush failures create divergence between cache and DB that is hard to reconcile. It fits counters, metrics, and session activity where losing seconds of updates is acceptable, or systems where the cache tier is itself replicated and durable enough to be the primary store for that data.</p>
@@ -579,6 +615,17 @@ Write-around:  App ─────────▶ DB ─▶ ack    (cache filled
 <p>When writes vastly exceed reads of the same keys: cache fills with never-read data and evicts hot entries. Measure read-after-write probability per data type.</p>
 <p><strong>Q: How do you reconcile write-back divergence?</strong></p>
 <p>Versioned values, flush acknowledgements, dead-letter handling for failed flushes, and periodic anti-entropy comparison. If that sounds heavy, the data probably should not be write-back.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The three policies differ in where the acknowledgement sits relative to two writes, and that placement determines loss window, latency, and pollution quantitatively. Write-through acknowledgement latency is approximately \(L_{cache} + L_{DB}\) serially, or \(\max\) of the two if parallel with careful failure handling, and its cache pollution rate equals the write rate of never-read keys. Write-back coalescing gain depends on writes per key per flush interval: if a key receives \(k\) writes within one flush window \(F\), database writes fall by factor \(k\), while worst-case acknowledged-data loss on cache failure is the writes in the last \(F\) seconds, roughly \(\lambda_w F\) records. Write-around has zero pollution and zero loss window, but its first-read miss rate equals the rate at which written keys are subsequently read, so it is optimal exactly when read-after-write probability \(p\) is low; expected wasted cache insertions under write-through are \((1-p)\lambda_w\), each evicting something potentially hotter. The policy choice is thus an estimate of \(p\), \(k\), and tolerable loss, per data class.</p>
+<div class="math-display">\[\text{loss window}_{wb} \approx \lambda_w F, \qquad \text{DB writes}_{wb} \approx \frac{\lambda_w}{k}, \qquad \text{pollution}_{wt} \approx (1-p)\,\lambda_w\]</div>
+<p>Hypothetical sensitivity example, unlike the IoT device-state case above: a multiplayer game updates player position-derived stats at \(\lambda_w = 60{,}000\) writes/s across \(30{,}000\) active players, so each player is written twice per second. Write-back with \(F = 5\) s gives \(k \approx 10\) writes per key per window, cutting database writes to about \(6{,}000\)/s, with a loss window of \(300{,}000\) acknowledged updates, or five seconds of stats, on cache loss. If the same cache also held purchased-item grants at \(200\)/s, that loss window would include about \(1{,}000\) grants, which is unacceptable; grants go write-through at trivial extra cost because their rate is low. Sensitivity: shrinking \(F\) to \(1\) s reduces loss fivefold but also reduces \(k\) to \(2\), tripling database write load relative to \(F = 5\) s; the trade is linear in both directions, so \(F\) should be set from the loss budget first and database capacity checked second. If player count doubles while writes per player stay constant, \(k\) is unchanged and database load doubles, showing coalescing does not rescue growth in distinct keys.</p>
+<p>Edge cases: write-back ordering hazards arise when flush batches reorder updates to the same key or when a delete is flushed before an earlier update resurrects the row; per-key sequence numbers or last-writer timestamps must travel with flushed values. Partial failure in write-through, cache updated but database write failed, leaves cache ahead of truth until TTL or reconciliation, which is worse than stale because it looks authoritative. Write-around without invalidation serves pre-write values, and write-around with invalidation still pays a miss storm if a bulk import invalidates hot keys. Flush backpressure is the hidden coupling in write-back: if the database slows, dirty entries accumulate, memory pressure forces eviction of dirty data, and the loss window grows beyond \(F\) precisely during incidents.</p>
+<p>Decision rules: use write-back only when losing \(\lambda_w F\) acknowledged writes is explicitly acceptable, \(k \ge 3\) so coalescing actually pays, and dirty-entry count is alarmed with a hard cap that switches to write-through or shedding. Use write-through when read-after-write probability \(p &gt; 0.5\) and write latency budget exceeds \(L_{cache} + L_{DB}\) at p99. Use write-around when \(p &lt; 0.2\), during bulk imports, or for write-once records. Never write-back money, grants, or permissions without durable replication of the cache tier itself. Reconcile cache-versus-database divergence with versioned values and a periodic anti-entropy scan for any write-back class, and test cache-kill loss against the stated window before launch.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/wal-intro.html">PostgreSQL documentation: Write-Ahead Logging</a></li>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Write-through: fresh + safe, pays DB latency, pollutes on write-heavy data.</li>
@@ -588,7 +635,7 @@ Write-around:  App ─────────▶ DB ─▶ ack    (cache filled
 <li>Partial failure between cache and DB is where designs succeed or fail.</li>
 </ul></article><nav class='pager'><a href='0065-cache-aside-lazy-loading-pattern.html'>&larr; Cache-aside (lazy loading) pattern</a><a class='next' href='0067-read-through-and-refresh-ahead-caches.html'>Read-through and refresh-ahead caches &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Local (in-process) caching and coherence · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="local-in-process-caching-and-coherence">Local (in-process) caching and coherence</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Local (in-process) caching and coherence</span></nav><div class='page-meta'>4 · Caching · 1,907 words · ~10 min read</div><article><h1 id="local-in-process-caching-and-coherence">Local (in-process) caching and coherence</h1>
 <blockquote>4.2 Cache failure modes &amp; Redis · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A local (in-process) cache stores data inside the application process itself — in heap memory managed by libraries such as Caffeine or Guava Cache on the JVM, or equivalent structures in Go, Python, or Node — instead of in a shared external service like Redis. Each application instance holds its own copy. That makes reads extremely fast (a hash-map lookup, tens of nanoseconds to a few microseconds, no network hop, no serialisation), but it creates a coherence problem: when data changes, every instance's copy is stale until it expires or is explicitly invalidated, and there is no single place to ask what the current value is.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Think of each server keeping a sticky note on its own monitor. Reading the note is instant, but when the underlying fact changes, someone must walk around updating every monitor — or you accept that notes may be wrong for a while and rewrite them on a timer. A shared cache is the whiteboard in the middle of the room: one place to update, but everyone walks to it for every read. Local caching wins when the data is read constantly, changes rarely, and a few seconds of staleness is harmless — feature flags, configuration, reference data, hot product metadata. It loses when correctness depends on all instances agreeing immediately, such as account balances or inventory counts.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>App instance [L1 local cache, TTL seconds] --&gt; Redis (L2) --&gt; DB
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="35" text-anchor="middle">App instance [L1 local cache,</text>
+<text class="dg-text" x="134" y="52" text-anchor="middle">TTL seconds]</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">Redis (L2)</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">DB</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">x60 instances: each holds a copy; coherence bounded by L1 TTL</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">or pub/sub invalidation on write (missed message = stale till TTL)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Hot config/flags: L1 absorbs almost all reads, near-zero latency.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>App instance [L1 local cache, TTL seconds] --&gt; Redis (L2) --&gt; DB
   x60 instances: each holds a copy; coherence bounded by L1 TTL
   or pub/sub invalidation on write (missed message = stale till TTL)
-Hot config/flags: L1 absorbs almost all reads, near-zero latency.</code></pre>
+Hot config/flags: L1 absorbs almost all reads, near-zero latency.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Mechanics.</strong> A local cache is typically a concurrent hash map with a maximum size, an eviction policy (Caffeine uses Window-TinyLFU admission with LRU-ish eviction, giving near-optimal hit rates), optional TTL expiry (<code>expireAfterWrite</code>) or refresh-ahead (<code>refreshAfterWrite</code>, which serves the stale value while one thread reloads asynchronously), and a loader function invoked on miss. Because values are live objects, there is no serialisation cost — but also a risk: if callers mutate a cached object, they corrupt it for everyone in that process, so cached values should be immutable.</p>
 <p><strong>Sizing bound.</strong> The cache competes with the application for heap. A common guardrail is capping it at a fixed entry count or a fraction of heap (say 5–15%) and watching GC pressure; an unbounded local cache is a slow memory leak that ends in long GC pauses or OOM kills. Per-entry overhead matters: a small object with map overhead can cost several hundred bytes, so 1 million entries is rarely "just the data".</p>
@@ -586,6 +610,17 @@ Hot config/flags: L1 absorbs almost all reads, near-zero latency.</code></pre>
 <p><strong>Q: How do you size it?</strong> A: Cap entries or heap fraction, estimate per-entry overhead, measure hit rate and eviction rate, and confirm GC pause times stay within budget under peak load.</p>
 <p><strong>Q: What is refresh-ahead and why use it?</strong> A: After a refresh interval, the first reader triggers an asynchronous reload while everyone keeps using the current value, avoiding both expiry stampedes and latency spikes on the reload path.</p>
 <p><strong>Q: Why not cache everything locally and skip Redis?</strong> A: Memory duplication, incoherence, cold starts, and no shared view; large or per-user datasets and anything needing cross-instance consistency still need the shared tier.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Local caching trades coherence for the elimination of network and serialisation cost, and both sides can be quantified. With \(N\) instances each holding a copy with TTL \(T\), a value that changes once is stale somewhere for up to \(T\) seconds, and the expected number of stale reads after a change is roughly \(\lambda T / 2\) if instances expire uniformly, for aggregate read rate \(\lambda\) — staleness cost scales with traffic, not just time. Fleet-wide origin load for a hot key falls to about \(N/T\) refreshes per second, so doubling instances doubles refresh load while doubling TTL halves it; the design variable is the ratio \(N/T\) against origin capacity. Pub/sub invalidation changes the bound from \(T\) to message propagation delay, but only for instances that receive the message: with per-instance delivery probability \(q\), the expected number of instances left stale until TTL is \(N(1-q)\), which is why the TTL backstop is a correctness mechanism, not belt-and-braces. Memory duplication is the third term: the same working set of size \(W\) costs \(NW\) across the fleet, competing with application heap on every instance.</p>
+<div class="math-display">\[\text{refresh load} \approx \frac{N}{T}, \qquad E[\text{stale reads}] \approx \frac{\lambda T}{2}, \qquad E[\text{instances stale after pub/sub}] = N(1-q)\]</div>
+<p>Hypothetical second example: a pricing service runs 120 instances, each reading a tax-rate table 400 times/s, with a 20 s local TTL. Aggregate reads are 48,000/s served from heap; refresh load on Redis is about \(120/20 = 6\) reads/s, negligible. Sensitivity: if a tax change must be visible within 2 s for compliance, TTL alone fails regardless of load, and pub/sub invalidation with a 20 s backstop is required; if delivery reliability is 99% per instance, about one instance on average still serves the old rate for up to 20 s, which may or may not be acceptable and must be decided explicitly. Scaling the fleet to 600 instances during a sale raises refresh load to 30/s — still trivial — but if TTL were cut to 1 s to chase freshness, refresh load becomes 600/s and every instance's cache is perpetually near expiry, eroding the hit ratio the local tier exists to provide. Freshness bought purely by shrinking TTL has diminishing returns and rising cost.</p>
+<p>Edge cases are dominated by lifecycle and mutation. Rolling deploys create a cohort of cold instances whose misses concentrate on the shared tier; if the whole fleet turns over in minutes, the shared tier sees a refill wave proportional to fleet size. Autoscaling has the same effect during traffic spikes, precisely when headroom is scarcest. Cached mutable objects corrupt silently: one request appending to a cached list changes what every later request in that process sees, with no error anywhere. Negative entries cached locally can hide a newly created entity on some instances while others see it, producing heisenbug reports that depend on load-balancer luck. Clock differences between instances make TTL expiry ragged, which is usually harmless but breaks reasoning that assumes a single expiry instant. Finally, local caches hide shared-tier outages until entries expire, then reveal them all at once as a synchronised miss wave.</p>
+<p>Decision rules: cache locally only data whose staleness budget is stated in seconds and whose size fits a bounded heap fraction, typically 5–15% with a hard entry cap. Choose TTL from the staleness budget first, then verify \(N/T\) refresh load against shared-tier capacity; if it does not fit, add pub/sub invalidation or refresh-ahead rather than accepting silent staleness. Require immutable values or defensive copies, per-key load coalescing, and metrics on hit ratio, evictions and load latency per instance. Keep per-user, fast-changing or must-agree data out of the local tier entirely. During deploys, stagger instance replacement and consider warming critical keys before shifting traffic, so cold-start refill never coincides with peak load.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://github.com/ben-manes/caffeine">Caffeine cache library</a></li>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Local = fastest read, weakest coherence; staleness budget is the design knob.</li>
@@ -595,7 +630,7 @@ Hot config/flags: L1 absorbs almost all reads, near-zero latency.</code></pre>
 <li>Best for config, flags, reference data; avoid for balances/inventory.</li>
 </ul></article><nav class='pager'><a href='0077-memcached-vs-redis-trade-offs.html'>&larr; Memcached vs Redis trade-offs</a><a class='next' href='0079-cache-sizing-and-hit-ratio-estimation.html'>Cache sizing and hit-ratio estimation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

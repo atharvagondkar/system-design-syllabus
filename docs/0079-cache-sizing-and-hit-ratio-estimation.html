@@ -4,6 +4,9 @@
 <title>Cache sizing and hit-ratio estimation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cache-sizing-and-hit-ratio-estimation">Cache sizing and hit-ratio estimation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Cache sizing and hit-ratio estimation</span></nav><div class='page-meta'>4 · Caching · 1,337 words · ~7 min read</div><article><h1 id="cache-sizing-and-hit-ratio-estimation">Cache sizing and hit-ratio estimation</h1>
 <blockquote>4.2 Cache failure modes &amp; Redis · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Cache sizing is estimating how much memory a cache needs to hold the working set — the subset of data actually being re-read within a relevant time window — and hit-ratio estimation is predicting what fraction of reads that memory will serve without touching the database. Together they answer the two questions that decide whether a cache helps: how big must it be, and how much load will it actually remove? A cache far smaller than the working set thrashes; one far larger wastes money. The hit ratio, not the cache's raw size, determines database load.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Real access patterns are skewed: a small fraction of keys attracts most reads, roughly following a Zipf-like distribution where the k-th most popular item gets traffic proportional to 1/k^alpha. That skew is why caching works at all — you do not need to store everything, only the popular head of the distribution. But the curve has diminishing returns: the first gigabyte captures the hottest keys, the next gigabytes chase an ever-flatter tail. Sizing is finding the knee of that curve for your data, and being honest that doubling memory might move hit ratio from 92% to 95%, not to 99%.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Access log/sample --&gt; key frequency curve (Zipf-like)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Access log/sample</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">key frequency curve (Zipf-like)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">top keys = working set; size cache to cover hot set + overhead</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Hit ratio vs size: steep early gains, long flat tail</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">DB load = read QPS x (1 - hit ratio); check miss cost, not just ratio</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Access log/sample --&gt; key frequency curve (Zipf-like)
   top keys = working set; size cache to cover hot set + overhead
 Hit ratio vs size: steep early gains, long flat tail
-DB load = read QPS x (1 - hit ratio); check miss cost, not just ratio</code></pre>
+DB load = read QPS x (1 - hit ratio); check miss cost, not just ratio</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Working-set estimation.</strong> Measure, do not guess: log key accesses (or sample them) over a representative window — peak hour, not daily average — and count distinct keys and their frequencies. The working set for a target hit ratio is the smallest set of hottest keys covering that share of reads. Multiply by average entry size including overhead (key + value + metadata; for Redis, budget roughly 50–100 bytes overhead per key beyond payload, more for small values).</p>
 <p><strong>Hit ratio to database load.</strong> The arithmetic that matters:</p>
@@ -550,7 +570,7 @@ hit_ratio 90%  -&gt; DB sees 10% of reads
 hit_ratio 99%  -&gt; DB sees 1%   (10x less than 90%)
 hit_ratio 99.9% -&gt; DB sees 0.1%</code></pre>
 <p>Each extra nine cuts database load tenfold, which is why small hit-ratio improvements near the top are valuable and why a drop from 99% to 95% during an incident quintuples database traffic — often the real outage mechanism.</p>
-<p><strong>Latency effect.</strong> Average read latency is the weighted mix: <code>E[T] = h<em>T_cache + (1-h)</em>T_db</code>. With T_cache = 1 ms and T_db = 20 ms, h = 0.95 gives ~1.95 ms average, but the p95 sits at the database latency — tail latency is governed by misses until hit ratio exceeds the percentile you care about.</p>
+<p><strong>Latency effect.</strong> Average read latency is the weighted mix: <code>E[T] = h*T_cache + (1-h)*T_db</code>. With T_cache = 1 ms and T_db = 20 ms, h = 0.95 gives ~1.95 ms average, but the p95 sits at the database latency — tail latency is governed by misses until hit ratio exceeds the percentile you care about.</p>
 <p><strong>TTL interaction.</strong> Effective working set depends on TTL: entries expire, so a key read once per hour with a 5-minute TTL never hits. Sizing must consider re-read interval versus TTL; long TTLs raise hit ratio but serve staler data. Write rate matters too — frequently updated keys are invalidated often, shrinking their cache benefit.</p>
 <p><strong>Eviction policy.</strong> Under memory pressure, policy decides which keys survive. LRU suits recency-skewed workloads; LFU (or TinyLFU admission) resists one-hit wonders and scans polluting the cache; random eviction is surprisingly decent when the working set fits. Measure evictions/sec: sustained evictions of soon-to-be-reread keys mean the cache is undersized for its working set.</p>
 <p><strong>Estimation shortcut.</strong> If you cannot measure yet, assume Zipf alpha ≈ 0.8–1.0 for user-generated content popularity, model cumulative hit share of the top M of N keys, and present the result as a range with the assumption labelled. Interviewers reward the labelled assumption plus a plan to validate with access logs.</p>
@@ -580,6 +600,17 @@ hit_ratio 99.9% -&gt; DB sees 0.1%</code></pre>
 <p><strong>Q: LRU or LFU?</strong> A: LRU for recency-driven access, LFU/TinyLFU when popularity is stable and scans or one-hit wonders would pollute; many production caches combine admission filtering with LRU eviction.</p>
 <p><strong>Q: How does TTL affect sizing?</strong> A: Short TTLs shrink the effective working set to keys re-read within the TTL; sizing and TTL must be chosen together against the re-read interval distribution.</p>
 <p><strong>Q: What hit ratio should you target?</strong> A: Whatever leaves miss traffic comfortably within database capacity with headroom for a partial cache loss — often 90–99% depending on read volume; the target comes from the miss budget, not a universal number.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Hit-ratio estimation starts from the popularity distribution. Under a Zipf law, the \(k\)-th most popular key receives share proportional to \(k^{-\alpha}\), and the hit ratio from caching the top \(M\) of \(N\) keys is the ratio of generalised harmonic numbers \(H_{M,\alpha}/H_{N,\alpha}\). For \(\alpha = 1\) this reduces to \(\ln M / \ln N\), which yields the sobering arithmetic that caching 1% of a catalogue captures only about \(\ln(0.01N)/\ln N\) of reads; for \(N = 10^7\) that is roughly 71%, not 99%. For \(\alpha &gt; 1\) the head dominates and small caches perform far better, while \(\alpha &lt; 1\) flattens the curve and caching struggles. The practical consequence is that \(\alpha\) must be estimated from access logs — fitting the slope of log rank against log frequency — because assuming the wrong exponent mis-sizes the cache by orders of magnitude. TTL and write invalidation further cap the achievable ratio: a key re-read after interval \(r\) with TTL \(T &lt; r\) can never hit, so effective hit ratio multiplies the popularity term by the fraction of re-reads arriving within TTL.</p>
+<div class="math-display">\[h(M) \approx \frac{H_{M,\alpha}}{H_{N,\alpha}}, \qquad \alpha = 1 \Rightarrow h \approx \frac{\ln M}{\ln N}, \qquad L_{DB} = \lambda(1-h)\]</div>
+<p>Hypothetical second example: a video-metadata service reads 120,000 keys/s across 8 million videos, average entry 800 bytes including overhead, and log fitting gives \(\alpha \approx 0.9\). Caching the top 400,000 entries costs about 320 MB and, by the Zipf estimate, captures roughly three quarters of reads, leaving about 30,000 queries/s for the database — too much if it is provisioned for 8,000. Sensitivity: reaching 93% hit ratio requires caching several million entries, on the order of 2–3 GB, still cheap; but if the true \(\alpha\) is 0.7 rather than 0.9, the same memory captures materially less and miss load roughly doubles, which is why the estimate should be presented as a range and validated against a sampled trace replay. Doubling memory from the 93% point buys only a few further points of hit ratio, yet those points halve miss load again — near the top of the curve, small ratio gains are large load reductions, so the decision hinges on database headroom, not on the ratio's face value.</p>
+<p>Edge cases break stationary-distribution reasoning. Popularity shifts: a viral key enters the head faster than LFU counters adapt, and yesterday's working set evicts today's. Scans and batch jobs inject one-hit wonders that, under pure LRU, flush the hot set; admission policies such as TinyLFU exist precisely to reject keys seen once. Entry-size variance means sizing by entry count misleads when a minority of large values consumes most memory; size by bytes with a measured size histogram. Correlated misses matter too: average hit ratio can look healthy while misses concentrate in bursts that exceed database capacity, so miss rate percentiles, not just the mean, belong in the sizing calculation. Cold start after deploy or failover resets \(h\) to near zero, and refill time depends on how fast hot keys are re-requested, which the Zipf head makes mercifully fast for the most valuable entries.</p>
+<p>Decision rules: derive required hit ratio from the miss budget, \(h_{req} = 1 - L_{DB,max}/\lambda_{peak}\), then size memory to reach it under the fitted distribution with at least 30–50% headroom for popularity shift and overhead growth. If \(h_{req}\) exceeds about 99%, question whether caching alone is the right mechanism and consider read replicas or materialised views. Re-fit \(\alpha\) and the working set monthly, or after major product changes, and alert on evictions per second combined with falling hit ratio, which signals an undersized cache rather than a traffic change. Choose LFU-style admission when scans or one-hit wonders are present, LRU when recency genuinely predicts reuse. Always present sizing as a range tied to stated assumptions, with a trace-replay validation plan before committing to large memory purchases.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+<li><a href="https://memcached.org/">Memcached</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>DB load = reads x (1 − hit ratio); each extra nine = 10x less DB traffic.</li>
@@ -588,7 +619,7 @@ hit_ratio 99.9% -&gt; DB sees 0.1%</code></pre>
 <li>Watch evictions/sec and hit ratio together; plan for cold-cache refill.</li>
 </ul></article><nav class='pager'><a href='0078-local-in-process-caching-and-coherence.html'>&larr; Local (in-process) caching and coherence</a><a class='next' href='0080-negative-caching-and-bloom-filter-guard.html'>Negative caching and bloom-filter guard &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

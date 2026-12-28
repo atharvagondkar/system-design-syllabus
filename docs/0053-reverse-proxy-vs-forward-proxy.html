@@ -4,6 +4,9 @@
 <title>Reverse proxy vs forward proxy · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,44 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="reverse-proxy-vs-forward-proxy">Reverse proxy vs forward proxy</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>Reverse proxy vs forward proxy</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,807 words · ~9 min read</div><article><h1 id="reverse-proxy-vs-forward-proxy">Reverse proxy vs forward proxy</h1>
 <h2 id="definition">Definition</h2>
 <p>A forward proxy sits in front of clients, making requests on their behalf to arbitrary destinations — the classic corporate egress proxy, caching proxy, or VPN-like intermediary that clients explicitly configure. A reverse proxy sits in front of servers, receiving requests addressed to the service and forwarding them to backends the client never sees directly; load balancers, CDNs, and API gateways are specialised reverse proxies. The direction of representation is the whole distinction: forward proxies represent clients, reverse proxies represent servers.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A talent agent versus a theatre box office. The agent acts for the performer, negotiates with many venues, and venues see the agent. The box office acts for the theatre, faces all customers, and customers never deal with individual performers. Both are intermediaries translating between two sides, but who configures them, who trusts them, and what they can enforce are opposite — which is why confusing the two leads to broken trust assumptions in design discussions.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Forward proxy (for clients):  Laptops --&gt; Proxy --&gt; Internet sites
+<figure class="diagram"><svg viewBox="0 0 860 340" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="35" text-anchor="middle">Forward proxy (for clients):</text>
+<text class="dg-text" x="134" y="52" text-anchor="middle">Laptops</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">Proxy</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">Internet sites</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">egress control, caching, anonymity; sites see proxy IP</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="213" text-anchor="middle">Reverse proxy (for servers):</text>
+<text class="dg-text" x="134" y="230" text-anchor="middle">Clients</text>
+<line class="dg-arrow" x1="258" y1="217" x2="306" y2="217" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="197" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="222" text-anchor="middle">Proxy</text>
+<line class="dg-arrow" x1="554" y1="217" x2="602" y2="217" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="197" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="222" text-anchor="middle">Backend fleet</text>
+<line class="dg-arrow" x1="430" y1="246" x2="430" y2="280" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="286" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="310" text-anchor="middle">TLS termination, LB, cache, WAF; clients see proxy only</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Forward proxy (for clients):  Laptops --&gt; Proxy --&gt; Internet sites
    egress control, caching, anonymity; sites see proxy IP
 Reverse proxy (for servers):  Clients --&gt; Proxy --&gt; Backend fleet
-   TLS termination, LB, cache, WAF; clients see proxy only</code></pre>
+   TLS termination, LB, cache, WAF; clients see proxy only</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Forward proxy functions follow from representing clients: egress control (allowlist destinations, block categories), content filtering and DLP inspection, caching shared downloads, anonymisation (destination sees proxy IP), and authentication of users to the network. In cloud architectures, forward proxies appear as NAT gateways with egress allowlisting, preventing compromised workloads from exfiltrating data to arbitrary internet endpoints — a key security control. Explicit forward proxies require client configuration or PAC files; transparent proxies intercept traffic, which with TLS means either SNI-based filtering or full MITM with a trusted CA installed on clients, a significant trust decision.</p>
 <p>Reverse proxy functions follow from representing servers: TLS termination, load balancing, caching, compression, request routing, WAF inspection, hiding backend topology and IPs, and absorbing connection churn so backends see pooled connections. NGINX, HAProxy, and Envoy commonly serve as reverse proxies; the same software can often act as a forward proxy with different configuration, which is a source of terminology confusion. Header semantics differ: reverse proxies set X-Forwarded-For/Host/Proto for backends and must strip client-supplied versions; forward proxies add Via/Forwarded headers identifying the chain.</p>
@@ -580,6 +611,29 @@ Users ─▶ reverse proxy (TLS, LB, cache, WAF) ─▶ app backends (hidden)</c
 <p>X-Forwarded-For/Forwarded headers set by the proxy after stripping inbound values, or PROXY protocol at L4. Backends must only trust these from known proxy addresses.</p>
 <p><strong>Q: Forward proxy vs VPN?</strong></p>
 <p>A VPN tunnels all IP traffic; a forward proxy handles application protocols (HTTP/HTTPS via CONNECT, SOCKS) and can inspect/filter per request. Proxies give policy granularity, VPNs give network reachability.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-and-capacity-derivation">Mechanism and capacity derivation</h3>
+<p>The two proxy directions have different capacity equations because they aggregate different things. A reverse proxy aggregates many clients onto few backend connections. If clients arrive at rate \(R\) with mean request latency \(L\) as seen by the proxy, concurrent client connections are about \(R \times L\) by Little's law, but backend connections need only cover concurrent <em>in-flight backend requests</em>, and keep-alive pooling means a backend connection serves many sequential requests. The pooling gain is roughly the ratio of client connection lifetime behaviour to backend reuse: thousands of mostly-idle client connections (mobile apps holding sockets open) collapse into hundreds of busy backend connections. The expensive reverse-proxy operation is TLS termination: handshakes per second, not requests per second, drive asymmetric-crypto CPU. With session resumption or TLS 1.3 PSK, most returning clients avoid the full handshake, so handshake rate is closer to new-client rate than request rate — measuring only requests/s badly underestimates CPU during a client-churn event such as a mobile app release forcing reconnects.</p>
+<p>A forward proxy aggregates egress. Its bandwidth requirement is the client population's aggregate demand minus cache savings: if a fraction \(h\) of bytes are served from the proxy cache (software updates, container images, popular downloads), external bandwidth is \((1-h)\) of demand, and the cache's value is concentrated in a small set of large, identical objects.</p>
+<div class="math-display">\[B_{\text{external}} = (1-h) \times B_{\text{demand}}, \qquad L_{\text{client conn}} \approx R \times L\]</div>
+<p>Header trust follows a chain rule. <code>X-Forwarded-For</code> is a list appended by each hop; the trustworthy portion is the suffix added by proxies you control. If your edge is the first trusted hop, the real client is the entry your edge appended, and everything to its left is client-supplied fiction. Formally, with \(k\) trusted proxies in front of the backend, the client address is the \((k)\)-th entry from the right of the combined list (including the immediate peer), never the leftmost entry.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-analysis">Second worked example (hypothetical sensitivity analysis)</h3>
+<p>Hypothetical: 8,000 employees generate 3 Gbps of peak egress through a forward proxy. The top cached objects — OS updates and package registries — account for 45% of bytes with a 90% cache hit ratio on that slice, so external bandwidth falls by about \(0.45 \times 0.9 \approx 40\%\), to roughly 1.8 Gbps. Sensitivity: if update traffic shifts to per-device encrypted delta downloads that the proxy cannot cache or even identify, \(h\) collapses toward zero and the same headcount needs the full 3 Gbps plus headroom; the proxy's value was never generic "caching" but specific cacheable bulk. On the reverse side, hypothetical: a service takes 25,000 requests/s at 80 ms mean latency, so about 2,000 requests are in flight; with pooling, 2,000–3,000 backend connections suffice even though 60,000 client connections are open. If a deploy breaks keep-alive to backends, connection setup adds a TCP (and possibly TLS) handshake per request — 25,000 handshakes/s — and both proxy CPU and backend accept queues spike while request rate is unchanged. Connection reuse, in both directions, is the hidden variable in proxy capacity.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Protocol upgrades and long-lived streams (WebSockets, gRPC streaming, HTTP/2 multiplexing) defeat per-request assumptions in both directions: a forward proxy must tunnel rather than inspect, and a reverse proxy must not apply request timeouts that kill healthy streams. HTTP/2 and HTTP/3 change where head-of-line blocking lives, so proxy choices made for HTTP/1.1 connection counts do not transfer directly. The PROXY protocol carries client address at L4 but is trivially spoofable if the backend port accepts it from anyone; it is safe only when the listener is reachable exclusively from the proxy. Forward proxies create SSRF-like risk in reverse: a workload that can be tricked into using the egress proxy as an open relay reaches internal metadata endpoints, so egress allowlists must exclude link-local and internal ranges explicitly.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<ul>
+<li>State direction and trust model in every design doc; "a proxy" without a direction is an unfinished sentence.</li>
+<li>Size reverse proxies on handshakes/s and concurrent connections, forward proxies on egress bytes after measured cache savings — not on request rate alone.</li>
+<li>Backends accept traffic only from proxy addresses, and parse forwarded headers counting trusted hops from the right.</li>
+<li>Egress allowlists deny private/link-local destinations by default; exceptions are named, owned, and reviewed.</li>
+<li>Treat a TLS-intercepting forward proxy's CA as a tier-0 secret with hardware-backed storage and audited use.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc9110.html">RFC 9110: HTTP Semantics</a></li>
+<li><a href="https://docs.nginx.com/nginx/admin-guide/web-server/reverse-proxy/">NGINX Admin Guide: Reverse Proxy</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Forward = represents clients, egress policy/filtering; reverse = represents servers, TLS/LB/cache/WAF.</li>
@@ -589,7 +643,7 @@ Users ─▶ reverse proxy (TLS, LB, cache, WAF) ─▶ app backends (hidden)</c
 <li>Cloud egress allowlisting via forward proxy is a core security control.</li>
 </ul></article><nav class='pager'><a href='0052-api-gateway-responsibilities.html'>&larr; API gateway responsibilities</a><a class='next' href='0054-service-mesh-and-sidecar-proxies.html'>Service mesh and sidecar proxies &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-and-capacity-derivation'>Mechanism and capacity derivation</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-analysis'>Second worked example (hypothetical sensitivity analysis)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

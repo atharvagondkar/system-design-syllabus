@@ -4,6 +4,9 @@
 <title>Read-through and refresh-ahead caches · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,42 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="read-through-and-refresh-ahead-caches">Read-through and refresh-ahead caches</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Read-through and refresh-ahead caches</span></nav><div class='page-meta'>4 · Caching · 1,671 words · ~8 min read</div><article><h1 id="read-through-and-refresh-ahead-caches">Read-through and refresh-ahead caches</h1>
 <h2 id="definition">Definition</h2>
 <p>Read-through caching makes the cache responsible for loading data on a miss: the application asks the cache, and the cache (via a registered loader) fetches from the database, stores, and returns the value. Refresh-ahead proactively reloads entries before they expire, typically when a read arrives within a refresh window near TTL expiry, serving the current value while asynchronously fetching a fresh one. Both move cache-management logic from application code into the cache layer or library.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Cache-aside is cooking from your own pantry list; read-through is a stocked vending machine that restocks itself when a slot empties — you just press the button. Refresh-ahead is the machine restocking popular items before they run out, so nobody ever faces an empty slot. The convenience is real, and so is the coupling: the machine must know your suppliers, recipes, and what to do when the supplier is closed.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Read-through:  App --&gt; Cache library --miss--&gt; Loader --&gt; DB
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">Read-through: App</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">Cache library --miss</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">Loader</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">DB</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">app sees one API; cache owns fetching/population</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Refresh-ahead: hot key near TTL expiry</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">background reload</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">readers never wait for expiry; wasted reloads if cold</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Read-through:  App --&gt; Cache library --miss--&gt; Loader --&gt; DB
                app sees one API; cache owns fetching/population
 Refresh-ahead: hot key near TTL expiry -&gt; background reload
-               readers never wait for expiry; wasted reloads if cold</code></pre>
+               readers never wait for expiry; wasted reloads if cold</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Read-through implementations (Ehcache, Hazelcast, Oracle Coherence, some Redis client libraries with loader abstractions) centralise loading logic, stampede protection, and negative caching in one tested place instead of every call site. The loader must be idempotent and handle DB failure policy: propagate error, serve stale, or return null. The pattern fits homogeneous key-value access patterns — entity by ID — and fits poorly when 'loading' involves assembling data from multiple sources with request-specific context, where cache-aside's explicitness wins. Operationally, the cache tier now needs DB credentials and connection pools, changing security and capacity planning.</p>
 <p>Refresh-ahead targets hot keys with predictable read rates: if an entry is read frequently and TTL is 60 s with a 10 s refresh window, reads in the last 10 s trigger one async reload while serving current data, so expiry never causes a synchronous miss or stampede. The cost is wasted refreshes for keys that stop being read — mitigated by only refreshing keys accessed within the window (access-driven) rather than all keys. It is essentially stale-while-revalidate implemented inside the cache. Combined with TTL jitter, refresh-ahead keeps hot-key latency flat and origin load smooth at roughly one fetch per TTL per key.</p>
@@ -580,6 +609,17 @@ Near expiry + read ─▶ serve current, background refresh replaces entry</code
 <p>Serve stale if available, else propagate a retryable error with backoff; never cache failures as values except brief negative entries for genuine not-found.</p>
 <p><strong>Q: Does read-through help cold start?</strong></p>
 <p>No — first reads still miss. Warming jobs or traffic ramping handle cold start; refresh-ahead only maintains warmth once established.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Refresh-ahead is a bet on future reads, and its economics can be stated precisely. A key read at rate \(r\) with TTL \(T\) and refresh window \(W\) triggers an access-driven refresh with probability \(1 - e^{-rW}\), the chance at least one read lands in the window. For \(rW \gg 1\) refresh is almost certain and expiry misses vanish; for \(rW \ll 1\) most entries expire unrefreshed and refresh-ahead adds nothing over plain TTL. Wasted refreshes occur when a refresh happens but no read follows before the next expiry, with probability roughly \(e^{-rT}\) for Poisson reads, so waste is negligible for hot keys and dominant for cold ones, which is why access-driven triggering matters. Read-through changes who executes the load but not the miss mathematics: steady origin load per key remains about \(1/T\) with coalescing, while loader concurrency must satisfy Little's law, threads \(\ge\) miss rate \(\times\) load latency, or the loader pool itself becomes the queue that stampedes wait behind. A bounded loader pool with rejection is thus part of correct read-through design, not an implementation detail.</p>
+<div class="math-display">\[P(\text{refresh triggered}) = 1 - e^{-rW}, \qquad P(\text{wasted refresh}) \approx e^{-rT}, \qquad \text{loader threads} \ge \lambda_{miss} \cdot L_{load}\]</div>
+<p>Hypothetical sensitivity example, distinct from the feature-flag service above: a weather API caches forecasts for \(50{,}000\) locations, TTL \(T = 600\) s, refresh window \(W = 120\) s. The top \(1{,}000\) locations are read \(r = 2\) times/s each, so \(rW = 240\) and refresh is certain, origin load is \(1000/600 \approx 1.7\) fetches/s, and users never wait for a forecast fetch. The long tail is read once per hour, \(rT \approx 0.17\), so hit ratio is poor and refresh-ahead rarely triggers; caching those locations at all is questionable. Sensitivity: halving TTL to \(300\) s for fresher storm data doubles hot-key origin load to about \(3.3\)/s, still trivial, while widening \(W\) to \(300\) s barely changes hot-key behaviour but increases wasted refreshes among mid-tier locations read every few minutes. Loader sizing: if a provider outage makes \(L_{load}\) jump from \(200\) ms to \(5\) s while miss rate is \(100\)/s, required loader concurrency jumps from \(20\) to \(500\) threads; without a cap and stale-serving fallback, the cache tier exhausts threads and converts a provider outage into a full API outage.</p>
+<p>Edge cases: refresh storms synchronise when many keys share TTL and window, for example after a deploy warms the cache; jitter must apply to the refresh trigger as well as expiry. A loader that captures request context, such as user locale or authorisation, poisons the shared entry for other readers; loaders must be pure functions of the key. Refresh-ahead can mask origin failure by perpetually serving stale data if failed refreshes silently extend life; cap total stale age separately from TTL. Read-through caches holding database credentials widen blast radius and connection-pool accounting: every cache node with a loader is another database client. Negative loading, where the loader returns not-found, needs its own short TTL distinct from positive entries.</p>
+<p>Decision rules: enable refresh-ahead only for key classes with measured \(rW \ge 5\), giving trigger probability above \(99\%\), and set \(W\) between \(10\%\) and \(25\%\) of TTL. Cap loader concurrency at a computed bound, \(\lambda_{miss} \cdot L_{load,p95}\) times \(2\), with stale-serving or fast failure beyond it. Bound total stale age during refresh failures to a stated multiple, such as \(3T\), after which errors surface. Jitter TTL and refresh windows by \(\pm 15\%\) whenever keys are warmed in bulk. Choose read-through when access is uniform entity-by-ID and one loader can serve all callers; choose cache-aside when loading needs request context or multi-source assembly, and review loader credentials as production database access.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc5861">RFC 5861: HTTP Cache-Control extensions for stale content</a></li>
+<li><a href="https://github.com/ben-manes/caffeine">Caffeine cache library</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Read-through: cache owns loading via loader; app just asks.</li>
@@ -589,7 +629,7 @@ Near expiry + read ─▶ serve current, background refresh replaces entry</code
 <li>Invalidation on write and emergency push paths still required.</li>
 </ul></article><nav class='pager'><a href='0066-write-through-write-back-and-write-around.html'>&larr; Write-through, write-back and write-around</a><a class='next' href='0068-eviction-policies-lru-lfu-fifo-ttl-tinylfu.html'>Eviction policies: LRU, LFU, FIFO, TTL, TinyLFU &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

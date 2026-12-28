@@ -4,6 +4,9 @@
 <title>Rate limiting algorithms: token bucket, leaky bucket, fixed/sliding window · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="rate-limiting-algorithms-token-bucket-leaky-bucket-fixed-sliding-window">Rate limiting algorithms: token bucket, leaky bucket, fixed/sliding window</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>Rate limiting algorithms: token bucket, leaky bucket, fixed/sliding window</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,831 words · ~9 min read</div><article><h1 id="rate-limiting-algorithms-token-bucket-leaky-bucket-fixed-sliding-window">Rate limiting algorithms: token bucket, leaky bucket, fixed/sliding window</h1>
 <h2 id="definition">Definition</h2>
 <p>Rate limiting caps how many requests a client (or tenant, IP, API key) may make in a period, protecting backends from overload and abuse and enforcing fair-use quotas. The core algorithms are fixed window counters, sliding window counters/logs, token bucket, and leaky bucket. They differ in burst behaviour, memory cost, and accuracy at window boundaries — differences that matter when a limit is both a product promise (quota) and a safety mechanism (overload protection).</p>
 <h2 id="intuition">Intuition</h2>
 <p>Picture a nightclub door. Fixed window lets 100 people in per hour, resetting on the hour — so 100 can enter at 11:59 and 100 more at 12:00. Token bucket hands out tokens at a steady rate and lets you spend saved tokens in a burst, like a bus pass that accumulates rides. Leaky bucket is a queue that drains at a fixed rate, smoothing arrivals into a constant stream. Choosing among them is choosing what burst shape you consider acceptable.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Token bucket:  tokens refill r/s, bucket cap b; request spends 1
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Token bucket: tokens refill r/s, bucket cap b; request spends 1</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[#### ] burst up to b, sustained rate r</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Leaky bucket: queue drains at fixed rate; smooths output</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Fixed window: count per minute; 2x burst across boundary</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Sliding log/counter: exact-ish window, more memory/compute</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Token bucket:  tokens refill r/s, bucket cap b; request spends 1
                [####    ] burst up to b, sustained rate r
 Leaky bucket:  queue drains at fixed rate; smooths output
 Fixed window:  count per minute; 2x burst across boundary
-Sliding log/counter: exact-ish window, more memory/compute</code></pre>
+Sliding log/counter: exact-ish window, more memory/compute</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Fixed window: count per (key, window) in a counter with TTL; O(1) memory and trivial in Redis (INCR + EXPIRE), but boundary bursts allow up to 2× the limit across a window edge. Sliding window log stores timestamps of recent requests and counts those within the last interval — exact, but memory grows with limit size (a 10,000/min limit stores 10,000 timestamps per key). Sliding window counter approximates by weighting the previous window's count by overlap fraction, giving near-exact behaviour at fixed-window cost; this is what many production limiters use.</p>
 <p>Token bucket: tokens accrue at rate r up to capacity b; each request spends one (or a cost-weighted number). Sustained rate is r, burst size is b, and the state per key is just (tokens, last_refill_time), computed lazily on each request: tokens = min(b, tokens + r × Δt). This maps naturally to API quotas ('100/s sustained, burst 200') and to weighted costs where expensive endpoints spend more tokens. Leaky bucket as a queue meters output at a constant rate, adding queueing delay instead of rejecting; as a meter (GCRA — generic cell rate algorithm) it is mathematically equivalent to token bucket with different bookkeeping. GCRA needs only one timestamp per key (theoretical arrival time), making it memory-lean for huge key counts.</p>
@@ -580,6 +600,29 @@ fixed_window worst burst = 2 x limit across boundary</code></pre>
 <p>They limit tokens (input+output) and requests separately, because cost scales with tokens. Cost-weighted token buckets generalise: spend proportional to estimated work, reconcile after completion.</p>
 <p><strong>Q: Where should limiting live?</strong></p>
 <p>Edge/gateway for per-client quotas, plus service-level concurrency limits for self-protection. Defence in depth, because each layer sees different identity and cost information.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-and-capacity-derivation">Mechanism and capacity derivation</h3>
+<p>Each algorithm is best understood as a bound on admissions over any interval. A token bucket with refill rate \(r\) and capacity \(b\) guarantees that admissions in any window of length \(\tau\) satisfy</p>
+<div class="math-display">\[A(\tau) \leq b + r\tau,\]</div>
+<p>because at most the stored \(b\) tokens plus those refilled during the window can be spent. This single inequality is the contract a backend can capacity-plan against: worst-case instantaneous burst is \(b\), worst-case sustained rate is \(r\), and any intermediate window is bounded by the line between them. A fixed window of limit \(L\) per period \(T\) only bounds admissions by \(2L\) over windows straddling a boundary and by \(L\) elsewhere — a weaker, phase-dependent guarantee. The sliding-window counter estimates admissions in the trailing window as \(\hat{A} = C_{\text{prev}}(1-f) + C_{\text{curr}}\), where \(f\) is the fraction of the current window elapsed; its error versus the true sliding count is bounded by the previous window's non-uniformity, at most \(C_{\text{prev}} \times \max(f, 1-f)\) in pathological arrival patterns, which is why it is near-exact for smooth traffic and merely good for adversarial bursts. GCRA expresses the same token-bucket bound with one timestamp: the theoretical arrival time advances by \(1/r\) per admission, and a request is conforming if it arrives no earlier than \(\text{TAT} - b/r\); the state is a single number, which matters when key count reaches tens of millions.</p>
+<p>Cost-weighted limiting generalises the bound: if request \(i\) spends \(c_i\) tokens, then \(\sum c_i \leq b + r\tau\) over any window, so the limiter bounds <em>work</em>, not count, provided \(c_i\) honestly estimates downstream cost.</p>
+<h3 id="second-worked-example-hypothetical-sensitivity-analysis">Second worked example (hypothetical sensitivity analysis)</h3>
+<p>Hypothetical: an LLM-style API limits a tenant to \(r = 20{,}000\) tokens/s of model work with burst \(b = 100{,}000\). A short request costing 500 tokens can burst 200 at once; a long request costing 40,000 can burst only two, and sustained throughput is one such request every two seconds. Sensitivity to \(b\): doubling \(b\) to 200,000 doubles worst-case instantaneous work the backend must absorb from this tenant — if 500 tenants burst simultaneously after a deploy, aggregate burst work doubles from 50M to 100M tokens, which the serving fleet must either absorb or shed. Sensitivity to cost estimation: if output length is unknown at admission and estimated at 1,000 tokens but actually averages 3,000, the effective sustained rate is 60,000 tokens/s of real work against a 20,000 budget — the limiter is exact and the accounting is wrong. The fix is reserve-then-reconcile: spend an estimate at admission, then debit or refund the difference on completion, accepting that a tenant can briefly overdraw by the estimation error of in-flight requests. <code>Retry-After</code> also derives from the bucket: a rejected request with cost \(c\) and current tokens \(x\) should wait \((c-x)/r\) seconds, and sending that value (plus jitter guidance) measurably reduces retry collisions versus a fixed hint.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>A request whose cost exceeds bucket capacity can never be admitted — \(c &gt; b\) means waiting forever — so implementations must either cap cost, allow the bucket to go negative for oversized requests (borrowing against future refill), or reject with a distinct error; silently queueing it is the worst option. Clock behaviour matters: refill computed from wall-clock timestamps jumps when NTP steps the clock, so use monotonic time within a process and tolerate skew in shared state. Race conditions in naive read-modify-write limiters admit more than the bound under concurrency; the check-and-spend must be atomic (a Lua script, a CAS loop, or a single-threaded shard). Finally, limiters that count only successes let an attacker burn backend work with failing requests for free; count admissions, not successes, for protection limits.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<ul>
+<li>Default to token bucket (or GCRA at very high key cardinality); choose fixed windows only where a \(2\times\) boundary burst is provably harmless.</li>
+<li>Set \(r\) from the product quota and \(b\) from backend burst absorption divided by the number of tenants that can burst together.</li>
+<li>Weight by cost whenever request costs vary by more than about \(5\times\); reconcile estimates after completion.</li>
+<li>Return 429 with <code>Retry-After</code> computed from the deficit, \((c-x)/r\), not a constant.</li>
+<li>Expire idle keys and cap key cardinality; a limiter whose state grows unboundedly is a denial-of-service vector against itself.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc6585.html">RFC 6585: Additional HTTP Status Codes (429 Too Many Requests)</a></li>
+<li><a href="https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/">IETF HTTPAPI: RateLimit Header Fields for HTTP (Internet-Draft)</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Token bucket: rate r + burst b, O(1) state, cost-weighted spending.</li>
@@ -589,7 +632,7 @@ fixed_window worst burst = 2 x limit across boundary</code></pre>
 <li>Layer limits: global, per-tenant, per-IP, per-expensive-endpoint.</li>
 </ul></article><nav class='pager'><a href='0054-service-mesh-and-sidecar-proxies.html'>&larr; Service mesh and sidecar proxies</a><a class='next' href='0056-distributed-rate-limiting-design.html'>Distributed rate limiting design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-and-capacity-derivation'>Mechanism and capacity derivation</a><a class='toc-3' href='#second-worked-example-hypothetical-sensitivity-analysis'>Second worked example (hypothetical sensitivity analysis)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

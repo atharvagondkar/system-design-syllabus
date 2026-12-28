@@ -4,6 +4,9 @@
 <title>Rendezvous (HRW) hashing and Maglev · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,39 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="rendezvous-hrw-hashing-and-maglev">Rendezvous (HRW) hashing and Maglev</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 3 · Load balancing &amp; traffic &rsaquo; <span>Rendezvous (HRW) hashing and Maglev</span></nav><div class='page-meta'>3 · Load balancing &amp; traffic · 1,872 words · ~9 min read</div><article><h1 id="rendezvous-hrw-hashing-and-maglev">Rendezvous (HRW) hashing and Maglev</h1>
 <h2 id="definition">Definition</h2>
 <p>Rendezvous hashing, also called highest random weight (HRW), assigns a key by computing a hash of (key, node) for every candidate node and choosing the node with the highest score; adding or removing a node only remaps keys for which that node was, or becomes, the winner — about 1/n of keys. Maglev is Google's load-balancing design that precomputes a large permutation table per backend and fills a lookup table of prime size (65,537 entries in the original paper) so that each backend gets an even share, lookups are O(1), and backend changes disrupt only a minimal fraction of flows.</p>
 <h2 id="intuition">Intuition</h2>
 <p>HRW is an election: every node draws a random number seeded by the key, and the highest draw wins the key. A new candidate only wins the keys where its draw beats all incumbents, which is exactly the minimal-disruption property, with no ring to maintain. Maglev is the precomputed seating chart version of the same idea: instead of holding an election per connection, it fills a big table once so that picking a seat by hashing the flow is instant and the chart changes as little as possible when a backend leaves.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>HRW: score = hash(key, node) for every node -&gt; highest score wins
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">HRW: score = hash(key, node) for every node</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">highest score wins</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">add node: only keys it wins (~1/n) remap; lookup O(n)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">Maglev: flow hash mod 65,537</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">table [A B C B A D ...]</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">backend</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">O(1) lookup; table rebuilt on membership change, minimal disruption</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>HRW: score = hash(key, node) for every node -&gt; highest score wins
      add node: only keys it wins (~1/n) remap; lookup O(n)
 Maglev: flow hash mod 65,537 -&gt; table [A B C B A D ...] -&gt; backend
-     O(1) lookup; table rebuilt on membership change, minimal disruption</code></pre>
+     O(1) lookup; table rebuilt on membership change, minimal disruption</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>HRW's costs and benefits are duals. Lookup is O(n) hash computations per key, trivial for tens of backends, painful for thousands of shards at high request rates — optimisations include weighted HRW (score = −ln(u)/weight for capacity weighting), caching assignments, and two-level schemes. In return, HRW needs no vnode tuning, gives near-perfect balance in expectation, supports arbitrary weights naturally, and makes replica selection easy: take the top-R scoring nodes. It is used in Ceph's CRUSH-adjacent designs, some cache routers, and service-discovery based balancers where backend counts are modest.</p>
 <p>Maglev's table construction is the interesting algorithm: each backend generates a pseudo-random permutation of table slots from its name hash; backends take turns claiming their next unclaimed slot (round-robin over permutations) until the table fills. This yields near-equal shares and, crucially, when a backend is removed and the table rebuilt, most entries keep their backend — the paper reports disruption close to the theoretical minimum, preserving connection affinity for stateful flows through a fleet of Maglev balancers that all compute identical tables from the same backend list. Table size being prime (65,537) avoids pathological patterns with the permutation strides. Health is handled by removing unhealthy backends from the set and recomputing, with all balancers converging on the same table deterministically.</p>
@@ -578,6 +604,18 @@ Maglev table: [A B C B A D C ...]  flow hash mod 65537 ──▶ backend</code><
 <p>Rank all nodes by score for the key and take the top R distinct nodes (respecting rack/AZ anti-affinity by filtering or two-level selection). Removal of one replica promotes the next-ranked node.</p>
 <p><strong>Q: What consistency do Maglev balancers need?</strong></p>
 <p>The same backend set and health state, so tables are identical; Google disseminates this via a controller. Transient disagreement causes some flows to remap, which TCP tolerates by reconnecting.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Rendezvous hashing's minimal-disruption property is a symmetry argument. For a fixed key, the scores \(h(\text{key}, \text{node})\) across \(n\) nodes are independent draws, so each node is equally likely to hold the maximum and wins about \(1/n\) of keys. When a node is removed, only keys it was winning need a new owner, and the runner-up is already determined by the remaining scores; when a node is added, it wins exactly those keys where its draw beats all incumbents, again about \(1/(n+1)\) of the keyspace. No other key moves, which is the strongest disruption guarantee available, and it holds without any ring structure. Weighted HRW preserves the argument through an exponential race: transforming a uniform draw \(u\) to \(-\ln(u)/w\) makes the minimum arrive first with probability proportional to weight \(w\), so capacity shares are exact in expectation while removal still only affects the departed node's keys.</p>
+<div class="math-display">\[P(\text{node } i \text{ wins}) = \frac{w_i}{\sum_j w_j}, \qquad \text{score}_i = \frac{-\ln(u_i)}{w_i}\]</div>
+<p>Maglev trades per-key computation for a precomputed table. Each backend derives an offset and skip from its name hash, generating a permutation of the \(M\) table slots; backends claim slots in round-robin order of preference until the table fills, giving each about \(M/n\) entries. Lookup is then one hash of the flow tuple modulo \(M\) and one array read, which is why Maglev suits packet forwarding at line rate. The prime table size, 65,537 in the original design, ensures the skip sequence cycles through all slots rather than a divisor subset. Disruption on backend removal is near-minimal but not identical to HRW's guarantee: entries owned by surviving backends mostly stay put, yet the refill process can shift some entries, so a small extra fraction of flows remap beyond the departed backend's share.</p>
+<p><strong>Hypothetical sensitivity analysis.</strong> Take a flow-balancing tier with 300 backends and 150,000 new flows per second arriving at each balancer. HRW requires \(300 \times 150{,}000 = 45\) million hash evaluations per second per balancer, which at a hypothetical 20 ns per short hash is about 0.9 core-seconds per second — feasible but no longer free, and it grows linearly if the backend count reaches thousands. Maglev's cost is instead paid on membership change: rebuilding a 65,537-entry table is trivial compute, but every balancer must rebuild identically and atomically enough that flows do not flap between table versions. Sensitivity to table size runs the other way: with \(M=65{,}537\) and \(n=300\), each backend holds about 218 entries, so share quantisation error is under half a percent; with \(n=5{,}000\) backends each holds about 13 entries and quantisation alone can skew shares by several percent, arguing for a larger table. HRW has no such quantisation, which matters when backend counts are large relative to any practical table.</p>
+<p>Edge cases are mostly about agreement and hash quality. HRW clients with different backend lists compute different winners, so membership dissemination is part of correctness, and a node that is down but still listed keeps winning keys that then fail. Correlated scores — for example hashing only the node name plus a low-entropy key with a weak combiner — destroy the independence the symmetry argument assumes. Maglev balancers with divergent health views build different tables and send the same flow to different backends, resetting TCP connections; the design therefore needs a controller or gossip layer that converges health state quickly, plus tolerance for the transient disagreement window. Neither scheme fixes a hot key: one flow or one key still lands on one backend, so elephant flows need splitting, bounded loads, or application-level sharding.</p>
+<p>Decision rules: choose HRW when backend counts are in the tens to low hundreds, weights matter, or top-\(R\) replica selection is needed, and cache assignments if lookup rate is high. Choose Maglev-style tables when lookup is on a packet fast path, backend counts are large but membership changes are comparatively rare, and identical table construction can be guaranteed. In both cases, measure remapping during a real backend removal against the \(1/n\) expectation, verify balance with production key entropy rather than synthetic sequential keys, and decide explicitly how stale membership views are detected and bounded.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.usenix.org/conference/nsdi16/technical-sessions/presentation/eisenbud">Maglev: A Fast and Reliable Software Network Load Balancer (NSDI 2016)</a></li>
+<li><a href="https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancing">Envoy load balancing architecture overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>HRW: argmax hash(key,node); O(n) lookup, native weights, ~1/n remapping.</li>
@@ -587,7 +625,7 @@ Maglev table: [A B C B A D C ...]  flow hash mod 65537 ──▶ backend</code><
 <li>Identical inputs on every balancer/client are required for consistent assignment.</li>
 </ul></article><nav class='pager'><a href='0045-consistent-hashing-and-virtual-nodes.html'>&larr; Consistent hashing and virtual nodes</a><a class='next' href='0047-health-checks-draining-and-slow-start.html'>Health checks, draining and slow start &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

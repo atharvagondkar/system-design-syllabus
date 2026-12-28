@@ -4,6 +4,9 @@
 <title>Hot keys in distributed caches · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,36 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="hot-keys-in-distributed-caches">Hot keys in distributed caches</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 4 · Caching &rsaquo; <span>Hot keys in distributed caches</span></nav><div class='page-meta'>4 · Caching · 1,719 words · ~9 min read</div><article><h1 id="hot-keys-in-distributed-caches">Hot keys in distributed caches</h1>
 <h2 id="definition">Definition</h2>
 <p>Hot keys in distributed caches are individual keys whose request rate exceeds what the single node owning them can serve, because hash-based placement pins each key to one node (plus replicas for failover, not usually for read scaling). The node saturates on CPU or network while peers idle, latency rises for all keys sharing that node, and adding cluster nodes does not help because the hot key does not move. It is the celebrity problem expressed inside Redis/Memcached clusters specifically.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A single supermarket till with a queue around the block while other tills are closed — except the queue formed because everyone needs the one item only that till sells. Distributed caches shard by key for capacity, but popularity is not uniform, so the hottest key sets a hard ceiling. The remedies replicate or relocate that item: copies at many tills, a copy in every shopper's pocket (local cache), or pre-packaged bundles that avoid the till entirely.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Key hash --&gt; one Redis node/slot owns hot key
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Key hash</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">one Redis node/slot owns hot key</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">400k reads/s x 8 KB</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">node CPU + network saturate, p99 explodes</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Fixes: in-process cache (seconds TTL) per app instance,</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">replicate key (k#1..k#N), CDN for public values, split value.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Key hash --&gt; one Redis node/slot owns hot key
   400k reads/s x 8 KB --&gt; node CPU + network saturate, p99 explodes
 Fixes: in-process cache (seconds TTL) per app instance,
-       replicate key (k#1..k#N), CDN for public values, split value.</code></pre>
+       replicate key (k#1..k#N), CDN for public values, split value.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Redis specifics: a single-threaded command execution model (with I/O threading in modern versions) means one hot key's operations serialise on one core; a node may sustain on the order of 100k simple ops/s in favourable benchmarks (hardware/value/command dependent), but large values shift the bottleneck to network bandwidth — a 100 KB value read 20,000 times/s is 2 GB/s from one node. Cluster mode adds MOVED/ASK redirection overhead if clients cache slot maps poorly. Detection: redis-cli --hotkeys (LFU-based sampling), --bigkeys for size, keyspace hit/miss and per-node CPU skew, and application-level per-key rate sampling for top keys. Memcached has analogous single-node pinning, mitigated by client-side replication features in some libraries (e.g., mcrouter pools).</p>
 <p>Mitigations ranked by leverage: local in-process caching of the hot value with 0.5–5 s TTL (absorbs most reads per instance); CDN/edge caching if the value is public HTTP content; key replication with suffixes (hotkey#0..#N) and random read selection, with writes updating all copies or accepting TTL convergence; read replicas with client-side load balancing where the deployment supports it (Redis Cluster replicas can serve reads with READONLY); splitting the value (shard a large hash/list across keys) when size or partial updates are the issue; and request coalescing for miss/refresh moments. Write-hot keys need different treatment: split counters, batch updates, or move the workload to a stream/aggregation design.</p>
@@ -580,6 +603,17 @@ Fix: local cache (1s TTL) + hotkey#0..15 replicas, random read</code></pre>
 <p>They can with READONLY replica reads if clients support it, bounded by replica count and replication lag. Many clients do not, hence suffix replication remains common.</p>
 <p><strong>Q: How do proxies help?</strong></p>
 <p>Smart proxies (mcrouter, Redis proxies with hot-key replication) can detect and replicate hot keys transparently, at the cost of another tier to operate.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A hot key is bounded by whichever resource its owning node exhausts first, and the two candidate ceilings scale differently. The operations ceiling is roughly constant per node — a single-threaded executor completes a bounded number of simple commands per second, call it \(C_{ops}\) — while the bandwidth ceiling falls inversely with value size \(s\): \(C_{bw} = B/s\) for node network bandwidth \(B\). The sustainable rate for the key is \(\min(C_{ops}, B/s)\) minus whatever neighbouring keys on the same node consume, which is why a hot key is also a noisy-neighbour problem. Queueing makes the approach to the ceiling nonlinear: with utilisation \(\rho\) of the bottleneck, mean latency inflates by about \(1/(1-\rho)\), so running the owning node at 90% of its ceiling already multiplies queueing delay tenfold, and p99 degrades well before throughput saturates. Replication by suffixing divides the rate: with \(N\) copies and uniform random selection, per-node load is \(\lambda/N\), but the hottest copy under imperfect randomness follows a balls-into-bins maximum that exceeds the mean, so \(N\) should be sized for the max, not the average.</p>
+<div class="math-display">\[\lambda_{max} \approx \min\left(C_{ops}, \frac{B}{s}\right)(1-\rho_{neighbours}), \qquad \text{latency inflation} \approx \frac{1}{1-\rho}\]</div>
+<p>Hypothetical second example: a flash-sale inventory counter is read 260,000 times/s as a small 200-byte value, so bandwidth is irrelevant and the node's operations ceiling, assumed 150,000 simple ops/s with neighbours taking 30,000, leaves 120,000 — less than half the demand, and queueing delay explodes. Sensitivity: local caching with a 1 s TTL across 80 instances absorbs nearly all reads if each instance sees the key many times per second, cutting shared-tier load to at most about 80 refreshes/s plus misses. Suffix replication alone would need at least \(\lceil 260{,}000/120{,}000 \rceil = 3\) copies at the mean, but 5–6 to keep the hottest copy below 70% utilisation. If instead the value were a 50 KB product bundle read 30,000 times/s, demand is 1.5 GB/s and bandwidth binds first; suffixing still helps linearly, but compressing the bundle or serving it from a CDN attacks \(s\) directly and may beat replication.</p>
+<p>Edge cases punish naive replication. Writes must update every copy or copies diverge until TTL; a writer that updates copies sequentially leaves a window where readers see different generations, unacceptable for counters that must be monotonic. Hash tags can accidentally re-concentrate suffixed copies if the tag portion is identical — the suffix must sit inside the hashed portion or copies land in one slot. Client-side random selection with a weak or seeded-per-process random source can skew load onto one copy per instance cohort. Read replicas help only if clients actually issue replica reads and tolerate replication lag; during failover the replica set shrinks exactly when load is highest. Finally, detecting hot keys by sampling misses short-lived spikes: a key hot for ninety seconds during a sale may never appear in hourly reports, so detection needs per-second top-key sketches at the application or proxy layer.</p>
+<p>Decision rules: alert on node skew, max-to-mean CPU or ops ratio above about 1.5 sustained for a minute, rather than cluster averages. Keep any single key below roughly 25% of a node's operations or bandwidth ceiling; above that, add local caching first if 0.5–5 s staleness is tolerable, since it gives the largest reduction per unit of complexity. Choose suffix count \(N\) so that \(\lambda/N\) stays under 50–70% of the per-node ceiling after neighbour load. For write-hot keys, replication is the wrong tool: shard the counter and sum on read, or batch increments, when writes exceed about 10% of the node's ceiling. Isolate latency-critical small keys such as sessions onto a separate cluster whenever a plausible hot key could share their node.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+<li><a href="https://memcached.org/">Memcached</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>One key = one node ceiling (~100–200k ops/s or NIC/value size).</li>
@@ -589,7 +623,7 @@ Fix: local cache (1s TTL) + hotkey#0..15 replicas, random read</code></pre>
 <li>Separate clusters by criticality to bulkhead neighbours.</li>
 </ul></article><nav class='pager'><a href='0072-cache-penetration-breakdown-and-avalanche.html'>&larr; Cache penetration, breakdown and avalanche</a><a class='next' href='0074-redis-data-structures-for-system-design.html'>Redis data structures for system design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
