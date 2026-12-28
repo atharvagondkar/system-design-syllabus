@@ -4,6 +4,9 @@
 <title>A/B testing infrastructure design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,33 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="a-b-testing-infrastructure-design">A/B testing infrastructure design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 12 · Observability &rsaquo; <span>A/B testing infrastructure design</span></nav><div class='page-meta'>12 · Observability · 1,623 words · ~8 min read</div><article><h1 id="a-b-testing-infrastructure-design">A/B testing infrastructure design</h1>
 <h2 id="definition">Definition</h2>
 <p>A/B testing infrastructure is the system that assigns users (or tenants, devices, sessions) to experiment variants consistently, records exposures and outcomes, and computes trustworthy effect estimates. Its components: an assignment service (deterministic hashing into buckets, mutually exclusive layers to prevent experiment interference), exposure/outcome event pipelines, a metrics/statistics layer (pre-registered primary metric, guardrails, sample-ratio-mismatch checks, sequential-testing corrections), and governance (experiment registry, review, ramp schedules). The hard part is not splitting traffic — it is ensuring the numbers mean what decision-makers think they mean.</p>
 <h2 id="intuition">Intuition</h2>
 <p>An experiment is a measurement instrument. If assignment is biased, exposure logging drops events, or analysts peek and stop early, the instrument lies with statistical confidence. Infrastructure exists to make the honest path the easy path: consistent bucketing, automatic SRM checks, pre-registered metrics, and power calculations before launch rather than storytelling after.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Users] --hash(user_id)--&gt; [Control] / [Treatment]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Users] --hash(user_id)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Control] / [Treatment]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">pre-registered metric + MDE + duration</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[Exposure log]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Analysis: effect, CI, SRM check, guardrails]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Users] --hash(user_id)--&gt; [Control] / [Treatment]
         |  pre-registered metric + MDE + duration
         v
-[Exposure log] --&gt; [Analysis: effect, CI, SRM check, guardrails]</code></pre>
+[Exposure log] --&gt; [Analysis: effect, CI, SRM check, guardrails]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Assignment.</strong> Deterministic hashing of experiment key + unit ID into buckets (e.g. 10,000 buckets), sticky for the experiment duration. Choose the randomisation unit to match the metric and interference structure: user for consumer features, tenant/account for B2B (users within a tenant contaminate each other), session only when carryover is impossible. Layers/domains partition bucket space so experiments in the same layer are mutually exclusive, while independent layers can overlap — the Google/Booking-style layered architecture that lets hundreds of experiments run concurrently. Ramp schedules (1% → 10% → 50%) with holdout groups for long-term effects where needed.</p>
 <p><strong>Instrumentation.</strong> Exposure event fired when the user actually encounters the variant (not merely assigned), with experiment/variant/unit/timestamp; outcome events joined by unit. Pipeline must be loss-aware: dropped exposures biased by variant (e.g. slower variant times out logging) invalidate results. Identity resolution across devices/logged-out states is a perennial source of dilution.</p>
@@ -575,6 +595,18 @@
 <p><strong>Q: Why layers for concurrent experiments?</strong> A: Layers partition bucket space so experiments within a layer never overlap on the same user, while independent layers can. This prevents interaction effects while allowing many simultaneous tests.</p>
 <p><strong>Q: CUPED in one paragraph?</strong> A: Adjust each unit's outcome using its pre-experiment behaviour as a covariate, removing predictable variance. Same effect estimate, tighter confidence interval, smaller required sample.</p>
 <p><strong>Q: User-level or tenant-level randomisation for B2B?</strong> A: Tenant, if the feature is experienced or configured per tenant; user-level assignment contaminates arms within a tenant. The cost is fewer units and cluster-aware analysis.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Where the sample-size formula comes from, and what bends it.</strong> For a binary metric with baseline rate \(p\), the difference in proportions between two arms of size \(n\) has variance about \(2p(1-p)/n\). Requiring the minimum detectable effect \(\delta\) to exceed \((z_{\alpha/2} + z_{\beta})\) standard errors gives</p>
+<div class="math-display">\[n \approx \frac{(z_{\alpha/2} + z_{\beta})^2 \cdot 2p(1-p)}{\delta^2}\]</div>
+<p>and with \(\alpha = 0.05\), power 80%, the constants collapse to the familiar \(n \approx 16 p(1-p)/\delta^2\) per arm. Two corrections matter in real infrastructure. First, CUPED-style covariate adjustment multiplies the required \(n\) by \((1 - \rho^2)\) where \(\rho\) is the correlation between pre-experiment and in-experiment behaviour; \(\rho = 0.6\) cuts sample needs by 36%, which is often worth more than a week of extra runtime. Second, cluster randomisation inflates variance by the design effect \(1 + (m-1)\,\mathrm{ICC}\), where \(m\) is cluster size and ICC the intra-cluster correlation. Randomising tenants with 50 users each and a modest ICC of 0.02 already doubles effective variance, so naive user-level power maths overstates precision by about a factor of two. Ratio metrics (revenue per session) need the delta method rather than treating numerator and denominator as fixed, another place naive pipelines understate uncertainty.</p>
+<p><strong>Second example (hypothetical).</strong> A signup flow converts at \(p = 4\%\); product wants to detect a 5% relative lift, \(\delta = 0.2\) percentage points. Required sample per arm is \(16 \times 0.04 \times 0.96 / 0.002^2 = 153{,}600\). At 30,000 eligible users/day split evenly, that is about 10.2 days — call it two full weeks for weekly seasonality. Sensitivity: halve the MDE to 2.5% relative and \(n\) quadruples to roughly 614,000 per arm, over 40 days, which usually kills the experiment's value; the honest options are a bigger MDE, a higher-traffic surface, or variance reduction. With CUPED at \(\rho = 0.6\), \(n\) falls to about 98,000 per arm and runtime to roughly 6.5 days, still rounded up to a full week. If the same test is randomised by tenant with the design effect above, effective \(n\) doubles again and the CUPED gain is consumed entirely — unit choice can matter more than statistics cleverness.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Interference breaks the independence assumption: a treatment that changes marketplace prices or social feeds affects control users, biasing estimates toward zero or beyond. Post-randomisation eligibility filtering (analysing only users who reached a page the treatment itself influences) introduces selection bias that no sample size fixes. Bot and crawler traffic concentrated in one arm mimics an effect. Carryover in crossover-style designs contaminates later periods. Multiple treatment arms compared against one control inflate false positives unless corrected. Long-running tests accumulate population drift as new users differ from the original cohort, so the estimand quietly changes mid-experiment.</p>
+<p><strong>Decision rules.</strong> If required runtime exceeds about four weeks, then renegotiate MDE, surface, or variance reduction before launching, because stale experiments answer questions nobody still asks. If the randomisation unit is a cluster, then power the test with the design effect, because user-count maths will promise precision you do not have. If stakeholders will peek daily, then use sequential boundaries from the start, because fixed-horizon p-values under peeking are invalid. If SRM fires, then stop and debug assignment before interpreting anything, because a broken instrument produces confident nonsense.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://exp-platform.com/Documents/2013%20controlledExperimentsAtScale.pdf">Kohavi et al.: Online Controlled Experiments at Large Scale</a></li>
+<li><a href="https://research.google/pubs/overlapping-experiment-infrastructure-more-better-faster-experimentation/">Google Research: Overlapping Experiment Infrastructure</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Sticky hash bucketing; layers prevent experiment interference; unit matches contamination structure.</li>
@@ -584,7 +616,7 @@
 <li>CUPED variance reduction; full weekly cycles; record null results in the registry.</li>
 </ul></article><nav class='pager'><a href='0246-feature-flags-and-progressive-delivery-telemetry.html'>&larr; Feature flags and progressive delivery telemetry</a><a class='next' href='0248-real-user-monitoring-vs-synthetic-checks.html'>Real-user monitoring vs synthetic checks &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

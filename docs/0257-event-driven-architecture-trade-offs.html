@@ -4,6 +4,9 @@
 <title>Event-driven architecture trade-offs · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="event-driven-architecture-trade-offs">Event-driven architecture trade-offs</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Event-driven architecture trade-offs</span></nav><div class='page-meta'>13 · Architecture patterns · 1,569 words · ~8 min read</div><article><h1 id="event-driven-architecture-trade-offs">Event-driven architecture trade-offs</h1>
 <h2 id="definition">Definition</h2>
 <p>Event-driven architecture (EDA) organises services around producing and consuming events — immutable facts that something happened (OrderPlaced, PaymentCaptured) — via brokers (Kafka, Pulsar, SNS/SQS, EventBridge) rather than direct request/response calls. Producers do not know consumers; consumers react asynchronously, maintain their own read models, and can be added without changing producers. The trade: temporal decoupling, scalability, and auditability of the event log, against eventual consistency, harder debugging (no single call stack), ordering/duplication handling, and schema governance across teams.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Request/response couples caller and callee in time: both must be up, and the caller waits. Events decouple: the order service publishes OrderPlaced and moves on; billing, fulfilment, notifications, and analytics each consume at their own pace, and a new fraud-check consumer next quarter requires zero producer changes. The system becomes a set of reactions to facts — powerful for workflows spanning many services, treacherous when a user needs an immediate consistent answer.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Service] --event--&gt; [Broker] --&gt; [Consumer A] [Consumer B]
-   at-least-once: idempotent consumers; outbox for DB+event atomicity</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Service] --event</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Broker]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Consumer A] [Consumer B]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">at-least-once: idempotent consumers; outbox for DB+event atomicity</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Service] --event--&gt; [Broker] --&gt; [Consumer A] [Consumer B]
+   at-least-once: idempotent consumers; outbox for DB+event atomicity</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Event design.</strong> Events are facts in past tense, immutable, with event ID, type, timestamp, aggregate ID, version/schema, and payload carrying enough data to be useful (event-carried state transfer) versus thin notifications requiring callback queries (chatty, coupling). Schema registry with compatibility rules (backward/forward) governs evolution; consumers must tolerate unknown fields. Ordering is per-key/partition at best; global ordering is a scalability trap. Delivery is at-least-once in practice: consumers must be idempotent (dedupe by event ID, upsert semantics), and exactly-once is an end-to-end property built from idempotency plus transactional outbox, not a broker checkbox.</p>
 <p><strong>Patterns.</strong> Event notification (thin), event-carried state transfer (fat payloads, consumer autonomy), event sourcing (events as the source of truth, state derived by replay), CQRS read models projected from events, saga/choreography for multi-step workflows (each service reacts and emits next event) versus orchestration (central coordinator — easier to reason about, more coupling). Choreography scales organisationally but workflow logic smears across services; observability via correlation IDs and event lineage tooling is mandatory.</p>
@@ -571,6 +588,18 @@
 <p><strong>Q: Ordering guarantees?</strong> A: Per-key/partition ordering (key by aggregate ID) is the scalable unit. Consumers needing global order are usually misdesigned; use sequence numbers and gap handling where order matters.</p>
 <p><strong>Q: Fat or thin events?</strong> A: Fat (event-carried state) for consumer autonomy and replay; thin notifications when data is sensitive or huge, accepting callback coupling. Decide per event with privacy and size in view.</p>
 <p><strong>Q: Debugging a stuck workflow?</strong> A: Correlation/causation IDs on every event, consumer lag dashboards, DLQ inspection, and event lineage search by aggregate ID to reconstruct the causal chain.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Lag, throughput, and replay arithmetic.</strong> A consumer's lag is a queue, and Little's law prices it: if events arrive at rate \(\lambda\) and the consumer processes at rate \(\mu\), backlog \(L\) grows at \(\lambda-\mu\) whenever \(\lambda&gt;\mu\), and the time to drain after a burst is \(L/(\mu-\lambda_{\text{normal}})\). Freshness of a read model is therefore not a property of the broker but of headroom: a consumer running at utilisation \(\rho=\lambda/\mu\) near 1 has queueing delay that explodes roughly as \(1/(1-\rho)\), so a consumer at 90% utilisation absorbs bursts ten times worse than one at 50%. Retention interacts with recovery: to rebuild a read model from \(E\) retained events at replay rate \(\mu_r\) while live traffic continues at \(\lambda\), catch-up time is:</p>
+<div class="math-display">\[T_{\text{catch-up}} = \frac{E}{\mu_r-\lambda}, \quad \text{requiring } \mu_r&gt;\lambda\]</div>
+<p>If replay shares the same consumer capacity as live processing, the denominator can approach zero and the rebuild never converges, which is why replay usually runs as a separate consumer group with its own capacity. Partition count caps parallelism: with \(P\) partitions, at most \(P\) consumer instances in a group do useful work, so scaling consumers beyond \(P\) adds idle members, and a single hot key can pin one partition while others idle.</p>
+<p><strong>Second example (hypothetical).</strong> A billing consumer receives 3,000 events per second and processes 3,600 per second at full tilt, so \(\rho\approx0.83\). A 10-minute upstream incident replays a backlog of 1.8 million events; draining at the spare 600 per second takes 3,000 seconds, or 50 minutes, during which invoices lag. Sensitivity check: if processing capacity doubles to 7,200 per second through more partitions and instances, spare capacity becomes 4,200 per second and drain time falls to about 7 minutes; if arrival rate instead doubles to 6,000 per second against the original capacity, the consumer never catches up and lag grows unboundedly until capacity changes. Halving event size may raise \(\mu\) if the bottleneck is deserialisation, but does nothing if the bottleneck is a downstream database write per event.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Schema evolution that adds a field with a default can still break consumers that hash payloads for deduplication, because the same logical event hashes differently after the change. Compaction on a log removes superseded values, which breaks consumers expecting full history for audit. A consumer that commits offsets before its database transaction commits loses events on crash; committing after, without idempotency, duplicates them. Event timestamps from producer clocks make event-time ordering diverge from arrival order, corrupting windowed aggregations. A dead-letter queue without ownership becomes a graveyard where poison events are neither fixed nor replayed. Cross-region replication of the log can reorder events from different partitions, breaking consumers that assumed a total order they were never promised.</p>
+<p><strong>Decision rules.</strong> If \(\rho\) for a consumer routinely exceeds about 0.7, then add partitions and capacity before peak season because queueing delay, not average throughput, will breach freshness SLOs. If a read model must be rebuildable, then size replay capacity separately from live capacity because shared capacity makes catch-up time diverge. If consumers need ordering, then key by aggregate and accept per-key parallelism limits because global ordering serialises the system. If an event carries personal data, then prefer thin events with lookup or crypto-shredding because immutable retention conflicts with erasure. If a workflow needs a user-visible answer now, then do not hide it behind choreography because pending-state complexity will reappear in the UX anyway. If a consumer cannot be made idempotent, then fix that before scaling delivery because redelivery is guaranteed eventually.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-what-is.html">Amazon EventBridge User Guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Events = immutable past-tense facts; producers don't know consumers; at-least-once + idempotent consumers.</li>
@@ -580,7 +609,7 @@
 <li>Choreography vs orchestration by workflow complexity and visibility needs.</li>
 </ul></article><nav class='pager'><a href='0256-strangler-fig-migration-pattern.html'>&larr; Strangler fig migration pattern</a><a class='next' href='0258-synchronous-vs-asynchronous-service-communication-choice.html'>Synchronous vs asynchronous service communication choice &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

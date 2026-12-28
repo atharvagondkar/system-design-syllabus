@@ -4,6 +4,9 @@
 <title>Alerting: symptom vs cause, burn-rate alerts · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="alerting-symptom-vs-cause-burn-rate-alerts">Alerting: symptom vs cause, burn-rate alerts</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 12 · Observability &rsaquo; <span>Alerting: symptom vs cause, burn-rate alerts</span></nav><div class='page-meta'>12 · Observability · 1,722 words · ~9 min read</div><article><h1 id="alerting-symptom-vs-cause-burn-rate-alerts">Alerting: symptom vs cause, burn-rate alerts</h1>
 <h2 id="definition">Definition</h2>
 <p>Alerting is deciding which conditions wake a human, and symptom-based alerting pages on user-visible harm (error ratio, latency versus SLO) rather than causes (CPU high, disk 80%). Burn-rate alerts, from Google SRE practice, page when the error budget is being consumed fast enough to exhaust it in a defined window: a burn rate of 1 consumes the budget exactly over the SLO window, 10 means ten times too fast. Multi-window burn-rate alerts combine a long window (significance) with a short window (recency) to page quickly on real incidents while ignoring blips.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Cause-based alerts page for things that often do not matter (CPU spikes during batch) and miss things that do (a bad deploy returning errors at low CPU). Symptoms are what users experience and what SLOs promise, so alerting on symptom burn aligns pages with harm. Causes belong on dashboards and in runbooks as diagnostic context, and as lower-severity tickets for capacity or hygiene.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[SLO burn rate] --fast burn 14.4 (1h+5m)--&gt; [Page]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[SLO burn rate] --fast burn 14.4 (1h+5m)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Page]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">slow burn 1-3 (days)</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">&gt; [Ticket]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">symptom-based: page on user harm, not CPU</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[SLO burn rate] --fast burn 14.4 (1h+5m)--&gt; [Page]
                 --slow burn 1-3 (days)-----&gt; [Ticket]
-   symptom-based: page on user harm, not CPU</code></pre>
+   symptom-based: page on user harm, not CPU</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>SLO and budget maths.</strong> For a 99.9% availability SLO over 30 days, the error budget is 0.1% of requests (or minutes): about 43 minutes of full outage equivalent. Burn rate:</p>
 <pre><code>burn rate = observed error ratio / budget error ratio
@@ -574,6 +594,18 @@
 <p><strong>Q: When are cause-based alerts justified?</strong> A: When symptoms would fire too late: disk-full forecasts, certificate expiry, queue age heading to breach, absent heartbeats. Usually ticket severity unless impact is imminent.</p>
 <p><strong>Q: How do you fight alert fatigue?</strong> A: Measure pages/week and precision per alert, delete or demote unactionable alerts, group related pages, and require every paging alert to name its user impact and runbook.</p>
 <p><strong>Q: Latency SLO alerting mechanics?</strong> A: Define good events (requests under threshold), compute the ratio from histograms, and apply identical burn-rate windows to the latency budget.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Detection time and budget spent before the page.</strong> A burn-rate alert is a trade between detection speed and false pages, and the trade can be derived. For an SLO window of length \(W\) (say 30 days) and a sustained burn rate \(b\), the fraction of the total error budget consumed after time \(t\) is $b t / W$. A page threshold of \(b = 14.4\) evaluated over one hour therefore corresponds to spending \(14.4 \times 1 / 720 = 2\%\) of the monthly budget within that hour — that is the real meaning of the canonical number. The short confirmation window exists for a statistical reason: an error ratio estimated from \(n\) requests has standard error roughly \(\sqrt{p(1-p)/n}\), so at low traffic a handful of errors produces a huge apparent burn. Formally, the observed ratio \(\hat{p}\) over a window with \(n\) requests should only page when \(\hat{p}\) exceeds the budget ratio \(p_0 = 1 - \mathrm{SLO}\) by a margin large compared with that standard error:</p>
+<div class="math-display">\[b = \frac{\hat{p}}{p_0}, \qquad \sigma_{\hat{p}} \approx \sqrt{\frac{\hat{p}(1-\hat{p})}{n}}\]</div>
+<p>This is why the same thresholds cannot be copied between a service handling 10 requests/s and one handling 10,000: the low-traffic service needs longer windows or count-based floors (for example, at least 20 errors) before its burn estimate means anything.</p>
+<p><strong>Second example (hypothetical).</strong> Consider a search API with a 99.9% SLO (\(p_0 = 0.001\)) handling 300 requests/s at peak and 40 requests/s overnight. A bad config push raises the error ratio to 2%, a burn of \(0.02/0.001 = 20\). At peak, the 5-minute window contains 90,000 requests and about 1,800 errors, so the estimate is precise and the page fires quickly, having spent roughly \(20 \times (10/43{,}200) \approx 0.46\%\) of the monthly budget. Overnight, the same 2% over 5 minutes is 12,000 requests and 240 errors — still statistically solid. Sensitivity: halve overnight traffic again to 20 requests/s and a milder fault at 0.4% errors (burn 4) yields only about 24 errors in 5 minutes, where Poisson noise is \(\sqrt{24} \approx 5\), a 20% relative error; the alert still works but threshold crossings get ragged. Tighten the SLO to 99.95% instead and every burn doubles for the same error ratio, so yesterday's ticket-level leak becomes a page — SLO changes must ship with alert retuning, not after it.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Retries can game the denominator: if clients retry failed requests and each attempt counts as an event, good events inflate and burn is understated precisely during outages. Partial regional failures dilute global burn — one region at 30% errors may be 3% globally — so burn should be computed per region for user-facing SLOs. Planned maintenance and load tests burn budget legitimately and need exclusion windows that are themselves audited, or they become a hiding place. Metrics pipeline delay shifts every window: a 10-minute ingestion lag turns a 5-minute confirmation window into archaeology. Finally, dependency-caused burn pages the victim service; without dependency attribution in the alert payload, the wrong team gets woken.</p>
+<p><strong>Decision rules.</strong> If time-to-budget-exhaustion at current burn is under about two days, then page, because human response time must fit inside the remaining budget. If traffic is so low that the short window holds fewer than a few hundred requests, then lengthen windows or add an error-count floor, because ratio estimates are noise-dominated. If a cause-based signal (disk, certificate, quota) predicts impact sooner than symptoms will show it, then alert on the cause at ticket severity with a forecast horizon, because symptom alerting would fire too late. If an alert's precision over a quarter is below roughly one actionable page in three, then demote or delete it, because fatigue costs more reliability than the alert buys.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/workbook/alerting-on-slos/">Google SRE Workbook: Alerting on SLOs</a></li>
+<li><a href="https://sre.google/sre-book/monitoring-distributed-systems/">Google SRE Book: Monitoring Distributed Systems</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Page on symptoms/SLO burn, ticket on slow burn and causes; causes live on dashboards.</li>
@@ -583,7 +615,7 @@
 <li>Measure pages/week and precision; absence-of-signal alerts catch silent failures.</li>
 </ul></article><nav class='pager'><a href='0241-log-pipeline-design-at-scale.html'>&larr; Log pipeline design at scale</a><a class='next' href='0243-dashboards-and-golden-signals-per-service.html'>Dashboards and golden signals per service &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

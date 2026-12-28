@@ -4,6 +4,9 @@
 <title>Workflow orchestration (Temporal-style durable execution) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="workflow-orchestration-temporal-style-durable-execution">Workflow orchestration (Temporal-style durable execution)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Workflow orchestration (Temporal-style durable execution)</span></nav><div class='page-meta'>13 · Architecture patterns · 1,663 words · ~8 min read</div><article><h1 id="workflow-orchestration-temporal-style-durable-execution">Workflow orchestration (Temporal-style durable execution)</h1>
 <blockquote>13.2 Tenancy, regions &amp; platforms · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Durable execution is a programming model where a long-running workflow — order fulfilment, payment saga, onboarding pipeline — is written as ordinary code, but the platform persists every step's result in an event history so the workflow survives process crashes, deploys, and weeks of waiting, resuming exactly where it left off. Temporal (descended from Uber's Cadence) is the reference implementation; AWS Step Functions is the managed state-machine cousin. Activities are the units of real side-effecting work; the workflow itself must be deterministic.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Without an orchestrator, a multi-step business process becomes a state machine smeared across database status columns, cron jobs, and queue consumers — and every crash leaves you asking "which steps already happened?" Durable execution inverts this: the code is the state machine, the event history is the journal, and replay reconstructs in-memory state after failure. You write sequential-looking code with sleeps, retries, and branches; the platform makes it crash-proof.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Workflow code] --&gt; [Durable execution engine: event history]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Workflow code]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Durable execution engine: event history]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">crash</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">replay history, resume at step</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Activities: side effects, retried]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Workflow code] --&gt; [Durable execution engine: event history]
                           |  crash -&gt; replay history, resume at step
                           v
-                    [Activities: side effects, retried]</code></pre>
+                    [Activities: side effects, retried]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>A workflow execution is an append-only <strong>event history</strong>: WorkflowStarted, ActivityScheduled, ActivityCompleted(result), TimerStarted, SignalReceived, and so on. Workers poll task queues; when a workflow task arrives, the worker <strong>replays</strong> history through the workflow code — activity calls return recorded results instead of re-executing — until it reaches the frontier, then issues new commands. Hence the determinism rule: workflow code must not call <code>Date.now()</code>, random, or direct I/O; those go through activities or platform APIs so replay produces identical decisions. Activities execute at-least-once with configurable retry policies:</p>
 <pre><code>retry delay_n = min(initial_interval x backoff_coefficient^n, max_interval)
@@ -573,6 +593,18 @@ heartbeat: long activities report progress; missed heartbeat -&gt; retry elsewhe
 <p><strong>Q: Workflow waits 90 days for a document. Cost?</strong> A: A timer and a history row; no thread or connection held. Signal wakes it instantly on upload.</p>
 <p><strong>Q: How do you test workflows?</strong> A: Unit-test with mocked activities and time-skipping test environments; replay production histories against new code in CI to catch nondeterminism before deploy.</p>
 <p><strong>Q: Scaling limits?</strong> A: History write throughput and task-queue polling; shard by tenant, keep activities coarse-grained, continue-as-new for long runners.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Durable execution costs scale with history length, and that single fact drives most design choices. A workflow generating \(E\) events of average size \(b\) bytes stores roughly \(E \cdot b\) per execution, and every workflow task that replays from the start pays \(O(E)\) CPU unless the platform caches the execution in memory on a sticky worker. Replay cost is why chatty workflows — polling in a loop, signalling per row, fanning out thousands of tiny activities — degrade quadratically in effect: each new event makes every subsequent replay longer. Continue-as-new resets \(E\) by carrying only essential state into a fresh history, converting unbounded growth into a bounded working set.</p>
+<div class="math-display">\[\text{history bytes} \approx E \cdot b, \qquad \text{replay cost} = O(E), \qquad E[\text{attempts}] = \frac{1}{1-p}\]</div>
+<p>Retry policy has its own arithmetic. If an activity fails independently with probability \(p\) per attempt, expected attempts are \(1/(1-p)\), but the tail matters more: the probability of needing more than \(k\) attempts is \(p^k\), and with exponential backoff the elapsed time before success is dominated by the largest delay, so a generous maximum interval trades recovery latency for downstream protection. Correlated failure breaks the independence assumption entirely — if the downstream is down for ten minutes, retries during that window are pure load, and the correct policy is a long backoff cap plus a circuit breaker in the activity, not more attempts. Heartbeats convert unknown activity state into a bounded detection time: with heartbeat interval \(h\) and timeout \(2h\), a dead worker is detected within about \(2h\), at the cost of heartbeat traffic proportional to concurrent long activities.</p>
+<p><strong>Second hypothetical example.</strong> Suppose, hypothetically, a loan-onboarding workflow runs 40,000 times per day, each execution recording 180 history events averaging 400 bytes, for about 72 KB per execution and 2.9 GB of new history daily before replication. Most executions finish within a week, so live history stays near 20 GB — comfortable. Sensitivity check: if a developer adds a polling loop that checks document status every minute instead of waiting on a signal, a three-day wait adds over 4,000 events, history per execution grows twenty-fold, replay after every worker restart becomes visibly slow, and storage for the same 40,000 daily starts balloons past 50 GB per day. Halving activity granularity the other way — merging five small activities into one — cuts events but widens the retry blast radius, because a failure near the end repeats all five steps' side effects unless each is internally idempotent.</p>
+<p>Edge cases beyond the familiar list include workflow-ID reuse collisions when a client retries a start request after a timeout and accidentally attaches to a previous, already-completed execution with the same ID. Signals sent before a workflow starts are lost unless signal-with-start semantics are used, a race that appears only under load. Child workflows can be orphaned when a parent completes with a parent-close policy nobody reviewed, leaving compensations that never run. Search attributes with high cardinality, such as raw user IDs, degrade visibility queries and indexing. Determinism can be broken by library upgrades that change map iteration order or by floating-point differences across architectures, so replay tests against recorded histories belong in CI. Compensation steps themselves can partially succeed — a refund issued but its confirmation lost — requiring the same idempotency discipline as forward steps.</p>
+<p>Decision rules: if a workflow would generate thousands of events, then restructure with signals instead of polling and continue-as-new at natural boundaries, because history length is the scaling currency. If an activity's side effect cannot be made idempotent, then isolate it behind a deduplication record written before the call, because at-least-once execution is guaranteed. If failure is likely correlated, such as a downstream outage, then cap retries by elapsed time with long backoff rather than by attempt count, because attempts during an outage only add load. If the process is a single request with a database transaction, then skip the orchestrator entirely, because durable execution overhead buys nothing without waits, branches, or compensations.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.temporal.io/workflows">Temporal documentation: Workflows</a></li>
+<li><a href="https://docs.aws.amazon.com/step-functions/latest/dg/welcome.html">AWS Step Functions Developer Guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Workflow = deterministic code + persisted event history + replay; activities = side effects, at-least-once, idempotent.</li>
@@ -583,7 +615,7 @@ heartbeat: long activities report progress; missed heartbeat -&gt; retry elsewhe
 <li>Step Functions = managed state machines; Temporal = code-first, portable, self-hostable.</li>
 </ul></article><nav class='pager'><a href='0269-edge-computing-and-regional-data-processing.html'>&larr; Edge computing and regional data processing</a><a class='next' href='0271-rules-engines-and-policy-evaluation-at-scale.html'>Rules engines and policy evaluation at scale &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

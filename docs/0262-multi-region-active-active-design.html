@@ -4,6 +4,9 @@
 <title>Multi-region active-active design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="multi-region-active-active-design">Multi-region active-active design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Multi-region active-active design</span></nav><div class='page-meta'>13 · Architecture patterns · 1,655 words · ~8 min read</div><article><h1 id="multi-region-active-active-design">Multi-region active-active design</h1>
 <h2 id="definition">Definition</h2>
 <p>Multi-region active-active design runs the same service in two or more regions simultaneously, all serving production traffic, with data replicated between them and traffic routed by latency, geography, or load. It buys low latency for global users, survival of a full region loss without failover delay, and capacity headroom — at the price of the hardest data problems in distributed systems: write conflicts, replication lag, consistency trade-offs, and split-brain risk. It is justified when latency, availability, or residency requirements genuinely demand it, not as a default badge of sophistication.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Active-passive waits for disaster, then promotes. Active-active has no promotion moment — every region is already live — but every write must reconcile with concurrent writes elsewhere, across links with 50–150 ms latency that physics will not negotiate. The design centre is therefore data: which data can be eventually consistent, which needs a home region, and what conflict resolution the business can tolerate.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Region A: writes] &lt;--async replication + conflict rules--&gt; [Region B]
-   route users to nearest; each region &lt;=50% peak to absorb the other</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="208" y="35" text-anchor="middle">[Region A: writes] &lt;--async replication + conflict</text>
+<text class="dg-text" x="208" y="52" text-anchor="middle">rules</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="44" text-anchor="middle">[Region B]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">route users to nearest; each region &lt;=50% peak to absorb the other</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Region A: writes] &lt;--async replication + conflict rules--&gt; [Region B]
+   route users to nearest; each region &lt;=50% peak to absorb the other</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Traffic routing.</strong> GeoDNS/anycast/global load balancer sends users to the nearest healthy region; health-based withdrawal removes a failing region in DNS-TTL or anycast-convergence time. Session/data affinity may pin users to a home region for consistency while still serving reads globally.</p>
 <p><strong>Data replication patterns.</strong> (1) Single-writer per entity with home region: writes route to the entity's home, reads served locally from replicas — avoids conflicts, adds write latency for far users, home-region loss blocks writes for its entities. (2) Multi-writer with conflict resolution: last-writer-wins (simple, silently loses updates — acceptable for profile fields, dangerous for money), CRDTs (counters, sets, LWW registers with vector clocks), or application-level merge. (3) Globally consistent databases (Spanner-style TrueTime/consensus across regions): strong consistency with write latency bounded by inter-region RTT to quorum — pay latency on every write for correctness. (4) Partition by tenant/geography: each tenant's data lives primarily in one region (data residency bonus), cross-region access is the exception.</p>
@@ -570,6 +585,18 @@
 <p><strong>Q: Capacity planning for region loss?</strong> A: Survivors must absorb peak: with N regions, run each at ≤(N−1)/N of capacity for critical tiers, plus load-shedding plans. Two regions at 80% each cannot survive losing one.</p>
 <p><strong>Q: Read-your-writes across regions?</strong> A: Pin session reads to the write region for a window, use consistency tokens/version checks, or accept and design UX for lag. Free global read-your-writes does not exist.</p>
 <p><strong>Q: Partition between regions — what happens?</strong> A: Pre-decided per data type: continue available with divergence and reconciliation, or refuse writes to preserve consistency. The worst outcome is deciding during the incident.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Capacity, lag, and conflict probability.</strong> Active-active capacity must survive losing a region: with \(N\) regions sharing peak load \(L\) evenly, each region must be provisioned for at least \(L/(N-1)\) so survivors absorb the loss, meaning total provisioned capacity is \(NL/(N-1)\) and the overhead factor is \(N/(N-1)\) — double for two regions, 1.5 times for three, 1.33 for four. Replication lag follows queueing on the inter-region link: if write rate \(\lambda\) approaches replication bandwidth \(\mu\) in operations per second, lag grows as utilisation \(\rho=\lambda/\mu\) approaches 1, and a burst of writes creates a backlog that drains at \(\mu-\lambda\). Conflict probability for multi-writer data can be estimated: if an entity receives writes at rate \(r\) across regions and replication delay is \(d\), the chance a second write lands within the vulnerable window is roughly \(1-e^{-rd}\approx rd\) for small \(rd\). Entities with high \(r\) therefore need home-region ownership or consensus, while rarely written entities tolerate last-writer-wins.</p>
+<div class="math-display">\[\text{capacity per region}\ge\frac{L}{N-1} \qquad P(\text{conflict})\approx r d\]</div>
+<p>Read-your-writes adds a session constraint: a user whose write replicated with lag \(d\) must be routed to the write region, or given a version token, for at least \(d\) seconds, coupling routing to data state.</p>
+<p><strong>Second example (hypothetical).</strong> A fitness app runs active-active in 3 regions with global peak 90,000 requests per second, 30,000 per region normally. Each region is provisioned for 45,000 so two survivors can carry 90,000, an overhead factor of 1.5. Profile updates arrive per user at most once per hour, so \(r\approx0.00028\) per second and with \(d=0.8\) seconds conflict probability per update is about 0.02%, acceptable for last-writer-wins. Sensitivity check: if regions drop from three to two, per-region provisioning must rise to the full 90,000, doubling total capacity cost; if replication delay doubles to 1.6 seconds during link congestion, conflict probability and read-your-writes pinning windows both double. If a viral challenge makes one leaderboard entity receive 50 writes per second, \(rd\approx40\), so conflicts are certain and that entity needs a single-writer design or a counter CRDT, not LWW.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Global load balancer health checks can flap a region in and out, causing traffic oscillation worse than a clean withdrawal. Schema changes must roll region by region with compatibility windows, or replication breaks mid-deploy. Unique ID generation without coordination can collide across regions if it embeds timestamps and local counters. Rate limits enforced per region let users multiply their allowance by switching regions. A region that is partitioned but still serving writes creates divergence that reconciliation tooling must merge, including deletes that need tombstones retained longer than the partition. Certificate expiry or DNS misconfiguration in one region can mimic region failure and trigger unnecessary traffic shifts. Backups taken per region at different times cannot be combined into a globally consistent restore point without coordination.</p>
+<p><strong>Decision rules.</strong> If \(N=2\) and capacity cost matters, then question active-active because survivor provisioning doubles capacity. If entity write rate times replication delay is not far below one, then assign a home region or use consensus because conflicts will be routine, not rare. If users must read their own writes immediately, then pin sessions or use consistency tokens because lag makes global reads stale. If data is partitionable by tenant or geography, then partition it because avoiding cross-region writes beats resolving their conflicts. If region evacuation has never been drilled, then treat availability claims as unproven because routing, quotas, and lag surprises appear only under real shifts. If latency targets are already met from one region, then stay active-passive because active-active complexity buys nothing.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html">Amazon DynamoDB Global Tables</a></li>
+<li><a href="https://cloud.google.com/spanner/docs/true-time-external-consistency">Google Cloud Spanner: TrueTime and external consistency</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>All regions live; routing by geo/health; the hard problem is data, not traffic.</li>
@@ -579,7 +606,7 @@
 <li>Quarterly region-evacuation game days; pre-decide partition behaviour per data type.</li>
 </ul></article><nav class='pager'><a href='0261-multi-tenancy-models-shared-pooled-siloed.html'>&larr; Multi-tenancy models: shared, pooled, siloed</a><a class='next' href='0263-multi-region-active-passive-and-failover-drills.html'>Multi-region active-passive and failover drills &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

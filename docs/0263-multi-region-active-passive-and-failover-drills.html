@@ -4,6 +4,9 @@
 <title>Multi-region active-passive and failover drills · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="multi-region-active-passive-and-failover-drills">Multi-region active-passive and failover drills</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Multi-region active-passive and failover drills</span></nav><div class='page-meta'>13 · Architecture patterns · 1,628 words · ~8 min read</div><article><h1 id="multi-region-active-passive-and-failover-drills">Multi-region active-passive and failover drills</h1>
 <h2 id="definition">Definition</h2>
 <p>Multi-region active-passive design runs production in one primary region while one or more standby regions replicate data and wait to take over on failure or planned evacuation. Standby warmth varies: pilot light (core data replicated, minimal compute), warm standby (scaled-down full stack), hot standby (full capacity, near-instant switch). The governing metrics are RTO (recovery time objective — how fast service returns) and RPO (recovery point objective — how much data loss, in time, is acceptable). Failover drills are the practice that makes the design real: untested failover is a plan to improvise during a disaster.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Active-passive trades the data-conflict complexity of active-active for a failover moment: detection, decision, promotion, traffic shift, and the long tail of things that were secretly region-pinned. That moment must be rehearsed until boring, because it will otherwise be performed first under maximum stress with incomplete information. The standby you never fail over to is Schrödinger's infrastructure — simultaneously ready and broken.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Primary region] --async replication--&gt; [Standby region: warm]
-        drill: shift 1% -&gt; 100% traffic, measure RTO/RPO, fix gaps</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Primary region] --async replication</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Standby region: warm]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">drill: shift 1%</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">100% traffic, measure RTO/RPO, fix gaps</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Primary region] --async replication--&gt; [Standby region: warm]
+        drill: shift 1% -&gt; 100% traffic, measure RTO/RPO, fix gaps</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Replication and RPO.</strong> Synchronous replication to standby bounds RPO near zero but adds write latency (inter-region RTT) and couples primary availability to the link; asynchronous replication keeps primary fast with RPO equal to replication lag (seconds to minutes). Choose per data tier: payments/ledger may justify synchronous or near-sync; analytics tolerates hours. Backups are a separate layer (point-in-time recovery for corruption/logical errors that replication faithfully copies).</p>
 <p><strong>Failover mechanics.</strong> Detection (health signals distinguishing region failure from monitoring failure), decision (automated versus human-declared — automation is faster but false failover/split-brain is catastrophic; many orgs automate traffic shift for stateless tiers and require human declaration for data promotion), promotion (standby database becomes primary, fencing old primary to prevent dual writes), traffic shift (DNS TTL, global LB weights, anycast), and validation (smoke tests, error/latency watch). Failback is its own project: re-replicate, reconcile writes made in the new primary, schedule return or stay.</p>
@@ -570,6 +587,18 @@
 <p><strong>Q: How do you prevent split-brain?</strong> A: Fencing: old primary demoted/read-only or network-isolated before promotion completes, single-writer enforcement, and epoch/term numbers so stale primaries reject writes.</p>
 <p><strong>Q: What do drills actually test?</strong> A: The whole chain under production traffic: detection, promotion, DNS/LB shift, autoscaling, quotas, secrets, third-party allowlists, runbooks, and measured RTO/RPO versus objectives.</p>
 <p><strong>Q: Active-passive or active-active?</strong> A: Active-passive when failover RTO of minutes is acceptable and data consistency matters; active-active when region loss must be a non-event or global latency demands local writes — accepting conflict complexity.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>RTO/RPO as sums and integrals.</strong> Recovery time is a sum of serial phases — detection, decision, promotion, traffic shift, and warm-up — so \(RTO=\sum_i t_i\), and the largest term dominates; automating promotion while DNS TTL contributes 30 minutes barely moves the total. Recovery point is an integral of replication shortfall: if write rate is \(\lambda(t)\) and replication keeps up except during lag episodes, data loss in transactions is roughly \(\int \lambda(t)\,dt\) over the lag window at failure, so RPO in seconds converts to lost writes through current write rate, which is why RPO objectives should be stated with peak write rates in mind. Standby warmth trades money against the warm-up term: pilot light pays little but includes provisioning time in RTO, while hot standby prepays capacity to remove it. Expected annual loss framing helps choose: if region failure probability per year is \(p\) and downtime cost per hour is \(H\), expected loss is \(p \times RTO \times H\), to compare against standby annual cost.</p>
+<div class="math-display">\[RTO=\sum_i t_i \qquad \text{lost writes}\approx\lambda_{\text{peak}}\times RPO\]</div>
+<p>Drills measure the \(t_i\) empirically; undrilled phases should be assumed to take their worst plausible values, not their design values.</p>
+<p><strong>Second example (hypothetical).</strong> A payments platform writes 2,000 transactions per second at peak, with asynchronous replication lag p95 of 3 seconds, so a region loss at peak risks about 6,000 transactions in flight, which must be reconciled with the payment provider rather than simply declared lost. Its RTO budget is 20 minutes: detection 2, decision 3, promotion 4, DNS shift 5 with a 60-second TTL and client caching, warm-up 6. Sensitivity check: if write rate doubles to 4,000 per second, the same 3-second RPO doubles exposure to about 12,000 transactions, strengthening the case for synchronous replication on the ledger tier; if DNS TTL had been left at 30 minutes, traffic shift alone could exceed the entire RTO budget regardless of promotion speed. Halving warm-up by keeping standby at 50% scale instead of 25% cuts RTO to about 17 minutes, at roughly double the standby compute bill.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Failover during a deploy leaves standby running a different schema version than the data it promotes. Third-party webhook senders keep delivering to the old region's endpoints, duplicating or losing notifications. Scheduled jobs and leader-elected cron tasks can double-run when both regions believe they are primary. Quotas in the standby region, such as instance or IP limits, may be far lower than production because nobody requested increases there. Secrets rotation may have updated primary credentials that standby copies do not yet hold. Client SDKs with hard-coded regional endpoints ignore DNS shifts entirely. Failback can be harder than failover because the new primary has diverged data and the old region's storage must be resynchronised without downtime.</p>
+<p><strong>Decision rules.</strong> If one RTO phase dominates the sum, then fix that phase first because optimising minor phases does not move recovery time. If \(\lambda_{\text{peak}}\times RPO\) exceeds what reconciliation can absorb, then move that data tier to synchronous replication because seconds of lag become thousands of records. If false failover would cause split-brain, then require human declaration for data promotion because a wrong failover can be worse than the outage. If standby quotas and allowlists are not continuously verified, then assume failover will stall there because drift accumulates silently. If drills never shift real traffic, then treat RTO as a hypothesis because only production load exposes warm-up and cache effects. If downtime cost per hour times expected RTO is below hot-standby cost, then choose warm or pilot light because resilience spending should follow expected loss.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html">AWS Whitepaper: Disaster Recovery Options in the Cloud</a></li>
+<li><a href="https://sre.google/sre-book/testing-reliability/">Google SRE Book: Testing for Reliability</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>RPO → replication choice (sync ≈ 0, async = lag); RTO → standby warmth (pilot/warm/hot).</li>
@@ -579,7 +608,7 @@
 <li>Standby cost vs revenue-at-risk per hour decides warmth; untested standby is fiction.</li>
 </ul></article><nav class='pager'><a href='0262-multi-region-active-active-design.html'>&larr; Multi-region active-active design</a><a class='next' href='0264-cell-based-architecture-in-depth.html'>Cell-based architecture in depth &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

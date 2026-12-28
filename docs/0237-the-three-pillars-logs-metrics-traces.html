@@ -4,6 +4,9 @@
 <title>The three pillars: logs, metrics, traces · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="the-three-pillars-logs-metrics-traces">The three pillars: logs, metrics, traces</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 12 · Observability &rsaquo; <span>The three pillars: logs, metrics, traces</span></nav><div class='page-meta'>12 · Observability · 1,788 words · ~9 min read</div><article><h1 id="the-three-pillars-logs-metrics-traces">The three pillars: logs, metrics, traces</h1>
 <h2 id="definition">Definition</h2>
 <p>The three pillars of observability are logs (discrete, timestamped event records), metrics (numeric measurements aggregated over time, typically as time series), and traces (the causal path of one request across services, as a tree of timed spans). Together they answer what happened, how much/how often, and where time went. Modern practice adds profiles and events, and OpenTelemetry standardises collection, but the pillar distinction remains the basic vocabulary for choosing the right signal: metrics for alerting and trends, traces for per-request latency anatomy, logs for detailed context on specific events.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Metrics are the vital-signs monitor: cheap, continuous, tells you the patient is deteriorating but not why. Traces are the CT scan of one episode: exactly which organ (service/span) consumed the time. Logs are the clinician's notes: rich, specific, expensive to store at full fidelity. Systems fail in production in ways dashboards alone cannot explain; observability is designing the signals so an engineer can ask new questions of a running system without shipping new code.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Logs:   [Events: what happened] ----+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Logs: [Events: what happened]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Metrics:[Numbers over time]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">&gt; [Dashboards / alerts / debug]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Traces: [One request across services]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Logs:   [Events: what happened] ----+
 Metrics:[Numbers over time] -------+--&gt; [Dashboards / alerts / debug]
-Traces: [One request across services]-+</code></pre>
+Traces: [One request across services]-+</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Metrics.</strong> Counters (monotonic: requests, errors), gauges (current value: queue depth, connections), histograms (latency distributions — bucketed so percentiles can be computed and aggregated across instances). Stored as time series identified by metric name plus label set; cardinality (unique label combinations) drives cost. Metrics are pre-aggregated and lossy by design: you cannot recover the one slow request from a histogram, but you can alert on p99 burn rate for a year of data cheaply. RED/USE and golden signals are metric-selection frameworks.</p>
 <p><strong>Logs.</strong> Structured (JSON) events with consistent fields: timestamp, severity, service, message, trace_id, tenant/request IDs. Unstructured text logs resist querying; structured logs support filtering and aggregation but at high volume cost more than metrics per insight. Log levels and sampling control volume; error logs should carry enough context to act without reproducing the request. Logs answer 'what exactly did this component see/decide?' including business events metrics cannot express.</p>
@@ -571,6 +588,18 @@ Traces: [One request across services]-+</code></pre>
 <p><strong>Q: What sampling for traces?</strong> A: Tail-based where feasible: buffer spans briefly, keep all errors and slow traces, sample the boring successes. Head-based probability sampling is simpler but discards exactly the rare traces incidents need.</p>
 <p><strong>Q: Why structured logs?</strong> A: Fields (service, trace_id, tenant, error_code) become queryable filters and aggregations instead of regex archaeology, and consistent schemas let pipelines route, sample, and redact reliably.</p>
 <p><strong>Q: A fourth pillar?</strong> A: Continuous profiling is the usual candidate — sampled stack traces showing where CPU/memory goes in production — complementing traces, which show where wall-clock time goes across services.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Each pillar has a different cost exponent.</strong> Metrics cost scales with series count times samples retained: \(C_m \propto S \cdot (R / \Delta)\) for retention \(R\) and scrape interval \(\Delta\), independent of request volume — doubling traffic costs nothing extra, which is why metrics are the only pillar safe to alert on at fleet scale. Logs scale with event volume: \(C_l \propto r \cdot b \cdot R\) for request rate \(r\) and bytes per line \(b\), so a retry storm multiplies log cost at exactly the moment the system is failing. Traces scale with sampled spans: \(C_t \propto r \cdot s \cdot q \cdot R\) for spans per trace \(s\) and sampling fraction \(q\). Detection latency has a matching derivation. A burn-rate alert over window \(W\) with scrape interval \(\Delta\) cannot fire faster than roughly \(\Delta\) plus evaluation delay, and its statistical noise falls as \(1/\sqrt{rW}\); at low request rates, short windows are noise, so alert windows must lengthen as \(r\) falls, trading detection speed for false-page rate. Histogram percentile error is bounded by bucket width at that percentile, so buckets must be dense near the SLO threshold and can be sparse elsewhere:</p>
+<div class="math-display">\[\hat{p}_{99} \in [b_k, b_{k+1}] \quad \text{where} \quad F(b_k) \le 0.99 \le F(b_{k+1})\]</div>
+<p>meaning a bucket spanning 400 ms to 1 s around a 500 ms SLO makes the alert itself undecidable.</p>
+<p><strong>Hypothetical second example.</strong> Consider a hypothetical video-upload service handling 900 uploads per second across 40 microservices. Metrics: 25,000 series scraped every 15 seconds give about 144 million samples per day, cheap and flat. Logs: 6 lines per upload at 700 bytes is roughly 326 GB per day before replication, dominating the observability bill. Traces: 14 spans per upload at 5% sampling is 630 spans per second, modest. Sensitivity check: if a client bug doubles retries, log volume doubles to about 652 GB per day and trace volume doubles too, while metric cost is unchanged — so during the incident the log pipeline, not the service, may saturate first and drop the error lines needed for diagnosis. Halving the scrape interval to 7.5 seconds doubles metric samples for at most 7.5 seconds faster detection, a poor trade compared with spending the same budget on tail-based trace retention.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Retention mismatch breaks pivots: metrics kept for a year pointing via exemplars to traces kept for three days produce dead links during post-incident review. Counter resets on deploy make naive rate calculations spike unless the query language handles resets. Log pipelines under backpressure typically drop or sample indiscriminately, so the surviving logs during an outage are a biased sample of the least interesting events. Schema drift — one team renaming <code>error_code</code> to <code>err_code</code> — silently empties dashboards without any error. Clock skew across hosts reorders log lines from different services, making cause appear to follow effect. Finally, exemplars and trace attributes can carry tenant identifiers into metric backends with weaker access control than the log store, creating a privacy leak through the correlation mechanism itself.</p>
+<p><strong>Decision rules.</strong> If a question is asked continuously and must page a human, then answer it with metrics, because their cost is independent of request volume and their noise is predictable. If a question concerns one specific request or customer, then answer it with traces and logs keyed by identifiers, because pre-aggregation has already destroyed that information. If log volume scales with retries, then cap per-request log lines and sample successes before errors, because the pipeline must survive the incident it exists to explain. If an SLO threshold falls inside a wide histogram bucket, then re-bucket around the threshold before trusting the alert, because percentile error is bounded by bucket width. If retention differs across pillars, then align exemplar and trace retention with the incident-review horizon, because correlation links that expire early are decoration.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://opentelemetry.io/docs/concepts/signals/">OpenTelemetry documentation: Signals</a></li>
+<li><a href="https://www.w3.org/TR/trace-context/">W3C Trace Context Recommendation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Metrics alert, traces localise, logs explain; correlation IDs (trace_id, exemplars) connect them.</li>
@@ -580,7 +609,7 @@ Traces: [One request across services]-+</code></pre>
 <li>OpenTelemetry for vendor-neutral instrumentation of all three signals.</li>
 </ul></article><nav class='pager'><a href='0236-tokenisation-and-pci-scope-reduction-for-payments.html'>&larr; Tokenisation and PCI scope reduction for payments</a><a class='next' href='0238-red-and-use-methods.html'>RED and USE methods &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

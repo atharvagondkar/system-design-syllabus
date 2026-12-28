@@ -4,6 +4,9 @@
 <title>RED and USE methods · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="red-and-use-methods">RED and USE methods</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 12 · Observability &rsaquo; <span>RED and USE methods</span></nav><div class='page-meta'>12 · Observability · 1,737 words · ~9 min read</div><article><h1 id="red-and-use-methods">RED and USE methods</h1>
 <h2 id="definition">Definition</h2>
 <p>RED and USE are checklists for choosing metrics. RED, for request-driven services, tracks Rate (requests per second), Errors (failed requests per second or ratio), and Duration (latency distribution). USE, for resources, tracks Utilisation (fraction of time the resource is busy), Saturation (queued/waiting work), and Errors (resource-level error events). Together they prevent the two classic blind spots: a service dashboard with no user-facing health signal, and a host dashboard that shows CPU but not the queue forming behind it. They complement Google's four golden signals (latency, traffic, errors, saturation), which RED+USE essentially operationalise per service and per resource.</p>
 <h2 id="intuition">Intuition</h2>
 <p>RED asks 'is the service doing its job for callers?' USE asks 'is the underlying resource about to become the reason it cannot?' A checkout API can show healthy CPU (USE fine) while error rate climbs from a bad deploy (RED catches it); conversely p99 latency can degrade (RED symptom) because disk saturation queues I/O (USE cause). Instrumenting both layers turns incident triage from guesswork into reading two short lists.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>RED (services):  Rate, Errors, Duration
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">RED (services): Rate, Errors, Duration</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">USE (resources): Utilisation, Saturation, Errors</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[Dashboard]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">RED row on top, USE below for cause</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>RED (services):  Rate, Errors, Duration
 USE (resources): Utilisation, Saturation, Errors
-[Dashboard] --&gt; RED row on top, USE below for cause</code></pre>
+[Dashboard] --&gt; RED row on top, USE below for cause</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>RED in detail.</strong> Rate: requests/s per endpoint/operation, split by caller class if useful — the denominator for everything. Errors: count and ratio of failed requests, distinguishing server errors (5xx, timeouts) from client errors (4xx) which may still signal abuse or a broken client release. Duration: histogram of latency, reported as p50/p95/p99, and ideally split success vs error (fast failures can mask slow successes in a blended percentile). RED per service and per dependency call: your service's RED shows user impact; client-side RED per downstream shows which dependency is hurting you.</p>
 <p><strong>USE in detail.</strong> For each resource — CPU, memory, disk, network, connection pools, thread pools, file descriptors, GPU: Utilisation = busy time / elapsed time; Saturation = queue length or wait time (run-queue length, pool waiters, disk await); Errors = drops, retransmits, OOM kills, ECC errors. Saturation is the leading indicator: utilisation at 70% with a growing queue is already hurting latency, because queueing delay grows non-linearly as utilisation approaches 100% (for an M/M/1 queue, mean wait scales as ρ/(1−ρ): at ρ=0.5 wait ≈ service time, at ρ=0.9 it is 9x service time, at ρ=0.99, 99x).</p>
@@ -570,6 +587,18 @@ USE (resources): Utilisation, Saturation, Errors
 <p><strong>Q: How does RED apply to a Kafka consumer?</strong> A: Adapt: rate = messages consumed/s, errors = processing failures/DLQ rate, duration = processing time plus consumer lag/age-of-oldest as the saturation analogue. The spirit — throughput, failure, latency — transfers.</p>
 <p><strong>Q: What do you alert on?</strong> A: RED symptoms tied to SLOs (error ratio, p99 latency burn) page humans; USE thresholds create capacity tickets or context. Paging on CPU alone trains people to ignore pages.</p>
 <p><strong>Q: Client-side or server-side RED for dependencies?</strong> A: Both. Server-side shows the dependency's health; client-side shows what your service actually experiences including network and pool waits — discrepancies between them are diagnostic gold.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Queueing variability is the missing term.</strong> The simple response-time formula \(R = S/(1-\rho)\) assumes Poisson arrivals and exponential service (M/M/1). Real services have bursty arrivals and heavy-tailed service times, and Kingman's approximation for a G/G/1 queue shows why saturation bites earlier than utilisation suggests:</p>
+<div class="math-display">\[W_q \approx \frac{\rho}{1-\rho} \cdot \frac{c_a^2 + c_s^2}{2} \cdot S\]</div>
+<p>where \(c_a\) and \(c_s\) are the coefficients of variation of inter-arrival and service times. If service times are highly variable (\(c_s = 3\), common when a fast cache path mixes with a slow database path), the variability factor is \((1 + 9)/2 = 5\), so queueing wait is five times the M/M/1 prediction at the same utilisation — a resource at \(\rho = 0.6\) behaves like the textbook queue at \(\rho \approx 0.88\). Little's law, \(L = \lambda W\), connects the RED and USE views: concurrency \(L\) implied by rate \(\lambda\) and duration \(W\) must fit inside thread-pool and connection-pool sizes, so RED numbers alone predict USE saturation before it is measured. Error ratio completes the picture via burn rate: an error ratio \(e\) against SLO budget \(e_{\text{SLO}}\) consumes budget at rate \(e / e_{\text{SLO}}\), and alerting on burn rate over two windows (fast and slow) separates incidents from noise better than any fixed error threshold.</p>
+<p><strong>Hypothetical second example.</strong> Take a hypothetical image-resizing API at 1,200 requests per second, mean service time 40 ms, running on 64 workers. Utilisation is \(\rho = \lambda S / c = 1200 \times 0.04 / 64 = 0.75\), which looks comfortable. But if 2% of images are huge and take 2 seconds, \(c_s\) rises sharply; suppose the variability factor is 4. Kingman then predicts mean queue wait near \(3 \times 4 \times 40\text{ ms} = 480\) ms at the bottleneck worker pool, matching a p99 complaint despite 75% utilisation. Sensitivity check: doubling workers to 128 halves \(\rho\) to 0.375 and cuts the \(\rho/(1-\rho)\) term from 3 to 0.6, a 5x wait reduction, whereas halving mean service time by caching also halves \(\rho\) but additionally halves \(S\) in the formula, giving roughly a 10x wait reduction — optimising the slow tail beats adding capacity. Conversely, if arrival burstiness doubles (\(c_a\) from 1 to 2), wait rises by about 50% with no change in average rate, invisible to utilisation dashboards.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Retries inflate measured rate and mask errors: client-side RED shows success while server-side rate triples, so the two views must be compared, not chosen between. Autoscaling hides utilisation by adding capacity, converting a saturation problem into a cost problem that USE panels normalised per-instance will not show. CPU throttling in containers produces saturation (throttled time) at modest utilisation, and steal time on shared hosts does the same. Rate limiting returns fast 429s that improve duration percentiles while users are being rejected, so duration must be read alongside error ratio by status class. Finally, a downstream quota — an API key limit, a connection cap at a managed database — is a resource with saturation but no visible utilisation on your hosts.</p>
+<p><strong>Decision rules.</strong> If utilisation is moderate but saturation is nonzero, then measure service-time variability before adding capacity, because Kingman's factor may explain the queue. If RED duration degrades while every USE panel is calm, then suspect a downstream quota or lock, because the contended resource is not on your host list. If client and server rate diverge, then treat retries as the incident, because amplification converts partial failure into overload. If error burn rate exceeds threshold on both fast and slow windows, then page, because single-window alerts either flap or arrive late. If duration improves while 429 or 503 ratio climbs, then distrust the percentile, because fast rejections flatter latency. If concurrency from Little's law approaches pool size, then raise an alert on predicted saturation, because the queue is arithmetic, not speculation.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.brendangregg.com/usemethod.html">Brendan Gregg, The USE Method</a></li>
+<li><a href="https://sre.google/sre-book/monitoring-distributed-systems/">Google SRE Book, Monitoring Distributed Systems (golden signals)</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>RED per service/dependency: Rate, Errors (ratio), Duration (p50/p95/p99 histogram, split by outcome).</li>
@@ -579,7 +608,7 @@ USE (resources): Utilisation, Saturation, Errors
 <li>Async work: depth + age-of-oldest-message replaces request duration.</li>
 </ul></article><nav class='pager'><a href='0237-the-three-pillars-logs-metrics-traces.html'>&larr; The three pillars: logs, metrics, traces</a><a class='next' href='0239-distributed-tracing-spans-sampling-context-propagation.html'>Distributed tracing: spans, sampling, context propagation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

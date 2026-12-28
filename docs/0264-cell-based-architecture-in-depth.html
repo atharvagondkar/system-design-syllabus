@@ -4,6 +4,9 @@
 <title>Cell-based architecture in depth · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cell-based-architecture-in-depth">Cell-based architecture in depth</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Cell-based architecture in depth</span></nav><div class='page-meta'>13 · Architecture patterns · 1,677 words · ~8 min read</div><article><h1 id="cell-based-architecture-in-depth">Cell-based architecture in depth</h1>
 <h2 id="definition">Definition</h2>
 <p>Cell-based architecture partitions a system into multiple independent cells, each a complete stack slice (compute, data, queues) serving a subset of tenants/users/requests, with a thin routing layer directing each request to its cell. A failure, bad deploy, or poison tenant inside one cell affects only that cell's share of traffic — blast radius is bounded by design rather than by hope. Cells generalise sharding from data to the whole system, and are the pattern behind large-scale systems at AWS (cellular architecture), Slack, and others needing predictable failure isolation at scale.</p>
 <h2 id="intuition">Intuition</h2>
 <p>In a single global fleet, every deploy, config push, and pathological tenant is a global event. Cells convert global events into local ones: deploy to one cell, watch, proceed cell by cell; a cell failure degrades 1/N of users while the rest never notice. The price is duplicated capacity, a routing/placement layer, and the discipline that cells share as little as possible — shared dependencies reintroduce global blast radius through the back door.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Tenant] --&gt; [Cell router] --&gt; [Cell: app + DB + queue] x N
-   deploy/fail one cell = 1/N blast radius; no shared request-path deps</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Tenant]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Cell router]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Cell: app + DB + queue] x N</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">deploy/fail one cell = 1/N blast radius; no shared request-path deps</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Tenant] --&gt; [Cell router] --&gt; [Cell: app + DB + queue] x N
+   deploy/fail one cell = 1/N blast radius; no shared request-path deps</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Design elements.</strong> (1) Routing layer: stateless, highly available, maps tenant/user/request key → cell via placement directory; must be simpler and more reliable than cells themselves (anycast/DNS/global LB plus lookup service). (2) Cell independence: own database/shards, queues, caches, config, deploy pipeline stages; shared services (identity, billing) are either replicated per cell or treated as global dependencies with explicit failure analysis. (3) Placement: tenants assigned to cells balancing load/size; migration tooling moves tenants between cells (rebalancing, evacuating a cell, graduating large tenants to dedicated cells). (4) Cell size: small enough to bound blast radius, large enough for efficiency — hypothetical: 20 cells → one cell failure affects 5% of tenants; deploy risk per step likewise. Capacity: cells absorb their own peaks; N+1 thinking per cell or spare cell capacity for evacuation.</p>
 <p><strong>Operations.</strong> Deploys roll cell by cell with bake time and automatic halt — a bad release burns one cell's error budget, not the fleet's. Incident response gains a lever: evacuate/shed a cell, shift its tenants. Observability per cell with fleet rollups; alerting distinguishes one-cell (local) from all-cell (global dependency) failures. Data: cross-cell queries/analytics via aggregation pipelines, not live joins; global features (search across tenants) designed as fan-out with partial results or central indexes fed by events.</p>
@@ -569,6 +586,18 @@
 <p><strong>Q: What must never be shared between cells?</strong> A: Databases, queues, and config pushes in the request path. Truly global services (identity) need replication or explicit acceptance as global dependencies with their own resilience design.</p>
 <p><strong>Q: How do deploys work with cells?</strong> A: Cell-by-cell rollout with bake time and error-budget gates, automatic halt on regression. A bad release is contained to early cells and rolled back there.</p>
 <p><strong>Q: Tenant migration between cells?</strong> A: Placement directory plus data migration tooling (dual-write/CDC, verification, cutover) — required for rebalancing, evacuation, and graduating large tenants to dedicated cells.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Blast radius, overhead, and evacuation capacity.</strong> With \(N\) equal cells, a cell-local failure affects fraction \(1/N\) of tenants, but overhead moves the other way: each cell carries fixed baseline cost \(F\) (minimum stack, spare capacity, per-cell data services), so total cost is roughly \(NF\) plus variable cost, and efficiency falls as \(N\) rises. The optimum balances expected incident cost against overhead: if cell-local incidents occur at rate \(q\) per cell-year with cost proportional to affected tenants, expected annual incident cost falls as \(1/N\) while overhead grows as \(N\), giving an interior optimum rather than a maximal cell count. Evacuation adds a capacity constraint: to absorb one failed cell's load, remaining cells need aggregate spare capacity of at least one cell's peak, so each cell should run at utilisation at most \((N-1)/N\) of its provisioned capacity if load can be rebalanced evenly.</p>
+<div class="math-display">\[\text{blast radius}=\frac{1}{N} \qquad C_{\text{total}}\approx NF + C_{\text{variable}} \qquad u_{\max}=\frac{N-1}{N}\]</div>
+<p>Tenant size skew breaks the equal-cell assumption: a cell containing several giant tenants has blast radius measured in revenue, not tenant count, so placement must balance load and value, and giant tenants may need dedicated cells. Deploy risk follows the same fraction: rolling one cell at a time caps exposure at \(1/N\) per step, but total rollout time grows with \(N\) times bake time, delaying security fixes.</p>
+<p><strong>Second example (hypothetical).</strong> A CRM platform with 60,000 tenants chooses 12 cells of 5,000 tenants each, capping a cell failure at about 8.3% of tenants. Each cell's fixed baseline is a hypothetical 9,000 dollars per month, so baselines total 108,000 dollars monthly against 9,000 for a single fleet, before variable costs. Cells run at 75% peak utilisation, below the \((12-1)/12\approx91.7\%\) evacuation ceiling, leaving room to absorb a neighbour. Sensitivity check: if cell count doubles to 24, blast radius halves to about 4.2% but baseline cost doubles to 216,000 dollars and rollout with 30-minute bakes stretches from 6 to 12 hours; if cell count halves to 6, baselines halve but one failure hits 16.7% of tenants and utilisation ceiling falls to 83%. If one tenant grows to 15% of revenue inside a cell, tenant-count blast radius understates business impact and that tenant should move to a dedicated cell.</p>
+<p><strong>Edge cases beyond the usual list.</strong> The cell router's placement data becomes a global dependency whose corruption misroutes every tenant. Cross-cell analytics pipelines can leak one cell's data into another's reports if tenant filters are dropped in aggregation. Global rate limiting or fraud signals computed per cell miss attacks distributed across cells. A shared identity provider outage still takes down all cells, so cell independence must be audited dependency by dependency. Cell-local backups restored into the wrong cell create cross-tenant exposure. Feature flags evaluated globally can still push a bad configuration to every cell simultaneously, bypassing deploy discipline. Tenant migration between cells during peak can saturate network links shared by other cells. Support tooling that assumes one database makes incident investigation across cells slow exactly when speed matters.</p>
+<p><strong>Decision rules.</strong> If expected incident cost saved by another cell is below its baseline cost \(F\), then stop adding cells because overhead has overtaken blast-radius benefit. If a tenant dominates cell load or revenue, then give it a dedicated cell because skew invalidates equal-cell arithmetic. If cells share a request-path dependency, then either replicate it per cell or record it as a global risk because shared fate negates cell isolation. If rollout time with per-cell bakes delays urgent fixes unacceptably, then parallelise early cells cautiously because \(N\) times bake time is a real cost. If evacuation has never been practised, then assume spare capacity is fictional because placement and data movement are the hard parts. If global config can change all cells at once, then route config through per-cell rollout because change blast radius matters as much as failure blast radius.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://builder.aws.com/content/3KAtNplsVR29VPXsUs6oK2BSpVe/shrinking-the-blast-radius-cell-based-architecture-and-shuffle-sharding-on-aws">AWS Builder Center: Cell-Based Architecture and Shuffle Sharding</a></li>
+<li><a href="https://sre.google/sre-book/addressing-cascading-failures/">Google SRE Book: Addressing Cascading Failures</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Independent stack slices per tenant subset; thin routing layer maps tenant → cell.</li>
@@ -578,7 +607,7 @@
 <li>Pay duplicated-baseline overhead (~10–20%) for bounded failure — when incidents justify it.</li>
 </ul></article><nav class='pager'><a href='0263-multi-region-active-passive-and-failover-drills.html'>&larr; Multi-region active-passive and failover drills</a><a class='next' href='0265-shuffle-sharding-and-blast-radius-maths.html'>Shuffle sharding and blast-radius maths &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

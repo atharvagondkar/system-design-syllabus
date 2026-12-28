@@ -4,6 +4,9 @@
 <title>Synchronous vs asynchronous service communication choice · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="synchronous-vs-asynchronous-service-communication-choice">Synchronous vs asynchronous service communication choice</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Synchronous vs asynchronous service communication choice</span></nav><div class='page-meta'>13 · Architecture patterns · 1,627 words · ~8 min read</div><article><h1 id="synchronous-vs-asynchronous-service-communication-choice">Synchronous vs asynchronous service communication choice</h1>
 <h2 id="definition">Definition</h2>
 <p>Choosing synchronous versus asynchronous communication between services is choosing coupling in time: synchronous (REST/gRPC request-response) means the caller waits, both parties must be available, and the answer is immediate and consistent; asynchronous (queues, event streams, pub/sub) means the caller hands off work and continues, the callee processes when able, and completion is eventual and must be signalled separately. Most real systems mix both: synchronous for queries and user-facing commands needing immediate answers, asynchronous for workflows, notifications, and anything that can lag without harming the user.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The question to ask per interaction: does the caller need the answer to proceed, and what happens if the callee is slow or down? If checkout cannot confirm without payment authorisation, that hop is synchronous and its availability multiplies into checkout's. If sending the confirmation email can lag ten minutes, making it synchronous only adds failure modes. Async is not 'more scalable' in the abstract — it moves complexity from waiting to state management: pending states, callbacks, ordering, and reconciliation.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Sync:  [A] --request, wait--&gt; [B]   (latency + availability multiply)
-Async: [A] --message--&gt; [Queue] --&gt; [B]  (decouples peaks, eventual)</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Sync: [A] --request, wait</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[B] (latency + availability multiply)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Async: [A] --message</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Queue]</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">[B] (decouples peaks, eventual)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Sync:  [A] --request, wait--&gt; [B]   (latency + availability multiply)
+Async: [A] --message--&gt; [Queue] --&gt; [B]  (decouples peaks, eventual)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Synchronous profile.</strong> Immediate consistency, simple mental model, natural error propagation, request-scoped tracing. Costs: availability multiplication across chains (0.999^5 ≈ 99.5%), tail-latency multiplication in fan-out, thread/connection held while waiting, cascading failure via retry storms and pool exhaustion. Mitigations: timeouts with deadlines, circuit breakers, bulkheads, retries only where idempotent with backoff/jitter and budgets, caching/fallbacks.</p>
 <p><strong>Asynchronous profile.</strong> Temporal decoupling (callee down = backlog, not caller failure), load levelling (queue absorbs spikes, consumers process at sustainable rate), natural fan-out to many consumers, replayability. Costs: eventual consistency and pending-state UX, ordering/duplication handling, harder debugging, queue infrastructure and lag management, and the need for completion signalling (callbacks/webhooks, polling, push). Async request-reply over queues is possible but usually signals a synchronous interaction in disguise — with worse latency.</p>
@@ -571,6 +591,17 @@ Async: [A] --message--&gt; [Queue] --&gt; [B]  (decouples peaks, eventual)</code
 <p><strong>Q: Availability maths for sync chains?</strong> A: Composite ≈ product of link availabilities without mitigation: five 99.9% hops ≈ 99.5%. Shorten chains, add fallbacks/caching, or move hops async to break the multiplication.</p>
 <p><strong>Q: When does async hurt?</strong> A: When consistency/immediacy is required, when ordering is strict and global, or when the team lacks lag/DLQ/reconciliation tooling — complexity moves, it does not vanish.</p>
 <p><strong>Q: Retries: sync vs async?</strong> A: Sync retries need idempotency, backoff/jitter, and budgets to avoid storms. Async redelivery is built-in but demands idempotent consumers and poison-message handling.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Availability and latency multiplication, queue levelling.</strong> For a synchronous chain of \(n\) hops with availabilities \(a_i\) and no fallback, composite availability is the product \(\prod a_i\), so each additional hop costs roughly its unavailability added to the total: five hops at 99.9% give about 99.5%, and ten give about 99.0%. Latency behaves similarly at the tail: the p99 of a serial chain is not the sum of p99s, but the probability that at least one hop is slow grows with \(n\) as in any fan-out. Asynchronous hops replace multiplication with backlog: a queue between producer rate \(\lambda(t)\) and consumer capacity \(\mu\) absorbs the integral of excess, \(Q=\int \max(0,\lambda(t)-\mu)\,dt\), and the cost is delay \(Q/\mu\) for the last message rather than failure. The trade can be priced: synchronous design pays for peak capacity everywhere, \(\sum \text{peak}_i\), while asynchronous design pays for sustained capacity plus storage for \(Q\) and the engineering of pending states. Retry policy bridges the two: a synchronous call retried \(r\) times multiplies offered load by up to \(r+1\) during an outage, converting a latency problem into a capacity collapse unless budgets cap total retries as a fraction of requests.</p>
+<div class="math-display">\[A_{\text{chain}}=\prod_{i=1}^{n} a_i \qquad Q=\int \max(0,\lambda(t)-\mu)\,dt\]</div>
+<p><strong>Second example (hypothetical).</strong> A ticketing platform sells 40,000 tickets in a 15-minute on-sale spike, about 44 sales per second average but peaking at 300 per second for 3 minutes. Payment authorisation is synchronous at 300 per second capacity, while ticket issuance and email run asynchronously at 60 per second sustained. Excess issuance work is roughly \((300-60)\times180=43{,}200\) messages, draining over about 12 minutes after the spike. Sensitivity check: if peak doubles to 600 per second for the same 3 minutes, backlog rises to about 97,200 messages and drain time to roughly 27 minutes, while synchronous payment capacity must also double or checkout itself queues; if consumer capacity halves to 30 per second, drain stretches beyond 24 minutes and support tickets about missing emails become the real cost. The queue converts a capacity bill into a delay and communication problem, which is usually the right trade for email and the wrong one for payment confirmation.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Synchronous calls over connection pools can deadlock when a service calls itself through the same bounded pool, a failure invisible in dependency diagrams. Asynchronous messages with large payloads can exceed broker limits only for the largest tenants, failing selectively. Ordering guarantees evaporate when a queue is scaled with multiple consumers, breaking workflows that assumed FIFO end to end. A webhook callback to a partner that is down needs its own retry and signing discipline, or completion signalling becomes the unreliable hop. Polling for async completion at fixed intervals from many clients recreates synchronous load on the status endpoint. Clock skew between producer and consumer corrupts delay-based scheduling and message expiry.</p>
+<p><strong>Decision rules.</strong> If the caller cannot proceed without the answer and a human is waiting, then use synchronous calls with deadlines because async pending states would only be polled. If producer peaks exceed consumer capacity by a large factor for short bursts, then insert a queue because backlog storage is cheaper than peak capacity everywhere. If a hop's unavailability would break the composite SLO, then add a fallback, cache, or move it async because multiplication is unforgiving. If retries are enabled, then cap them with a budget as a fraction of requests because unbounded retries manufacture load during outages. If completion matters to a partner system, then design webhooks with signing, retries, and a polling fallback because fire-and-forget signalling will silently diverge. If ordering must be strict and global, then reconsider the design because neither scaled queues nor parallel sync calls preserve it cheaply.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/sre-book/addressing-cascading-failures/">Google SRE Book: Addressing Cascading Failures</a></li>
+<li><a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html">Amazon SQS Developer Guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Sync = answer now, availability/latency multiply; async = decouple, pending states and lag to manage.</li>
@@ -580,7 +611,7 @@ Async: [A] --message--&gt; [Queue] --&gt; [B]  (decouples peaks, eventual)</code
 <li>Async mitigations: idempotent consumers, DLQ/replay, lag SLOs, completion signalling.</li>
 </ul></article><nav class='pager'><a href='0257-event-driven-architecture-trade-offs.html'>&larr; Event-driven architecture trade-offs</a><a class='next' href='0259-api-versioning-and-backward-compatibility.html'>API versioning and backward compatibility &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

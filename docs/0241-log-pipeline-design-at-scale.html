@@ -4,6 +4,9 @@
 <title>Log pipeline design at scale · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="log-pipeline-design-at-scale">Log pipeline design at scale</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 12 · Observability &rsaquo; <span>Log pipeline design at scale</span></nav><div class='page-meta'>12 · Observability · 1,873 words · ~9 min read</div><article><h1 id="log-pipeline-design-at-scale">Log pipeline design at scale</h1>
 <h2 id="definition">Definition</h2>
 <p>A log pipeline is the system that collects log events from every service and host, transports them reliably, parses and enriches them, routes them to storage tiers, and makes them searchable — at volumes where logs are a data-engineering problem, not a file. Typical architecture: agents/collectors on hosts or sidecars (Fluent Bit, Vector, OpenTelemetry Collector) tail and forward to a buffering layer (Kafka/Kinesis), stream processors parse/filter/redact/route, and sinks write to hot searchable storage (Elasticsearch/OpenSearch, Loki), object storage for cold retention, and specialised destinations (SIEM, audit archive). Design drivers are ingest throughput, cost per GB, query latency, retention, and not losing or leaking the wrong records.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Logs are the highest-volume signal most companies produce, and the pipeline is where observability budgets go to die: verbose services, duplicated shipping, 90-day hot retention of debug noise. It is also security-critical infrastructure — logs contain PII and tokens, are evidence in incidents, and their absence during an outage is its own outage. Treat the pipeline as a product with SLOs: ingest lag, drop rate, query latency, cost per service.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Services] --&gt; [Local buffer/agent] --&gt; [Collector] --&gt; [Hot index]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">[Services]</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">[Local buffer/agent]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">[Collector]</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">[Hot index]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Cold object storage]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">never block requests on logging; shed debug first</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Services] --&gt; [Local buffer/agent] --&gt; [Collector] --&gt; [Hot index]
                                               |--&gt; [Cold object storage]
-   never block requests on logging; shed debug first</code></pre>
+   never block requests on logging; shed debug first</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Collection.</strong> Structured JSON from applications with standard fields (timestamp, severity, service, trace_id, tenant) beats regex-parsing text later. Collectors handle backpressure, disk buffering during network partitions, and multiline/stack-trace assembly. Kubernetes: DaemonSet agent per node or sidecar per pod (sidecar isolates noisy tenants, costs more). Sampling and level control at the source are cheapest: DEBUG off in production by default, dynamically raisable per service for bounded periods.</p>
 <p><strong>Buffering and transport.</strong> A Kafka-style buffer decouples producers from indexers: spikes and indexer downtime become lag, not loss. Size for peak × outage tolerance: hypothetical 200,000 events/s at 600 bytes = 120 MB/s ≈ 10 TB/day; a 6-hour indexer outage needs ~2.6 TB of buffer retention. Partition by service/tenant for ordering where needed and to isolate poison-pill records. Compression (gzip/zstd) typically shrinks JSON logs 5–10x in transit and at rest.</p>
@@ -573,6 +596,18 @@
 <p><strong>Q: What happens when the pipeline falls behind?</strong> A: Buffer absorbs lag; shedding policy drops debug/info first, protects error/audit; lag and drop-rate alerts fire. Producers must never block user requests on log shipping — bounded local buffers with explicit drop behaviour.</p>
 <p><strong>Q: How do you handle PII in logs?</strong> A: Don't log it; structured fields with allowlists, redaction in collector and pipeline, scanning for PAN/token patterns, access controls and retention limits on the store, and deletion workflows for erasure requests.</p>
 <p><strong>Q: Kafka in the middle — worth it?</strong> A: At high volume or with multiple sinks (search, SIEM, archive, stream alerts), yes: it decouples and replays. Small estates can ship collector→store directly and add buffering when lag/loss incidents justify it.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Sizing the buffer and the index separately.</strong> The pipeline has two different capacity problems that are often conflated: surviving an indexer outage, and paying for searchable retention. Let ingest be \(\lambda\) events/s of mean size \(s\) bytes, compressed by a factor \(r\) (compressed size is raw size divided by \(r\)), replicated \(R\) times, and let the buffer need to absorb an outage of \(T\) seconds. Buffer storage is then</p>
+<div class="math-display">\[B = \frac{\lambda s T R}{r}\]</div>
+<p>while hot-index storage for retention \(D\) days, with an index overhead factor \(k\) for inverted indexes and doc values and only a fraction \(f\) of bytes routed hot, is roughly \(H = 86400\,\lambda s D f k R / r\). The asymmetry matters: \(B\) scales with outage tolerance, which you choose, whereas \(H\) scales with retention and routing fraction, which product and compliance demands choose. Note also that mean event size is a dangerous input: log size distributions are heavy-tailed, so a small share of stack traces and request dumps can dominate \(s\). Measure \(s\) per severity class, because errors are systematically larger than info lines, which means the class you most want hot is also the most expensive per event. Partition count follows a similar derivation: partitions must cover peak throughput per partition and consumer parallelism, but every extra partition adds file handles, metadata, and rebalancing cost, so partition for the indexer fleet you will actually run, not for a hypothetical one.</p>
+<p><strong>Second example (hypothetical).</strong> Suppose a mid-size platform emits 45,000 events/s averaging 900 bytes: \(45{,}000 \times 900 \approx 40.5\) MB/s, or about 3.5 TB/day raw. A 12-hour buffer at compression \(r = 6\) and replication \(R = 3\) needs \(40.5 \times 43{,}200 \times 3 / 6 \approx 875\) GB — modest. Routing only errors and security events, say \(f = 0.08\) of bytes, to a 14-day hot index with \(k = 1.4\) gives about \(3.5 \times 0.08 \times 14 \times 1.4 \times 3 / 6 \approx 2.7\) TB hot, versus roughly 34 TB if everything were hot for 14 days. Sensitivity: if a verbose deploy doubles mean event size to 1,800 bytes (full payloads in every line), buffer and hot storage both double, but the bill shock is worse than linear if the larger lines also compress worse, dropping \(r\) from 6 to 4 — then storage rises threefold. Conversely, halving \(f\) by sampling info logs at the collector cuts hot cost in half while barely touching incident usefulness, which is why routing fraction is the lever to negotiate first.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Replay after an outage can thundering-herd the indexers: 12 hours of buffer drained at maximum rate saturates merge I/O and makes live logs late, so replay must be rate-limited below spare indexing capacity. Legal hold and erasure requests conflict with immutable audit archives; you need crypto-shredding or field-level redaction workflows designed before the first request arrives. Multi-region estates face data-residency limits that forbid centralising raw logs, forcing regional pipelines with federated query. Label-indexed stores break when a developer adds a high-cardinality label such as user ID, exploding stream count. Finally, deduplication is not free: at-least-once shipping plus retries creates duplicate events, and without a stable event ID, counts used for alerting double-count exactly during incidents.</p>
+<p><strong>Decision rules.</strong> If hot queries are overwhelmingly recent errors, then route by severity and keep hot retention short, because query-age distribution, not ingest volume, should set retention. If multiple consumers (search, SIEM, archive, streaming alerts) need the same stream, then insert a Kafka-style buffer, because fan-out and replay justify operating it; if there is one sink and modest volume, ship directly and spend the effort on collector buffering instead. If a service exceeds its ingest quota, then shed its debug and info classes first and page its owner, because protecting other tenants' error logs matters more than one service's verbosity. If redaction cannot be guaranteed at source, then treat the whole store as sensitive, with access control and short retention, because pattern scrubbing alone will miss novel token formats.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://opentelemetry.io/docs/concepts/signals/logs/">OpenTelemetry logs concepts</a></li>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Collector → buffer (Kafka) → process/route → hot search + cold object storage; separate fate from prod.</li>
@@ -582,7 +617,7 @@
 <li>Explicit shedding under overload: debug first, error/audit protected; never block requests on logging.</li>
 </ul></article><nav class='pager'><a href='0240-metrics-cardinality-and-label-discipline.html'>&larr; Metrics cardinality and label discipline</a><a class='next' href='0242-alerting-symptom-vs-cause-burn-rate-alerts.html'>Alerting: symptom vs cause, burn-rate alerts &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

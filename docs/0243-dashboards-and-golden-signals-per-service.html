@@ -4,6 +4,9 @@
 <title>Dashboards and golden signals per service · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="dashboards-and-golden-signals-per-service">Dashboards and golden signals per service</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 12 · Observability &rsaquo; <span>Dashboards and golden signals per service</span></nav><div class='page-meta'>12 · Observability · 1,576 words · ~8 min read</div><article><h1 id="dashboards-and-golden-signals-per-service">Dashboards and golden signals per service</h1>
 <h2 id="definition">Definition</h2>
 <p>A service dashboard is the at-a-glance operational view of one service, organised around its golden signals — latency, traffic, errors, saturation — plus dependency health, recent changes, and business KPIs. Its job during an incident is triage in under a minute: is the service hurting users, since when, how badly versus SLO, and what changed. Dashboards are also the shared picture between the on-call engineer, incident commander, and stakeholders, so they must be legible under stress: consistent layout across services, meaningful scales, and annotations for deploys and incidents.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A dashboard is an argument about what matters, made in advance, when everyone is calm. During an incident nobody designs queries from scratch well; they read the panels past-you chose. Standardising the top row across every service means an engineer paged for an unfamiliar service still knows where error ratio and p99 live. Depth belongs one click down: per-endpoint breakdowns, dependency RED, resource USE panels.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Service dashboard]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Service dashboard]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Traffic | Errors | Latency (histogram) | Saturation (golden signals)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">deploy markers + dependency row + business KPI</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Service dashboard]
   Traffic | Errors | Latency (histogram) | Saturation   (golden signals)
-  deploy markers + dependency row + business KPI</code></pre>
+  deploy markers + dependency row + business KPI</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Layout that works.</strong> Row 1 — user impact: request rate, error ratio (with SLO threshold line), latency p50/p95/p99 (histogram-based, success vs error split), and SLO burn/budget remaining. Row 2 — saturation and capacity: CPU/memory, connection/thread pool utilisation and waiters, queue depth/age, disk/network. Row 3 — dependencies: client-side RED per downstream (DB, cache, each RPC), so 'us or them' is answered visually. Row 4 — changes and context: deploy markers, feature-flag flips, config changes annotated on every graph; instance/version split to spot bad-canary patterns. Business KPI panel (orders/minute, signups) often detects incidents technical signals miss — a payment-provider outage shows as conversion collapse with green technicals.</p>
 <p><strong>Design rules.</strong> Same template for every service (generated from code/infrastructure-as-code, e.g. Grafana dashboards as JSON in Git) with service-specific panels appended, not bespoke snowflakes. Fixed, meaningful y-axis scales where comparison matters; units and legends explicit; time range defaults to last 3–6 hours with incident zoom. Percentiles from histograms, never averaged averages. Avoid vanity panels nobody acts on; every panel should map to a decision. Link panels to logs/traces filtered by service and time range — the dashboard is a launchpad, not a dead end.</p>
@@ -571,6 +585,18 @@
 <p><strong>Q: Why annotate deploys on graphs?</strong> A: Changes cause most incidents. A deploy marker aligned with symptom onset converts correlation into a rollback decision in minutes.</p>
 <p><strong>Q: Dashboard versus alert — division of labour?</strong> A: Alerts decide when to wake someone (symptom burn); dashboards support diagnosis and stakeholder communication once awake. Nobody should need to watch a dashboard to detect an incident.</p>
 <p><strong>Q: How do you validate a dashboard?</strong> A: Game days and incident reviews: can a non-owner answer impact, onset, and likely cause within two minutes? Panels that never inform decisions get deleted.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Percentiles, histograms, and why panels lie quietly.</strong> A dashboard's latency panel is an estimator, and its error structure decides whether triage conclusions are sound. With histogram buckets, a percentile is interpolated inside a bucket, so if the SLO threshold of 500 ms falls inside a wide 250–1,000 ms bucket, the panel cannot distinguish 480 ms from 900 ms behaviour near the threshold; bucket boundaries should be placed at SLO thresholds deliberately. Sample size matters just as much: the standard error of an error ratio \(\hat{p}\) from \(n\) requests is \(\sqrt{p(1-p)/n}\), so a low-traffic service showing 1% errors over 5 minutes at 2 requests/s (\(n = 600\)) has a standard error near 0.4 percentage points — the panel is mostly noise wearing a red colour. The second derivation is dashboard load itself. With \(P\) panels, \(V\) simultaneous viewers, and refresh interval \(\Delta\) seconds, query rate against the metrics backend is</p>
+<div class="math-display">\[Q = \frac{P \cdot V}{\Delta} \ \text{queries/s}\]</div>
+<p>and each query scans a time range, so cost scales with range as well. During a major incident, \(V\) spikes exactly when the metrics system is least able to absorb load; dashboards are part of the incident load profile, not exempt from it.</p>
+<p><strong>Second example (hypothetical).</strong> A checkout dashboard has 24 panels auto-refreshing every 30 seconds. In normal use 5 viewers generate \(24 \times 5 / 30 = 4\) queries/s, trivial. During a Sev-1, 60 people open it — executives, support, partner teams — and query rate jumps to 48 queries/s, each scanning 6 hours of high-cardinality series; if each query costs 0.5 CPU-seconds, that is 24 cores of metrics-backend CPU spent redrawing identical graphs. Sensitivity: halving the refresh interval to 15 seconds doubles that to roughly 48 cores with no new information, since underlying scrape intervals are typically 15–60 seconds anyway. Doubling panels to 48 for a "comprehensive" view has the same effect and also slows human triage. The fix is structural: recording rules precomputing the golden signals, a shared incident view with slower refresh, and panel counts held down by template discipline.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Variable defaults are a silent killer: a dashboard templated by environment that defaults to staging will show serene green graphs during a production fire. Annotation floods from automated deploys (dozens per day) can bury the one marker that matters; annotate production changes only, or make annotation sources toggleable. Time-zone and clock-skew issues make cross-service onset comparisons wrong by minutes. Colour-only encoding fails colour-blind engineers and washed-out projector screens; use position, labels, and threshold lines as redundant cues. Cached or CDN-served dashboard snapshots shared in chat go stale while looking authoritative. Finally, per-instance panels during autoscaling mix churn with signal: instance count changes masquerade as traffic changes unless rates are normalised.</p>
+<p><strong>Decision rules.</strong> If a panel's underlying \(n\) over its window is small, then show counts beside ratios and widen the window, because ratio noise otherwise drives false triage. If the SLO threshold does not coincide with a histogram bucket boundary, then fix the buckets before trusting the panel, because interpolation error concentrates exactly at the decision point. If viewer count during incidents is large, then serve the incident dashboard from precomputed recording rules with a refresh no faster than the scrape interval, because query load must not compete with the systems being diagnosed. If a panel has not informed a decision in two incident reviews, then delete it, because every panel taxes attention and backend alike.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/sre-book/monitoring-distributed-systems/">Google SRE Book: Monitoring Distributed Systems</a></li>
+<li><a href="https://prometheus.io/docs/practices/histograms/">Prometheus: Histograms and summaries</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Top row = golden signals vs SLO: rate, error ratio, p50/p95/p99, burn/budget.</li>
@@ -580,7 +606,7 @@
 <li>Annotate deploys/flags/config — changes cause most incidents.</li>
 </ul></article><nav class='pager'><a href='0242-alerting-symptom-vs-cause-burn-rate-alerts.html'>&larr; Alerting: symptom vs cause, burn-rate alerts</a><a class='next' href='0244-continuous-profiling-and-flame-graphs.html'>Continuous profiling and flame graphs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Backend-for-frontend (BFF) pattern · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="backend-for-frontend-bff-pattern">Backend-for-frontend (BFF) pattern</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Backend-for-frontend (BFF) pattern</span></nav><div class='page-meta'>13 · Architecture patterns · 1,672 words · ~8 min read</div><article><h1 id="backend-for-frontend-bff-pattern">Backend-for-frontend (BFF) pattern</h1>
 <h2 id="definition">Definition</h2>
 <p>Backend-for-frontend (BFF) is a pattern where each client type — web, iOS, Android, partner API — gets its own backend service that aggregates, shapes, and tailors data from downstream microservices for that client's exact needs. Instead of one general-purpose API forcing every client to over-fetch, under-fetch (chatty N+1 calls), or embed aggregation logic, the BFF owns presentation-oriented composition: one call from the mobile app returns the home screen's data, trimmed for bandwidth and versioned with the app's release cadence. It is an API gateway's more opinionated sibling: gateways route and police; BFFs compose and adapt.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Mobile clients on metered networks, web clients with rich interactions, and TVs with limited input do not want the same payload. A single API serving all of them becomes a compromise everyone resents, or clients compensate with dozens of calls and client-side joins. The BFF moves composition server-side, per client, owned by the team that owns that client experience — Conway's law applied deliberately.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Web app] --&gt; [Web BFF] --+--&gt; [Domain services]
-[Mobile]  --&gt; [Mobile BFF]-+    BFF composes; domain rules stay downstream</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Web app]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Web BFF]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">&gt; [Domain services]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="103" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="128" text-anchor="middle">[Mobile]</text>
+<line class="dg-arrow" x1="406" y1="123" x2="454" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="119" text-anchor="middle">[Mobile BFF]-+ BFF composes; domain rules stay</text>
+<text class="dg-text" x="652" y="136" text-anchor="middle">downstream</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Web app] --&gt; [Web BFF] --+--&gt; [Domain services]
+[Mobile]  --&gt; [Mobile BFF]-+    BFF composes; domain rules stay downstream</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Responsibilities.</strong> Aggregation/fan-out to downstream services (parallel calls with deadlines, partial-failure degradation: home screen renders without recommendations if that service is down), response shaping (field selection, flattening, precomputed display strings where appropriate), client-specific auth/session handling (cookie sessions for web, token handling for mobile), request coalescing/caching per client shape, and API versioning aligned to client release trains — mobile BFF versions live as long as old app versions in the wild. BFFs should contain presentation/composition logic, not core business rules; domain invariants stay in domain services, or every BFF reimplements pricing differently.</p>
 <p><strong>GraphQL as BFF technology.</strong> A GraphQL gateway per client (or one schema with client-specific persisted queries) lets clients declare exact fields, solving over/under-fetching without bespoke endpoints per screen; costs are query-cost control, caching complexity, and N+1 resolver pitfalls (DataLoader batching). REST BFFs with screen-shaped endpoints are simpler to cache and reason about, at the price of endpoint proliferation. Either way, downstream calls need timeouts, bulkheads, and circuit breakers — a BFF fanning out to 12 services multiplies tail latency (p99 ≈ max of 12 draws) unless deadlines and partial results are designed in.</p>
@@ -568,6 +589,18 @@
 <p><strong>Q: What logic belongs in the BFF?</strong> A: Composition, shaping, client-specific auth/session, degradation policy. Domain rules and invariants stay in domain services — BFFs must never become parallel implementations of pricing or eligibility.</p>
 <p><strong>Q: How do you handle tail latency in fan-out?</strong> A: Parallel calls, per-dependency deadlines, hedged/partial results, caching of slow-changing fragments, and bulkheads so one slow dependency cannot exhaust BFF threads.</p>
 <p><strong>Q: When is a BFF overkill?</strong> A: One client type, simple CRUD, small team — a well-designed single API suffices. BFFs pay when client needs genuinely diverge.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Fan-out tail derivation.</strong> A BFF that composes \(k\) downstream calls in parallel inherits the maximum of \(k\) latency draws, not the average. If each call independently exceeds a deadline \(t\) with probability \(p\), the probability that at least one exceeds it is:</p>
+<div class="math-display">\[P(\text{slow composition}) = 1-(1-p)^k \approx kp \quad \text{for small } p\]</div>
+<p>So a screen composed from 10 services each with a 1% chance of exceeding 300 ms has roughly a 9.6% chance that some fragment is slow, even though every individual service looks healthy at p99. This is the mathematical case for per-fragment deadlines and partial rendering: waiting for all fragments converts each dependency's p99 into the screen's p90. Payload shaping has a parallel calculation. If general APIs return \(B\) bytes and the shaped response is \(b\), transfer time saved on a link of bandwidth \(W\) is \((B-b)/W\), which dominates on slow mobile links but is negligible on datacentre links, telling you where shaping effort pays. Caching interacts too: per-user shaped fragments may be uncacheable at the edge, while shared fragments composed into the same response inherit the shortest TTL, so fragment-level cache keys often beat whole-response caching. Independence is also optimistic: a shared downstream database or a congested zone correlates fragment latencies, so measured composition tails are usually worse than \(kp\) predicts, and the formula should be treated as a lower bound when setting deadlines.</p>
+<p><strong>Second example (hypothetical).</strong> A TV app's home screen needs 8 fragments; each downstream call has p50 40 ms and a 2% chance of exceeding the 250 ms fragment deadline. The chance at least one fragment misses the deadline is \(1-0.98^8 \approx 14.9\%\), so about one in seven screen loads would wait or degrade. With partial rendering, those loads show seven rows immediately and fill the eighth. Sensitivity check: if fragment count doubles to 16, the miss probability rises to about 27.6%, nearly doubling degraded loads; if each service halves its slow probability to 1%, the 8-fragment miss rate falls to about 7.7%. Adding fragments is therefore a reliability decision, not only a product decision, and each new row should carry a degradation design. If instead the deadline doubles to 500 ms and slow probability falls to 0.5% per fragment, degraded loads drop to roughly 3.9%, at the cost of slower worst-case screens.</p>
+<p><strong>Edge cases beyond the usual list.</strong> A BFF can become an authorisation bypass if it aggregates data from services that each assumed another layer checked per-object permissions; composition must re-check or propagate scoped credentials. Persisted GraphQL queries from old app versions pin resolver behaviour long after fields are deprecated. BFF-level retries multiply downstream load when clients also retry, creating retry amplification across two layers. Image and media URLs shaped for one client's CDN signing scheme break when reused by another client. A/B test assignment done in the BFF but bucketed by device can disagree with assignment in domain services, corrupting experiment analysis. BFF logs capturing full composed payloads concentrate personal data from many services into one high-value store. A BFF that formats currency or dates for display can silently break clients that parse those strings back into values.</p>
+<p><strong>Decision rules.</strong> If \(kp\) for a screen exceeds your degraded-load budget, then set fragment deadlines with partial results because the maximum of many draws, not the mean, sets user latency. If one client needs data shaped very differently and releases on its own cadence, then give it a BFF because coupling it to a shared API taxes every other client. If three BFFs compose the same fragments identically, then extract a shared composition service because drift is already costing more than the abstraction. If a rule determines money, eligibility, or permissions, then keep it in the domain service because duplicated BFF logic will diverge. If clients are few and payloads already fit, then skip the BFF because an extra hop without shaping value only adds tail latency. If a fragment is personalised, then cache it separately from shared fragments because mixing them destroys edge cacheability.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://learn.microsoft.com/en-us/azure/architecture/patterns/backends-for-frontends">Microsoft Azure Architecture: Backends for Frontends</a></li>
+<li><a href="https://graphql.org/learn/">GraphQL: Introduction</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>One backend per client type: aggregate, shape, degrade partially, version with the client.</li>
@@ -577,7 +610,7 @@
 <li>Client team owns its BFF; extract shared composition at the third copy.</li>
 </ul></article><nav class='pager'><a href='0254-configuration-management-and-dynamic-config.html'>&larr; Configuration management and dynamic config</a><a class='next' href='0256-strangler-fig-migration-pattern.html'>Strangler fig migration pattern &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

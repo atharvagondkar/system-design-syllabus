@@ -4,6 +4,9 @@
 <title>Edge computing and regional data processing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="edge-computing-and-regional-data-processing">Edge computing and regional data processing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Edge computing and regional data processing</span></nav><div class='page-meta'>13 · Architecture patterns · 1,692 words · ~8 min read</div><article><h1 id="edge-computing-and-regional-data-processing">Edge computing and regional data processing</h1>
 <blockquote>13.2 Tenancy, regions &amp; platforms · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Edge computing moves computation and data closer to users or data sources — to CDN points of presence (PoPs), regional cloud zones, telecom sites, or on-device — instead of centralising everything in one region. Regional data processing is the milder form: run the full stack in several geographic regions, each serving nearby traffic, with selective replication between them. Both attack the same physics: the speed of light in fibre (~200 km/ms round-trip budget is roughly 1 ms per 100 km) makes distant round trips irreducibly slow.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Centralisation is simple and consistent; distance is the tax. A user in Sydney talking to a server in Virginia pays ~180–220 ms of pure propagation per round trip before any processing. If a request needs five sequential round trips, a second is gone. Edge design asks: which parts of this request truly need the global source of truth, and which can be answered, filtered, or aggregated near the user?</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Users/devices] --&gt; [Edge PoP: cache + compute] --&gt; [Regional origin]
-   RTT ~= 2 x distance_km / 200 + processing; filter data at edge</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Users/devices]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Edge PoP: cache + compute]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Regional origin]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">RTT ~= 2 x distance_km / 200 + processing; filter data at edge</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Users/devices] --&gt; [Edge PoP: cache + compute] --&gt; [Regional origin]
+   RTT ~= 2 x distance_km / 200 + processing; filter data at edge</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>The spectrum runs: <strong>CDN caching</strong> of static and cacheable dynamic content at PoPs; <strong>edge functions</strong> (Cloudflare Workers, Lambda@Edge, Fastly Compute) running small stateless code at PoPs for auth checks, A/B assignment, header rewriting, personalisation; <strong>regional active-active</strong> stacks with data replication; and <strong>device/IoT edge</strong> where sensors pre-aggregate before uplink. Latency budgeting makes the case quantitative:</p>
 <pre><code>RTT_ms ~= 2 x distance_km / 200  (fibre, approx) + processing + queueing
@@ -571,6 +588,18 @@ Sydney-&gt;Singapore 6,300 km -&gt; ~63 ms; Sydney PoP -&gt; &lt;10 ms</code></p
 <p><strong>Q: Where does auth happen at the edge?</strong> A: Verify JWT signature at the PoP with cached public keys; revocation is the weak point, so keep token lifetimes short and check a denylist only for sensitive routes.</p>
 <p><strong>Q: Edge vs just adding regions?</strong> A: Regions give full stacks and strong local consistency; edge gives finer granularity and lower latency for thin logic. Often CDN + 3 regions is the sweet spot.</p>
 <p><strong>Q: What breaks first at 10x?</strong> A: Origin shield capacity on cache misses, KV write replication lag, and purge propagation — measure hit ratio and origin load, not just edge latency.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Edge economics reduce to a latency budget and a hit-ratio equation. A request that needs \(s\) sequential round trips to a distant origin pays at least \(s\) times the propagation delay, so the value of moving logic to a point of presence scales with \(s\), not with payload size; chatty protocols gain most. For cacheable content, origin load is the miss stream: if total request rate is \(\lambda\) and hit ratio is \(h\), origin sees \(\lambda(1-h)\) plus revalidations, which means improving \(h\) from \(0.90\) to \(0.95\) halves origin load, while improving it from \(0.50\) to \(0.55\) barely matters. Hit ratio itself follows from TTL and popularity: for an object requested at rate \(\lambda_o\) with TTL \(T\), a crude steady-state model gives hit probability near \(1 - e^{-\lambda_o T}\) per PoP, so long-tail objects requested rarely at each PoP are effectively uncacheable no matter how generous the TTL.</p>
+<div class="math-display">\[\lambda_{\text{origin}}=\lambda(1-h), \qquad h_o \approx 1-e^{-\lambda_o T}, \qquad \text{latency} \geq s \cdot \frac{2d}{v}\]</div>
+<p>Replication lag imposes the consistency side of the budget. If edge key-value writes propagate with lag \(L\), then a read-your-writes violation window of length \(L\) exists for users who move between PoPs or whose requests are routed inconsistently, and the probability of observing stale data is roughly the fraction of reads landing inside that window. Anycast routing changes make this worse in bursts: a BGP shift can move a whole city's traffic to a cold PoP where caches are empty and KV replicas are behind, producing a simultaneous latency and staleness spike that steady-state averages never show.</p>
+<p><strong>Second hypothetical example.</strong> Imagine, hypothetically, a retailer's product-price API serving 40,000 requests per second globally, with prices changing a few times per hour and a 30-second edge TTL. If the hit ratio reaches \(h=0.96\), origin load is \(40{,}000 \times 0.04 = 1{,}600\) requests per second, easily served by one regional tier, and median latency falls from a 140 ms transcontinental round trip to under 20 ms. Sensitivity check: halving the TTL to 15 seconds for fresher prices might drop \(h\) to \(0.92\), doubling origin load to 3,200 requests per second — still fine, but the doubling shows how origin capacity must be sized for the miss stream at the worst plausible hit ratio, not the average. If a sale event doubles traffic to 80,000 requests per second while a purge drops \(h\) to \(0.80\), origin load jumps to 16,000 requests per second, ten times the design point, which is why request coalescing and stale-while-revalidate are load-bearing, not decorative.</p>
+<p>Edge cases beyond the standard list include cache-key poisoning through unnormalised headers or query parameters, where an attacker fragments the cache or stores a malicious variant under a victim's key. Personalised responses accidentally marked cacheable leak one user's data to others at PoP scale, a failure mode with no equivalent in a single-region design. Purge APIs have their own rate limits, so a legal erasure request affecting millions of objects cannot be executed instantly everywhere, and deletion propagation must be tracked per PoP. Edge functions inherit cold-start and CPU-time limits that bite exactly on the complex personalisation logic they were deployed for. Observability fragments too: logs from hundreds of PoPs arrive delayed and sampled, making a regional incident look like noise. Finally, failover concentration means losing one region dumps its traffic onto neighbours whose caches are cold for that population.</p>
+<p>Decision rules: if a request needs several sequential origin round trips and users are far from origin, then move the chattiness to the edge or collapse it into one call, because propagation delay cannot be optimised away. If \(h\) cannot exceed roughly \(0.8\) for a content class, then do not count on the CDN to protect origin and size origin for near-full load. If data carries a read-your-writes expectation, then pin those reads to the home region or use session consistency tokens, because edge KV lag will otherwise surface as user-visible regressions. If residency law applies, then partition by jurisdiction first and optimise latency inside each partition, because a fast illegal response is still illegal.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://developers.cloudflare.com/workers/">Cloudflare Workers documentation</a></li>
+<li><a href="https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Introduction.html">Amazon CloudFront Developer Guide: Introduction</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Propagation floor: ~1 ms RTT per 100 km; count sequential round trips.</li>
@@ -581,7 +610,7 @@ Sydney-&gt;Singapore 6,300 km -&gt; ~63 ms; Sydney PoP -&gt; &lt;10 ms</code></p
 <li>Measure hit ratio, origin QPS, and p95 TTFB by geography.</li>
 </ul></article><nav class='pager'><a href='0268-containers-and-kubernetes-concepts-for-design-interviews.html'>&larr; Containers and Kubernetes concepts for design interviews</a><a class='next' href='0270-workflow-orchestration-temporal-style-durable-execution.html'>Workflow orchestration (Temporal-style durable execution) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

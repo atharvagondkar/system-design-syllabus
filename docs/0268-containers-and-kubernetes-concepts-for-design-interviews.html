@@ -4,6 +4,9 @@
 <title>Containers and Kubernetes concepts for design interviews · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="containers-and-kubernetes-concepts-for-design-interviews">Containers and Kubernetes concepts for design interviews</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Containers and Kubernetes concepts for design interviews</span></nav><div class='page-meta'>13 · Architecture patterns · 1,737 words · ~9 min read</div><article><h1 id="containers-and-kubernetes-concepts-for-design-interviews">Containers and Kubernetes concepts for design interviews</h1>
 <blockquote>13.2 Tenancy, regions &amp; platforms · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A container packages an application with its dependencies into an image that runs as an isolated process sharing the host kernel, bounded by cgroups (CPU/memory) and namespaces (network, filesystem, PID). Kubernetes is a declarative orchestrator: you state desired state (N replicas of this image, with these resources), and controllers continuously reconcile actual state toward it across a cluster of nodes. For design interviews you need the vocabulary and the failure semantics — pods, services, ingress, autoscaling, scheduling — not YAML syntax.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Think of Kubernetes as an operating system for a datacentre. The pod is the process, the service is a stable virtual IP/DNS name in front of a changing set of processes, the scheduler is the CPU scheduler deciding placement, and controllers are daemons that restart, reschedule, and scale. Every concept exists because individual machines and processes are assumed to die routinely.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Pods: requests/limits] --&gt; [Node] --&gt; [Cluster]
-[HPA: CPU/queue signal] --&gt; [Scale replicas]   readiness gates traffic</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Pods: requests/limits]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Node]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Cluster]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">[HPA: CPU/queue signal]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[Scale replicas] readiness gates traffic</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Pods: requests/limits] --&gt; [Node] --&gt; [Cluster]
+[HPA: CPU/queue signal] --&gt; [Scale replicas]   readiness gates traffic</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>A <strong>pod</strong> is the smallest deployable unit: one or more co-located containers sharing network namespace and volumes, with a single IP. Pods are ephemeral; a <strong>Deployment</strong> manages a ReplicaSet that keeps N pods alive and performs rolling updates. A <strong>Service</strong> (ClusterIP, NodePort, LoadBalancer) gives a stable endpoint and load-balances across healthy pods selected by labels; <strong>Ingress</strong> adds L7 HTTP routing, TLS termination, and host/path rules in front of services. <strong>ConfigMaps/Secrets</strong> inject configuration; <strong>PersistentVolumes/Claims</strong> abstract storage so stateful pods can reattach disks after rescheduling.</p>
 <p>Scheduling and resources drive most interview depth. Each container declares <strong>requests</strong> (guaranteed, used by the scheduler for placement and bin-packing) and <strong>limits</strong> (hard ceiling; exceeding CPU limit throttles, exceeding memory limit OOM-kills). Quality-of-service classes follow: Guaranteed (requests = limits), Burstable, BestEffort — eviction order under node pressure runs in reverse. The <strong>Horizontal Pod Autoscaler</strong> scales replicas on metrics:</p>
@@ -574,6 +594,18 @@ e.g. CPU at 90% vs 60% target, 10 replicas -&gt; ceil(10 x 1.5) = 15</code></pre
 <p><strong>Q: Design for a node/AZ failure.</strong> A: Replicas spread by topology constraints across zones, N+1 capacity headroom, disruption budgets, stateless tiers reschedule; stateful tiers rely on their own replication, not Kubernetes magic.</p>
 <p><strong>Q: HPA vs cluster autoscaler?</strong> A: HPA adds pods; if they cannot schedule, cluster autoscaler adds nodes. Both have lag, so capacity planning still needs headroom.</p>
 <p><strong>Q: When is Kubernetes overkill?</strong> A: Few services, small team, spiky low traffic — managed container platforms give scaling and deploys without running a control plane.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Cluster capacity is a bin-packing problem with a fragmentation tax. If each pod requests \(r\) CPU and a node offers allocatable \(A\) after system reservations, the node fits \(\lfloor A/r \rfloor\) pods, and the stranded remainder \(A - r\lfloor A/r \rfloor\) is unusable for that workload. Across \(N\) nodes the effective capacity is therefore less than \(N \cdot A\), and the gap widens when pod requests are large relative to nodes or when memory, not CPU, is the binding dimension: pods per node is the minimum over resources, \(\min_d \lfloor A_d / r_d \rfloor\), so a workload requesting much memory per CPU strands CPU on every node it touches. Interview-grade answers name the binding resource and the fragmentation, not just total cores.</p>
+<div class="math-display">\[\text{pods/node}=\min_{d}\left\lfloor\frac{A_d}{r_d}\right\rfloor, \qquad \text{headroom}=1-\frac{\text{requested}}{\text{allocatable}}\]</div>
+<p>Autoscaling has a control-loop derivation too. The HPA formula is proportional control, and proportional controllers with lag oscillate: metric collection, pod startup, and readiness each add delay \(\Delta\), so if traffic doubles inside \(\Delta\), replicas arrive after the queue has already formed. Stabilisation windows and scale-down delays damp the oscillation at the cost of slower reaction. Required headroom follows from ramp rate: if load grows at rate \(g\) per second and new capacity takes \(\Delta\) seconds to serve, spare capacity must cover roughly \(g\Delta\) of extra load, which is why a service with 60-second pod startup facing a marketing-driven ramp needs far more idle headroom than one scaling on a predictable diurnal curve.</p>
+<p><strong>Second hypothetical example.</strong> Suppose, hypothetically, a checkout service must sustain 9,000 requests per second and load tests show one pod handles 450 requests per second at the 60% CPU target, so the HPA settles near 20 replicas. Each pod requests 0.75 CPU and 1.5 GiB; nodes offer 3.8 allocatable CPU and 14 GiB, fitting \(\lfloor 3.8/0.75 \rfloor = 5\) pods by CPU but \(\lfloor 14/1.5 \rfloor = 9\) by memory, so CPU binds and 20 pods need 4 nodes, plus a fifth for node loss. Sensitivity check: if a garbage-collection regression halves per-pod throughput to 225 requests per second, replicas double to 40 and node count doubles to 8 plus headroom, while latency still suffers during the scale-up lag — a code regression becomes a capacity bill. If instead node size doubles, fragmentation per node shrinks and fewer, larger nodes pack better, but each node failure now displaces twice as many pods, so rescheduling burst and zone-loss exposure grow.</p>
+<p>Edge cases beyond the usual catalogue include CPU limits causing CFS throttling that looks like mysterious latency while average CPU appears low, because quota is enforced in short periods and a bursty pod exhausts its slice early. Image-pull throttling at a registry can stall a scale-up precisely during an incident, when every node pulls at once. Pod disruption budgets can deadlock voluntary maintenance when a budget demands more healthy pods than a broken deployment can provide, blocking node drains indefinitely. DNS is another quiet failure: high query rates with default search-domain expansion multiply lookups and saturate node-local resolvers. Graceful termination races load-balancer deregistration, so pods receive traffic after SIGTERM unless pre-stop delays and endpoint removal are sequenced. Finally, topology-spread constraints can become unsatisfiable after a zone impairment, leaving pods pending while capacity exists elsewhere.</p>
+<p>Decision rules: if requests and limits differ widely for a latency-sensitive service, then set them equal and accept Guaranteed QoS, because predictable scheduling beats dense packing when p99 matters. If pod startup time exceeds the traffic ramp time, then scale on a leading indicator such as queue depth or pre-scale for known events, because CPU-based HPA is structurally late. If one resource strands the other on every node, then change pod shape or node type to match the ratio, because buying more nodes pays the fragmentation tax repeatedly. If a workload has fewer than three replicas or no disruption budget, then treat maintenance as an outage risk and fix that before tuning autoscaling, because voluntary evictions are certainties, not accidents.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kubernetes.io/docs/concepts/workloads/pods/">Kubernetes documentation: Pods</a></li>
+<li><a href="https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/">Kubernetes documentation: Horizontal Pod Autoscaling</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Pod = ephemeral co-located containers; Deployment keeps N alive; Service = stable endpoint; Ingress = L7 routing/TLS.</li>
@@ -584,7 +616,7 @@ e.g. CPU at 90% vs 60% target, 10 replicas -&gt; ceil(10 x 1.5) = 15</code></pre
 <li>Spread across zones, N+1 nodes, disruption budgets for maintenance.</li>
 </ul></article><nav class='pager'><a href='0267-serverless-architecture-trade-offs.html'>&larr; Serverless architecture trade-offs</a><a class='next' href='0269-edge-computing-and-regional-data-processing.html'>Edge computing and regional data processing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

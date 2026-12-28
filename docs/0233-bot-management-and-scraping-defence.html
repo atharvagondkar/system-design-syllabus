@@ -4,6 +4,9 @@
 <title>Bot management and scraping defence · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="bot-management-and-scraping-defence">Bot management and scraping defence</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>Bot management and scraping defence</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,770 words · ~9 min read</div><article><h1 id="bot-management-and-scraping-defence">Bot management and scraping defence</h1>
 <h2 id="definition">Definition</h2>
 <p>Bot management is distinguishing automated traffic — scrapers, credential stuffers, ticket scalpers, spam and fake-account factories, and legitimate crawlers — from human users, and applying proportionate responses: allow, challenge, throttle, serve degraded/stale content, or block. Scraping defence specifically protects content, pricing, inventory, and APIs from bulk extraction that undermines the business or overloads infrastructure. Modern bots run real browsers, residential proxy networks, and human click farms, so single signals (user-agent, IP reputation) are weak; defence is a risk-scoring system, not a blocklist.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A nightclub door policy rather than a wall. Some automation is welcome (search crawlers, uptime checks, accessibility tools), some is tolerated at low rates, and some exists to steal inventory or accounts. You cannot perfectly identify intent at the door, so you layer cheap checks first, escalate friction only for suspicious behaviour, and protect the valuable rooms (checkout, login, pricing API) more heavily than the lobby (marketing pages). Every false positive is a real customer turned away, which caps how aggressive you can be.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Traffic] --&gt; [Bot signals: fingerprint, behaviour, rate]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Traffic]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Bot signals: fingerprint, behaviour, rate]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">human | bot</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Allow] [Challenge / throttle / block]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Traffic] --&gt; [Bot signals: fingerprint, behaviour, rate]
                     | human            | bot
                     v                  v
-                 [Allow]        [Challenge / throttle / block]</code></pre>
+                 [Allow]        [Challenge / throttle / block]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Signals.</strong> Network: IP/ASN reputation, datacenter vs residential ranges, proxy/VPN detection, geo velocity. Client fingerprint: TLS/JA3-JA4 fingerprints, HTTP/2 settings, header order, canvas/WebGL/font fingerprints, automation artefacts (WebDriver flags, headless quirks). Behavioural: request rate and regularity, mouse/keystroke dynamics, navigation paths (hitting API endpoints without loading assets), session depth, time-on-page. Account/transaction: credential-stuffing patterns (many usernames, few IPs or vice versa), velocity of signups, payment failures, inventory holds without purchase. Aggregate signals usually beat per-request ones: one request looks human; ten thousand with identical timing do not.</p>
 <p><strong>Response ladder.</strong> Score risk per session/request, then: allow; silent telemetry (log and learn); rate-limit or queue; proof-of-work or CAPTCHA challenge (noting accessibility costs and solver services); require authentication; serve watermarked/degraded data (delayed prices, lower-resolution images) to suspected scrapers; block. Honeypots — invisible links/fields, fake endpoints, canary records — catch naive bots with near-zero false positives. For APIs, the durable fix is product-shaped: authenticated keys, per-key quotas, pricing that makes scraping uneconomic, and official data feeds that remove the incentive.</p>
@@ -573,6 +590,18 @@
 <p><strong>Q: Where do you enforce — CDN, gateway, or app?</strong> A: All three with different jobs: CDN/edge for volume shedding and fingerprinting, gateway for per-key quotas, app for account/transaction risk where business context lives.</p>
 <p><strong>Q: How do you avoid harming accessibility tools and privacy browsers?</strong> A: Never use one signal as a hard block; offer alternative verification paths, keep challenges accessible, and monitor false positives segmented by client type.</p>
 <p><strong>Q: What metric proves bot defence works?</strong> A: Paired metrics: bot success rate (fake accounts, stuffed logins, scraped coverage) down, while human conversion and challenge-pass rates hold in a holdout comparison. Blocked-request count alone proves nothing.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Derivation: base rates decide whether a signal is usable.</strong> Let bot prevalence be \(p\), a detector with sensitivity \(Se\) (catches bots) and specificity \(Sp\) (passes humans). Among flagged sessions, the fraction truly bots is, by Bayes' rule:</p>
+<div class="math-display">\[P(\text{bot}\mid\text{flag}) = \frac{Se \cdot p}{Se \cdot p + (1-Sp)(1-p)}\]</div>
+<p>With \(p = 0.05\), \(Se = 0.95\), \(Sp = 0.99\): numerator \(0.0475\), false-flag term \(0.01 \times 0.95 = 0.0095\), so precision is \(0.0475/0.057 \approx 83\%\) — one in six challenged users is human. If prevalence falls to \(p = 0.005\) on a quiet page, precision collapses to about \(32\%\) at the same detector quality, so the identical rule that is fair at checkout during an on-sale is abusive on a marketing page. This is why responses must be graduated and prevalence-aware: challenge where \(p\) and value-at-risk are high, merely log where they are low. Attacker economics give the second equation: defence wins when cost per successful bot action exceeds its value \(V\). If a challenge costs the attacker \(c\) per attempt (solver fee, proxy bandwidth, aged accounts) and only fraction \(s\) of attempts succeed, effective cost is \(c/s\); raising friction is worthwhile only while marginal human conversion loss stays below marginal bot-value destroyed.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a classifieds site gets 2 million sessions/day, \(p = 0.08\) bots (160,000), mostly scraping listings. A scoring rule with \(Se = 0.90\), \(Sp = 0.995\) flags \(144{,}000\) bots and \(0.005 \times 1{,}840{,}000 = 9{,}200\) humans; precision \(\approx 94\%\), human challenge rate 0.5%. Sensitivity: if a viral event halves bot prevalence to \(p = 0.04\) while human traffic surges, false flags roughly double in absolute terms while true flags halve, precision falls to about \(88\%\), and support tickets spike unless thresholds adapt. If specificity improves to \(Sp = 0.999\) via better fingerprinting, false flags drop fivefold to 1,840/day at unchanged catch rate — specificity, not sensitivity, is the lever when humans dominate. If instead sensitivity rises to \(0.98\) at \(Sp = 0.99\), extra bots caught (12,800) come with 9,200 extra humans challenged, a poor trade if each challenged human converts at even modest value. So tune thresholds on precision and human harm, not raw blocks.</p>
+<p><strong>Edge cases beyond the basics.</strong> (1) <em>Legitimate automation you forgot:</em> payment webhooks, partner integrations, accessibility screen readers, and corporate security scanners tripping bot rules. (2) <em>Account-age laundering:</em> bots farming aged, reputable accounts so account signals invert. (3) <em>Low-and-slow scraping</em> under every rate limit, detectable only by catalogue-coverage patterns across accounts. (4) <em>Challenge fatigue attacks:</em> deliberately triggering challenges for a victim IP/account to deny them service. (5) <em>Fingerprint collisions</em> for identical managed devices (school Chromebooks) making many humans look like one bot. (6) <em>Data poisoning:</em> bots behaving humanly to train your model that scraping patterns are normal. (7) <em>Legal/ToS mismatch:</em> blocking research or price-comparison crawlers your business actually wants, or violating accessibility obligations with inaccessible challenges.</p>
+<p><strong>Decision rules.</strong> If prevalence and value-at-risk are both high (login, checkout, on-sale), then challenge aggressively, because precision and payoff justify friction. If prevalence is low (content pages), then log and rate-limit only, because Bayes guarantees most flags would be humans. If scrapers target data rather than actions, then degrade or delay data for suspects and sell an official API, because removing value beats identifying bots. If false positives concentrate in a client class (NAT, privacy browser, assistive tech), then exempt that signal from hard blocks, because correlated errors punish a population, not abusers. If attacker cost per success is already above resale value, then stop adding friction, because further defence only taxes humans. If a signal is cheap for attackers to rotate (user-agent, single IP), then use it only as a weak scoring input, never a block rule, because adaptation is immediate.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://owasp.org/www-project-automated-threats-to-web-applications/">OWASP Automated Threats to Web Applications</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc9309">RFC 9309: Robots Exclusion Protocol</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Score risk from network + fingerprint + behaviour + account signals; respond on a ladder, not block/allow.</li>
@@ -582,7 +611,7 @@
 <li>Measure human harm (false positives, conversion holdout) alongside bot suppression; raise attacker cost above resale value.</li>
 </ul></article><nav class='pager'><a href='0232-tenant-isolation-and-noisy-neighbour-security.html'>&larr; Tenant isolation and noisy-neighbour security</a><a class='next' href='0234-supply-chain-and-dependency-risk-basics.html'>Supply-chain and dependency risk basics &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

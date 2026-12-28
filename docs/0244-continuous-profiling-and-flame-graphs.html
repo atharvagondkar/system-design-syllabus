@@ -4,6 +4,9 @@
 <title>Continuous profiling and flame graphs · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,27 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="continuous-profiling-and-flame-graphs">Continuous profiling and flame graphs</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 12 · Observability &rsaquo; <span>Continuous profiling and flame graphs</span></nav><div class='page-meta'>12 · Observability · 1,674 words · ~8 min read</div><article><h1 id="continuous-profiling-and-flame-graphs">Continuous profiling and flame graphs</h1>
 <h2 id="definition">Definition</h2>
 <p>Continuous profiling is always-on, low-overhead sampling of where running programs spend CPU time (and increasingly memory allocations, locks, and I/O wait), aggregated into flame graphs and diff views per service and version. A flame graph visualises sampled stack traces: width is proportion of samples, depth is call stack, so the widest plateaus are the hottest code paths. Unlike ad-hoc profiling on a laptop, continuous profiling captures production behaviour — real traffic, real data shapes, the pathological tenant — and keeps history, so 'what changed in the deploy that doubled CPU?' becomes a diff, not a guess.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Traces tell you a request took 800 ms in the pricing service; profiling tells you 600 ms of it was JSON serialisation of an oversized object, or a regex, or GC. It is the missing zoom level between span and source line. Because sampling overhead is typically 1–5%, it can run everywhere always, turning performance from folklore ('the DB is slow') into attributed percentages per function.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Fleet: sampling profiler 10-100 Hz] --&gt; [Aggregated stacks]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Fleet: sampling profiler 10-100 Hz]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Aggregated stacks]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Flame graph: width = CPU share]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Fleet: sampling profiler 10-100 Hz] --&gt; [Aggregated stacks]
                                               |
                                               v
-                                    [Flame graph: width = CPU share]</code></pre>
+                                    [Flame graph: width = CPU share]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>How sampling works.</strong> A profiler interrupts threads at a fixed frequency (commonly 10–100 Hz; eBPF-based agents like Parca/Pyroscope/Grafana Alloy sample without code changes, language agents like async-profiler for JVM or pprof for Go give richer stacks) and records stack traces. Aggregated over minutes and thousands of instances, sample counts estimate time share: a function in 30% of samples consumes ~30% of CPU. Statistical error shrinks with samples: at 100 Hz across 100 instances for 60 s you have 600,000 samples, so a 1% function is measured to roughly ±0.04 percentage points — plenty for optimisation decisions. Wall-clock vs CPU profiling matters: CPU profiles miss lock/IO waiting; wall-clock or off-CPU profiling captures blocked time, complementing traces.</p>
 <p><strong>Flame graph reading.</strong> X-axis is not time; it is alphabetical/merged stack width. Look for wide, flat plateaus (hot leaf functions), deep towers (recursion/layering), and compare diff flame graphs (red = grew, green = shrank) between versions or before/after an incident. Icicle graphs invert the orientation; the information is identical.</p>
@@ -571,6 +585,18 @@
 <p><strong>Q: How do diff flame graphs help deploys?</strong> A: Comparing profile share before/after a release shows exactly which functions grew or shrank, catching performance regressions that latency dashboards only hint at, and verifying optimisations actually landed.</p>
 <p><strong>Q: Sampling frequency trade-off?</strong> A: Higher frequency resolves smaller functions faster but costs overhead and storage. Fleet aggregation compensates: many instances × minutes of samples give statistical precision even at 10–20 Hz.</p>
 <p><strong>Q: What besides CPU?</strong> A: Allocation/heap profiling for memory churn and leaks, lock contention, and off-CPU/wall-clock for blocking — chosen by whether the symptom is cost, OOM, or latency.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Sampling statistics: how many samples buy how much certainty.</strong> A sampling profiler estimates a function's CPU share \(p\) by the fraction of samples \(\hat{p}\) whose stacks include it. Samples are (approximately) Bernoulli draws, so the standard error is \(\sqrt{p(1-p)/n}\) for \(n\) samples, and detecting a change of size \(\delta\) in share with confidence multiplier \(z\) requires roughly</p>
+<div class="math-display">\[n \approx \frac{z^2 \, p(1-p)}{\delta^2}\]</div>
+<p>samples in each of the before and after profiles. Two consequences follow. First, rare functions are expensive to measure precisely: halving \(\delta\) quadruples \(n\). Second, fleet aggregation is the profiler's superpower — \(n\) grows with instances and time, so a modest per-instance frequency yields tight estimates, provided the fleet is homogeneous enough that averaging is meaningful. The catch is that samples from one process are autocorrelated (a long-running hot loop yields consecutive similar stacks), so effective \(n\) is smaller than raw \(n\); treat the formula as a lower bound and prefer longer windows over higher frequency when chasing small deltas. Overhead also has a mechanism worth naming: each sample costs stack unwinding, which grows with stack depth and frame-pointer availability, so deep interpreted stacks cost more per sample than shallow native ones at the same frequency.</p>
+<p><strong>Second example (hypothetical).</strong> A recommendation service runs 40 instances sampled at 20 Hz. Over a 10-minute window that is \(40 \times 20 \times 600 = 480{,}000\) samples. A ranking function at \(p = 2.5\%\) share has standard error \(\sqrt{0.025 \times 0.975 / 480{,}000} \approx 0.023\) percentage points, so a regression to 2.9% after a deploy is about 17 standard errors — unmistakable in a diff profile. Sensitivity: shrink the fleet to 4 instances (a small internal service) and the same window gives 48,000 samples; the standard error grows by \(\sqrt{10}\) to about 0.07 points, and a 2.5%-to-2.65% drift becomes marginal. Doubling sampling frequency to 40 Hz on the small fleet recovers only a factor \(\sqrt{2}\) in precision while roughly doubling unwinding overhead — extending the window to an hour is usually the cheaper precision. Conversely, on the 40-instance fleet, halving frequency to 10 Hz still resolves the regression easily, so overhead can be traded away.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Timer aliasing: if sampling frequency harmonises with a periodic workload (a 100 Hz profiler watching a 100 Hz batch tick), samples systematically hit the same phase and shares distort; jittered sampling exists for this reason. Safepoint bias in some JVM profilers over-attributes time to code near safepoints. Short-lived processes — cron jobs, serverless invocations, CLI tools — may exit before accumulating samples and vanish from fleet profiles while still costing money. CPU throttling under container limits makes wall-clock and CPU profiles diverge in confusing ways: the process is runnable but not running. Symbol files mismatched to the deployed binary produce plausible-looking but wrong function names, worse than honest hex addresses. Kernel time attributed to whichever user stack was interrupted can mislead optimisation toward innocent callers.</p>
+<p><strong>Decision rules.</strong> If the goal is fleet cost reduction, then profile CPU continuously everywhere at modest frequency, because aggregation supplies precision and the widest plateau is the target. If the symptom is latency with low CPU, then switch to wall-clock or off-CPU profiling, because CPU samples structurally cannot see blocking. If a diff between versions is within a few standard errors, then extend the window before concluding, because acting on noise wastes the optimisation budget. If a service is small or short-lived, then raise frequency or use instrumentation-based timing for that service specifically, because fleet aggregation cannot rescue it.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://grafana.com/docs/pyroscope/next/introduction/continuous-profiling/">Grafana Pyroscope: What is continuous profiling?</a></li>
+<li><a href="https://www.brendangregg.com/flamegraphs.html">Brendan Gregg: Flame Graphs</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Sampling stacks at 10–100 Hz; width in flame graph = share of samples ≈ share of CPU.</li>
@@ -580,7 +606,7 @@
 <li>Optimise the widest plateau; 30% function halved beats 3% function eliminated.</li>
 </ul></article><nav class='pager'><a href='0243-dashboards-and-golden-signals-per-service.html'>&larr; Dashboards and golden signals per service</a><a class='next' href='0245-cost-observability-and-finops-for-systems.html'>Cost observability and FinOps for systems &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

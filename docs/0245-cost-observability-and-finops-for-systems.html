@@ -4,6 +4,9 @@
 <title>Cost observability and FinOps for systems · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,33 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cost-observability-and-finops-for-systems">Cost observability and FinOps for systems</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 12 · Observability &rsaquo; <span>Cost observability and FinOps for systems</span></nav><div class='page-meta'>12 · Observability · 679 words · ~3 min read</div><article><h1 id="cost-observability-and-finops-for-systems">Cost observability and FinOps for systems</h1>
 <h2 id="definition">Definition</h2>
 <p>Cost observability is attributing cloud/infrastructure spend to services, teams, tenants, and features with enough granularity and timeliness to act on, and FinOps is the operating practice around it: showback/chargeback, budgets and alerts, unit economics (cost per request, per tenant, per transaction), and optimisation loops (rightsizing, commitment discounts, architecture changes). The engineering insight is that cost is a non-functional requirement like latency: systems emit cost signals, owners see them beside reliability signals, and design trade-offs price themselves in.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Cloud bills arrive as one large number weeks after the decisions that caused them; cost observability closes that feedback loop to days or hours and to the team that can change the code. The question shifts from 'why is the bill up 30%?' to 'cost per 1,000 orders rose 12% after the new search feature — is the conversion lift worth it?' That is a product decision with numbers, instead of a finance surprise.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Cloud bill by tag/service] --&gt; [Unit cost: $/1k requests, $/tenant]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Cloud bill by tag/service]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Unit cost: $/1k requests, $/tenant]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">anomaly alert | rightsizing, tiering, commitments</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[FinOps review] &lt;</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Optimisation actions]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Cloud bill by tag/service] --&gt; [Unit cost: $/1k requests, $/tenant]
         | anomaly alert              | rightsizing, tiering, commitments
         v                            v
-[FinOps review] &lt;------------- [Optimisation actions]</code></pre>
+[FinOps review] &lt;------------- [Optimisation actions]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Attribution mechanics.</strong> Tag/label every resource (service, team, environment, tenant tier) and enforce tagging policy at provisioning (admission checks, IaC linting); untagged spend is unowned spend. Shared costs (Kubernetes clusters, databases, network) need allocation models: namespace/pod resource requests vs usage for clusters (tools like Kubecost/OpenCost), query-level attribution for warehouses, egress by service. Cloud billing exports (AWS CUR, GCP billing export, Azure cost exports) into a warehouse enable per-service daily cost joined with traffic metrics for unit economics:</p>
 <pre><code>unit cost = service cost in period / business units in period
@@ -575,16 +595,28 @@
 <p><strong>Q: How do you attribute shared Kubernetes cost?</strong> A: Allocate node cost by namespace/pod resource requests (or usage) with tools like OpenCost/Kubecost, plus shared overhead spread proportionally; publish the model so teams trust it.</p>
 <p><strong>Q: Biggest hidden cost in microservices?</strong> A: Data transfer (cross-AZ/region, NAT gateways, egress) and observability volume. Both scale with chattiness and verbosity, invisible in per-service compute views.</p>
 <p><strong>Q: When is spot capacity appropriate?</strong> A: Fault-tolerant, checkpointable, or queue-driven batch work that survives interruption; not stateful primaries or latency-critical singletons without fallback.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Unit-cost decomposition and the commitment break-even.</strong> Total spend movement mixes growth with efficiency, and the decomposition is multiplicative: if cost \(C\) and business volume \(V\) both change, unit cost \(u = C/V\) obeys \(\Delta \ln u \approx \Delta \ln C - \Delta \ln V\), so a 30% cost rise on 50% volume growth is a unit-cost <em>improvement</em> of about 13%, not a failure. Allocation has a similar hidden structure. In Kubernetes, a workload is typically charged on \(\max(\text{request}, \text{usage})\) because the scheduler reserves the request; cluster cost then splits into workload cost plus idle cost, where idle is the gap between node capacity paid for and requests placed on it. Teams that inflate requests therefore export cost into the idle bucket unless allocation charges them for it. Commitments reduce to a break-even utilisation: if a committed unit costs a fraction \(\alpha\) of on-demand price whether used or not, committing beats on-demand only when utilisation \(u\) satisfies</p>
+<div class="math-display">\[u &gt; \alpha\]</div>
+<p>so a 40% discount (\(\alpha = 0.6\)) requires better than 60% average utilisation of the committed capacity across the whole term, including the troughs and the architecture change nobody has scheduled yet. Buying commitments against peak, or before rightsizing, fails this inequality by construction.</p>
+<p><strong>Second example (hypothetical).</strong> A data platform runs a cluster costing $90,000/month, of which allocation shows 28% idle — about $25,000/month of paid-for capacity no workload requested. Bin-packing improvements and request rightsizing recover half the idle, saving roughly $12,500/month. Unit view: the platform processes 3 billion events/month, so cost is $30 per million events before, $25.80 after. Sensitivity: if event volume halves in a seasonal trough while cluster cost falls only 20% (fixed baseline, minimum node counts), unit cost jumps to about $41 per million — an apparent efficiency collapse that is really fixed-cost deleverage, and the correct response is scheduling and baseline reduction, not blaming the pipeline team. If instead a commitment is bought covering 80% of current spend at \(\alpha = 0.65\) and then volume halves, effective utilisation of committed capacity may fall below 65%, turning the discount into a premium over on-demand for the remainder of the term.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Credits, refunds, and negotiated discounts applied at invoice level distort per-service unit costs unless allocated back proportionally. Multi-currency billing makes a service look more expensive purely through exchange-rate movement. Shared network costs — NAT gateways, cross-zone transfer — resist attribution and tend to be dumped into an overhead bucket nobody optimises. GPU and other fragmented resources strand capacity that allocation reports as idle but bin-packing cannot fix. Once commitments are sunk, their marginal cost is zero, which rationally encourages overuse until renewal, when the bill re-bases upward. Finally, cost anomaly detectors trained on daily spend false-alarm on legitimate launches and month-end batch cycles unless they know the business calendar.</p>
+<p><strong>Decision rules.</strong> If unit cost rises while volume is flat, then treat it as an engineering regression and assign an owner, because growth cannot explain it. If idle share exceeds roughly 20% of cluster cost, then fix requests and bin-packing before buying commitments, because discounting idle capacity locks in waste. If forecast utilisation of a commitment, including troughs, does not clear \(\alpha\) with margin, then stay on-demand or commit a smaller baseline, because the break-even inequality is unforgiving. If attribution coverage falls below about 90% of spend, then stay with showback rather than chargeback, because billing teams from untrusted numbers teaches gaming, not saving.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.finops.org/framework/">FinOps Foundation: FinOps Framework</a></li>
+<li><a href="https://opencost.io/docs/specification/">OpenCost specification</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Tag everything, enforce at provisioning; untagged = unowned. Billing export → warehouse → per-service daily cost.</li>
-<li>Unit economics: $/1k requests, $/tenant, $/order — growth vs inefficiency separated.</li>
+<li>Unit economics: \(/1k requests,\)/tenant, $/order — growth vs inefficiency separated.</li>
 <li>Sequence: delete idle → rightsize → tier storage/logs → autoscale/spot → commitments last.</li>
 <li>Daily anomaly alerts and budgets; cost spikes are incident/abuse signals too.</li>
 <li>Watch egress/NAT and observability ingestion — the silent line items.</li>
 </ul></article><nav class='pager'><a href='0244-continuous-profiling-and-flame-graphs.html'>&larr; Continuous profiling and flame graphs</a><a class='next' href='0246-feature-flags-and-progressive-delivery-telemetry.html'>Feature flags and progressive delivery telemetry &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Multi-tenancy models: shared, pooled, siloed · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="multi-tenancy-models-shared-pooled-siloed">Multi-tenancy models: shared, pooled, siloed</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Multi-tenancy models: shared, pooled, siloed</span></nav><div class='page-meta'>13 · Architecture patterns · 1,562 words · ~8 min read</div><article><h1 id="multi-tenancy-models-shared-pooled-siloed">Multi-tenancy models: shared, pooled, siloed</h1>
 <h2 id="definition">Definition</h2>
 <p>Multi-tenancy models describe how customers (tenants) share infrastructure: pooled/shared (all tenants in one application and database, separated logically by tenant ID), siloed (dedicated stack or database per tenant), and bridge/hybrid combinations — shared application with per-tenant databases, or pooled for small tenants and silos for large/regulated ones. The choice trades cost and operational simplicity against isolation, customisation, performance predictability, and compliance. It is one of the earliest and hardest-to-reverse SaaS architecture decisions, shaping data model, deployment, pricing tiers, and sales promises.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Pooling is why SaaS unit economics work: one system serving thousands of tenants at marginal cost near zero. Siloing is why enterprise deals close: dedicated resources, data residency, noisy-neighbour immunity, per-tenant upgrade timing. Most successful platforms end up hybrid, with the model itself becoming a pricing dimension — shared tier cheap, dedicated tier premium — provided tenant placement was designed in from the start.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Shared: [All tenants] --&gt; [One stack, tenant_id rows]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Shared: [All tenants]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[One stack, tenant_id rows]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Pooled: [Tenant groups]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[Cells / shards]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Siloed: [One tenant]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Dedicated stack] (cost vs isolation)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Shared: [All tenants] --&gt; [One stack, tenant_id rows]
 Pooled: [Tenant groups] --&gt; [Cells / shards]
-Siloed: [One tenant] --&gt; [Dedicated stack]   (cost vs isolation)</code></pre>
+Siloed: [One tenant] --&gt; [Dedicated stack]   (cost vs isolation)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Pooled/shared.</strong> One application fleet, shared tables with <code>tenant_id</code> (row-level security enforcement), shared caches/queues namespaced by tenant. Lowest cost per tenant, instant feature rollout to all, easy cross-tenant analytics. Risks: isolation bugs (missing tenant predicate = breach), noisy neighbours, one schema/version for everyone, per-tenant restore/erasure hard, blast radius fleet-wide.</p>
 <p><strong>Siloed.</strong> Per-tenant database, schema, or full stack (namespace/account per tenant). Strong isolation, per-tenant backup/restore, residency, customisation, upgrade scheduling, performance isolation. Costs: fleet management automation mandatory (provisioning, patching, monitoring thousands of stacks), higher baseline cost per tenant, cross-tenant analytics via ETL, slower feature rollout across versions.</p>
@@ -570,6 +593,18 @@ Siloed: [One tenant] --&gt; [Dedicated stack]   (cost vs isolation)</code></pre>
 <p><strong>Q: How do cells relate to tenancy models?</strong> A: Cells partition pooled tenants into independent stack slices, bounding blast radius and noisy-neighbour impact while keeping pooling economics inside each cell.</p>
 <p><strong>Q: Hardest part of migrating a tenant pooled→silo?</strong> A: Data movement with minimal downtime: dual-write or CDC, verification/reconciliation, cutover with rollback, and updating the placement directory — tooling to build before the first enterprise deadline.</p>
 <p><strong>Q: Per-tenant customisation without silos?</strong> A: Configuration and feature flags per tenant in the pooled model; code-level customisation is what forces silos, so resist it until pricing justifies the tier.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Pooling economics and noisy-neighbour probability.</strong> Pooling saves money because tenant peaks do not coincide: if each of \(n\) tenants has mean load \(m\) and standard deviation \(\sigma\), pooled capacity for a given headroom factor scales as \(nm+z\sigma\sqrt{n}\), while siloed capacity scales as \(n(m+z\sigma)\), so the multiplexing gain grows with \(\sqrt{n}\). The same statistics govern noisy neighbours: if each tenant independently has probability \(q\) of a pathological burst in a given hour, the probability that at least one pooled tenant bursts is \(1-(1-q)^n\), approaching certainty as \(n\) grows, which is why pooled systems need quotas and per-tenant concurrency limits rather than hope. Cost per tenant follows:</p>
+<div class="math-display">\[C_{\text{pooled}}\approx\frac{F}{n}+v \qquad C_{\text{silo}}\approx F_{\text{tenant}}+v\]</div>
+<p>where \(F\) is shared fixed cost, \(v\) variable cost, and \(F_{\text{tenant}}\) the per-tenant fixed stack cost. The crossover where siloing becomes affordable is set by tenant revenue relative to \(F_{\text{tenant}}\), not by engineering preference, and bridge models exist to move \(F_{\text{tenant}}\) down by siloing only the data plane. Isolation risk also scales differently: a pooled isolation bug exposes \(n\) tenants at once, while a silo bug exposes one, so expected breach impact differs even at equal bug probability.</p>
+<p><strong>Second example (hypothetical).</strong> A helpdesk SaaS has 5,000 pooled tenants, each averaging 2 requests per second with \(\sigma=3\). Pooled mean load is 10,000 requests per second and aggregate \(\sigma\) is about \(3\sqrt{5000}\approx212\), so capacity at mean plus three sigma is roughly 10,636, barely above mean. Siloing each tenant at mean plus three sigma would provision \(5{,}000\times11=55{,}000\) requests per second of capacity, over five times more. Sensitivity check: if tenant count doubles to 10,000, pooled headroom fraction shrinks further while siloed cost doubles linearly; if per-tenant \(\sigma\) doubles because a few tenants run bulk imports, pooled capacity need rises only modestly, but burst probability \(1-(1-q)^n\) makes quota enforcement, not capacity, the binding control. If one tenant grows to 20% of total load, the independence assumption fails and that tenant should graduate to a dedicated cell or silo.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Tenant ID in metrics labels explodes cardinality and can take down the observability system before the product. Per-tenant encryption keys complicate pooled backups, because restoring one tenant must not restore others' keys. A pooled search index can leak existence of other tenants' documents through result counts and autocomplete. Rate limits keyed by tenant fail when a tenant's users share one integration account that legitimately bursts. Schema migrations in pooled systems lock tables for everyone, while siloed migrations can be staggered but multiply duration. Data export for a departing pooled tenant must prove completeness without exposing neighbours, a query pattern the product may never have needed. Fair scheduling in background jobs needs tenant-aware queues, or one tenant's import starves everyone's notifications.</p>
+<p><strong>Decision rules.</strong> If tenant revenue is well below per-tenant fixed stack cost, then pool because siloing destroys unit economics. If a tenant's load share breaks statistical multiplexing, then graduate it to a cell or silo because independence assumptions no longer hold. If regulation requires data residency or dedicated keys, then silo the data plane at minimum because logical isolation will not satisfy auditors. If pooled, then enforce row-level security and quotas in the platform layer because application-level predicates will eventually be missed. If enterprise prospects demand customisation, then price the silo tier from measured \(F_{\text{tenant}}\) because unpriced isolation becomes a margin leak. If tenant placement cannot change without code changes, then build the directory first because every later model decision depends on it.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/ddl-rowsecurity.html">PostgreSQL: Row Security Policies</a></li>
+<li><a href="https://docs.aws.amazon.com/wellarchitected/latest/saas-lens/saas-lens.html">AWS Well-Architected SaaS Lens</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Pooled = economics, logical isolation; silo = isolation/customisation, fleet-automation cost; bridge/cells hybridise.</li>
@@ -579,7 +614,7 @@ Siloed: [One tenant] --&gt; [Dedicated stack]   (cost vs isolation)</code></pre>
 <li>Lifecycle per model: onboard, export, erase, restore, migrate — tested, not assumed.</li>
 </ul></article><nav class='pager'><a href='0260-idempotent-api-design-end-to-end.html'>&larr; Idempotent API design end to end</a><a class='next' href='0262-multi-region-active-active-design.html'>Multi-region active-active design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

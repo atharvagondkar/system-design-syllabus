@@ -4,6 +4,9 @@
 <title>Service boundaries and domain-driven design basics · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="service-boundaries-and-domain-driven-design-basics">Service boundaries and domain-driven design basics</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Service boundaries and domain-driven design basics</span></nav><div class='page-meta'>13 · Architecture patterns · 1,629 words · ~8 min read</div><article><h1 id="service-boundaries-and-domain-driven-design-basics">Service boundaries and domain-driven design basics</h1>
 <h2 id="definition">Definition</h2>
 <p>Service boundaries define what each service owns — data, logic, and invariants — and domain-driven design (DDD) provides the vocabulary for finding them: bounded contexts (a model and its language, consistent within a boundary), aggregates (clusters of objects with one consistency boundary and a root entity), domain events, and context mapping between models. The core principle: boundaries follow business capabilities and consistency needs, not technical layers or table shapes. A good boundary means most changes and most transactions stay inside one service; a bad one means every feature edits five services and every invariant needs a distributed transaction.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The same word means different things in different parts of a business: 'customer' to sales is a prospect, to billing a payer with a tax ID, to support a ticket history. DDD says stop forcing one universal model; each bounded context owns its model and language, and contexts integrate explicitly. Service boundaries drawn on these seams age well because they mirror how the business actually changes.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Domain] --&gt; [Bounded contexts] --&gt; [Services: one owner per entity]
-   invariants define aggregates; integrate via APIs/events, no shared tables</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Domain]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Bounded contexts]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Services: one owner per entity]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">invariants define aggregates; integrate via APIs/events, no shared tables</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Domain] --&gt; [Bounded contexts] --&gt; [Services: one owner per entity]
+   invariants define aggregates; integrate via APIs/events, no shared tables</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Finding boundaries.</strong> Event storming / domain storytelling with domain experts surfaces commands, events, and policies; clusters of events around one aggregate suggest a context. Heuristics: (1) Consistency: invariants that must hold transactionally (order total = sum of lines; account balance never negative) define aggregate and usually service boundaries. (2) Change coupling: concepts that change together belong together; if two teams always edit both sides, the boundary is wrong. (3) Data ownership: each entity has exactly one owning service; others hold references (IDs) and read via APIs/events, never shared tables. (4) Capability: organise by business capability (pricing, fulfilment, identity) not CRUD entity — a 'customer service' doing everything customer-shaped becomes a god service.</p>
 <p><strong>Aggregates and transactions.</strong> An aggregate root enforces invariants for its cluster; external references point to the root ID only; one transaction modifies one aggregate (rule of thumb). Cross-aggregate/service consistency is eventual via domain events + outbox, with sagas for multi-step processes. Aggregate size trades contention (huge aggregates serialise writers) against consistency scope.</p>
@@ -569,6 +586,18 @@
 <p><strong>Q: Two services need the same data. Options?</strong> A: One owns it; the other reads via API for freshness or subscribes to events and keeps a local read model. Shared tables are the option to reject.</p>
 <p><strong>Q: When is a shared kernel acceptable?</strong> A: Small, stable, truly common concepts (money, IDs) with joint ownership and versioning discipline. It is deliberate coupling, kept tiny.</p>
 <p><strong>Q: Boundary turns out wrong. Now what?</strong> A: Measure the pain (change coupling, cross-service transactions), then merge or split services incrementally — strangler-style — rather than big-bang redesign. Modular monolith boundaries are cheaper to redraw, hence starting there.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Measuring boundary quality: change coupling and aggregate contention.</strong> Boundaries are hypotheses, and two measurements test them. The first is change coupling: over a quarter, let \(F\) be the set of features or fixes, and count how many required changes in more than one context. If a fraction \(\phi\) of changes cross a boundary, that boundary is taxing \(\phi\) of all work with coordination, contract versioning, and multi-service testing; a healthy boundary keeps \(\phi\) low for the pairs it separates, and a rising \(\phi\) between two contexts is evidence they should merge or the seam should move. The second measurement is aggregate contention. An aggregate serialises writers to protect its invariants; with write arrival rate \(\lambda\) and transaction hold time \(h\), utilisation is \(\rho = \lambda h\), and queueing delay inflates by roughly \(1/(1-\rho)\) as \(\rho\) approaches 1:</p>
+<div class="math-display">\[\rho = \lambda h, \qquad \text{delay factor} \approx \frac{1}{1-\rho}\]</div>
+<p>An aggregate that is too large (one inventory record per warehouse, one account aggregate for a whole tenant) pushes \(\lambda\) up until contention, not CPU, is the throughput ceiling. Boundary design is thus squeezed from both sides: too coarse and contention plus change coupling rise; too fine and cross-aggregate eventual consistency and chatty integration rise. The optimum sits where invariants are just inside and contention is just tolerable.</p>
+<p><strong>Second example (hypothetical).</strong> A ticketing platform models each event's seat inventory as one aggregate. A popular on-sale draws 2,000 reservation attempts per minute against one event, \(\lambda \approx 33\)/s, with transaction hold time \(h = 25\) ms, giving \(\rho = 33 \times 0.025 \approx 0.83\) and delay inflation around sixfold — buyers queue behind lock waits while servers idle. Sensitivity: halving hold time to about 12 ms (shorter transaction, less work under lock) drops \(\rho\) to roughly 0.4 and delay inflation to under twofold, often cheaper than re-modelling. Splitting inventory by seating section into 10 aggregates divides \(\lambda\) per aggregate by ten, \(\rho \approx 0.08\), but a purchase spanning sections now needs cross-aggregate coordination. Doubling on-sale demand instead pushes \(\rho\) past 1, where the queue grows without bound and timeouts, not fairness, decide who gets seats — the signal to add a waiting-room or pre-allocation design rather than bigger hardware.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Reporting and analytics queries legitimately span contexts; forcing them through service APIs creates chatty, slow joins, so a read model or warehouse fed by events is part of boundary design, not a violation of it. Reference data (countries, currencies, tax tables) tempts shared-kernel sprawl until half the model is shared. Regulatory boundaries — payment card data, health records — can force a context split that domain logic alone would not choose. Anti-corruption layers lose information in translation, and the lost fields surface months later as reconciliation bugs. Temporal coupling hides in batch windows: two contexts that only interact nightly still share a failure mode at 2 a.m. Event ordering across aggregates is not guaranteed, so consumers must tolerate out-of-order facts with version checks.</p>
+<p><strong>Decision rules.</strong> If a large fraction of changes touches two contexts together, then merge them or move the seam, because measured change coupling outranks diagram elegance. If an aggregate's \(\rho = \lambda h\) at peak exceeds roughly 0.7, then shrink the aggregate or shorten hold time, because contention delay is about to dominate. If an invariant must hold transactionally, then keep it inside one aggregate even at some contention cost, because eventual consistency cannot enforce it. If integration with a legacy or partner model is unavoidable, then build an anti-corruption layer, because importing foreign concepts contaminates your language permanently.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://martinfowler.com/bliki/BoundedContext.html">Martin Fowler: Bounded Context</a></li>
+<li><a href="https://martinfowler.com/bliki/DDD_Aggregate.html">Martin Fowler: DDD Aggregate</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Bounded contexts: one model/language per boundary; 'customer' differs by context legitimately.</li>
@@ -578,7 +607,7 @@
 <li>Judge boundaries by change locality and cross-service transaction frequency.</li>
 </ul></article><nav class='pager'><a href='0251-monolith-vs-microservices-honest-trade-offs.html'>&larr; Monolith vs microservices: honest trade-offs</a><a class='next' href='0253-service-discovery-dns-registries-client-vs-server-side.html'>Service discovery: DNS, registries, client vs server-side &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

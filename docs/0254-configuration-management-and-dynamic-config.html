@@ -4,6 +4,9 @@
 <title>Configuration management and dynamic config · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="configuration-management-and-dynamic-config">Configuration management and dynamic config</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Configuration management and dynamic config</span></nav><div class='page-meta'>13 · Architecture patterns · 1,734 words · ~9 min read</div><article><h1 id="configuration-management-and-dynamic-config">Configuration management and dynamic config</h1>
 <h2 id="definition">Definition</h2>
 <p>Configuration management is how systems receive environment-specific and operational settings — endpoints, feature flags, limits, timeouts, credentials references — separate from code, with versioning, validation, safe rollout, and audit. Dynamic config goes further: settings change at runtime without redeploy or restart, propagated via a config service/watch mechanism, enabling kill switches, limit tuning during incidents, and gradual rollouts. The design tension is power versus blast radius: a config push can fix an outage in seconds or cause one fleet-wide, so config deserves the same engineering rigour as code.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Twelve-factor's rule — config in the environment, strict separation from code — exists because the same artefact must run in dev, staging, and production, and because incident response cannot wait for a deploy to raise a timeout. But every dynamic knob is also a way to break production without touching code. Mature systems treat config as a product: schema-validated, versioned, gradually rolled out, instantly revertible, and audited.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Config service: versioned] --&gt; [Watch/poll] --&gt; [App: atomic swap]
-        validate before apply; fail to last-known-good, never crash-loop</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Config service: versioned]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Watch/poll]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[App: atomic swap]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">validate before apply; fail to last-known-good, never crash-loop</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Config service: versioned] --&gt; [Watch/poll] --&gt; [App: atomic swap]
+        validate before apply; fail to last-known-good, never crash-loop</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Config taxonomy.</strong> Static/environment config (ports, endpoints, region) set at deploy via environment variables or mounted files from IaC. Dynamic/operational config (feature flags, rate limits, timeouts, sampling rates, kill switches) changed at runtime. Secrets are not config: they belong in a secrets manager with rotation and access control, referenced by config, never committed or logged. Business rules that change frequently may be data (database-backed, admin UI) rather than config — the boundary is who changes it and how fast.</p>
 <p><strong>Mechanisms.</strong> Environment variables/files: simple, immutable per deploy, restart to change. Config services (etcd, Consul KV, ZooKeeper, cloud parameter stores, LaunchDarkly-style flag platforms) with watch/long-poll/streaming updates to SDKs that cache locally: propagation in seconds, local evaluation, last-known-good on outage. GitOps: config in Git, reconciled by controllers (Argo CD/Flux) — review and history free, propagation slower. Schema validation on write and on load (types, ranges, cross-field rules) rejects bad config before it spreads; versioning with monotonic revisions lets clients report which version they run — essential incident forensics ('half the fleet on config v482, half on v483').</p>
@@ -570,6 +587,18 @@
 <p><strong>Q: Config service down — system behaviour?</strong> A: Clients run last-known-good from local cache; new instances use safe defaults or last persisted snapshot. Config unavailability must never cascade into application outage.</p>
 <p><strong>Q: Where do secrets fit?</strong> A: Separate secrets manager with rotation/access control; config holds references. Secrets in config stores/Git/logs are a breach waiting for an audience.</p>
 <p><strong>Q: GitOps versus config service?</strong> A: GitOps gives review/history and suits infrastructure config with minute-scale propagation. Runtime knobs needing second-scale incident response belong in a config/flag service with equivalent guardrails.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Propagation and herd maths.</strong> Dynamic config has two distinct costs: distributing a version and absorbing the behaviour change it triggers. Suppose \(N\) instances watch a key, each notification and fetch costs \(b\) bytes, and a fraction \(f\) of instances react by reconnecting to a downstream pool. Distribution traffic is roughly \(Nb\), trivial for small values, but reconnection load is \(fN\) connection setups compressed into the apply window \(T_a\). If each setup costs the downstream \(c\) milliseconds of CPU, peak added CPU demand is:</p>
+<div class="math-display">\[C \approx \frac{f N c}{T_a}\]</div>
+<p>With jitter, \(T_a\) becomes the designed spread window rather than the accidental synchrony of a broadcast. The same equation governs flag flips that enable a cache-miss path: the config system may deliver in one second while the downstream experiences a step change in request mix. Version skew adds a second dimension. If instances apply at rate \(\mu\) per second, the fleet spends about \(N/\mu\) seconds split across versions, and any protocol or schema change must tolerate both versions for at least that long, plus the rollback window. This is why config schemas need backward and forward compatibility windows, not merely validation of the newest shape. A useful budget follows: choose rollout duration so that both \(C\) stays below downstream headroom and the skew window stays below the period for which dual-version behaviour has been tested; whichever constraint binds determines the rollout speed, not the config service's delivery speed.</p>
+<p><strong>Second example (hypothetical).</strong> A fleet of 8,000 workers receives a new database endpoint; 60% recycle their pools on apply, each reconnect costing the database proxy 8 ms of CPU. If all apply within 5 seconds, added demand is \(0.6 \times 8000 \times 0.008 / 5 \approx 7.7\) CPU-seconds per second, enough to saturate a small proxy tier. Spreading applies with jitter over 120 seconds drops this to about 0.32 cores. Sensitivity check: if fleet size doubles to 16,000 while the window stays 5 seconds, peak demand doubles to roughly 15.4 cores; if the reacting fraction halves because pools recycle lazily, demand halves without slowing the config rollout itself. The lever is therefore not only rollout speed but how violently each instance reacts. Conversely, halving the jitter window to 60 seconds only doubles demand to about 0.64 cores, still safe, so once jitter exists, modest speed-ups are cheap.</p>
+<p><strong>Edge cases beyond the usual list.</strong> A kill switch that defaults to on when config is unreachable can resurrect the feature it was meant to disable during exactly the outage that prompted it; defaults must encode the safe state per key. Percentage rollouts keyed by instance rather than user can flap a user's experience as requests land on differently configured instances. Config that changes timeouts interacts with retry budgets multiplicatively: halving a timeout while doubling retries can increase downstream load. Clock-dependent config, such as scheduled enablement, diverges across instances with skewed clocks. Secrets referenced by config can rotate faster than config propagation, leaving instances pointing at revoked credentials. Audit logs that record values can themselves leak the sensitive settings they were meant to govern. A config client that polls with a fixed interval and no jitter synchronises its fleet's reads into periodic spikes against the config store.</p>
+<p><strong>Decision rules.</strong> If a knob can cause fleet-wide harm within minutes, then require staged rollout and automatic rollback because review alone cannot catch interaction effects. If a setting must change during incidents faster than a deploy, then make it dynamic with schema limits because the alternative is an emergency release under pressure. If applying a change triggers reconnects, cache flushes, or pool recycling, then jitter the apply because synchronised reaction, not notification, is the herd. If a value differs per environment but never during an incident, then keep it in deploy-time config because every dynamic knob adds blast radius. If old and new versions cannot coexist, then treat the change as a migration, not a config push, because version skew is unavoidable. If a flag has not changed in a year, then delete it because stale knobs are untested code paths.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://12factor.net/config">The Twelve-Factor App: Config</a></li>
+<li><a href="https://kubernetes.io/docs/concepts/configuration/configmap/">Kubernetes ConfigMaps</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Separate config from code; secrets in a secrets manager, referenced not embedded.</li>
@@ -579,7 +608,7 @@
 <li>Jitter applies to avoid thundering herds; no circular dependency on configured systems.</li>
 </ul></article><nav class='pager'><a href='0253-service-discovery-dns-registries-client-vs-server-side.html'>&larr; Service discovery: DNS, registries, client vs server-side</a><a class='next' href='0255-backend-for-frontend-bff-pattern.html'>Backend-for-frontend (BFF) pattern &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Strangler fig migration pattern · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,41 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="strangler-fig-migration-pattern">Strangler fig migration pattern</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Strangler fig migration pattern</span></nav><div class='page-meta'>13 · Architecture patterns · 1,690 words · ~8 min read</div><article><h1 id="strangler-fig-migration-pattern">Strangler fig migration pattern</h1>
 <h2 id="definition">Definition</h2>
 <p>The strangler fig pattern migrates a legacy system incrementally: place a façade/proxy in front of the old system, route a slice of functionality to the new implementation, verify, and repeat until the legacy system handles nothing and can be switched off — named for the fig that grows around a host tree. It contrasts with big-bang rewrite/replacement, whose risk concentrates at cutover after months of parallel development. Strangler migration keeps the business running on the old system while value and learning accrue slice by slice, with rollback per slice rather than per programme.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Rewrites fail because requirements hide in the old system's behaviour, discovered only when the new one disagrees in production. Strangling converts that discovery into small, reversible steps: each routed slice proves equivalence against real traffic before the next slice moves. The façade is the control point — routing rules decide old versus new per endpoint, tenant, or percentage — making migration a dial instead of a cliff.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Traffic] --&gt; [Facade/router] --&gt; [Legacy system]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Traffic]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Facade/router]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Legacy system]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">slice by slice: 1%</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">10%</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">100%</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">&gt; [New system]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Delete legacy]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Traffic] --&gt; [Facade/router] --&gt; [Legacy system]
                     |  slice by slice: 1% -&gt; 10% -&gt; 100%
-                    +----------&gt; [New system] --&gt; [Delete legacy]</code></pre>
+                    +----------&gt; [New system] --&gt; [Delete legacy]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Mechanics.</strong> (1) Façade: reverse proxy/API gateway in front of legacy, initially routing everything to legacy (proves the façade itself is safe). (2) Slice selection: start with low-risk, high-learning functionality — read-only endpoints, a single tenant cohort, a bounded subdomain — not the transactional core. (3) Build new implementation behind the same interface (anti-corruption layer translating legacy models where needed). (4) Verify: shadow traffic (mirror requests to new system, compare responses without serving them), contract tests, data reconciliation reports. (5) Shift traffic gradually (1% → 10% → 100% for the slice) with instant route-back. (6) Data migration is the hard part: dual-write with reconciliation, change-data-capture from legacy DB to new store, or new system reading legacy data via ACL until ownership transfers slice by slice. Each slice transfers data ownership explicitly; shared-database limbo must be temporary and tracked. (7) Decommission: remove legacy paths, then the legacy system, then the façade rules — migration is done when old code is deleted, not when new code launches.</p>
 <p><strong>Branch-by-abstraction</strong> is the in-codebase cousin: introduce an abstraction over the component being replaced, implement new behind it, flip, delete old. <strong>Parallel run</strong> suits financial correctness: both systems compute, outputs compared, discrepancies investigated before authority transfers.</p>
@@ -569,6 +598,18 @@
 <p><strong>Q: How do you verify equivalence?</strong> A: Shadow traffic with response comparison, contract tests, parallel-run reconciliation for financial paths, and gradual traffic shift with golden-signal monitoring and instant route-back.</p>
 <p><strong>Q: What stops strangling stalling at 70%?</strong> A: Legacy feature freeze, migration metrics reviewed like product metrics, deletion milestones, and executive ownership of decommissioning — running two systems is the expensive failure mode.</p>
 <p><strong>Q: Strangler versus rewrite for a small system?</strong> A: If the system is small, well-understood, and cutover risk is bounded, rewrite can be faster. Strangler overhead pays when the system is large, behaviour-rich, and cannot stop.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Migration risk and dual-running cost.</strong> Strangler migration trades concentrated cutover risk for a measurable period of dual-running cost. Model each slice \(i\) with traffic share \(s_i\), defect probability \(q_i\) when first exposed, and blast cost \(B_i\) proportional to affected traffic. Expected incident cost across a gradual ramp is roughly \(\sum_i q_i B_i \bar{s}_i\), where \(\bar{s}_i\) is the average exposure during detection, versus \(qB\) at full exposure for big-bang. Ramping 1% to 10% to 100% with detection at each step caps early exposure near the first step, which is the quantitative heart of the pattern. Against this, dual-running cost grows with elapsed time \(T\) and the fraction of functionality duplicated, \(D(T)\):</p>
+<div class="math-display">\[C_{\text{dual}} \approx \int_0^T \left(c_{\text{infra}} + c_{\text{sync}} + c_{\text{team}}\right) D(t)\,dt\]</div>
+<p>If \(D(t)\) stalls at 0.7 because the hardest slices remain, the integral keeps accumulating while risk reduction stops, formalising the 70% stall. Slice ordering should therefore maximise risk retired per unit time early, while still proving machinery on safe slices first; pure easiest-first ordering leaves the integral's tail dominated by the transactional core. Shadow traffic has its own cost term: mirroring a fraction \(m\) of requests adds load \(mR\) to the new system and, if shadow writes are not suppressed, can corrupt shared downstreams, so shadow design must prove side-effect isolation before volume ramps.</p>
+<p><strong>Second example (hypothetical).</strong> A logistics monolith migrates over 12 months; dual-running costs a hypothetical 45,000 dollars per month in duplicated infrastructure, sync tooling, and team attention while both systems are substantially live. Completing in 12 months costs about 540,000 dollars of overlap; stalling an extra 8 months at 70% migrated adds roughly 360,000 dollars with no risk retired. Sensitivity check: if monthly dual-running cost doubles to 90,000 dollars, schedule slip becomes the dominant risk and funding migration acceleration beats adding features; if slice defect probability halves through better shadow testing, faster ramps become rational because expected exposure cost falls. The decision variable is the slope of \(D(t)\), not the launch date of the new system. If the team halves slice size, detection exposure per slice roughly halves, but the number of ramps doubles, so total calendar time may grow unless ramp automation improves with it.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Batch jobs, cron schedules, and file-transfer partners often bypass the façade entirely, so traffic percentages overstate migration completeness. Legacy behaviour may include bugs that downstream partners depend on contractually, making bug-compatibility a requirement, not a defect. Identity and session tokens minted by the legacy system may not validate in the new one, forcing re-login mid-migration. Reporting queries that join across migrated and unmigrated tables create a hidden dependency on shared data long after request routing moves. Licence costs for the legacy platform may step down only at full decommission, so partial migration saves nothing until the end. Data residency or retention rules can forbid the CDC stream that the sync design assumed. Character-encoding or timezone quirks in legacy data surface only when historical records are read by the new system, months after cutover.</p>
+<p><strong>Decision rules.</strong> If a slice has no interceptable seam, then create one with branch-by-abstraction before routing because a façade cannot strangle what it cannot see. If dual-running cost per month exceeds the expected incident cost it avoids, then accelerate or re-scope because gradualism has become the expensive option. If a slice moves money or legal state, then parallel-run with reconciliation because shadow comparison of responses does not prove ledger equivalence. If legacy feature requests keep arriving, then enforce the freeze or explicitly fund both systems because an unfrozen target makes \(D(t)\) never reach zero. If a slice cannot be routed back within minutes, then it is not yet a strangler slice because reversibility is the pattern's core guarantee. If completeness is measured only by request traffic, then also inventory batch and partner flows because invisible paths keep the legacy alive.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://martinfowler.com/bliki/StranglerFigApplication.html">Martin Fowler: Strangler Fig Application</a></li>
+<li><a href="https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/strangler-fig.html">AWS Prescriptive Guidance: Strangler fig pattern</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Façade first (route all to legacy), then slice-by-slice: shadow, verify, shift %, route-back ready.</li>
@@ -578,7 +619,7 @@
 <li>Done = legacy switched off and façade rules removed, not new system launched.</li>
 </ul></article><nav class='pager'><a href='0255-backend-for-frontend-bff-pattern.html'>&larr; Backend-for-frontend (BFF) pattern</a><a class='next' href='0257-event-driven-architecture-trade-offs.html'>Event-driven architecture trade-offs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

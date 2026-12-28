@@ -4,6 +4,9 @@
 <title>Supply-chain and dependency risk basics · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="supply-chain-and-dependency-risk-basics">Supply-chain and dependency risk basics</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>Supply-chain and dependency risk basics</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,969 words · ~10 min read</div><article><h1 id="supply-chain-and-dependency-risk-basics">Supply-chain and dependency risk basics</h1>
 <h2 id="definition">Definition</h2>
 <p>Software supply-chain risk is the exposure created by everything you did not write but ship or run: open-source libraries and their transitive dependencies, container base images, build tools, CI/CD plugins, package registries, and the people/accounts that can publish them. A compromise anywhere in that chain — a hijacked maintainer account, a typosquatted package, a malicious build step — executes with your application's privileges inside your customers' trust boundary. Basics means knowing what you depend on (inventory/SBOM), pinning and verifying it, minimising privilege in build and runtime, and being able to patch fast when (not if) a component is compromised.</p>
 <h2 id="intuition">Intuition</h2>
 <p>You are not only shipping your code; you are shipping the transitive closure of everyone else's code, plus the factory that assembled it. A modern service may contain 500–2,000 packages, most never consciously chosen. Attackers therefore target the weakest maintainer or the build pipeline rather than your hardened production servers — the SolarWinds and xz Utils incidents are the canonical examples of build-time and maintainer-trust compromise respectively, and Log4Shell showed how one ubiquitous transitive library creates an industry-wide emergency.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Dependencies] --&gt; [Lockfile: pinned hashes] --&gt; [CI: scan + test]
-[Build] --&gt; [Signed artifact + SBOM] --&gt; [Deploy]  (patch fast, pin exact)</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Dependencies]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Lockfile: pinned hashes]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[CI: scan + test]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">[Build]</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Signed artifact + SBOM]</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">[Deploy] (patch fast, pin exact)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Dependencies] --&gt; [Lockfile: pinned hashes] --&gt; [CI: scan + test]
+[Build] --&gt; [Signed artifact + SBOM] --&gt; [Deploy]  (patch fast, pin exact)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>Inventory.</strong> Generate a software bill of materials (SBOM, SPDX or CycloneDX format) from the build, not by hand, covering direct and transitive dependencies with exact versions and hashes. You cannot patch what you cannot find: when a CVE drops, the first question is 'where does this run?' and the answer should be a query, not an archaeology project. Track also base images, GitHub Actions/third-party CI steps, and SaaS with production access.</p>
 <p><strong>Pinning and verification.</strong> Lockfiles with cryptographic hashes (npm package-lock integrity, pip --require-hashes, Go module sums) make builds reproducible and detect registry tampering. Pin CI actions and base images by digest, not mutable tag (<code>image@sha256:...</code>, <code>actions/checkout@&lt;full-sha&gt;</code>). Verify signatures where available (Sigstore/cosign for images and artefacts, SLSA provenance attestations describing who built what from which source). Prefer private artefact proxies/mirrors so a registry outage or yanked package does not break builds, and so new versions pass through quarantine/scanning before use.</p>
@@ -573,6 +596,18 @@
 <p><strong>Q: How does dependency confusion work?</strong> A: If an internal package name is not reserved publicly and the resolver falls back to the public registry, an attacker publishes a higher version publicly and builds fetch the malicious one. Fix with scoped names, private-only resolution, and registry allowlists.</p>
 <p><strong>Q: What does SLSA/Sigstore add beyond checksums?</strong> A: Provenance and identity: who built the artefact, from which source and builder, signed so deploy-time verification can reject artefacts not produced by your pipeline. Checksums alone only prove bytes match a possibly attacker-supplied hash.</p>
 <p><strong>Q: A transitive dependency is compromised. Walk me through response.</strong> A: Query SBOMs for affected versions, identify running services, rebuild with a clean version, redeploy, rotate secrets those workloads could access, review egress/audit logs for exfiltration, and add the package/version to a blocklist in the private registry.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Derivation: transitive closure multiplies exposure.</strong> If a service directly depends on \(d\) packages and each package depends on average \(b\) others, the transitive count grows roughly as \(d \cdot b^{depth}\) until overlap saturates it; empirically a few dozen direct dependencies become hundreds to thousands transitively. Model each package as independently carrying probability \(q\) per year of a serious compromise or critical CVE requiring emergency action. The probability at least one of \(N\) packages bites in a year is:</p>
+<div class="math-display">\[P = 1 - (1-q)^N \approx 1 - e^{-Nq}\]</div>
+<p>With \(N = 800\) and a modest \(q = 0.001\), \(P \approx 1 - e^{-0.8} \approx 55\%\) per year — an emergency is the expected case, not bad luck. Halving \(N\) to 400 cuts \(P\) to about \(33\%\); halving \(q\) via vetting and pinning has the same effect on \(P\) but different cost. Expected patch load scales as \(Nq\) events/year, so staffing for updates is a calculable budget, not a virtue. Depth matters too: a vulnerability in a leaf utility used by one service is a rebuild; in a logging library used everywhere it is a fleet event, so weight packages by reach (services \(\times\) privilege \(\times\) internet exposure), not just count. This is why SBOM queries must join against deployment inventory: risk lives where the package runs with credentials and network egress, not where it sits in a lockfile.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a startup runs 12 services averaging \(N = 450\) packages each, with heavy overlap so the union is 1,900 distinct packages. At \(q = 0.0015\)/package-year for critical issues, expected critical events \(\approx 1900 \times 0.0015 \approx 2.85\)/year, and \(P(\text{at least one}) \approx 1 - e^{-2.85} \approx 94\%\). With an SBOM and automated bump PRs, each event costs about 4 engineer-hours (query, patch, canary, rotate); without, about 40 hours of searching and manual rebuilds — expected annual saving roughly \(2.85 \times 36 \approx 103\) hours, before counting breach risk. Sensitivity: if dependency count doubles through a framework migration (\(N_{union} = 3{,}800\)), expected events double to 5.7/year and patch capacity must double or the queue becomes the vulnerability window. If quarantine delays new versions by 7 days, exposure to malicious releases (often detected and yanked within days) falls sharply, but critical-CVE patching must bypass quarantine, otherwise the control trades one risk for another. If \(q\) halves via dropping abandoned packages, expected events halve at zero runtime cost — pruning beats monitoring.</p>
+<p><strong>Edge cases beyond the basics.</strong> (1) <em>Build-time-only compromise:</em> a test or codegen dependency that never ships but runs in CI with secrets, exfiltrating them. (2) <em>Protestware and licence changes:</em> a maintainer intentionally breaks or relicences a package; pinning buys time but not a future. (3) <em>Transitive pin conflict:</em> the patched version requires a major upgrade of a parent framework, so the fix is a migration, not a bump. (4) <em>Signature without identity:</em> verifying a signature from any key, rather than the expected builder identity, accepts an attacker's correctly signed artefact. (5) <em>SBOM staleness:</em> generating the SBOM from manifests instead of the final image misses OS packages and copied binaries. (6) <em>Registry account takeover via stale tokens</em> in old CI configs or developer laptops. (7) <em>Vendored/copied code</em> invisible to scanners because it has no package metadata.</p>
+<p><strong>Decision rules.</strong> If a package is trivial (a few lines), then vendor or write it yourself, because each dependency adds \(q\) to your annual emergency probability. If a dependency is abandoned or single-maintainer for critical paths, then plan replacement or fork, because maintainer compromise and burnout are unpatchable by scanning. If new versions arrive, then quarantine briefly and fast-track security fixes past quarantine, because malicious releases and CVEs have opposite urgency profiles. If CI can access production credentials, then treat CI as production — OIDC, least privilege, no fork secrets — because build compromise bypasses runtime controls. If you verify provenance, then check builder identity and source, not just signature validity, because authenticity without identity is theatre. If patch queue age grows, then add capacity or cut dependencies, because an unpatched known CVE is attacker-known too.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://slsa.dev/spec/v1.0/provenance">SLSA provenance specification v1.0</a></li>
+<li><a href="https://cyclonedx.org/specification/overview/">CycloneDX specification overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>SBOM (SPDX/CycloneDX) from the build; CVE response starts as a query, not a search party.</li>
@@ -582,7 +617,7 @@
 <li>CI = production target: OIDC short-lived creds, least privilege, no secrets for fork builds; minimal images, egress limits.</li>
 </ul></article><nav class='pager'><a href='0233-bot-management-and-scraping-defence.html'>&larr; Bot management and scraping defence</a><a class='next' href='0235-zero-trust-architecture-intuition.html'>Zero-trust architecture intuition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Shuffle sharding and blast-radius maths · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="shuffle-sharding-and-blast-radius-maths">Shuffle sharding and blast-radius maths</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 13 · Architecture patterns &rsaquo; <span>Shuffle sharding and blast-radius maths</span></nav><div class='page-meta'>13 · Architecture patterns · 1,365 words · ~7 min read</div><article><h1 id="shuffle-sharding-and-blast-radius-maths">Shuffle sharding and blast-radius maths</h1>
 <h2 id="definition">Definition</h2>
 <p>Shuffle sharding is a tenant/workload isolation technique, popularised by AWS Route 53, that assigns each tenant a unique random subset (a 'shard' that is a combination) of a shared resource pool — for example 2 workers out of a pool, or a set of queues/servers — instead of partitioning the pool into disjoint groups. Because subsets overlap combinatorially, the number of distinct assignments is huge, and a noisy or attacked tenant degrades only the small fraction of other tenants who happen to share its exact subset. It bounds blast radius probabilistically without dedicating hardware per tenant.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Conventional sharding puts many tenants on the same shard: one bad tenant hurts everyone on that shard. Shuffle sharding deals each tenant a random hand of resources from the deck. Two tenants sharing one card still have other cards to play; only tenants dealt the identical hand share fate completely, and with enough combinations that is vanishingly rare. It is isolation through combinatorics rather than through walls.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Tenant] --&gt; [Assigned k of n workers, e.g. k=4, n=100]
-   C(100,4) ~= 3.9M subsets; same-subset collision ~= 1/3.9M</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Tenant]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Assigned k of n workers, e.g. k=4, n=100]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">C(100,4) ~= 3.9M subsets; same-subset collision ~= 1/3.9M</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Tenant] --&gt; [Assigned k of n workers, e.g. k=4, n=100]
+   C(100,4) ~= 3.9M subsets; same-subset collision ~= 1/3.9M</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p><strong>The maths.</strong> With a pool of <code>n</code> resources and each tenant assigned <code>k</code> of them, distinct assignments = C(n, k). Route 53's classic example: 8 servers, 2 per customer → C(8,2) = 28 combinations; a DDoS against one customer saturates its 2 servers, fully affecting only customers with the same pair — expected fraction small, and those customers still have... in the 2-server case, the same pair means full impact, probability 1/28 for a given other customer. Scale up: n=100 workers, k=4 per tenant → C(100,4) ≈ 3.9 million combinations. Probability another specific tenant shares all 4: 1/3.9M. Probability of sharing at least one worker is higher, but partial overlap degrades capacity partially — the tenant's other workers absorb load, especially with retry/queue routing across its subset.</p>
 <pre><code>combinations = C(n, k) = n! / (k! (n-k)!)
@@ -570,6 +584,18 @@ P(same exact subset) = 1 / C(n, k)</code></pre>
 <p><strong>Q: Where is it used in practice?</strong> A: AWS Route 53 name-server assignment is the canonical case; also multi-tenant worker/queue pools, throttling, and cache fleets needing noisy-neighbour bounds without silos.</p>
 <p><strong>Q: What failure does it not protect against?</strong> A: Pool-wide events: AZ loss, bad deploy to all members, or an attack large enough to saturate much of the pool. It bounds tenant-caused blast radius, not infrastructure-wide failure.</p>
 <p><strong>Q: Deterministic assignment mechanics?</strong> A: Hash tenant ID into a combination or store assignment in a directory; routing layers consult it per request. Directory allows tiered k and rebalancing; hashing is stateless but harder to rebalance.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Exact collision probability understates what operators actually feel, because partial overlap is common even when identical subsets are rare. Fix one tenant's subset \(S\) of size \(k\) from a pool of \(n\), and draw another tenant's subset uniformly. The overlap \(X\) is hypergeometric: choose \(j\) members from \(S\) and the remaining \(k-j\) from outside it. Its mean is \(k^2/n\), so expected shared fate grows quadratically in subset size while the number of combinations grows combinatorially — that tension is the whole design. A tenant that loses a fraction \(j/k\) of its workers keeps capacity proportional to \(1-j/k\) if load rebalances inside the subset, so the relevant service-level question is not only \(P(X=k)\) but the tail \(P(X \geq k-1)\), where one surviving worker must absorb everything.</p>
+<div class="math-display">\[P(X=j)=\frac{\binom{k}{j}\binom{n-k}{k-j}}{\binom{n}{k}}, \qquad E[X]=\frac{k^2}{n}, \qquad P(X\geq 1)=1-\frac{\binom{n-k}{k}}{\binom{n}{k}}\]</div>
+<p>Capacity inside a subset is also a queueing problem. If each worker serves \(\mu\) requests per second and the tenant offers \(\lambda_t\), stability needs \(\lambda_t &lt; k\mu\), but latency explodes well before that bound as utilisation \(\rho=\lambda_t/(k\mu)\) approaches one. Sizing \(k\) so that \(\rho \leq 0.6\) at the tenant's p95 burst leaves room for one member to be saturated by somebody else's incident: losing one of \(k\) workers multiplies utilisation by \(k/(k-1)\), which for \(k=4\) turns a comfortable \(0.6\) into \(0.8\), and for \(k=2\) turns it into saturation. Small subsets are therefore fragile in a way combination counts hide.</p>
+<p><strong>Second hypothetical example.</strong> Suppose, hypothetically, a DNS-like anycast service runs \(n=200\) resolvers, assigns \(k=5\) per customer, and hosts 500,000 customers. Then \(\binom{200}{5}\approx 2.54\times10^9\), so the expected number of other customers sharing a given customer's exact five is \(500{,}000/2.54\times10^9 \approx 0.0002\) — effectively nobody. Yet \(E[X]=25/200=0.125\) and \(P(X\geq1)\approx 12\%\), so about one customer in eight shares at least one resolver with a hypothetical attacked customer and loses roughly a fifth of its assigned capacity if that resolver is saturated. Sensitivity check: doubling \(k\) to 10 raises each customer's capacity ceiling and makes exact collisions astronomically rarer, but \(E[X]\) quadruples to \(0.5\) and \(P(X\geq1)\) rises to about \(40\%\), so partial degradation becomes routine rather than exceptional. Halving the pool to \(n=100\) with \(k=5\) still leaves \(\binom{100}{5}\approx 7.5\times10^7\) combinations, yet doubles \(E[X]\) to \(0.25\). The lesson is that pool size buys isolation more cleanly than subset size, because \(n\) appears in the denominator of overlap without raising the numerator.</p>
+<p>Edge cases beyond the usual list include identity splitting, where an attacker registers many tenant accounts until their subsets collectively cover much of the pool, defeating per-tenant bounds unless account creation itself is rate-limited and subsets are assigned per verified customer, not per API key. Assignment churn during scale-out is another: adding workers and recomputing hash-based subsets can remap most tenants at once, briefly correlating load; rendezvous-style assignment or stored assignments with gradual migration avoid a thundering reshuffle. A shared downstream — one database, one connection pool, one rate limiter behind the workers — silently reintroduces a common blast radius that subset maths says nothing about. Finally, subsets drawn without regard to rack, power domain, or software version can share a hidden common factor, so five nominally distinct workers may be one failure wearing five name tags.</p>
+<p>Decision rules follow directly. If \(E[X]=k^2/n\) exceeds roughly \(0.25\), then grow \(n\) or shrink \(k\) before claiming isolation, because partial overlap will dominate incident reviews. If a tenant's p95 load needs \(\rho&gt;0.6\) on its subset, then assign that tenant a larger tiered \(k\) or a dedicated cell, because queueing delay, not collisions, will breach its SLO. If clients cannot retry across subset members, then shuffle sharding loses most of its value, so fix client behaviour first or choose disjoint shards with honest boundaries. If regulation demands demonstrable separation, then use silos or cells, because a probability, however small, is not evidence of isolation.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://aws.amazon.com/builders-library/workload-isolation-using-shuffle-sharding/">Amazon Builders' Library: Workload isolation using shuffle-sharding</a></li>
+<li><a href="https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/Welcome.html">Amazon Route 53 Developer Guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Each tenant gets a random k-subset of n resources; combinations C(n,k) bound exact fate-sharing.</li>
@@ -579,7 +605,7 @@ P(same exact subset) = 1 / C(n, k)</code></pre>
 <li>Probabilistic isolation, not compliance-grade hard isolation; pool-wide failures still global.</li>
 </ul></article><nav class='pager'><a href='0264-cell-based-architecture-in-depth.html'>&larr; Cell-based architecture in depth</a><a class='next' href='0266-platform-engineering-and-internal-developer-platforms.html'>Platform engineering and internal developer platforms &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
