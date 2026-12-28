@@ -4,6 +4,9 @@
 <title>VMs and GPU fleets per cloud: instance families, spot/preemptible, reservations · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="vms-and-gpu-fleets-per-cloud-instance-families-spot-preemptible-reservations">VMs and GPU fleets per cloud: instance families, spot/preemptible, reservations</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>VMs and GPU fleets per cloud: instance families, spot/preemptible, reservations</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,678 words · ~8 min read</div><article><h1 id="vms-and-gpu-fleets-per-cloud-instance-families-spot-preemptible-reservations">VMs and GPU fleets per cloud: instance families, spot/preemptible, reservations</h1>
 <blockquote>18.1 Service mapping &amp; compute across clouds · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>VM and GPU fleet design is choosing instance families, purchase models (on-demand, spot/preemptible, reservations/committed use) and placement across AWS EC2, GCP Compute Engine and Azure VMs to meet performance per dollar for workloads that need machines — training, inference, HPC, stateful systems, licensed software.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">instance families, spot/preemptible,</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">reservations</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |              reservations              |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Clouds sell the same silicon under different names and discount structures. The skill is mapping workload shape (CPU:memory ratio, GPU type/count, network bandwidth, local NVMe, interconnect) to families, then layering purchase models: reserve the floor, spot the elastic part, on-demand the rest.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +596,20 @@ spot_saving_realised ≈ discount × (1 − interruption_overhead − checkpoint
 <p><strong>Q: GPU quota denied in region X?</strong> A: Multi-region design, capacity reservations, smaller/older GPU tiers, managed inference APIs as bridge, escalate via account team with committed spend.</p>
 <p><strong>Q: ARM migration risk?</strong> A: Native dependencies and performance libraries; test with canary fleets, keep x86 fallback pools.</p>
 <p><strong>Q: Measure fleet efficiency?</strong> A: Cost per unit of work (per 1k requests, per training token), utilisation histograms, spot interruption loss — not raw instance count.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>For a second scenario, size a training fleet rather than the inference fleet above: a \(14\)-day run on \(64\) GPU nodes, checkpointing to object storage, with spot capacity available at a \(65\%\) discount but an interruption hazard of \(\lambda=0.04\) per node-hour. Checkpointing itself takes \(4\) minutes of partially lost throughput. The classic Young/Daly approximation balances checkpoint cost against expected lost work:</p>
+<div class="math-display">\[\tau^{*}\approx\sqrt{2\,C\,M},\qquad M=1/\lambda=25\text{ h},\quad C=4\text{ min}\]</div>
+<p>Here \(\tau^{*}\approx\sqrt{2\times0.0667\times25}\approx1.83\) hours between checkpoints. Checkpointing every \(15\) minutes would waste \(4/15\approx27\%\) of throughput on checkpoint overhead if fully synchronous; every \(4\) hours risks losing an average of \(2\) hours of work per interruption across the gang, because one node loss typically stalls or restarts the whole job. Sensitivity matters: if asynchronous checkpointing cuts effective cost \(C\) to \(30\) seconds, optimal interval falls to about \(0.65\) hours. If interruption hazard doubles to \(0.08\) per node-hour during a capacity crunch, \(M\) halves and \(\tau^{*}\) shrinks by \(\sqrt{2}\), to roughly \(1.3\) hours. The formula assumes independent failures; correlated spot reclamation violates that, which is why diversification across pools and AZs is a statistical necessity, not a nicety.</p>
+<p>Expected spot economics must include restart and re-warm time. Suppose each interruption costs \(12\) minutes of fleet-wide progress including checkpoint reload and data-loader warm-up, and interruptions arrive as a Poisson process with fleet hazard \(64\times0.04=2.56\) events/hour if any node loss restarts everyone. That is catastrophic: expected useful fraction collapses. Real systems avoid this through elastic training, spare nodes and partial restarts, or by using spot only for workers whose loss is absorbed. If instead \(8\) spare nodes let the job continue at \(64\) workers while replacements join, interruption cost becomes a capacity tax of \(8/72\approx11\%\) extra nodes, still far below the \(65\%\) discount. The architecture of failure absorption decides whether spot is brilliant or unusable.</p>
+<p>Reservations carry the opposite risk. Committing to \(64\) nodes for three years at a \(45\%\) discount looks attractive until a new GPU generation delivers \(1.8\times\) throughput per dollar after \(14\) months; the remaining commitment then overpays relative to market by roughly \((1.8-1)/1.8\approx44\%\) on the migrated share. Shorter capacity blocks for the \(14\)-day run, or one-year commitments only for the floor of inference demand, cap that obsolescence exposure. Quota and capacity reservations also interact: a discount without guaranteed capacity is a coupon, not a fleet.</p>
+<p>Rules: if checkpoint cost exceeds \(5\%\) of the checkpoint interval, then make checkpointing asynchronous before shortening the interval. If one node loss restarts the whole gang, then use reserved or on-demand capacity, or redesign for elastic membership. If spot discount is under \(40\%\) after restart overhead, then prefer committed capacity for predictability. If a new accelerator generation is expected within the commitment term, then shorten terms or negotiate exchange rights. If quota headroom is below \(20\%\) for the chosen family and region, then secure capacity reservations before announcing launch dates.</p>
+<p>Placement topology can dominate purchase model. Sixty-four nodes spread across racks with oversubscribed network links may deliver less training throughput than \(56\) nodes in a compact placement with full bisection bandwidth, because all-reduce time is set by the slowest link. Benchmark scaling efficiency at \(8\), \(16\), \(32\) and \(64\) nodes before committing; if efficiency at \(64\) nodes is \(62\%\) while at \(32\) it is \(85\%\), the larger fleet buys only \(1.46\times\) throughput for \(2\times\) cost. Sometimes two independent \(32\)-node runs exploring different hyperparameters produce more value than one \(64\)-node run, a scheduling insight no discount table captures.</p>
+<p>Data staging can strand the fleet similarly. If each training epoch reads \(40\) TB from object storage and aggregate network throughput into the fleet is \(200\) Gbps, staging alone needs about \(27\) minutes per epoch unless data is cached on local NVMe or streamed with prefetch. GPU utilisation dashboards will show mysterious dips at epoch boundaries. Size storage throughput as part of fleet design, and prefer instance families whose local storage and network bandwidth match the accelerator count, rather than maximising GPU count per node in isolation.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-instances.html">Amazon EC2 Spot Instances</a></li>
+<li><a href="https://cloud.google.com/compute/docs/instances/spot">Google Cloud Spot VMs</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Reserve the floor, spot the elastic, on-demand the burst.</li>
@@ -595,7 +626,7 @@ spot_saving_realised ≈ discount × (1 − interruption_overhead − checkpoint
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0426-functions-compared-lambda-vs-cloud-run-functions-vs-azure-functions.html'>&larr; Functions compared: Lambda vs Cloud Run functions vs Azure Functions</a><a class='next' href='0428-batch-and-hpc-style-compute-per-cloud.html'>Batch and HPC-style compute per cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

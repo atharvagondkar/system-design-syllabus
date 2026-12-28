@@ -4,6 +4,9 @@
 <title>Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="hybrid-connectivity-direct-connect-vs-cloud-interconnect-vs-expressroute-vpn-fallbacks">Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,685 words · ~8 min read</div><article><h1 id="hybrid-connectivity-direct-connect-vs-cloud-interconnect-vs-expressroute-vpn-fallbacks">Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Hybrid connectivity links on-premises networks to cloud with dedicated circuits — AWS Direct Connect, GCP Cloud Interconnect (Dedicated/Partner), Azure ExpressRoute — backed by IPsec VPN for resilience or smaller sites. The design variables are bandwidth, latency determinism, redundancy across facilities, and how routing (BGP) fails over.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Direct Connect vs Cloud Interconnect</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">vs ExpressRoute, VPN fallbacks</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |     vs ExpressRoute, VPN fallbacks     |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>The internet is a fine backup and a poor primary for latency-sensitive, high-volume or regulated traffic. Dedicated circuits buy predictable performance and private addressing; they do not buy encryption by default or immunity from a single facility failure — both must be designed explicitly.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -580,6 +597,21 @@ bandwidth_headroom: size circuits for p95 + failover_absorption, i.e. one circui
 <p><strong>Q: Cloud-to-cloud connectivity?</strong> A: Cross-Cloud Interconnect (GCP), carrier/partner fabrics, or IPsec over internet for modest needs; watch egress pricing on the sending cloud.</p>
 <p><strong>Q: Latency budget check?</strong> A: Measure facility-to-region RTT (speed of light ≈ 1 ms per 100 km fibre round trip roughly 2×), place latency-sensitive tiers accordingly.</p>
 <p><strong>Q: Cost model?</strong> A: Port hours + cross-connect/carrier fees + data transfer (often reduced/waived on dedicated circuits vs internet egress) — compare against VPN + egress at real volumes.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Take a second hybrid case: a logistics firm whose warehouse scanners depend on a cloud inventory service, with a round-trip latency budget of \(35\) ms and a nightly replication of \(1.2\) TB from warehouse systems. Distance sets a floor no carrier can negotiate away. Light in fibre travels roughly \(200\) km/ms, so a warehouse \(1{,}500\) km from the cloud region has a propagation round trip near \(15\) ms before routing, encryption and application time. If measured RTT is \(48\) ms, the problem is geography or path indirectness, not bandwidth; a bigger circuit will not fix scanner timeouts.</p>
+<p>Replication sizing uses the window arithmetic with catch-up after failure:</p>
+<div class="math-display">\[B_{\text{required}}=\frac{V\cdot 8}{T_{\text{window}}},\qquad T_{\text{catch-up}}=\frac{V_{\text{backlog}}\cdot 8}{B_{\text{available}}-B_{\text{live}}}\]</div>
+<p>Moving \(1.2\) TB in \(4\) hours needs \(0.67\) Gbps average; allowing \(2\times\) peaks suggests \(1.5\) Gbps of usable capacity. If the primary circuit fails for \(6\) hours and backlog grows to \(1.8\) TB while live replication continues at \(0.5\) Gbps on a restored \(2\) Gbps path, catch-up takes \(1.8\times8/(2-0.5)=9{,}600\) seconds, about \(2.7\) hours. Sensitivity is sharp near saturation: if live load is \(1.8\) Gbps on that same \(2\) Gbps path, catch-up stretches to \(20\) hours and the next nightly cycle collides with recovery. Headroom is therefore recovery time, not luxury.</p>
+<p>Failover behaviour under BGP deserves measurement. BFD may detect failure in under a second, but route convergence, firewall state synchronisation and application reconnect storms determine user-visible recovery. If \(4{,}000\) scanners reconnect simultaneously and each performs a TLS handshake plus session resync of \(200\) KB, that is \(800\) MB of synchronisation traffic arriving in seconds, enough to saturate a \(1\) Gbps VPN backup path for over a minute while also competing with replication. Staggered reconnect with jitter, session resumption and prioritising interactive traffic over replication on the backup path are design requirements, not tuning details.</p>
+<p>Encryption overhead is quantifiable too. IPsec encapsulation adds roughly \(50\)–\(80\) bytes per packet; for small \(200\)-byte scanner messages that is \(25\)–\(40\%\) overhead and can push packets across MTU boundaries, causing fragmentation that masquerades as random loss. MACsec at layer two has smaller overhead but requires supported hardware on both ends and does not protect beyond the circuit endpoints.</p>
+<p>Rules: if propagation RTT alone exceeds half the latency budget, then move the service closer or cache at the warehouse edge. If catch-up time after a plausible outage exceeds the next business cycle, then add bandwidth or shed replication classes. If backup VPN capacity is under \(25\%\) of primary, then predefine which traffic classes are dropped during failover. If small-packet traffic dominates, then measure encryption overhead and MTU behaviour before choosing IPsec over MACsec. If failover has not been tested under load in the last quarter, then treat resilience claims as unproven.</p>
+<p>Circuit diversity must be verified physically, not assumed from invoices. Two circuits from different carriers may share the same duct into the building, the same bridge crossing, or the same provider point of presence, creating a common failure that redundancy diagrams hide. Request carrier path disclosures, diverse building entry points and separate cloud edge locations, then test by withdrawing each circuit in turn during a maintenance window. Record application-level outcomes — scanner latency, replication lag, voice quality — rather than only BGP session state. A failover that restores routing but breaches latency budgets is a partial failure the business will experience as an outage.</p>
+<p>Operational runbooks should name degraded-mode decisions in advance: which warehouses switch to local queueing, which replication streams pause, and who may authorise shedding traffic classes. Without pre-agreed priorities, engineers improvise under pressure and interactive traffic competes with bulk replication on the surviving path. Tie those decisions to measured thresholds, such as backup-path utilisation above \(80\%\) for ten minutes, so automation can enforce them. Review the runbook after every real failover and update thresholds from observed behaviour rather than original estimates.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/directconnect/latest/UserGuide/Welcome.html">What is AWS Direct Connect</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/expressroute/expressroute-introduction">Azure ExpressRoute introduction</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Direct Connect ≈ Cloud Interconnect ≈ ExpressRoute; VPN is backup or small-site primary.</li>
@@ -595,7 +627,7 @@ bandwidth_headroom: size circuits for p95 + failover_absorption, i.e. one circui
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0433-vpc-vnet-design-per-cloud-subnets-nat-private-endpoints.html'>&larr; VPC/VNet design per cloud: subnets, NAT, private endpoints</a><a class='next' href='0435-dns-and-traffic-steering-per-cloud-route-53-vs-cloud-dns-vs-azure-dns-traffic-ma.html'>DNS and traffic steering per cloud: Route 53 vs Cloud DNS vs Azure DNS/Traffic Manager/Front Door &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

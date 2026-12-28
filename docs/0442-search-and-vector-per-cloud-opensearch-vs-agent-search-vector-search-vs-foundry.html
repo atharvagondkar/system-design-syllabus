@@ -4,6 +4,9 @@
 <title>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry-iq-azure-ai-search">Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,719 words · ~9 min read</div><article><h1 id="search-and-vector-per-cloud-opensearch-vs-agent-search-vector-search-vs-foundry-iq-azure-ai-search">Search and vector per cloud: OpenSearch vs Agent Search/Vector Search vs Foundry IQ (Azure AI Search)</h1>
 <blockquote>18.3 Data, messaging &amp; edge per cloud · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Search and vector platforms per cloud — Amazon OpenSearch Service, GCP Agent Search / Vector Search and Agent Retrieval, Foundry IQ (Azure AI Search) — provide keyword (BM25), vector (ANN) and hybrid retrieval with filtering, ranking and, increasingly, agentic retrieval features. They are the retrieval layer for enterprise search and RAG, where relevance, ACL filtering and freshness matter as much as raw recall.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">OpenSearch vs Agent Search/Vector</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Search vs Foundry IQ (Azure AI Search)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            | Search vs Foundry IQ (Azure AI Search) |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Modern retrieval is hybrid by default: lexical search nails exact terms, codes and names; dense vectors capture paraphrase and semantics; a reranker arbitrates. The platform choice decides how much of that pipeline — chunking, embedding, hybrid fusion, semantic ranking, ACL trimming — is managed versus assembled by you.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +595,28 @@ example: 50M × 1024 × 2 bytes (fp16) ≈ 102 GB → shard/replicate accordingl
 <p><strong>Q: Multi-tenant isolation?</strong> A: Filter-enforced tenancy for most, index-per-tenant for strict isolation; test cross-tenant leakage explicitly in CI.</p>
 <p><strong>Q: Reranker placement?</strong> A: After fusion on top 30–100 candidates; latency budget decides model size; cache rerank results for repeated queries.</p>
 <p><strong>Q: Freshness vs cost?</strong> A: Streaming updates for hot sources, micro-batch for the rest; measure ingest lag as an SLO with alerts.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="hnsw-search-effort-trades-recall-for-latency-measurably">HNSW search effort trades recall for latency measurably</h3>
+<p>Approximate nearest-neighbour indexes such as HNSW (OpenSearch k-NN, Azure AI Search, Vector Search) navigate a proximity graph; the search-time parameter \(ef\) controls how many candidates are explored. Empirically, recall rises logarithmically with \(ef\) while latency rises near-linearly:</p>
+<div class="math-display">\[\text{recall}(ef) \approx 1 - a\,e^{-b \ln ef}, \qquad T_{query} \approx c \cdot ef \cdot d\]</div>
+<p>where \(d\) is embedding dimension and \(c\) absorbs hardware constants. Doubling dimension therefore doubles distance-computation cost at fixed recall, which is why dimension reduction or quantisation is a latency lever, not only a memory lever. Hybrid fusion adds its own maths: Reciprocal Rank Fusion scores a document as \(\sum_i 1/(k + rank_i)\) with \(k\) near \(60\), deliberately ignoring raw BM25 and cosine scales; that robustness is valuable, but it also means a document ranked first lexically and absent vectorially can outrank one ranked fifth in both, which may or may not match your relevance judgement. Pre-filtering by ACL changes effective corpus size per user, so recall measured on an unfiltered golden set overstates what a restricted user experiences.</p>
+<h3 id="second-example-legal-contract-discovery">Second example: legal contract discovery</h3>
+<p>Imagine a hypothetical law-firm corpus of \(2.4\) million contracts chunked into \(96\) million passages, embedded at \(1536\) dimensions, searched by \(800\) lawyers with matter-level ACLs. Full-precision fp32 vectors alone need \(96\text{M} \times 1536 \times 4 \approx 590\) GB; fp16 halves that to \(295\) GB, and int8 scalar quantisation quarters it to about \(147\) GB before graph overhead of roughly \(1.3\times\). Sensitivity: moving to a \(768\)-dimension model at int8 drops vector memory to about \(74\) GB and roughly halves distance-computation latency, but if judged recall@50 falls from \(0.94\) to \(0.89\) on clause-finding queries, the smaller model is a false economy for discovery work where a missed clause has legal cost. The operating point chosen might be fp16 with \(ef=200\) for interactive search (p95 \(180\) ms) and a rescoring pass over the top \(200\) candidates with full vectors, while batch due-diligence jobs run \(ef=800\) overnight. ACL pre-filtering by matter typically shrinks the candidate set to under \(2\%\) of the corpus, so per-matter indexes or filtered graph traversal must be benchmarked with realistic ACL selectivity, not the full corpus.</p>
+<h3 id="where-retrieval-quietly-fails">Where retrieval quietly fails</h3>
+<p>Chunking contracts at fixed token counts splits defined terms from their definitions, so retrieval returns the usage without the meaning. Synonym and analyser gaps hide exact defined terms that BM25 should have caught. Embedding-model upgrades mixed into one index create two incompatible vector spaces whose distances are meaningless relative to each other. Semantic rerankers trained on web text can demote terse regulatory language. Deletion tombstones that lag behind source systems keep privileged documents retrievable after a matter closes, which is a compliance incident, not a relevance bug.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If recall@50 on judged queries drops more than \(2\) points after quantisation, then rescore with full-precision vectors or revert quantisation for that corpus.</li>
+<li>If ACL selectivity routinely leaves under \(5\%\) of documents visible, then benchmark and possibly index per tenant/matter rather than trusting global-index recall numbers.</li>
+<li>If p95 latency exceeds budget while recall has headroom, then lower \(ef\) before shrinking the embedding model; it is reversible per query.</li>
+<li>If exact identifiers (SKUs, clause numbers, error codes) matter, then require hybrid BM25 plus vector retrieval; vector-only is disqualified.</li>
+</ul>
+<p>Evaluation discipline is the difference between a search platform and a demo. Maintain a judged set of at least a few hundred queries per major corpus, refreshed as documents and user language drift, and gate index or model changes on recall and NDCG movement per slice — language, document type, ACL class — rather than a single average. Averages hide the regression that matters: overall NDCG can rise while recall for safety-critical procedures falls. Log zero-result queries weekly; they are a free source of synonym, chunking, and content-gap fixes that no offline metric surfaces.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/opensearch-service/latest/developerguide/knn.html">Amazon OpenSearch Service k-NN search</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/search/vector-search-overview">Azure AI Search vector search overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Hybrid BM25 + vector + rerank is the default; ACL pre-filter always.</li>
@@ -593,7 +632,7 @@ example: 50M × 1024 × 2 bytes (fp16) ≈ 102 GB → shard/replicate accordingl
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>&larr; Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric</a><a class='next' href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#hnsw-search-effort-trades-recall-for-latency-measurably'>HNSW search effort trades recall for latency measurably</a><a class='toc-3' href='#second-example-legal-contract-discovery'>Second example: legal contract discovery</a><a class='toc-3' href='#where-retrieval-quietly-fails'>Where retrieval quietly fails</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Data residency, sovereignty and compliance architecture · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="data-residency-sovereignty-and-compliance-architecture">Data residency, sovereignty and compliance architecture</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Data residency, sovereignty and compliance architecture</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,652 words · ~8 min read</div><article><h1 id="data-residency-sovereignty-and-compliance-architecture">Data residency, sovereignty and compliance architecture</h1>
 <blockquote>18.5 Reliability, DR, compliance &amp; FinOps · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Data residency and sovereignty architecture ensures data is stored, processed and accessed only in approved jurisdictions, under the right legal control: region pinning, encryption with customer-held keys, access restrictions by geography/personnel, and evidence for regulators (GDPR, India DPDP, sector rules for finance/health, government sovereignty frameworks).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Data residency, sovereignty and</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">compliance architecture</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |        compliance architecture         |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Residency is where data sits; sovereignty is who can compel access to it. A design can satisfy one and fail the other — data in an EU region operated by a provider subject to foreign lawful-access laws raises sovereignty questions that encryption and key custody are meant to answer.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -581,6 +598,28 @@ any global element = transfer to assess legally and technically</code></pre>
 <p><strong>Q: Global SaaS with EU customers?</strong> A: EU cell for personal data, minimised global metadata, transfer mechanisms documented, customer-facing transparency on sub-processors.</p>
 <p><strong>Q: Encryption solves sovereignty?</strong> A: Customer-held keys with approval-gated use substantially mitigate compelled-access risk; metadata, availability and legal process still need addressing.</p>
 <p><strong>Q: Data subject deletion across cells?</strong> A: Identity-to-cell routing, deletion propagation to replicas/indexes/backups with tombstones, evidence logs per request.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="residency-as-a-conjunction-and-the-cost-of-a-cell">Residency as a conjunction, and the cost of a cell</h3>
+<p>Model each data flow as a chain of locations: storage, processing, backup, telemetry, support access and model inference. A flow is compliant only if every link sits inside the permitted set, so with per-link compliance probabilities \(p_i\) (the chance a given link has been correctly configured and stays so), flow compliance is \(\prod_i p_i\) — five links at \(98\%\) each give \(0.98^5 \approx 90.4\%\), which is why audits keep finding the one forgotten log export. The economic mechanism is cell fixed cost: each jurisdiction cell carries duplicated platform spend \(F_c\) (landing zone, on-call, compliance evidence) plus variable cost, while a global deployment spreads \(F_c\) once. Per-user compliance overhead is therefore \(F_c / U_j\) for jurisdiction \(j\) with \(U_j\) users, and small jurisdictions are disproportionately expensive:</p>
+<div class="math-display">\[\text{overhead}_j = \frac{F_c}{U_j} + v, \qquad \text{cell justified if } U_j \cdot m &gt; F_c + U_j \cdot v\]</div>
+<p>where \(m\) is per-user margin and \(v\) variable cost per user. This inequality, not legal enthusiasm, decides whether a country gets a full cell, a shared regional cell, or tokenised processing with data kept elsewhere.</p>
+<h3 id="second-example-a-telemedicine-firm-entering-three-markets">Second example: a telemedicine firm entering three markets</h3>
+<p>Hypothetical: a telemedicine provider with \(F_c =\) USD 55k per month per cell (platform share, security review, local support rota) evaluates Germany (\(U = 180\)k users), a smaller EU state (\(U = 22\)k) and India (\(U = 400\)k), with margin \(m =\) USD 1.10 per user-month and \(v =\) USD 0.35. Germany: \(180\text{k} \times 1.10 =\) USD 198k against \(55\text{k} + 63\text{k} =\) USD 118k, viable. India is comfortably viable at USD 440k against USD 195k. The small state yields USD 24.2k against USD 62.7k — a dedicated cell loses about USD 38k monthly, so it should ride the German EU cell if the regulation permits EU-level residency, which it typically does. Sensitivity: if a sovereign-cloud mandate raises \(F_c\) to USD 110k, Germany's surplus shrinks to USD 25k and a price rise or shared-cell design becomes necessary; if margin halves to USD 0.55, even India needs \(U &gt; 110\text{k}/0.20\) style rechecking — precisely, break-even users are \(F_c/(m-v) = 55\text{k}/0.20 = 275\)k, so Germany at \(180\)k flips to unviable. Residency architecture is thus a market-entry filter, not merely an engineering preference.</p>
+<h3 id="leaks-and-edge-cases">Leaks and edge cases</h3>
+<p>Crash dumps and support bundles routinely contain memory images with personal data and leave through ticketing systems nobody mapped. CDN and DNS providers process IP addresses, which are personal data in several regimes, in global anycast networks. Machine-learning feature stores replicate training extracts outside the cell during experimentation. Key custody with an external key store adds a hard dependency: if the customer's key service is unreachable, in-region data becomes unreadable, trading sovereignty for availability. Deletion requests must propagate to vector indexes, caches and backups, where tombstone-plus-expiry is usually the only feasible mechanism and must be documented as such. Employee access from a third country can constitute a transfer even when servers never move.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(U_j &lt; F_c/(m-v)\) for a jurisdiction, then use a shared regional cell or tokenisation; do not build a dedicated cell.</li>
+<li>If any flow link (telemetry, support, inference) cannot be pinned, then classify that flow as a transfer and obtain a legal mechanism before launch.</li>
+<li>If external key custody is adopted, then require key-service availability of at least the workload SLO plus a tested break-glass procedure.</li>
+<li>If a new managed service lacks a residency commitment for storage and processing, then keep regulated data classes off it regardless of feature appeal.</li>
+<li>If audit finds one unpinned export, then re-audit all five links; the conjunction model says siblings are likely.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.cloud.google.com/assured-workloads/docs/data-boundaries">Google Cloud Assured Workloads data boundaries</a></li>
+<li><a href="https://docs.aws.amazon.com/kms/latest/developerguide/keystore-external.html">AWS KMS external key stores documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Pin regions by policy; verify storage, processing, backup, telemetry, support paths.</li>
@@ -596,7 +635,7 @@ any global element = transfer to assess legally and technically</code></pre>
 <li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0453-backup-and-dr-design-rpo-rto-restore-testing-immutable-backups.html'>&larr; Backup and DR design: RPO/RTO, restore testing, immutable backups</a><a class='next' href='0455-observability-per-cloud-opentelemetry-cloudwatch-x-ray-vs-cloud-monitoring-trace.html'>Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#residency-as-a-conjunction-and-the-cost-of-a-cell'>Residency as a conjunction, and the cost of a cell</a><a class='toc-3' href='#second-example-a-telemedicine-firm-entering-three-markets'>Second example: a telemedicine firm entering three markets</a><a class='toc-3' href='#leaks-and-edge-cases'>Leaks and edge cases</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

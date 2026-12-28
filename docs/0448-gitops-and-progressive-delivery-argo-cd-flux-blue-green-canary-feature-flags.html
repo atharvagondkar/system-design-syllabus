@@ -4,6 +4,9 @@
 <title>GitOps and progressive delivery: Argo CD/Flux, blue/green, canary, feature flags · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="gitops-and-progressive-delivery-argo-cd-flux-blue-green-canary-feature-flags">GitOps and progressive delivery: Argo CD/Flux, blue/green, canary, feature flags</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>GitOps and progressive delivery: Argo CD/Flux, blue/green, canary, feature flags</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,627 words · ~8 min read</div><article><h1 id="gitops-and-progressive-delivery-argo-cd-flux-blue-green-canary-feature-flags">GitOps and progressive delivery: Argo CD/Flux, blue/green, canary, feature flags</h1>
 <blockquote>18.4 IaC, CI/CD &amp; release engineering · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>GitOps uses a Git repository as the desired-state source that agents (Argo CD, Flux) continuously reconcile into clusters; progressive delivery (blue/green, canary, feature flags) controls how new versions meet production traffic. Together they make releases declarative, auditable and reversible.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Argo CD/Flux, blue/green, canary,</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">feature flags</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |             feature flags              |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Push-based deploys ask "did the script succeed?"; GitOps asks "does reality match Git, continuously?" Drift becomes visible and self-healing. Progressive delivery then limits blast radius: a bad release meets 1% of traffic and automated rollback, not 100% and a pager.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -580,6 +597,28 @@ rollback_time ≈ detection_window + sync_time   (automated: minutes; manual: pa
 <p><strong>Q: Emergency hotfix path?</strong> A: Expedited PR with break-glass approval, same pipeline gates compressed not skipped, post-incident review of the bypass.</p>
 <p><strong>Q: Multi-cluster promotion?</strong> A: Environment rings (dev → stage → prod clusters/regions), promotion PRs per ring, soak time between rings for platform changes.</p>
 <p><strong>Q: Flag vs canary choice?</strong> A: Canary validates the build under real load; flags validate behaviour for cohorts and provide kill switches — use both for high-risk changes.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="canary-statistics-how-long-until-a-signal-is-real">Canary statistics: how long until a signal is real</h3>
+<p>A canary comparing error rates \(p_1\) (baseline) and \(p_2\) (canary) needs enough samples to distinguish a regression from noise. For a two-proportion test at \(95\%\) confidence and \(80\%\) power, required samples per arm are roughly</p>
+<div class="math-display">\[n \approx \frac{16\,\bar{p}(1-\bar{p})}{(p_2-p_1)^2}, \qquad T_{detect} = \frac{n}{\text{canary rps}}\]</div>
+<p>Detecting a doubling from \(0.5\%\) to \(1.0\%\) errors needs about \(n \approx 16 \times 0.0075 / 0.005^2 \approx 4{,}800\) requests per arm; detecting a subtler rise from \(0.5\%\) to \(0.6\%\) needs about \(120{,}000\) per arm, twenty-five times more, because sample size scales with the inverse square of effect size. Argo Rollouts, Flagger, CodeDeploy, and Cloud Deploy analysis windows that ignore this either promote on noise or wait forever. Feature flags change the unit of analysis: exposure is per user, not per request, so a flag affecting \(1\%\) of users who each make \(50\) requests/day accumulates evidence fifty times faster per exposed user, but correlated requests from the same user violate independence assumptions.</p>
+<h3 id="second-example-checkout-service-canary">Second example: checkout service canary</h3>
+<p>Suppose a hypothetical checkout service handles \(900\) requests/second with baseline error rate \(0.4\%\). A \(5\%\) canary receives \(45\) rps; to detect a doubling to \(0.8\%\) needs roughly \(16 \times 0.006 / 0.004^2 = 6{,}000\) canary requests, about \(133\) seconds of traffic — a \(10\)-minute analysis window is comfortably powered. Sensitivity: at overnight traffic of \(60\) rps total, the \(5\%\) canary gets \(3\) rps and the same detection needs \(33\) minutes, so a fixed \(10\)-minute window promotes with weak evidence; the rollout should extend windows automatically at low traffic or deploy during representative load. If the regression is latency rather than errors — p95 rising from \(300\) ms to \(330\) ms with standard deviation \(250\) ms — detecting a \(30\) ms shift needs on the order of \(16 \times 250^2/30^2 \approx 1{,}100\) samples per arm, faster than the error test, which is why latency gates often fire first. Blue/green avoids sampling maths by switching fully, but pays double capacity and still needs the same statistical discipline during the bake period before the old version is terminated.</p>
+<h3 id="gitops-specific-failure-shapes">GitOps-specific failure shapes</h3>
+<p>Auto-sync with self-heal fights incident responders who scale or patch manually, reverting their fix mid-outage unless sync pause is rehearsed. Image updater loops can churn commits and trigger sync storms across clusters. A compromised config repository is a production compromise with audit-trail cosmetics. Feature-flag combinations explode: \(20\) independent flags imply about a million combinations, of which CI tests a handful, so flag interactions become untested production states. Rollback by Git revert fails when the bad release also migrated data or registered a new schema version that the old code rejects.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If canary traffic cannot reach the computed \(n\) within the analysis window, then extend the window or raise canary percentage; never promote on underpowered data.</li>
+<li>If baseline error rate is under \(0.1\%\), then gate on latency and saturation signals too, because error-rate detection will be too slow.</li>
+<li>If a flag has no owner or removal date, then block its creation in review; flag debt compounds combinatorially.</li>
+<li>If rollback requires data reversal, then classify the release as blue/green with replication, not a canary, however small the code change looks.</li>
+</ul>
+<p>Progressive delivery also needs a defined abort authority. Automated analysis should halt promotion without human approval, while resuming after an abort should require a named owner to review the signal that fired. Teams that let anyone override a failed canary analysis under deadline pressure have a dashboard, not a gate. Record overrides in the release log and review them monthly; a pattern of overrides usually means thresholds are miscalibrated for that service, which is fixable, or that delivery pressure is overriding safety, which leadership should see plainly.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/codedeploy/latest/userguide/welcome.html">AWS CodeDeploy user guide</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/container-apps/revisions">Azure Container Apps revisions</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Argo CD / Flux reconcile Git desired state; promotion = reviewed digest change.</li>
@@ -595,7 +634,7 @@ rollback_time ≈ detection_window + sync_time   (automated: minutes; manual: pa
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>&larr; CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</a><a class='next' href='0449-deployment-strategies-for-stateful-and-ai-workloads.html'>Deployment strategies for stateful and AI workloads &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#canary-statistics-how-long-until-a-signal-is-real'>Canary statistics: how long until a signal is real</a><a class='toc-3' href='#second-example-checkout-service-canary'>Second example: checkout service canary</a><a class='toc-3' href='#gitops-specific-failure-shapes'>GitOps-specific failure shapes</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

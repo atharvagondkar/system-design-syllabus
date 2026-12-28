@@ -4,6 +4,9 @@
 <title>Landing zones and account/project/subscription hierarchy design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="landing-zones-and-account-project-subscription-hierarchy-design">Landing zones and account/project/subscription hierarchy design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Landing zones and account/project/subscription hierarchy design</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,632 words · ~8 min read</div><article><h1 id="landing-zones-and-account-project-subscription-hierarchy-design">Landing zones and account/project/subscription hierarchy design</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A landing zone is the pre-built foundation of accounts/projects/subscriptions, identity, networking, policy and logging into which workloads are deployed safely by default. Hierarchy design decides blast radius, billing, policy inheritance and quota boundaries before the first workload arrives.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Landing zones and</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">account/project/subscription hierarchy</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            | account/project/subscription hierarchy |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Think of it as city planning: zones for production, non-production, shared services, security tooling and sandbox experimentation, each with its own walls. Retrofitting hierarchy after hundreds of workloads exist is the most expensive migration nobody budgets for.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -584,6 +601,20 @@ design goal: one workload compromise or quota exhaustion cannot cascade</code></
 <p><strong>Q: Multi-cloud landing zones?</strong> A: Same zone concepts, native mechanisms per cloud, common policy intent expressed per cloud; do not force one cloud's hierarchy onto another.</p>
 <p><strong>Q: M&amp;A estate integration?</strong> A: Separate OU/folder/MG with restricted trust, inventory first, migrate into standard vending over time.</p>
 <p><strong>Q: Measure landing-zone health?</strong> A: Vending lead time, % workloads on baseline, policy exemption count/age, untagged spend, audit findings per account.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A second estate to design for is a retailer with \(140\) storefront services, a payments platform under PCI scope, and data-science teams who spin up GPU experiments weekly. Account-per-service everywhere would create hundreds of accounts; one shared production account would maximise blast radius. The design variable is granularity, and it can be costed. Each account carries fixed overhead: baseline logging, backup, policy evaluation, network attachment and audit evidence. At a hypothetical USD 180/month of baseline cost and tooling per account, \(140\) accounts cost USD 25,200/month before any workload runs, while \(35\) accounts grouped by service tier cost USD 6,300.</p>
+<p>Expected loss from compromise or quota exhaustion scales the other way:</p>
+<div class="math-display">\[E[L]=p_{\text{incident}}\cdot B,\qquad B\approx \frac{W}{A}\cdot I\]</div>
+<p>where \(W\) is workloads, \(A\) accounts, and \(I\) impact per affected workload. If annual probability of a serious account-level incident is \(4\%\) somewhere in the estate and impact is USD 50,000 per workload caught in the blast, then grouping \(140\) workloads into \(14\) accounts exposes \(10\) workloads per incident, for expected loss near USD 20,000/year; account-per-workload exposes one, near USD 2,000/year, but pays far more baseline overhead. Sensitivity flips with impact: if payments workloads carry USD 2 million impact, isolating them individually is obviously worth it, while brochure sites with USD 5,000 impact belong in shared tiers. Granularity should follow data classification and quota hunger, not symmetry.</p>
+<p>Quota is the quieter blast radius. A data-science experiment that exhausts GPU or API quotas in a shared account blocks production deploys sharing that quota; separate sandbox accounts with budget caps and automatic expiry convert that into a contained disappointment. Policy exemption debt behaves similarly: each exemption has an owner and expiry, and the count of expired exemptions is a leading indicator. If exemptions grow by \(10\) per month and reviews clear \(6\), the backlog compounds and auditors will find it before attackers do. Vending lead time is the counter-metric: if a new account takes three weeks of tickets, teams will stuff workloads into existing accounts and defeat the hierarchy, so self-service vending in under an hour is a security control, not a convenience.</p>
+<p>Network hub design interacts with hierarchy. Centralised egress inspection through a hub adds latency and a throughput ceiling; at \(20\) Gbps of storefront egress, hub appliances must be sized for peak plus AZ failure, or spokes need local egress with central policy. Logging aggregation has a cost curve too: centralising all VPC flow logs and audit trails from \(140\) accounts can reach tens of TB monthly, so retention tiers and sampling decisions belong in the landing-zone design, not in a later finance surprise.</p>
+<p>Rules: if workload impact differs by more than \(10\times\) between tiers, then isolate the high tier in its own accounts. If baseline cost per account exceeds expected-loss reduction, then group low-risk services. If vending lead time exceeds one business day, then automate before adding more guardrails. If sandbox spend lacks budget caps and expiry, then deny GPU quotas there. If expired policy exemptions exceed \(5\%\) of active exemptions, then freeze new exemptions until reviews catch up.</p>
+<p>Account vending automation should emit evidence as a by-product. Each vended account records requester, data classification, baseline version and policy set, so auditors sample records instead of interviewing engineers. Baseline drift detection then compares live accounts against that record weekly; an account whose logging was disabled or whose network attachment changed appears as drift within days. At \(140\) services, manual attestation would consume weeks per audit cycle, while evidence generated by the vending pipeline costs almost nothing per account. This is the compounding return on hierarchy automation: isolation, quota safety and auditability arrive from the same mechanism.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html">What is AWS Control Tower</a></li>
+<li><a href="https://cloud.google.com/architecture/landing-zones">Landing zone design in Google Cloud</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Accounts/projects/subscriptions are the blast-radius and billing unit — one per workload/environment.</li>
@@ -599,7 +630,7 @@ design goal: one workload compromise or quota exhaustion cannot cascade</code></
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0430-choosing-a-cloud-workload-data-gravity-team-commercial-factors.html'>&larr; Choosing a cloud: workload, data gravity, team, commercial factors</a><a class='next' href='0432-iam-compared-aws-iam-vs-gcp-iam-vs-microsoft-entra-id-rbac.html'>IAM compared: AWS IAM vs GCP IAM vs Microsoft Entra ID + RBAC &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

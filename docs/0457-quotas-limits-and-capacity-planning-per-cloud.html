@@ -4,6 +4,9 @@
 <title>Quotas, limits and capacity planning per cloud · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,10 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h2 id="definition">Definition</h2>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Quotas, limits and capacity planning per cloud</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,904 words · ~10 min read</div><article><h2 id="definition">Definition</h2>
 <p>A cloud quota is a provider-enforced ceiling on how much of a resource an account, project, or subscription may consume in a scope, usually a region. Capacity planning is the discipline of forecasting demand, comparing it with those ceilings and with physical availability, and reserving or requesting headroom before growth or failure makes the ceiling binding. Quotas differ from rate limits: a quota might cap running vCPUs, elastic IPs, or load balancers, while a rate limit caps API calls or tokens per minute. Some quotas are adjustable by request, some are hard, and neither guarantees that the underlying hardware exists in a particular Availability Zone at a particular minute.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Quotas, limits and capacity planning</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">per cloud</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -544,7 +561,7 @@
            |               per cloud                |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Think of quotas as the width of doors you have already been granted, not the size of the building. Autoscaling can open more doors only if the account is allowed through them. A service that scales beautifully in a load test in one region can fail its first real launch because the production account has a default GPU quota of zero, a regional vCPU limit below the failover requirement, or an API throttle on the control plane used to create instances. Capacity work therefore starts weeks before peak: inventory, forecast, request, reserve, then test the actual launch path.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -581,6 +598,28 @@ request_trigger   = forecast_date_when_usage &gt; 0.8 * granted_quota</code></pr
 <p><strong>Q: How early do you request increases?</strong> A: Based on forecast crossing 80% of the limit minus provider lead time; for GPUs and large vCPU jumps, weeks ahead with a named event and expected duration.</p>
 <p><strong>Q: What breaks first in a region evacuation?</strong> A: Usually the destination region's quotas, image and snapshot availability, and control-plane launch rates, not the application code. Pre-raise quotas and rehearse the evacuation.</p>
 <p><strong>Q: How do you stop one team eating everyone's quota?</strong> A: Separate accounts/projects per environment, quota alarms per owner, and admission limits in the platform so batch work cannot consume the production floor.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="lead-time-converts-a-percentage-into-a-deadline">Lead time converts a percentage into a deadline</h3>
+<p>A quota alert threshold is really a statement about growth rate and provider lead time. If usage grows exponentially at rate \(r\) per week and an increase takes \(L\) weeks to approve, the request must fire when usage \(U\) satisfies \(U e^{rL} \le Q\), i.e. at fraction</p>
+<div class="math-display">\[\frac{U}{Q} \le e^{-rL}\]</div>
+<p>of the granted quota \(Q\). At \(r = 10\%\) weekly growth and \(L = 3\) weeks, that fraction is \(e^{-0.3} \approx 0.74\); at \(25\%\) weekly growth it falls to \(0.47\), so a fixed "alert at \(80\%\)" rule is already too late for fast growers. Control-plane throughput has a parallel derivation: scaling from \(n_0\) to \(n_1\) nodes at launch rate \(\lambda\) nodes per minute takes \((n_1-n_0)/\lambda\) minutes regardless of quota headroom, and if that exceeds the time for queues to saturate, the binding constraint is launch rate, not vCPUs. Token quotas for managed models behave identically with tokens per minute replacing nodes: sustainable request rate is \(\text{TPM}/\bar{t}\) where \(\bar{t}\) is mean tokens per request, so prompt-length growth silently lowers request capacity at fixed quota.</p>
+<h3 id="second-example-a-gpu-inference-launch-sensitivity-on-growth">Second example: a GPU inference launch, sensitivity on growth</h3>
+<p>Hypothetical: a document-understanding product needs \(48\) GPUs at launch peak, each request consuming about \(2{,}800\) tokens against a managed-model fallback quota of \(1.2\) million tokens per minute. The fallback alone sustains \(1.2\text{M}/2{,}800 \approx 429\) requests per minute, roughly \(7\) per second — two orders below the \(600\) rps launch forecast, so the GPU fleet is the product and the API is a rounding error. Current GPU quota is zero in the launch region; approval historically takes \(4\) weeks, and demand is forecast to grow \(18\%\) weekly after launch. Request sizing: peak \(48\) GPUs, plus one AZ of headroom at \(1.5\times\) gives \(72\), plus growth over the approval-plus-quarter horizon, so request \(128\) to avoid re-filing mid-quarter. Sensitivity: if growth is only \(6\%\) weekly, \(96\) GPUs suffice for the quarter and the larger request wastes negotiating capital; if prompt length doubles to \(5{,}600\) tokens, fallback capacity halves to about \(214\) requests per minute and overflow design must shed batch traffic earlier. Reserving \(32\) GPUs as the floor while leaving \(16\) to on-demand balances the fixed bill against launch uncertainty.</p>
+<h3 id="quota-failure-modes-in-the-wild">Quota failure modes in the wild</h3>
+<p>Quotas granted per instance family strand capacity when the autoscaler picks a different family. Regional quota looks ample while the specific AZ with capacity has none of the requested type. Sandbox accounts accumulate generous limits that production accounts, created later, do not inherit. Load tests in a shared account consume quota and throttle production neighbours. Quota increases approved for a named event expire or are reclaimed after it. Model token quotas count input plus output on some providers and only one side on others, so identical workloads throttle at different rates per cloud. Quota ledgers also rot: owners change teams, events pass, and limits granted for a launch remain as unmonitored headroom that a runaway autoscaler can spend. Review the ledger quarterly against actual peaks, not against the forecasts that justified it.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(e^{-rL}\) for your growth and lead time is below \(0.8\), then set quota alerts at that fraction, not at a generic \(80\%\).</li>
+<li>If launch-rate maths gives scale-out time above half the RTO or queue-saturation time, then pre-warm capacity instead of relying on autoscaling.</li>
+<li>If a launch date is fixed and the resource is GPU-class, then request quota at least \(2L\) weeks ahead and reserve the floor.</li>
+<li>If fallback token quota sustains under \(10\%\) of forecast peak, then design explicit load shedding; do not call it a fallback.</li>
+<li>If batch and customer-facing tiers share an account, then split accounts before the next peak event.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/servicequotas/latest/userguide/intro.html">AWS Service Quotas user guide</a></li>
+<li><a href="https://cloud.google.com/docs/quotas/view-manage">Google Cloud quotas view and manage documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Quota = permission ceiling; reservation = held hardware; commitment = price.</li>
@@ -597,7 +636,7 @@ request_trigger   = forecast_date_when_usage &gt; 0.8 * granted_quota</code></pr
 <li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0456-finops-and-cost-architecture-per-cloud.html'>&larr; FinOps and cost architecture per cloud</a><a class='next' href='0458-well-architected-frameworks-compared-aws-gcp-azure-and-architecture-reviews.html'>Well-Architected frameworks compared (AWS/GCP/Azure) and architecture reviews &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#lead-time-converts-a-percentage-into-a-deadline'>Lead time converts a percentage into a deadline</a><a class='toc-3' href='#second-example-a-gpu-inference-launch-sensitivity-on-growth'>Second example: a GPU inference launch, sensitivity on growth</a><a class='toc-3' href='#quota-failure-modes-in-the-wild'>Quota failure modes in the wild</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Case: design a coding-agent harness (sandbox, tools, memory, approvals) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="case-design-a-coding-agent-harness-sandbox-tools-memory-approvals">Case: design a coding-agent harness (sandbox, tools, memory, approvals)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Case: design a coding-agent harness (sandbox, tools, memory, approvals)</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,856 words · ~9 min read</div><article><h1 id="case-design-a-coding-agent-harness-sandbox-tools-memory-approvals">Case: design a coding-agent harness (sandbox, tools, memory, approvals)</h1>
 <blockquote>17.9 Latest AI case playbooks · Priority P1</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>Design a coding-agent harness used by 5,000 engineers: the agent reads a repo, plans, edits files, runs tests and shell commands, and opens pull requests — inside a sandbox, with human approvals for risky actions, memory across sessions, and full audit. Constraints: no production credentials ever reachable, p95 step latency dominated by model calls, cost ceiling per task, and every action attributable (hypothetical scale).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">coding task        |     | harness + sandbox  |     | patch + tests</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | + tools            | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | coding task        |     | harness + sandbox  |     | patch + tests      |
 |                    | --&gt; | + tools            | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- human approval ----+</code></pre>
+         +---- human approval ----+</code></pre></details></figure>
 <h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
 <ul>
 <li>Autonomy level: suggest-only, edit-with-approval, or autonomous PRs with review at merge?</li>
@@ -580,9 +591,22 @@
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 <li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
+</ul>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Take a second workload unlike interactive ticket fixing: a mechanical migration across \(800\) services, where an identical dependency upgrade must land everywhere within ten working days. The harness bottleneck shifts from model quality to approval throughput and verification cost. Suppose each attempt consumes \(35\) tool steps, \(180{,}000\) input tokens across the trajectory, and \(9\) minutes of sandbox time. A first-pass success probability of \(p=0.72\) per service, with retries capped at three attempts, gives eventual success \(1-(1-p)^3=0.978\), so about \(18\) services still need a human engineer. Expected attempts per service are \(1+(1-p)+(1-p)^2=1.36\), hence roughly \(1{,}088\) attempts overall rather than \(800\).</p>
+<div class="math-display">\[E[A]=1+(1-p)+(1-p)^2,\qquad C_{\text{merged}}=\frac{E[A]\,(C_{\text{model}}+C_{\text{sandbox}}+C_{\text{review}})}{1-(1-p)^3}\]</div>
+<p>At a hypothetical USD 1.80 model cost, USD 0.35 sandbox cost and USD 6.00 of reviewer time per attempt, expected spend is \(1{,}088\times\text{USD }8.15\approx\text{USD }8{,}867\), or about USD 11.34 per successfully migrated service. Sensitivity exposes the real lever: raising \(p\) from \(0.72\) to \(0.85\) through a better migration recipe cuts expected attempts to \(1.17\) and total cost by roughly \(14\%\), while halving model price saves only about \(11\%\) because review dominates. If reviewers rubber-stamp in \(2\) minutes instead of \(12\), apparent cost falls sharply, but defect escape risk rises; that trade must be priced through revert rate, not celebrated as efficiency.</p>
+<p>Approval design therefore needs queueing maths. If \(1{,}088\) pull requests arrive over \(80\) working hours, arrival rate is \(13.6\) per hour. Twenty reviewers each completing \(1.2\) careful reviews hourly provide \(24\) per hour, giving utilisation \(\rho=13.6/24=0.57\) and tolerable waits. Halve the reviewer pool and \(\rho=1.13\), so the queue grows without bound no matter how fast sandboxes become. Batching identical low-risk diffs, auto-merging services whose diff matches a golden pattern and whose full test suite passes, and reserving human eyes for outliers converts approvals from a per-service tax into exception handling. The golden-pattern matcher itself becomes security-critical code: it must compare semantic change classes, not merely file names.</p>
+<p>Failure modes differ at migration scale. A flawed recipe replicates the same subtle bug \(800\) times before anyone notices, so canary cohorts of \(5\), then \(50\), then the remainder are mandatory, with soak time between waves. Shared build caches can poison every attempt if cache keys omit compiler or lockfile inputs. Test suites that were already red create ambiguous verdicts; record baseline failures before editing, then require no new failures rather than absolute green. Memory writes are another correlated risk: one wrong convention learned from an early service can steer all later attempts, so migration memory should be frozen per wave and versioned like code.</p>
+<p>Rules: if expected reviewer utilisation exceeds \(0.8\), then slow task admission or widen auto-merge criteria before adding sandbox capacity. If first-pass success falls below \(0.5\) on the canary cohort, then stop the wave and fix the recipe instead of buying retries. If a diff touches build scripts, migrations or test harness files, then require human approval even inside an otherwise automatic wave. If baseline tests fail identically before and after, then allow progression but tag the service for follow-up. If three attempts fail with the same error signature, then escalate with the trace rather than sampling a fourth.</p>
+<p>Sandbox fleet sizing for this migration is reassuringly small, which is itself a finding. At \(1{,}088\) attempts of \(9\) minutes spread over \(80\) hours, average concurrency is about \(2.04\) sandboxes; even a \(5\times\) burst needs only \(11\). Spending on faster sandboxes would therefore be waste, while spending on recipe quality, reviewer tooling and diff summarisation attacks the binding constraints. The same arithmetic warns against generalising from this workload: an interactive fleet with thousands of engineers has opposite bottlenecks. Instrument each stage separately — queue wait, sandbox start, model time, test time, review wait — because aggregate task latency hides which stage deserves investment, and stage shares shift as the recipe improves.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://firecracker-microvm.github.io/">Firecracker project documentation</a></li>
+<li><a href="https://gvisor.dev/docs/">gVisor documentation</a></li>
 </ul></article><nav class='pager'><a href='0421-case-design-llm-inference-at-scale-with-vllm-disaggregated-multi-region.html'>&larr; Case: design LLM inference at scale with vLLM (disaggregated, multi-region)</a><a class='next' href='0423-cloud-service-mapping-fluency-aws-gcp-azure-equivalents-table.html'>Cloud service-mapping fluency: AWS ↔ GCP ↔ Azure equivalents table &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#two-alternates-and-when-each-wins'>Two alternates, and when each wins</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-and-60-90s-closing'>Rubric and 60–90s closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#two-alternates-and-when-each-wins'>Two alternates, and when each wins</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-and-60-90s-closing'>Rubric and 60–90s closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

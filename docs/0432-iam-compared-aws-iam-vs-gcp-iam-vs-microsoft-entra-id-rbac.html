@@ -4,6 +4,9 @@
 <title>IAM compared: AWS IAM vs GCP IAM vs Microsoft Entra ID + RBAC · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="iam-compared-aws-iam-vs-gcp-iam-vs-microsoft-entra-id-rbac">IAM compared: AWS IAM vs GCP IAM vs Microsoft Entra ID + RBAC</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>IAM compared: AWS IAM vs GCP IAM vs Microsoft Entra ID + RBAC</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,644 words · ~8 min read</div><article><h1 id="iam-compared-aws-iam-vs-gcp-iam-vs-microsoft-entra-id-rbac">IAM compared: AWS IAM vs GCP IAM vs Microsoft Entra ID + RBAC</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Cloud IAM decides who (human, workload, service) can do what on which resources under what conditions. AWS IAM, GCP IAM and Microsoft Entra ID + Azure RBAC implement the same idea with different policy models: AWS evaluates identity- and resource-based policies with explicit deny; GCP IAM is allow-based with deny policies and organization constraints layered on; Azure splits authentication/directory (Entra ID) from resource authorization (Azure RBAC role assignments at management-group/subscription/resource-group/resource scope).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">AWS IAM vs GCP IAM vs Microsoft Entra</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">ID + RBAC</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |               ID + RBAC                |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Authorization is a graph problem disguised as JSON. The failures are rarely syntax; they are over-broad grants accumulating, confused-deputy paths through services, and long-lived credentials nobody remembers issuing. Design for least privilege that is measurable: unused-permission reports, short-lived tokens, and policy tests in CI.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -559,7 +576,7 @@
 <p>Workload identity is the modern default everywhere: IRSA/Pod Identity (EKS), Workload Identity (GKE), Entra Workload ID (AKS), plus instance/task roles. Human access: federated SSO, permission sets, no long-lived access keys, break-glass accounts alarmed.</p>
 <pre><code>effective_permission = (identity_policies ∪ resource_policies) − explicit_denies, capped by boundaries/SCPs/org constraints
 least_privilege_metric = permissions_used_90d / permissions_granted   (target: shrink denominator continuously)</code></pre>
-<p>Policy as code: roles defined in Terraform/Bicep, reviewed like code, tested with policy simulators and linting (e.g. checkov/OPA) to block <code><em>:</em></code>, public principals and privilege-escalation actions (<code>iam:PassRole</code> + compute creation, <code>serviceAccountTokenCreator</code>, <code>Microsoft.Authorization/roleAssignments/write</code>).</p>
+<p>Policy as code: roles defined in Terraform/Bicep, reviewed like code, tested with policy simulators and linting (e.g. checkov/OPA) to block <code>*:*</code>, public principals and privilege-escalation actions (<code>iam:PassRole</code> + compute creation, <code>serviceAccountTokenCreator</code>, <code>Microsoft.Authorization/roleAssignments/write</code>).</p>
 <p>Federation standards tie it together: SAML/OIDC from the corporate IdP for humans, OIDC token exchange for CI systems (GitHub Actions to cloud roles without stored keys), and SPIFFE-style workload identity inside Kubernetes. Session duration is a security dial — minutes for production elevation, hours for read-only — balanced against re-authentication friction that drives workarounds. Access reviews close the loop quarterly: managers certify group membership, owners certify service accounts, and anything unclaimed is disabled, not debated.</p>
 <h2 id="worked-example">Worked example</h2>
 <p>Hypothetical incident review: a CI role held <code>s3:*</code> on all buckets "temporarily" for 14 months; a compromised build could read customer exports. Fix path: Access Analyzer shows the role used 6 actions on 2 buckets in 90 days; replace with scoped policy + resource condition on bucket tags; add SCP denying S3 access outside the org; alert on policy changes via CloudTrail. Same exercise on GCP: IAM Recommender proposes a custom role from observed usage; on Azure: PIM removes standing Owner, replaced by eligible assignment with 4-hour activation. The pattern is identical: measure usage, shrink grant, make elevation temporary and logged.</p>
@@ -579,6 +596,21 @@ least_privilege_metric = permissions_used_90d / permissions_granted   (target: s
 <p><strong>Q: How do you roll out least privilege without breaking prod?</strong> A: Observe usage 30–90 days, generate scoped policies, deploy in report/dry-run where supported, canary by account/project, keep rollback ready.</p>
 <p><strong>Q: Secrets for workloads?</strong> A: Managed/workload identity first; secret managers with rotation for third-party credentials; no static cloud keys.</p>
 <p><strong>Q: Audit readiness?</strong> A: Centralised audit logs (CloudTrail, Cloud Audit Logs, Azure Activity/Entra logs) in an isolated account, access reviews quarterly, policy changes alerted.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Model authorisation as a graph for a second, sharper example. An estate has \(900\) human identities, \(2{,}400\) workload identities and \(38{,}000\) role bindings. Most bindings are harmless; risk concentrates in escalation edges, actions that let a principal obtain new permissions, such as passing a role to compute, creating service-account keys, impersonating another identity, or writing role assignments. If \(3\%\) of workload identities hold an escalation-capable action and each can reach on average \(6\) more powerful identities, the reachable set from a random compromised workload grows quickly.</p>
+<p>Reachability can be approximated by branching factor \(b\) over depth \(d\):</p>
+<div class="math-display">\[R(d)\approx 1+b+b^2+\dots+b^d=\frac{b^{d+1}-1}{b-1}\]</div>
+<p>With \(b=2.5\) effective new identities per hop, depth three reaches about \(25\) identities, depth five about \(162\). Sensitivity is dominated by \(b\): cutting escalation edges so \(b\) falls to \(1.4\) reduces depth-five reach to roughly \(11\). This is why linting a short list of escalation actions in CI beats reviewing thousands of benign read permissions. It also explains why service-account impersonation chains deserve graph analysis rather than per-binding review; each hop looks legitimate in isolation.</p>
+<p>Unused-permission programmes need similar quantification. Suppose analysis shows \(62\%\) of granted actions were never used in \(90\) days. Removing them shrinks the denominator of the least-privilege ratio, but breakage risk concentrates in seasonal jobs: quarter-end billing, annual key rotation, disaster-recovery runbooks. A permission unused for \(90\) days may be essential on day \(91\). Staged removal with dry-run or report-only modes, plus alarms on denied calls after enforcement, converts that risk into observable signals. Just-in-time elevation has a queueing cost too: if \(300\) engineers request production elevation averaging twice weekly and approval takes \(20\) minutes of waiting, that is \(200\) engineer-hours weekly of friction, which will breed workarounds unless low-risk read elevation is automatic and only write access needs approval.</p>
+<p>Break-glass and federation failures are edge cases with outsized impact. If the corporate identity provider is down during an incident, cloud access must not depend on it exclusively; break-glass accounts with hardware MFA, alarmed use and quarterly tested login are the escape hatch. Conversely, a compromised CI OIDC trust condition that accepts tokens from any repository in an organisation turns every repo into a path to production; subject-claim conditions must pin repository, branch or environment.</p>
+<p>Rules: if a principal can escalate in two hops to administrator, then treat it as administrator for review purposes. If branching factor from workload identities exceeds \(2\), then prioritise removing escalation actions over unused reads. If a permission is unused but tied to seasonal jobs, then convert it to just-in-time rather than deleting it. If elevation approval waits exceed \(15\) minutes routinely, then automate low-risk tiers. If OIDC trust conditions do not pin subject claims, then block the deployment pipeline change.</p>
+<p>Session duration tuning can be measured rather than argued. If production write sessions last \(8\) hours and engineers use them for \(40\) minutes of actual work, standing exposure is roughly \(12\times\) the necessary window. Shortening to \(1\) hour with frictionless re-elevation cuts exposure while adding perhaps two re-authentications daily. Track elevation count, duration and actions taken per session; sessions with zero actions suggest over-provisioned access, while sessions hitting permission denials suggest under-provisioning. Identity analytics of this kind turns least privilege from a quarterly project into a continuous control with visible trade-offs.</p>
+<p>Workload identity federation removes stored keys but introduces trust-policy risk that must be reviewed like code. A token exchange rule accepting any subject from a CI provider, or any namespace in a cluster, silently widens every workload's reach. Pin audience, subject and, where supported, repository or namespace claims, and alert on first use of a federated identity from a new source. Inventory federated trusts alongside role bindings; estates often audit the latter while forgetting the former, although both grant the same access.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction.html">What is AWS IAM</a></li>
+<li><a href="https://cloud.google.com/iam/docs/overview">Google Cloud IAM overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>AWS: explicit deny wins; SCPs/boundaries cap; roles over users.</li>
@@ -594,7 +626,7 @@ least_privilege_metric = permissions_used_90d / permissions_granted   (target: s
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0431-landing-zones-and-account-project-subscription-hierarchy-design.html'>&larr; Landing zones and account/project/subscription hierarchy design</a><a class='next' href='0433-vpc-vnet-design-per-cloud-subnets-nat-private-endpoints.html'>VPC/VNet design per cloud: subnets, NAT, private endpoints &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

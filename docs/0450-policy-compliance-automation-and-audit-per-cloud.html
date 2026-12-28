@@ -4,6 +4,9 @@
 <title>Policy, compliance automation and audit per cloud · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="policy-compliance-automation-and-audit-per-cloud">Policy, compliance automation and audit per cloud</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Policy, compliance automation and audit per cloud</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,706 words · ~9 min read</div><article><h1 id="policy-compliance-automation-and-audit-per-cloud">Policy, compliance automation and audit per cloud</h1>
 <blockquote>18.4 IaC, CI/CD &amp; release engineering · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Policy, compliance automation and audit per cloud encode rules — allowed regions, encryption, public exposure, logging, tagging — as machine-enforced guardrails with continuous evidence collection: AWS Organizations SCPs + Config + Security Hub, GCP Organization Policies + Security Command Center, Azure Policy + Defender for Cloud / Purview. Audit is the immutable record of who did what, retained and queryable.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Policy, compliance automation and</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">audit per cloud</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |            audit per cloud             |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Compliance by annual screenshot fails at cloud speed. The model that works: preventive controls block the irreversible mistakes, detective controls find and ticket the rest within hours, and evidence is a by-product of the platform rather than a quarterly archaeology project.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -580,6 +597,28 @@ remediation_sla: critical 24h, high 7d, medium 30d (example) with ageing reports
 <p><strong>Q: Prove audit log integrity?</strong> A: Immutable storage (Object Lock/retention), log validation digests, separate security account, alerting on gaps in delivery.</p>
 <p><strong>Q: Multi-cloud policy consistency?</strong> A: Common control intent, native implementation per cloud, unified findings view; do not force identical mechanisms.</p>
 <p><strong>Q: Auditor-ready evidence?</strong> A: Continuous collection mapped to framework controls, coverage metrics, exception register, access-review records — generated, not assembled.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="findings-queues-and-the-arithmetic-of-remediation">Findings queues and the arithmetic of remediation</h3>
+<p>Detective controls (AWS Config/Security Hub, GCP Security Command Center, Azure Policy/Defender) generate findings at some rate \(\lambda\); teams remediate at rate \(\mu\). The backlog follows the same drain equation as any queue,</p>
+<div class="math-display">\[\frac{dB}{dt} = \lambda - \mu, \qquad \text{coverage} = \frac{\text{resources evaluated}}{\text{resources in scope}}\]</div>
+<p>so a programme generating \(900\) findings/month against remediation capacity of \(700\)/month grows its backlog by \(200\) monthly regardless of dashboard quality, and mean age of findings rises until auditors or attackers find the oldest ones. Auto-remediation changes \(\mu\) structurally for safe classes (enable logging, encrypt volume, remove public access), but each automated fix is itself a production change needing guardrails and rollback. Coverage is the second hidden variable: a control passing on \(98\%\) of evaluated resources means little if only \(60\%\) of accounts are enrolled, because effective protection is the product, about \(59\%\). Preventive controls (SCPs, organisation policies, Azure Policy deny) reduce \(\lambda\) at the source for the classes they cover, which is why shifting a finding class from detective to preventive is worth more than faster ticketing.</p>
+<h3 id="second-example-healthcare-estate-across-two-clouds">Second example: healthcare estate across two clouds</h3>
+<p>Consider a hypothetical healthcare provider running \(45\) AWS accounts and \(60\) Azure subscriptions under HIPAA and SOC 2. Baseline scanning produces \(2{,}600\) open findings; analysis shows \(55\%\) belong to five repeatable classes (unencrypted snapshots, missing tags, public storage, overly broad security groups, disabled logging). Auto-remediating the three safe classes and adding preventive policies for public storage and logging cuts new-finding inflow from \(900\) to about \(380\)/month, while a two-engineer remediation rota closes \(500\)/month, so the backlog now drains at \(120\)/month and clears in roughly \(22\) months — still too slow. Sensitivity: a one-time remediation sprint closing \(1{,}200\) low-risk findings by bulk fix cuts the horizon to about \(12\) months, whereas enrolling the remaining \(15\%\) of subscriptions first raises findings by an estimated \(400\) (previously invisible resources) while genuinely improving coverage from \(85\%\) to \(100\%\); the honest sequence is enrol, accept the spike, then drain. Audit-log retention sizing is its own calculation: \(45\) accounts generating \(2\) GB/day of CloudTrail and Azure activity data each is \(90\) GB/day, so seven-year immutable retention is about \(230\) TB before compression, roughly \(40\) TB compressed — cheap in archive storage, expensive if kept in hot SIEM indexes, which argues for tiered retention with rehydration procedures tested before an incident.</p>
+<h3 id="where-compliance-automation-misleads">Where compliance automation misleads</h3>
+<p>Compliance scores average away the one internet-exposed database among ten thousand compliant resources. Exemptions renewed by habit become permanent architecture with paperwork. Auto-remediation loops fight legitimate configurations, flapping resources and training owners to disable the control. Evidence collected from the same accounts workload admins control can be tampered with, undermining the audit it supports. Framework mappings claim coverage for controls that are only partially implemented technically, a gap auditors increasingly probe with their own tooling.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If finding inflow exceeds remediation capacity for two consecutive months, then convert the top finding class to preventive control or auto-remediation; exhortation will not close a queueing gap.</li>
+<li>If control coverage is under \(95\%\) of accounts or subscriptions, then report coverage before pass rate and enrol the remainder before celebrating scores.</li>
+<li>If an exemption has been renewed twice, then require architecture review and a funded remediation date instead of a third renewal.</li>
+<li>If audit logs are retained hot beyond \(90\) days purely for forensics, then tier them to immutable archive with a tested rehydration runbook.</li>
+</ul>
+<p>Control testing should include negative tests: deliberately attempt the prohibited action in a sandbox account — disable logging, create public storage, deploy to a banned region — and verify the preventive control blocks it and the attempt itself is logged and alerted. Policies that have never been observed blocking anything may be mis-scoped in ways dashboards cannot show, because a control evaluating zero resources reports perfect compliance. Quarterly negative testing converts assumed guardrails into demonstrated ones, which is exactly the evidence auditors and incident reviewers ask for after something goes wrong.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/securityhub/latest/userguide/enable-standards.html">AWS Security Hub enabling a security standard</a></li>
+<li><a href="https://learn.microsoft.com/hr-hr/azure/defender-for-cloud/concept-regulatory-compliance-standards">Microsoft Defender for Cloud regulatory compliance</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Prevent irreversible, detect the rest, evidence as by-product.</li>
@@ -595,7 +634,7 @@ remediation_sla: critical 24h, high 7d, medium 30d (example) with ageing reports
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0449-deployment-strategies-for-stateful-and-ai-workloads.html'>&larr; Deployment strategies for stateful and AI workloads</a><a class='next' href='0451-developer-platforms-idp-on-cloud-golden-paths-and-paved-roads.html'>Developer platforms (IDP) on cloud: golden paths and paved roads &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#findings-queues-and-the-arithmetic-of-remediation'>Findings queues and the arithmetic of remediation</a><a class='toc-3' href='#second-example-healthcare-estate-across-two-clouds'>Second example: healthcare estate across two clouds</a><a class='toc-3' href='#where-compliance-automation-misleads'>Where compliance automation misleads</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

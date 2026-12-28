@@ -4,6 +4,9 @@
 <title>Batch and HPC-style compute per cloud · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,23 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="batch-and-hpc-style-compute-per-cloud">Batch and HPC-style compute per cloud</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Batch and HPC-style compute per cloud</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,685 words · ~8 min read</div><article><h1 id="batch-and-hpc-style-compute-per-cloud">Batch and HPC-style compute per cloud</h1>
 <blockquote>18.1 Service mapping &amp; compute across clouds · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Batch and HPC-style compute runs large numbers of finite jobs — simulations, rendering, genomics, ETL, model training sweeps — on fleets that scale from zero to thousands of nodes and back, using AWS Batch, GCP Batch / Cluster Toolkit, and Azure Batch (plus CycleCloud for traditional HPC schedulers).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Batch and HPC-style compute per cloud</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -545,7 +559,7 @@
            | Batch and HPC-style compute per cloud  |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Unlike services, batch work has a deadline and a total work quantity, not a latency SLO per request. That makes it the natural home for spot capacity, queue-based admission and aggressive bin-packing: throughput per dollar over a window is the metric.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -561,7 +575,7 @@ spot_effective_throughput = nominal × (1 − interruption_rate × restart_cost_
 <p>Checkpointing converts interruptions from job loss to lost minutes; frameworks (PyTorch checkpointing, MPI ULFM, application-level restart files) must be designed in, not bolted on.</p>
 <p>Cost governance for batch is queue economics: each queue gets a budget, a spot/on-demand mix and a maximum concurrency, and jobs carry project tags so core-hours land on the right cost centre. Deadline-aware scheduling inverts the usual logic — instead of asking how fast jobs can run, ask the latest start time and cheapest capacity mix that still finishes, then let the scheduler buy spot in cheap windows. Preemption policies let urgent production ETL displace exploratory sweeps, with checkpointed state making displacement cheap. Report cost per completed job and deadline hit-rate together; either metric alone invites gaming.</p>
 <h2 id="worked-example">Worked example</h2>
-<p>Hypothetical genomics pipeline: 50,000 samples × 2 core-hours = 100k core-hours, 24-hour deadline. At 85% utilisation need ~4,900 cores sustained ≈ 160 nodes of 32 vCPU. All-spot at 70% discount with 3% hourly interruption and 15-minute task granularity: expected rework ≈ 3% × 7.5 min average loss per task-hour ≈ 0.4% — trivial. Cost comparison (hypothetical): on-demand $0.05/core-hour → $5,000; spot $0.015 → $1,500. The design work is task granularity (5–30 min tasks balance overhead vs rework), data staging (reference genome cached on node-local SSD), and queue fairness between teams.</p>
+<p>Hypothetical genomics pipeline: 50,000 samples × 2 core-hours = 100k core-hours, 24-hour deadline. At 85% utilisation need ~4,900 cores sustained ≈ 160 nodes of 32 vCPU. All-spot at 70% discount with 3% hourly interruption and 15-minute task granularity: expected rework ≈ 3% × 7.5 min average loss per task-hour ≈ 0.4% — trivial. Cost comparison (hypothetical): on-demand \(0.05/core-hour →\)5,000; spot \(0.015 →\)1,500. The design work is task granularity (5–30 min tasks balance overhead vs rework), data staging (reference genome cached on node-local SSD), and queue fairness between teams.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS Batch</th><th>GCP Batch</th><th>Azure Batch / CycleCloud</th></tr></thead><tbody>
 <tr><td>Serverless option</td><td>Fargate compute envs</td><td>Container jobs on VMs</td><td>Container tasks on pools</td></tr>
@@ -578,6 +592,21 @@ spot_effective_throughput = nominal × (1 − interruption_rate × restart_cost_
 <p><strong>Q: MPI job won't scale past 64 nodes.</strong> A: Check interconnect (EFA/InfiniBand actually enabled), placement, parallel filesystem throughput, and Amdahl fraction in the code before buying more nodes.</p>
 <p><strong>Q: Cost attribution per project?</strong> A: Queue-per-team with tags/labels propagated to compute, budgets and showback on core-hours consumed.</p>
 <p><strong>Q: Data staging strategy?</strong> A: Stage-in from object storage to local NVMe/parallel FS, cache shared references, write results incrementally with checksums.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Take rendering a \(90\)-minute film as the second workload, distinct from the genomics pipeline: \(129{,}600\) frames at \(24\) fps, averaging \(2.5\) core-hours per frame, for \(324{,}000\) core-hours total. The deadline is \(10\) days, so sustained throughput must average \(1{,}350\) cores at perfect utilisation, or about \(1{,}688\) cores at \(80\%\) utilisation. Frame times are heavy-tailed: the median frame takes \(1\) core-hour, p95 takes \(9\), and a few hero frames take \(60\). Scheduling whole frames as indivisible tasks makes the tail, not the mean, set the finish time.</p>
+<p>Amdahl-style reasoning applies to the serial fraction of scene preparation, licence checkout and compositing:</p>
+<div class="math-display">\[S(n)=\frac{1}{(1-f)+f/n},\qquad T_{\text{tail}}\approx \max_i t_i \text{ for indivisible tasks}\]</div>
+<p>If \(f=0.98\) of work parallelises, maximum speedup is \(50\times\) no matter how many nodes are bought; a pipeline stage taking \(2\%\) serial time on a \(10\)-day schedule consumes \(4.8\) hours of critical path. Sensitivity to task granularity dominates cost. Splitting each frame into \(16\) tiles reduces the longest indivisible unit from \(60\) core-hours to under \(4\), at the price of \(2.07\) million tasks and duplicated scene loading per tile. If scene load is \(90\) seconds per task, tile overhead adds \(2.07\times10^6\times0.025\approx51{,}840\) core-hours, a \(16\%\) tax. Caching the scene on node-local storage and scheduling tiles of the same frame onto the same node recovers most of that, which is a data-locality scheduling problem disguised as a compute problem.</p>
+<p>Spot interruptions interact with the tail. With \(3\%\) hourly interruption probability and \(20\)-minute tasks, expected rework stays near \(0.5\%\), as before; but near the deadline, the last \(100\) unfinished hero frames cannot be parallelised further, and one interruption on the critical path delays delivery directly. Deadline-aware schedulers therefore migrate the tail onto on-demand capacity progressively: spot for the bulk, guaranteed capacity for the final percentile. Licence servers impose another hard ceiling: if the renderer licence allows \(2{,}000\) concurrent cores, buying \(4{,}000\) cores of spot capacity yields queueing, not speed, and may breach licence terms if tokens are over-subscribed.</p>
+<p>Data movement can quietly dominate. If each frame reads \(8\) GB of textures and writes a \(200\) MB image, aggregate reads are about \(1.04\) PB before caching; at an effective \(20\) GB/s from object storage that is \(14.4\) hours of pure transfer, overlapped with compute only if prefetching works. Node-local caches with high hit rates turn this into a scheduling-affinity problem, while naive random placement re-reads textures constantly.</p>
+<p>Rules: if the longest indivisible task exceeds \(2\%\) of remaining schedule, then split tasks or start long tasks first. If licence concurrency is below fleet size, then cap queue concurrency at the licence limit. If time-to-deadline is under twice the p95 task duration, then move remaining work to on-demand. If scene or dataset load exceeds \(10\%\) of task runtime, then enforce cache-aware placement. If serial fraction caps speedup below the deadline requirement, then optimise the serial stage instead of adding nodes.</p>
+<p>Queue fairness becomes a deadline risk when multiple productions share the farm. A single urgent trailer render with \(20{,}000\) core-hours can starve the feature film if priorities are static, while strict fairness can make both miss. Weighted fair sharing with deadline-aware boosts — priority rising as slack ratio falls — balances these. Define slack as time remaining divided by estimated remaining work at current allocation; when slack approaches one, the job is in danger regardless of its nominal priority. Expose that ratio per queue in dashboards, because core-hours consumed is a vanity metric beside probability of finishing on time.</p>
+<p>Checkpoint and restart support in renderers is often partial: a frame interrupted at \(90\%\) may restart from zero, unlike training jobs with frequent checkpoints. That asymmetry argues for smaller tiles on spot capacity and larger units on guaranteed capacity, mixing granularity by pool. Schedulers that support per-pool task sizing capture this; otherwise, set tile size from the spot pool's interruption behaviour, because rework concentrates there. Track wasted core-hours by pool as a first-class metric beside utilisation.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/batch/latest/userguide/what-is-batch.html">What is AWS Batch</a></li>
+<li><a href="https://cloud.google.com/batch/docs/get-started">Google Cloud Batch overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Batch metric: throughput per dollar before a deadline; spot is the default fuel.</li>
@@ -594,7 +623,7 @@ spot_effective_throughput = nominal × (1 − interruption_rate × restart_cost_
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0427-vms-and-gpu-fleets-per-cloud-instance-families-spot-preemptible-reservations.html'>&larr; VMs and GPU fleets per cloud: instance families, spot/preemptible, reservations</a><a class='next' href='0429-container-registries-image-supply-chain-and-signing-per-cloud.html'>Container registries, image supply chain and signing per cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="observability-per-cloud-opentelemetry-cloudwatch-x-ray-vs-cloud-monitoring-trace-vs-azure-monitor-app-insights">Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,623 words · ~8 min read</div><article><h1 id="observability-per-cloud-opentelemetry-cloudwatch-x-ray-vs-cloud-monitoring-trace-vs-azure-monitor-app-insights">Observability per cloud + OpenTelemetry: CloudWatch/X-Ray vs Cloud Monitoring/Trace vs Azure Monitor/App Insights</h1>
 <blockquote>18.5 Reliability, DR, compliance &amp; FinOps · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Observability per cloud combines metrics, logs and traces — CloudWatch + X-Ray, Cloud Monitoring/Logging/Trace, Azure Monitor + Application Insights — increasingly unified by OpenTelemetry instrumentation that keeps telemetry portable while backends remain cloud-native or third-party.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">CloudWatch/X-Ray vs Cloud</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Monitoring/Trace vs Azure Monitor/App</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            | Monitoring/Trace vs Azure Monitor/App  |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Monitoring asks known questions (is CPU high?); observability answers unknown ones (why are checkout errors spiking for one tenant in one AZ?). The design goal is high-cardinality, correlated telemetry — trace IDs joining logs, metrics and exemplars — at a cost that does not punish the teams who instrument well.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -581,6 +598,28 @@ telemetry_cost ≈ log_GB_ingested + metric_series + trace_spans_retained   (bud
 <p><strong>Q: Log cost control?</strong> A: Levels, sampling, field discipline, retention tiers, per-team budgets and alerts on ingestion anomalies.</p>
 <p><strong>Q: SLO alerting design?</strong> A: Multi-window burn-rate alerts tied to error budgets; page on fast burn, ticket on slow burn; runbooks linked in alerts.</p>
 <p><strong>Q: Observability for AI features?</strong> A: Token, latency, cost, quality-score and guardrail metrics as first-class signals, joined by trace ID to infra telemetry.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="cardinality-multiplies-sampling-divides">Cardinality multiplies, sampling divides</h3>
+<p>Metric storage scales with the number of distinct label combinations. For labels with cardinalities \(c_1, c_2, \dots, c_k\), worst-case active series are</p>
+<div class="math-display">\[S = \prod_{i=1}^{k} c_i\]</div>
+<p>so adding a tenant label with \(2{,}000\) values to a metric already split by service (\(80\)), status (\(5\)) and region (\(4\)) jumps from \(1{,}600\) series to a potential \(3.2\) million — the multiplication, not any single label, is the hazard. Trace cost obeys the opposite lever: retained spans per second equal request rate \(\times\) spans per trace \(\times\) keep probability. Tail sampling changes the effective keep probability for interesting traces to near \(1\) while holding the baseline low, but the collector must buffer complete traces for the decision window, so memory sizing is \(\text{rate} \times \text{span size} \times \text{window}\); undersized buffers silently drop exactly the long, error-heavy traces the policy exists to keep. Log cost is simpler and crueller: bytes per request times request rate times retention days, with JSON field bloat acting as a hidden multiplier on every term.</p>
+<h3 id="second-example-a-checkout-platform-s-telemetry-bill">Second example: a checkout platform's telemetry bill</h3>
+<p>Hypothetical: an e-commerce platform serves \(9{,}000\) requests per second at peak, averaging \(4{,}000\). Each request emits \(6\) log lines averaging \(700\) bytes structured JSON: \(4{,}000 \times 6 \times 700 \approx 16.8\) MB/s, about \(1.45\) TB per day ingested. At a blended USD 0.35 per GB ingested and indexed, that is roughly USD 508 per day, USD 15k per month, before retention. Traces average \(22\) spans of \(1.2\) KB; full retention would be \(4{,}000 \times 22 \times 1.2\text{ KB} \approx 105\) MB/s, clearly untenable, while \(4\%\) head sampling plus tail-keep of errors (\(0.6\%\) of requests) retains about \(4.6\%\), near \(4.9\) MB/s. Sensitivity: if a deploy adds request/response payload logging and line size doubles to \(1.4\) KB, log cost doubles to USD 30k monthly with zero diagnostic gain; if health-check and load-balancer logs (here \(38\%\) of lines) are sampled at \(1\%\), ingestion falls to about \(0.92\) TB per day and saves roughly USD 5.6k monthly. The collector buffer for a \(30\)-second tail window at peak needs \(9{,}000 \times 22 \times 1.2\text{ KB} \times 30 \approx 7.1\) GB per collector shard — a number that must be provisioned, not discovered.</p>
+<h3 id="edge-cases-in-the-pipeline-itself">Edge cases in the pipeline itself</h3>
+<p>Sampling decisions made per-service rather than per-trace fragment traces into useless partials. Clock skew across hosts makes span waterfalls lie about causality. Redaction applied in the backend instead of the collector means secrets already crossed the network and entered storage. Alert rules on sampled metrics undercount rare errors precisely when traffic is low. Retention tiers that delete logs at \(14\) days while incident reviews run at \(30\) days guarantee missing evidence. A single collector deployment for all clusters turns a telemetry outage into total blindness during the incident that caused it. Exemplar links from metrics to traces are cheap to keep and disproportionately valuable, because they connect an aggregate spike to one concrete request without a separate search. Deploy markers belong in the same unsampled category, since half of all incident timelines begin with a release.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If a proposed label has cardinality above \(100\) or is user-derived, then put it in logs/traces as an attribute, never as a metric label.</li>
+<li>If log ingestion per service exceeds \(5\%\) of that service's compute spend, then require sampling, level or field reduction within one sprint.</li>
+<li>If tail-sampling buffer memory cannot hold peak rate for the full decision window, then shard collectors before enabling the policy.</li>
+<li>If an alert pages without a linked runbook and dashboard, then delete or downgrade it at the next monthly review.</li>
+<li>If retention is shorter than the incident-review cycle plus \(14\) days, then extend archive retention even if hot retention stays short.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://aws-otel.github.io/docs/introduction">AWS Distro for OpenTelemetry introduction</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/azure-monitor/app/opentelemetry-enable">Microsoft Azure Monitor OpenTelemetry enablement</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>OpenTelemetry everywhere; backends CloudWatch/X-Ray, Monitoring/Trace, Azure Monitor/App Insights.</li>
@@ -596,7 +635,7 @@ telemetry_cost ≈ log_GB_ingested + metric_series + trace_spans_retained   (bud
 <li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0454-data-residency-sovereignty-and-compliance-architecture.html'>&larr; Data residency, sovereignty and compliance architecture</a><a class='next' href='0456-finops-and-cost-architecture-per-cloud.html'>FinOps and cost architecture per cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#cardinality-multiplies-sampling-divides'>Cardinality multiplies, sampling divides</a><a class='toc-3' href='#second-example-a-checkout-platform-s-telemetry-bill'>Second example: a checkout platform's telemetry bill</a><a class='toc-3' href='#edge-cases-in-the-pipeline-itself'>Edge cases in the pipeline itself</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

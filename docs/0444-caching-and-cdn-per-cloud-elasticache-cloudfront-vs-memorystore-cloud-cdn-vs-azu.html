@@ -4,6 +4,9 @@
 <title>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azure-managed-redis-front-door-cdn">Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,732 words · ~9 min read</div><article><h1 id="caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azure-managed-redis-front-door-cdn">Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</h1>
 <blockquote>18.3 Data, messaging &amp; edge per cloud · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Caching and CDN services per cloud — ElastiCache (Redis/Valkey/Memcached) + CloudFront, Memorystore (Redis/Valkey) + Cloud CDN, Azure Managed Redis (successor to the retiring Azure Cache for Redis) + Front Door CDN — place data closer to compute or users to cut latency and origin load. The design work is invalidation, stampede protection and deciding what must never be cached.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">ElastiCache/CloudFront vs</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Memorystore/Cloud CDN vs Azure Managed</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            | Memorystore/Cloud CDN vs Azure Managed |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A cache is a bet that data will be re-read before it changes. CDN caching bets on geography (static and cacheable dynamic content at edge PoPs); in-memory caches bet on repeated hot keys near the application. Both fail the same way: stale data served confidently, or a thundering herd when a hot key expires.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -580,6 +597,28 @@ cache_key = tenant + resource + version + variant   (omitting tenant/variant = c
 <p><strong>Q: Redis cluster resharding/downtime?</strong> A: Online resharding with replicas; clients must handle MOVED/ASK redirects; test failover behaviour of the client library.</p>
 <p><strong>Q: What never gets cached?</strong> A: Auth tokens validation results beyond seconds, payment state, anything where stale reads violate invariants — or cache with explicit risk sign-off.</p>
 <p><strong>Q: Multi-region cache coherence?</strong> A: Accept regional staleness with TTLs, replicate invalidation events, or pin writes to one region; strong coherence defeats the purpose.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="staleness-probability-and-the-real-cost-of-a-ttl">Staleness probability and the real cost of a TTL</h3>
+<p>For a cached value updated as a Poisson process at rate \(u\) and cached with TTL \(\tau\), the probability that a random read is stale is approximately</p>
+<div class="math-display">\[\Pr[\text{stale}] \approx 1 - \frac{1 - e^{-u\tau}}{u\tau}, \qquad \text{origin QPS} = \lambda (1-h)\]</div>
+<p>where \(h\) is hit ratio and \(\lambda\) request rate. When \(u\tau\) is small, staleness grows roughly as \(u\tau/2\): doubling TTL doubles stale reads while hit-ratio gains flatten, because most hits already occur early in the TTL window for popular keys. Origin shielding (CloudFront Origin Shield, Cloud CDN, Front Door) changes \(h\) structurally by collapsing misses from many edge locations into one origin fetch per TTL window, so effective origin load for a hot object approaches \(1/\tau\) fetches per second regardless of edge count. The same maths explains purge storms: invalidating a popular object everywhere simultaneously converts \(h\) to zero at every edge at once, and origin load spikes to full \(\lambda\) until caches refill.</p>
+<h3 id="second-example-live-sports-scores">Second example: live sports scores</h3>
+<p>Take a hypothetical live-scores service: \(2\) million concurrent viewers polling match state every \(15\) seconds gives \(\lambda \approx 133{,}000\) requests/second for perhaps \(40\) concurrent matches. Caching each match state at the CDN with \(\tau=5\) seconds and stale-while-revalidate yields origin load near \(40/5 = 8\) fetches/second with origin shield, while viewers see scores at most about \(5\) seconds stale — acceptable when broadcast delay is already \(30\) seconds. Sensitivity: cutting TTL to \(1\) second for a premium low-latency tier raises origin fetches to \(40\)/second, still trivial, but only because the object count is tiny; if the cached object becomes per-user fantasy-team state with \(2\) million distinct keys, hit ratio collapses toward the repeat-read rate within \(5\) seconds and origin load returns to a large fraction of \(133\)k QPS. The Redis tier behind the origin then matters: caching match aggregates with jittered \(2\)-second TTLs absorbs origin fetches, but a goal event invalidating all \(40\) keys at once, exactly when polling spikes, is the stampede scenario to rehearse with request coalescing.</p>
+<h3 id="edge-cases-that-leak-or-lie">Edge cases that leak or lie</h3>
+<p>Cache keys that omit language, currency, or experiment variant serve one cohort's response to another. Signed URLs cached by intermediaries outlive their intended audience. Error responses cached during an origin outage extend the outage at the edge after the origin recovers. Redis eviction under memory pressure silently converts a cache into a partial database if writes were assumed durable. Multi-region active-active caches with independent TTLs present different prices or scores by geography, which users screenshot and compare.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(u\tau &gt; 0.1\) for correctness-sensitive data, then shorten TTL or add purge-on-write; stale-read probability is already near \(5\%\).</li>
+<li>If distinct cache keys approach request volume, then CDN caching will not save the origin; redesign keys toward shared objects or move caching to Redis.</li>
+<li>If a purge touches objects serving over \(10\%\) of traffic, then stagger invalidation or pre-warm, never purge everything at peak.</li>
+<li>If personalised fields exist in a response, then split shared shell from private fragments before enabling shared caching.</li>
+</ul>
+<p>Cache warming deserves a line in deployment runbooks. After a failover, a mass purge, or a key-format change, hit ratio starts near zero and origin load equals full request rate, which can take down the very tier the cache exists to protect. Warming strategies include replaying recent popular keys from access logs, ramping traffic gradually to a cold region, and keeping a stale copy servable while revalidation proceeds. Size origins for a defined cold-cache scenario — for example \(3\times\) normal miss traffic for \(15\) minutes — and test it, because untested cold-cache capacity is indistinguishable from no capacity.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Expiration.html">Amazon CloudFront cache expiration</a></li>
+<li><a href="https://docs.cloud.google.com/memorystore/docs/redis/memorystore-for-redis-overview">Google Cloud Memorystore for Redis overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>CloudFront / Cloud CDN / Front Door; ElastiCache / Memorystore / Azure Managed Redis.</li>
@@ -596,7 +635,7 @@ cache_key = tenant + resource + version + variant   (omitting tenant/variant = c
 <li>Microsoft Learn, Azure Cache for Redis retired features / retirement (migrate to Azure Managed Redis): https://learn.microsoft.com/en-us/azure/azure-cache-for-redis/cache-retired-features</li>
 </ul></article><nav class='pager'><a href='0443-messaging-events-per-cloud-sqs-sns-eventbridge-kinesis-msk-vs-pub-sub-dataflow-v.html'>&larr; Messaging/events per cloud: SQS/SNS/EventBridge/Kinesis/MSK vs Pub/Sub/Dataflow vs Service Bus/Event Hubs/Event Grid</a><a class='next' href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#staleness-probability-and-the-real-cost-of-a-ttl'>Staleness probability and the real cost of a TTL</a><a class='toc-3' href='#second-example-live-sports-scores'>Second example: live sports scores</a><a class='toc-3' href='#edge-cases-that-leak-or-lie'>Edge cases that leak or lie</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

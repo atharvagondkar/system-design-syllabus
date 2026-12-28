@@ -4,6 +4,9 @@
 <title>Deployment strategies for stateful and AI workloads · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="deployment-strategies-for-stateful-and-ai-workloads">Deployment strategies for stateful and AI workloads</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Deployment strategies for stateful and AI workloads</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,650 words · ~8 min read</div><article><h1 id="deployment-strategies-for-stateful-and-ai-workloads">Deployment strategies for stateful and AI workloads</h1>
 <blockquote>18.4 IaC, CI/CD &amp; release engineering · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Deployment strategies for stateful and AI workloads adapt release mechanics to systems where state, data gravity or model behaviour make simple rolling updates unsafe: databases, queues, search indexes, vector stores, and model serving with large weights, warmup costs and quality (not just error-rate) regression risk.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Deployment strategies for stateful and</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">AI workloads</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |              AI workloads              |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Stateless services roll; stateful systems migrate. The release unit includes data format, replication topology and — for AI — model weights, prompts, embedding versions and eval results. Rollback may mean restoring data or re-embedding a corpus, not just redeploying a container.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -586,6 +603,28 @@ canary_quality_gate: promote if eval_score ≥ baseline − δ AND p95_latency �
 <p><strong>Q: Kafka/broker upgrades?</strong> A: Rolling broker restarts respecting ISR/quorum, protocol version pinning, client compatibility matrix, rebalancing throttled.</p>
 <p><strong>Q: When is roll-forward the only option?</strong> A: After irreversible data transformation; state the point of no return in the release plan before starting.</p>
 <p><strong>Q: Cost of dual-running?</strong> A: Budget duplicate capacity for the evaluation window; it is insurance priced against outage/regression cost.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="catch-up-time-and-warmup-capacity-set-the-cutover-window">Catch-up time and warmup capacity set the cutover window</h3>
+<p>Replication-based cutovers (logical replication, CDC, dual-index builds) succeed only if the replica applies changes faster than the primary generates them. With backlog \(B\) bytes or rows, apply rate \(a\), and incoming write rate \(w\),</p>
+<div class="math-display">\[T_{catchup} = \frac{B}{a-w}, \qquad \text{required headroom} = \frac{a}{w} &gt; 1\]</div>
+<p>and as \(a\) approaches \(w\), catch-up time explodes hyperbolically — a replica applying at \(1.05\times\) the write rate needs twenty times longer to clear a backlog than one at \(2\times\). AI serving has the analogous warmup term: a GPU replica must load weights, capture graphs, and fill prefix caches before it meets latency SLOs, so effective capacity during a rollout is \(C_{ready}\), not \(C_{started}\); shifting traffic by replica count instead of ready capacity overloads the warm subset. Batching deepens the trade: larger inference batches raise throughput per GPU but add queueing delay per request, so the canary that improves cost per request can simultaneously breach p95 latency.</p>
+<h3 id="second-example-fraud-scoring-model-and-feature-store-upgrade">Second example: fraud-scoring model and feature store upgrade</h3>
+<p>Imagine a hypothetical payments fraud platform scoring \(3{,}500\) transactions/second, upgrading both its gradient-boosted model and the feature-store schema feeding it. The new feature store backfills \(2.8\) billion rows while live updates arrive at \(40{,}000\) rows/second; the replica applies \(95{,}000\) rows/second, so clearing a \(600\)-million-row initial snapshot gap takes \(600\text{M}/(95\text{k}-40\text{k}) \approx 10{,}900\) seconds, about \(3\) hours, after which lag stays near zero. Sensitivity: if peak write rate rises to \(80{,}000\) rows/second during a sale, surplus falls to \(15{,}000\)/second and catch-up stretches to \(11\) hours, missing the maintenance window — the fix is throttling backfill priority, adding apply parallelism, or scheduling cutover away from peak. Model canary runs separately at \(2\%\) of traffic (\(70\) scores/second): with a baseline fraud-catch rate measured on labelled outcomes arriving \(48\) hours later, live quality signals are limited to score-distribution drift and latency for the first two days, so promotion criteria must pre-commit to drift thresholds (for example population stability index under \(0.1\)) rather than pretending outcome quality is observable in real time. GPU/CPU warmup for the new model takes \(90\) seconds per replica; with \(24\) replicas rolling four at a time, ready capacity dips by about \(17\%\) for roughly \(9\) minutes, which the autoscaler must pre-provision.</p>
+<h3 id="edge-cases-unique-to-stateful-and-ai-releases">Edge cases unique to stateful and AI releases</h3>
+<p>Dual-write periods diverge when one side rejects writes the other accepts, and reconciliation jobs become permanent. Embedding or feature-schema changes silently shift model inputs, degrading quality with no error-rate signal. Rollback after new-format writes exist is a data migration, not a deploy. Stateful rolling upgrades during an AZ failure can breach quorum if PodDisruptionBudgets ignore concurrent voluntary and involuntary disruptions. Shadow traffic that writes to shared downstream systems double-charges customers or pollutes training data with synthetic outcomes.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If apply-rate headroom \(a/w\) is under \(1.5\) at peak write rate, then do not schedule cutover; add apply capacity or move the window.</li>
+<li>If outcome labels lag the canary by more than the promotion window, then gate on pre-registered drift and latency thresholds, not on unavailable quality metrics.</li>
+<li>If warmup exceeds \(60\) seconds per replica, then shift traffic by ready capacity and pre-scale before the rollout starts.</li>
+<li>If new-format writes are unreadable by old code, then name the point of no return in the release plan and require explicit sign-off before crossing it.</li>
+</ul>
+<p>Data validation gates should run continuously during dual-run periods, not only at cutover. Row counts, checksums over key ranges, and sampled record comparisons between old and new systems catch divergence while it is still small enough to reconcile. For model changes, the analogue is shadow scoring with disagreement analysis: sample cases where old and new models differ most, have domain experts label them, and confirm the new model is right for the right reasons before traffic shifts. Divergence discovered at cutover is a crisis; divergence discovered during dual-run is a bug report.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/sagemaker/latest/dg/deploy-model.html">Amazon SageMaker model deployment</a></li>
+<li><a href="https://docs.cloud.google.com/vertex-ai/docs/predictions/deploy-model-api">Vertex AI deploy a model to an endpoint</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Expand-contract schemas; blue/green with replication for big stateful moves.</li>
@@ -601,7 +640,7 @@ canary_quality_gate: promote if eval_score ≥ baseline − δ AND p95_latency �
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0448-gitops-and-progressive-delivery-argo-cd-flux-blue-green-canary-feature-flags.html'>&larr; GitOps and progressive delivery: Argo CD/Flux, blue/green, canary, feature flags</a><a class='next' href='0450-policy-compliance-automation-and-audit-per-cloud.html'>Policy, compliance automation and audit per cloud &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#catch-up-time-and-warmup-capacity-set-the-cutover-window'>Catch-up time and warmup capacity set the cutover window</a><a class='toc-3' href='#second-example-fraud-scoring-model-and-feature-store-upgrade'>Second example: fraud-scoring model and feature store upgrade</a><a class='toc-3' href='#edge-cases-unique-to-stateful-and-ai-releases'>Edge cases unique to stateful and AI releases</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

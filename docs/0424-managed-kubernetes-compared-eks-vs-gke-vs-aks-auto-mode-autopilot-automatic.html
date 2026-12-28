@@ -4,6 +4,9 @@
 <title>Managed Kubernetes compared: EKS vs GKE vs AKS (+ Auto Mode/Autopilot/Automatic) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="managed-kubernetes-compared-eks-vs-gke-vs-aks-auto-mode-autopilot-automatic">Managed Kubernetes compared: EKS vs GKE vs AKS (+ Auto Mode/Autopilot/Automatic)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Managed Kubernetes compared: EKS vs GKE vs AKS (+ Auto Mode/Autopilot/Automatic)</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,675 words · ~8 min read</div><article><h1 id="managed-kubernetes-compared-eks-vs-gke-vs-aks-auto-mode-autopilot-automatic">Managed Kubernetes compared: EKS vs GKE vs AKS (+ Auto Mode/Autopilot/Automatic)</h1>
 <blockquote>18.1 Service mapping &amp; compute across clouds · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Managed Kubernetes — EKS (AWS), GKE (GCP), AKS (Azure) — outsources the control plane (API server, etcd, scheduler) while differing in how much node management, networking, identity and upgrade automation they absorb. The modern axis is the "auto" tiers: EKS Auto Mode, GKE Autopilot, AKS Automatic, which also manage nodes and much of the platform add-on stack.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">EKS vs GKE vs AKS (+ Auto</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Mode/Autopilot/Automatic)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |       Mode/Autopilot/Automatic)        |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Kubernetes itself is portable; everything around it is not: CNI behaviour, load-balancer integration, workload identity, storage classes, and who patches nodes at 3 a.m. Choosing between EKS/GKE/AKS is mostly choosing the surrounding cloud, then choosing standard vs auto mode is choosing how much platform engineering you staff.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -560,7 +577,7 @@
 <p>Networking deltas: AWS VPC CNI gives pods VPC IPs (IP exhaustion in small subnets is a classic EKS failure; prefix delegation mitigates). GKE alias IPs from secondary ranges. AKS Azure CNI similar IP pressure; overlay mode relieves it. Load balancing: cloud controller managers translate Service/Ingress/Gateway API into ALB/NLB, Google Cloud LB, or Azure LB/App Gateway — annotations and feature parity differ, so ingress manifests are the least portable YAML you own.</p>
 <p>Upgrades: all three force eventual version upgrades (Kubernetes supports ~14 months per minor version); GKE release channels and AKS auto-upgrade channels automate this, EKS requires more deliberate planning, and auto modes narrow the customisation that blocks upgrades.</p>
 <h2 id="worked-example">Worked example</h2>
-<p>Hypothetical: 200 microservices, 3,000 pods, peak 400 nodes of 8 vCPU. Standard mode with Karpenter-style bin-packing at 70% utilisation vs Autopilot/Auto at a hypothetical 10–15% compute premium but near-zero node ops. If platform team time is 1.5 engineers on node lifecycle, patching and add-on upgrades, the premium on, say, $60k/month compute ($6–9k) is cheaper than the headcount — until workloads need custom kernels, GPU topology control, DaemonSets the auto tier restricts, or spot strategies the provider's provisioner cannot express. Decision rule: auto by default; standard where a named constraint (GPU, Windows nodes, custom CNI, extreme bin-packing) demands it.</p>
+<p>Hypothetical: 200 microservices, 3,000 pods, peak 400 nodes of 8 vCPU. Standard mode with Karpenter-style bin-packing at 70% utilisation vs Autopilot/Auto at a hypothetical 10–15% compute premium but near-zero node ops. If platform team time is 1.5 engineers on node lifecycle, patching and add-on upgrades, the premium on, say, \(60k/month compute (\)6–9k) is cheaper than the headcount — until workloads need custom kernels, GPU topology control, DaemonSets the auto tier restricts, or spot strategies the provider's provisioner cannot express. Decision rule: auto by default; standard where a named constraint (GPU, Windows nodes, custom CNI, extreme bin-packing) demands it.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>EKS</th><th>GKE</th><th>AKS</th></tr></thead><tbody>
 <tr><td>Auto tier</td><td>Auto Mode</td><td>Autopilot</td><td>Automatic</td></tr>
@@ -578,6 +595,20 @@
 <p><strong>Q: Cluster upgrade strategy?</strong> A: Release channels with surge upgrades, PDBs everywhere, staging cluster one minor version ahead, add-on compatibility matrix checked in CI.</p>
 <p><strong>Q: Multi-cluster vs one big cluster?</strong> A: Blast radius and quota/API limits favour several clusters by environment/team; fleet tooling (GKE fleets, Argo CD ApplicationSets) keeps them uniform.</p>
 <p><strong>Q: Cost levers?</strong> A: Bin-packing, spot/preemptible pools for stateless tiers, scale-to-zero node pools, right-sized requests (VPA recommendations), auto-tier premium weighed against ops time.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Consider a GPU batch-inference cluster as the second scenario, rather than the general microservice fleet sized earlier. It runs \(60\) nodes, each with \(4\) GPUs and \(192\) GB RAM, serving offline scoring jobs that arrive in bursts after data pipelines finish. Pods request one GPU plus \(24\) GB RAM, so memory permits eight pods per node while GPUs permit four; the binding resource is the accelerator, and half the RAM is stranded unless CPU-only sidecar work is co-scheduled. This resource-vector mismatch, not raw node count, determines whether auto-provisioning saves money.</p>
+<p>Bin-packing efficiency can be written per resource dimension:</p>
+<div class="math-display">\[\eta=\min_d \frac{\sum_i r_{i,d}}{N\cdot C_d},\qquad N_{\text{surge}}=\left\lceil\frac{N}{1-f_{\text{unavailable}}}\right\rceil\]</div>
+<p>Suppose peak demand is \(210\) GPU pods. At four per node, \(53\) nodes suffice arithmetically; keeping \(60\) gives \(88\%\) GPU utilisation at peak. During a rolling upgrade that cordons \(10\%\) of nodes, capacity falls to \(216\) GPU slots, still above \(210\) but with almost no room for a node failure. If one AZ holding a third of the fleet is lost, slots drop to \(160\), queueing \(50\) pods. Sensitivity to pod shape is severe: if a new model needs \(40\) GB RAM per GPU pod, memory allows only four pods anyway, so nothing changes; at \(56\) GB, only three pods fit, node count for the same peak jumps to \(70\), and GPU utilisation per node falls to \(75\%\) before any failure headroom.</p>
+<p>Auto tiers complicate this arithmetic in useful and dangerous ways. Provider-managed provisioning can select node shapes per pending pod, potentially mixing GPU types that fragment the fleet into pools too small for large jobs. A gang-scheduled training job needing \(32\) GPUs simultaneously may wait while smaller inference pods backfill every gap, unless queues, priorities and preemption reserve contiguous capacity. Spot or preemptible GPU nodes add another dimension: a \(5\%\) hourly interruption rate is tolerable for checkpointed scoring, but correlated reclamation during a regional capacity crunch can remove the burst pool exactly when pipelines finish. Pod IP consumption also matters in overlay versus VPC-native modes; \(210\) pods is trivial, yet a neighbouring CPU cluster with \(20{,}000\) pods can exhaust subnet addresses and block node joins for unrelated teams sharing address space.</p>
+<p>Upgrade mechanics deserve explicit rehearsal. Control-plane version skew, deprecated APIs removed in the target minor version, and GPU driver or device-plugin incompatibilities can stall node replacement midway, leaving a mixed fleet. PodDisruptionBudgets that are too strict prevent voluntary drains; too loose, and an upgrade evicts every replica of a stateful service at once. Autoscalers reacting to pending pods may also fight the upgrade surge logic, provisioning nodes that are immediately cordoned.</p>
+<p>Rules: if one resource dimension strands more than \(30\%\) of another, then change pod shape or co-schedule complementary work before buying nodes. If gang jobs exceed \(25\%\) of GPU hours, then reserve a dedicated pool with queue-based admission. If AZ loss leaves capacity below peak demand, then either accept documented queueing delay or spread pools deliberately, not accidentally. If auto-mode restrictions block required drivers, DaemonSets or topology controls, then run that pool in standard mode while keeping stateless services automatic. If upgrade surge plus one node failure breaches capacity, then raise surge headroom or schedule upgrades off-peak.</p>
+<p>Cost comparison needs the same resource-vector honesty. If auto-provisioned GPU nodes carry a hypothetical \(12\%\) premium but raise GPU utilisation from \(70\%\) to \(85\%\) through better shape matching, effective cost per used GPU-hour falls despite the premium: \(1.12/0.85\approx1.32\) versus \(1/0.70\approx1.43\) in normalised units. If utilisation only reaches \(75\%\), the premium loses. Measure utilisation per resource dimension over full pipeline cycles, including idle gaps between bursts, because peak-hour snapshots flatter every provisioning model. Scale-to-zero pools help only if node provisioning latency, often several minutes for GPU nodes with driver setup, fits inside the burst deadline.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/eks/latest/userguide/automode.html">Amazon EKS Auto Mode</a></li>
+<li><a href="https://cloud.google.com/kubernetes-engine/docs/concepts/autopilot-overview">GKE Autopilot overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Auto tiers: EKS Auto Mode, GKE Autopilot, AKS Automatic — provider owns nodes + core add-ons.</li>
@@ -594,7 +625,7 @@
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0423-cloud-service-mapping-fluency-aws-gcp-azure-equivalents-table.html'>&larr; Cloud service-mapping fluency: AWS ↔ GCP ↔ Azure equivalents table</a><a class='next' href='0425-serverless-containers-compared-ecs-fargate-vs-cloud-run-vs-container-apps.html'>Serverless containers compared: ECS/Fargate vs Cloud Run vs Container Apps &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

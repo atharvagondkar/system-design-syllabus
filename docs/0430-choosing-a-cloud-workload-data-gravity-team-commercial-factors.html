@@ -4,6 +4,9 @@
 <title>Choosing a cloud: workload, data gravity, team, commercial factors · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="choosing-a-cloud-workload-data-gravity-team-commercial-factors">Choosing a cloud: workload, data gravity, team, commercial factors</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Choosing a cloud: workload, data gravity, team, commercial factors</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,660 words · ~8 min read</div><article><h1 id="choosing-a-cloud-workload-data-gravity-team-commercial-factors">Choosing a cloud: workload, data gravity, team, commercial factors</h1>
 <blockquote>18.1 Service mapping &amp; compute across clouds · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Choosing a cloud is a multi-factor decision — workload fit, data gravity, team skills, commercial terms, regulatory constraints and exit cost — made per workload or per estate, not a brand preference. The output should be a scored decision with named deal-breakers, not a feature checklist tally.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">workload, data gravity, team,</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">commercial factors</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |           commercial factors           |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Clouds are more alike than their marketing and more different than their service tables. The deciding factors are usually boring: where the data already lives, which identity system the company runs, what discounts are already committed, and which specific service (a database, an AI model, a GPU fleet) the architecture truly depends on.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +596,21 @@ gravity_check: if analytics scans 500 TB/month beside the data, co-locate comput
 <p><strong>Q: The CFO wants the cheapest. Response?</strong> A: Three-year TCO with discounts, egress, migration, team and risk; cheapest list price rarely survives contact with data gravity.</p>
 <p><strong>Q: Startup vs enterprise choice?</strong> A: Startups optimise speed/credits/hiring; enterprises optimise governance, agreements and integration with existing identity/estate.</p>
 <p><strong>Q: Revisit cadence?</strong> A: At commitment renewals and when a deal-breaker changes (new region, model, regulation) — not continuously.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Consider a hospital imaging group as the second decision case, unlike the fintech above. It holds \(2.4\) PB of studies, adds \(60\) TB monthly, and wants AI triage models plus researcher analytics. Inference needs only the newest studies, roughly \(2\) TB hot, while research queries scan cold archives. The naive comparison prices GPU instances across clouds; the binding constraints are archive egress, medical-device certification of the viewing stack, and whether de-identification pipelines satisfy the relevant health-data rules in each region.</p>
+<p>Data gravity can be priced as an annual tax on separation:</p>
+<div class="math-display">\[C_{\text{gravity}}=V_{\text{moved}}\cdot r_{\text{egress}}+Q\cdot C_{\text{remote scan}}+C_{\text{dual-run}}\]</div>
+<p>If researchers move \(150\) TB/month out of the archive cloud for analysis elsewhere at an illustrative USD 0.05/GB, egress alone is about USD 7,500/month, or USD 90,000/year. Sensitivity is linear and unforgiving: doubling research activity doubles the tax, while co-locating analytics beside the archive converts it into internal scan costs that are usually far lower. Conversely, moving the \(2.4\) PB archive itself at \(5\) Gbps effective throughput takes \(2.4\times10^{15}\times8/5\times10^9\approx3.84\times10^6\) seconds, about \(44\) days of perfect transfer, and egress fees at the same illustrative rate approach USD 120,000. Archive location is therefore a multi-year commitment, whatever the contract says.</p>
+<p>Commitment risk deserves expected-value treatment. Suppose a three-year committed-spend agreement saves \(25\%\) on a forecast USD 4 million annual bill, but there is a \(30\%\) chance a merger or service closure cuts usage by half in year two. Expected shortfall waste can erase the discount: in the bad branch, paying for unused commitment at roughly USD 1 million/year for two years, weighted by \(0.3\), is USD 600,000 of expected waste against headline savings of USD 3 million over three years. The agreement may still win, but only after this arithmetic, and with ramp clauses, service-scope flexibility and true-down rights negotiated while leverage exists.</p>
+<p>Team factors are similarly quantifiable. If the group employs four platform engineers fluent in one cloud and none in another, hiring or retraining delay of six months on a programme worth USD 200,000/month in clinical throughput dwarfs a \(10\%\) instance price gap. Support quality shows up during the first severity-one incident, not in a spreadsheet; reference calls with similar regulated customers are evidence, while roadmap promises are not.</p>
+<p>Rules: if annual egress tax exceeds \(15\%\) of the compute saving from another cloud, then co-locate compute with the archive. If archive transfer time exceeds the migration window, then treat the incumbent location as fixed and optimise around it. If commitment savings depend on usage forecasts beyond \(18\) months, then demand ramp and flexibility clauses or shorten the term. If a required model, GPU type or certification is unavailable in the required region, then eliminate that cloud regardless of score. If team fluency differs by more than one senior engineer equivalent, then price hiring delay into total cost explicitly.</p>
+<p>Exit cost should be rehearsed, not merely estimated. Exporting a representative dataset, restoring it into a second cloud's managed database, and timing the exercise converts lock-in anxiety into a measured number: if restore takes \(9\) hours and egress costs USD 4,000 for the sample scaled to production, the board can judge whether portability layers are worth their ongoing complexity. Repeat the drill annually, because data volume growth silently lengthens exit time. A cloud choice with a tested, affordable exit is strategically different from one whose exit is theoretical, even if daily operations look identical.</p>
+<p>Negotiating leverage peaks before signature and decays afterwards, so contract terms are architecture. Price-protection clauses, egress fee caps, termination assistance and data-return formats negotiated now are worth more than equivalent discounts, because they preserve options when strategy changes. Involve procurement and legal while the technical evaluation still has two credible finalists; once a winner is announced internally, leverage evaporates. Document which terms were secured and which were refused, since refused terms are evidence about how the relationship will behave under stress.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/whitepapers/latest/overview-aws-cloud-adoption-framework/welcome.html">AWS Cloud Adoption Framework</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/overview">Microsoft Cloud Adoption Framework</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Deal-breakers → hinge services → 3-year economics → team/operability.</li>
@@ -595,7 +627,7 @@ gravity_check: if analytics scans 500 TB/month beside the data, co-locate comput
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0429-container-registries-image-supply-chain-and-signing-per-cloud.html'>&larr; Container registries, image supply chain and signing per cloud</a><a class='next' href='0431-landing-zones-and-account-project-subscription-hierarchy-design.html'>Landing zones and account/project/subscription hierarchy design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

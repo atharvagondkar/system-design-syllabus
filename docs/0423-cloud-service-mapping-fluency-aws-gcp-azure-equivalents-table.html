@@ -4,6 +4,9 @@
 <title>Cloud service-mapping fluency: AWS ↔ GCP ↔ Azure equivalents table · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cloud-service-mapping-fluency-aws-gcp-azure-equivalents-table">Cloud service-mapping fluency: AWS ↔ GCP ↔ Azure equivalents table</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Cloud service-mapping fluency: AWS ↔ GCP ↔ Azure equivalents table</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,777 words · ~9 min read</div><article><h1 id="cloud-service-mapping-fluency-aws-gcp-azure-equivalents-table">Cloud service-mapping fluency: AWS ↔ GCP ↔ Azure equivalents table</h1>
 <blockquote>18.1 Service mapping &amp; compute across clouds · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Cloud service-mapping fluency is the ability to translate an architecture between AWS, GCP and Azure service-by-service while naming where the apparent equivalents differ in semantics, limits or pricing model enough to change the design. It is a translation skill with a false-friends list, not a memorised catalogue.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">AWS &lt;-&gt; GCP &lt;-&gt; Azure equivalents</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">table</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |                 table                  |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Think of three dialects for the same grammar: compute, storage, data, messaging, networking, identity, observability. Most sentences translate word-for-word; the exam — and the migration — is decided by the words that do not: DynamoDB is not Cosmos DB is not Firestore, Spanner has no true AWS/Azure twin, and Azure's subscription/resource-group model reshapes governance compared with AWS accounts or GCP projects.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -588,6 +605,20 @@
 <p><strong>Q: How do you keep mapping knowledge current?</strong> A: Anchor on categories and deltas, verify limits/pricing at design time; names churn yearly, semantics churn slowly.</p>
 <p><strong>Q: When does mapping fluency mislead?</strong> A: When it forces a lift-and-shift shape onto a cloud whose native primitive (BigQuery, Cosmos, DynamoDB streams) would simplify the design.</p>
 <p><strong>Q: Estimate migration effort from the table?</strong> A: Stateless tiers translate in days; data services with different consistency/partitioning dominate — budget by stateful rows, not service count.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A sharper translation exercise is an order-event platform moving from AWS to GCP, distinct from the DynamoDB example above. Assume \(12{,}000\) events/s, each \(1.5\) KB, retained for seven days, with per-order ordering and replay for fraud models. Ingest volume is \(18\) MB/s, or about \(1.56\) TB/day before replication and indexing. On AWS this might be Kinesis shards plus S3 and Athena; on GCP, Pub/Sub plus BigQuery; on Azure, Event Hubs plus Fabric or Synapse. The names align neatly in a table, yet ordering, replay and scan pricing pull the design apart.</p>
+<p>Capacity translation starts from the unit each service meters:</p>
+<div class="math-display">\[U=\left\lceil\frac{\lambda}{\lambda_{\text{unit}}}\right\rceil,\qquad C_{\text{scan}}=Q\cdot D_{\text{scanned}}\cdot r_{\text{scan}}\]</div>
+<p>If a hypothetical shard or throughput unit absorbs \(1{,}000\) events/s, ingest needs at least \(12\) units, and \(18\) after \(50\%\) burst headroom. Ordering is the semantic trap: partition-key ordering preserves sequence per order, while a global FIFO assumption would serialise unrelated orders and collapse throughput. Sensitivity runs through analytics rather than ingest. Suppose fraud queries scan \(40\) TB/day after partition pruning; at an illustrative USD 5 per TB scanned, that is USD 200/day. If analysts forget date filters and scan historical tables totalling \(300\) TB, one careless query costs about USD 1,500. Provisioned warehouse capacity would smooth that spike into a fixed hourly bill, which may be preferable for finance even when average cost is higher.</p>
+<p>Identity translation has similar hidden multipliers. A policy granting read access to one bucket prefix does not map cleanly onto dataset-level grants, column-level security and row filters; the translated design may need separate datasets per tenant class. Networking differs too: a single global VPC can make multi-region ingest look free of routing work, while regional VPCs force explicit transit design, yet data-residency rules may still forbid the global topology that the network permits. Encryption keys, audit log retention and support escalation paths are also part of equivalence, because a regulator asks about those, not about service names.</p>
+<p>Edge cases appear during cutover rather than steady state. Dual-writing events to both clouds doubles egress if producers sit in the old cloud: \(1.56\) TB/day at an illustrative USD 0.05/GB is roughly USD 78/day, small beside engineering time, but replaying a \(90\)-day backfill of \(140\) TB costs about USD 7,000 and, at \(2\) Gbps effective throughput, takes \(6.5\) days. Clock skew and duplicate delivery during dual-write can corrupt per-order sequences unless event IDs and sequence numbers are carried end to end. A mapping table that omits these migration mechanics understates the project.</p>
+<p>Decision rules: if ordering is required only per key, then choose partition-key streaming and reject global FIFO designs. If scan volume varies by more than \(5\times\) between quiet and peak days, then compare on-demand scanning against provisioned capacity using p95 query days, not averages. If a service has no counterpart for a relied-upon feature such as sessions or transactions, then redesign that component explicitly instead of emulating it with glue. If dual-write egress plus backfill time exceeds the cutover window, then move producers first or stage data through regional storage. If residency forbids global replication, then treat global-network convenience as irrelevant.</p>
+<p>A translation scorecard should record, for every mapped row, the metering unit, the consistency model, the failure semantics and the quota that binds first. Those four fields predict migration pain better than feature lists. In this event platform, metering moved from shard-hours and scanned bytes to message operations and scanned bytes, consistency moved from per-shard sequence to per-key ordering with at-least-once delivery, and the first binding quota was subscriber throughput during replay rather than ingest. Replaying seven days of events, about \(10.9\) TB, into a rebuilt fraud model must not throttle live subscribers; separate replay subscriptions with their own quotas are a design requirement that no service-name table reveals.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cloud.google.com/free/docs/aws-azure-gcp-service-comparison">Google Cloud service comparison</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/architecture/aws-professional/services">Azure for AWS professionals</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Account ≈ project ≈ subscription; resource groups are Azure-only lifecycle units.</li>
@@ -604,7 +635,7 @@
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0422-case-design-a-coding-agent-harness-sandbox-tools-memory-approvals.html'>&larr; Case: design a coding-agent harness (sandbox, tools, memory, approvals)</a><a class='next' href='0424-managed-kubernetes-compared-eks-vs-gke-vs-aks-auto-mode-autopilot-automatic.html'>Managed Kubernetes compared: EKS vs GKE vs AKS (+ Auto Mode/Autopilot/Automatic) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

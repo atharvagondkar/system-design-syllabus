@@ -4,6 +4,9 @@
 <title>Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,23 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="object-storage-and-lakehouse-per-cloud-s3-vs-gcs-vs-blob-adls-table-formats">Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,728 words · ~9 min read</div><article><h1 id="object-storage-and-lakehouse-per-cloud-s3-vs-gcs-vs-blob-adls-table-formats">Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats</h1>
 <blockquote>18.3 Data, messaging &amp; edge per cloud · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Object storage — S3, Cloud Storage (GCS), Azure Blob/ADLS Gen2 — is the durable, cheap foundation for data lakes, backups, artifacts and static content. Lakehouse table formats (Apache Iceberg, Delta Lake, Hudi) layer transactions, schema evolution and time travel over Parquet files in object storage, queried by engines like Athena, BigQuery, Spark, Trino and Fabric/Synapse.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">S3 vs GCS vs Blob/ADLS + table formats</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -545,7 +559,7 @@
            | S3 vs GCS vs Blob/ADLS + table formats |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Object storage inverts database economics: storage is nearly free and infinitely scalable, compute is rented per query. The table format is what makes a pile of files behave like a database table — atomic commits, partition pruning and safe concurrent writers — without moving data into a proprietary warehouse.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -562,7 +576,7 @@
 storage_cost ≈ GB_months × class_rate      (archive ≈ 1/20th of standard, retrieval priced separately)</code></pre>
 <p>Ingestion patterns shape the lake: batch file drops with manifest checks, streaming micro-batches committing every few minutes, and CDC streams applying upserts/deletes through the table format. Each needs schema contracts — producers version their schemas, consumers tolerate additive change, breaking change ships as a new table version. Data-quality expectations (row counts, null rates, referential checks) run on every commit and quarantine failing partitions instead of poisoning downstream dashboards. Lineage from source to dashboard, captured by the catalog, turns 'why is this number wrong' from archaeology into a lookup.</p>
 <h2 id="worked-example">Worked example</h2>
-<p>Hypothetical clickstream lake: 2 TB/day raw JSON → Parquet/Iceberg partitioned by date/hour, ~300 GB/day compressed. Retention: hot 90 days (~27 TB), infrequent 1 year, archive beyond. Queries: Athena/BigQuery on-demand scanning pruned partitions — a daily aggregation touching 300 GB costs roughly $1.50 at $5/TB (hypothetical list) versus a provisioned warehouse cluster idling. Streaming ingest via Kinesis/Dataflow/Event Hubs into Iceberg with 5-minute commits; compaction hourly; schema evolution handled by format, with contract tests on producers. The design review focuses on partition cardinality (hourly = 8,760 partitions/year, fine; per-user partitioning would explode metadata).</p>
+<p>Hypothetical clickstream lake: 2 TB/day raw JSON → Parquet/Iceberg partitioned by date/hour, ~300 GB/day compressed. Retention: hot 90 days (~27 TB), infrequent 1 year, archive beyond. Queries: Athena/BigQuery on-demand scanning pruned partitions — a daily aggregation touching 300 GB costs roughly \(1.50 at\)5/TB (hypothetical list) versus a provisioned warehouse cluster idling. Streaming ingest via Kinesis/Dataflow/Event Hubs into Iceberg with 5-minute commits; compaction hourly; schema evolution handled by format, with contract tests on producers. The design review focuses on partition cardinality (hourly = 8,760 partitions/year, fine; per-user partitioning would explode metadata).</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>S3</th><th>GCS</th><th>Blob / ADLS Gen2</th></tr></thead><tbody>
 <tr><td>Namespace</td><td>Flat (+ S3 Express directory buckets)</td><td>Flat (+ hierarchical namespace option)</td><td>Flat Blob; hierarchical ADLS</td></tr>
@@ -579,6 +593,28 @@ storage_cost ≈ GB_months × class_rate      (archive ≈ 1/20th of standard, r
 <p><strong>Q: GDPR deletion in a lake?</strong> A: Partition/bucket by subject where feasible, delete files via format-level deletes plus compaction to physically purge, crypto-shredding for archive tiers.</p>
 <p><strong>Q: Consistency for concurrent writers?</strong> A: Optimistic concurrency on metadata commits; partition writers by key range to reduce conflicts; test conflict retry behaviour.</p>
 <p><strong>Q: Cost control?</strong> A: Lifecycle tiers, compaction, partition pruning, query result caching, per-team scan budgets and alerts.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="file-size-is-the-hidden-query-plan-input">File size is the hidden query-plan input</h3>
+<p>Object storage charges per request and engines pay per file opened, so total scan time for a table is roughly</p>
+<div class="math-display">\[T_{scan} \approx \frac{B}{\text{aggregate bandwidth}} + N_{files} \times t_{open} + T_{metadata}\]</div>
+<p>With \(t_{open}\) around \(5\)–\(20\) ms of listing, footer reads, and scheduling per Parquet file, a \(10\) TB table stored as \(100\) MB files (\(100{,}000\) files) spends far longer opening files than reading bytes, while the same table at \(512\) MB files (\(20{,}000\) files) parallelises cleanly. Iceberg, Delta, and Hudi metadata (manifests, transaction logs) prune which files a query touches, but pruning quality depends on partition and clustering alignment with filters; a filter on an unclustered column still opens every file in the pruned partitions. Compaction is therefore not housekeeping: it directly sets \(N_{files}\), and its cost must be compared against repeated query savings. Lifecycle tiering has a similar break-even: archive classes cut storage price by an order of magnitude but add retrieval fees and latency, so data accessed even monthly can cost more archived than infrequent-access.</p>
+<h3 id="second-example-insurance-document-lake">Second example: insurance document lake</h3>
+<p>Consider a hypothetical insurer landing \(4\) million scanned claim documents per month, averaging \(2\) MB PDFs (\(8\) TB/month), plus extracted text in Iceberg partitioned by claim month and region. Raw PDFs belong in S3/GCS/Blob with lifecycle to infrequent access after \(180\) days and archive after \(2\) years; at hypothetical standard pricing of USD 0.023 per GB-month, one month's cohort costs about USD 184/month hot versus roughly USD 8/month in deep archive, but a regulator-driven retrieval of \(500{,}000\) documents (\(1\) TB) from archive incurs per-request and per-GB retrieval charges plus hours of latency. Sensitivity: if average document size doubles to \(4\) MB through higher-resolution scans, storage doubles while request counts stay flat, favouring aggressive tiering; if instead document count doubles at the same size, request and listing costs dominate and prefix design plus inventory reports matter more than tier choice. The extracted-text table, at \(30\) KB per document compressed to about \(8\) KB, is only \(32\) GB/month, so analysts scan text cheaply and fetch PDFs by key only for the handful of claims they inspect — the claim-check pattern applied to a lake.</p>
+<h3 id="failure-modes-beyond-the-swamp">Failure modes beyond the swamp</h3>
+<p>Object Lock and retention policies that protect against ransomware also block legitimate GDPR erasure until retention expires, a legal conflict to resolve before enabling them. Pre-signed URLs leak through logs and referrer headers, granting bearer access until expiry. Iceberg snapshot expiry run too aggressively deletes files still referenced by a long-running query or a time-travel audit. Cross-region replication of a lake doubles storage and can replicate deletions or corruption faithfully. Finally, small-file compaction competing with ingest for the same compute quota can fall behind during peak, after which query latency degrades gradually and is misdiagnosed as engine slowness.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If median Parquet file size is under \(64\) MB in a queried table, then schedule compaction before tuning queries or buying bigger engines.</li>
+<li>If a dataset is read less than once per quarter and retrieval latency of hours is acceptable, then archive it; if reads are monthly, keep infrequent-access.</li>
+<li>If legal erasure duties exist, then set retention locks shorter than the erasure deadline or use crypto-shredding per subject.</li>
+<li>If compute and data sit in different regions, then move compute first; egress on repeated scans dwarfs storage savings.</li>
+</ul>
+<p>Request pricing quietly shapes prefix and partitioning choices at scale. Listing a bucket with hundreds of millions of objects to find yesterday's data is slow and billed per request, whereas inventory reports and table-format metadata answer the same question from a manifest. Partitioning by date first, then by a low-cardinality dimension such as region, keeps both listing and pruning efficient; partitioning by a high-cardinality identifier first fragments data into millions of prefixes and defeats compaction. Design prefixes for the queries and lifecycle rules you actually run, because repartitioning a petabyte lake later is a migration project, not a settings change.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html">Amazon S3 storage classes</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-introduction">Azure Data Lake Storage introduction</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>S3/GCS/Blob: 11-nines durability design, strong consistency, lifecycle tiers.</li>
@@ -594,7 +630,7 @@ storage_cost ≈ GB_months × class_rate      (archive ≈ 1/20th of standard, r
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0439-managed-relational-nosql-per-cloud-rds-aurora-dynamodb-vs-cloud-sql-alloydb-span.html'>&larr; Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB</a><a class='next' href='0441-analytics-warehouse-per-cloud-redshift-athena-vs-bigquery-vs-synapse-fabric.html'>Analytics/warehouse per cloud: Redshift/Athena vs BigQuery vs Synapse/Fabric &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#file-size-is-the-hidden-query-plan-input'>File size is the hidden query-plan input</a><a class='toc-3' href='#second-example-insurance-document-lake'>Second example: insurance document lake</a><a class='toc-3' href='#failure-modes-beyond-the-swamp'>Failure modes beyond the swamp</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

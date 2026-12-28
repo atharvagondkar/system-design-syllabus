@@ -4,6 +4,9 @@
 <title>Container registries, image supply chain and signing per cloud · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="container-registries-image-supply-chain-and-signing-per-cloud">Container registries, image supply chain and signing per cloud</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Container registries, image supply chain and signing per cloud</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,670 words · ~8 min read</div><article><h1 id="container-registries-image-supply-chain-and-signing-per-cloud">Container registries, image supply chain and signing per cloud</h1>
 <blockquote>18.1 Service mapping &amp; compute across clouds · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Container registries — Amazon ECR, Google Artifact Registry, Azure Container Registry (ACR) — store, scan, sign and distribute container images (and increasingly Helm charts, language packages, ML models as OCI artifacts). The supply-chain layer around them proves an image was built by your pipeline from known source and is safe to run.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Container registries, image supply</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">chain and signing per cloud</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |      chain and signing per cloud       |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>The registry is the border crossing between build and run. Everything deployed should pass through it with identity papers: a digest (immutable content hash), a signature, an SBOM and a vulnerability scan. Tags are nicknames; digests are identities.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -581,6 +598,21 @@ gate = signature_valid AND provenance_matches_repo AND scan_age &lt; 24h AND no_
 <p><strong>Q: Keyless signing — why trust it?</strong> A: Short-lived certificates bound to CI OIDC identity, transparency log (Rekor) records signatures; policy checks identity claims, not long-lived keys.</p>
 <p><strong>Q: Registry region outage?</strong> A: Geo-replication plus node image caches; deploys pause, running workloads unaffected; multi-region pull endpoints in manifests.</p>
 <p><strong>Q: SLSA levels in practice?</strong> A: Aim for provenance generated by the build platform (L2/L3-style) with verified source and isolated builders; the attestation is only useful if admission checks it.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A second scenario stresses distribution rather than storage: a flash-sale scale-out where \(4{,}000\) fresh nodes start within \(10\) minutes and each pulls a \(1.2\) GB image, of which \(900\) MB is a shared base layer and \(300\) MB is application-specific. Naive pulling moves \(4{,}000\times1.2\text{ GB}=4.8\) TB. Spread over \(600\) seconds that requires \(8\) GB/s, or \(64\) Gbps, of registry egress sustained, before retries. If the registry or its network path delivers \(20\) Gbps, image pull alone stretches scale-out to about \(32\) minutes, and the sale is over before capacity arrives.</p>
+<p>Layer sharing and caching change the numerator:</p>
+<div class="math-display">\[B_{\text{pull}}=N\left[(1-h_{\text{base}})L_{\text{base}}+(1-h_{\text{app}})L_{\text{app}}\right]\]</div>
+<p>With a node-local or peer-to-peer cache achieving \(h_{\text{base}}=0.95\) and \(h_{\text{app}}=0.5\), transferred bytes fall to \(4{,}000\times(45+150)\text{ MB}=780\) GB, a \(6.2\times\) reduction. Sensitivity to image hygiene is direct: removing \(400\) MB of build tools and test data from the application layer cuts uncached pull volume by a third and also shrinks scan time and attack surface. Pre-pulling images to node pools during quiet hours converts the problem into a forecasting exercise; the cost is storing images on nodes that may never run them, plus invalidation discipline when a vulnerable digest must be evicted from every cache, not just the registry.</p>
+<p>Scanning has its own queueing behaviour. Suppose \(300\) services deploy \(40\) times daily and each scan takes \(6\) minutes of scanner capacity. Daily scan load is \(240\) scanner-minutes, trivial. But a base-image CVE disclosure triggers rescans of \(12{,}000\) stored digests; at \(6\) minutes each that is \(1{,}200\) scanner-hours, so prioritisation by whether a digest is actually running in production is essential. Rescanning everything uniformly delays the answer to the only urgent question, which running workloads are exposed. SBOM indexing answers that from metadata in minutes, reserving deep rescans for affected images.</p>
+<p>Admission verification can become an availability dependency. If every pod start checks signature and provenance against a remote service with \(99.9\%\) availability, a registry-side outage blocks recovery during an unrelated incident. Caching verification results by digest on nodes, with short TTLs and fail-closed behaviour for new digests but fail-open for already-verified running digests, balances supply-chain integrity against recovery. Break-glass paths must be logged and time-boxed, or they become the permanent bypass.</p>
+<p>Rules: if projected pull bandwidth exceeds half the registry egress capacity, then deploy peer caching, pre-pull, or regional replicas before the event. If application layers exceed \(500\) MB, then audit image contents before buying bandwidth. If a CVE affects a base layer, then query SBOMs for running digests first and rescan in exposure order. If admission verification is on the pod-start path, then cache by digest and define outage behaviour explicitly. If caches hold revoked digests, then eviction must propagate as fast as deployment itself.</p>
+<p>Registry cost itself is rarely the issue; failed deploys are. If \(40\) deploys/day each roll to \(200\) nodes and image pull failure rate is \(0.5\%\) per node, expect about \(40\) failed pulls daily, each adding retry delay and occasionally wedging a rollout. Digest-pinned references plus pre-pull verification in staging catch corrupt or missing layers before production. Garbage collection needs the same care: deleting untagged layers that a rollback digest still references converts a routine rollback into an outage. Retention should be computed from deployment records and rollback windows, then audited, rather than from tag age alone.</p>
+<p>Signing key and identity design deserve the same rigour as scanning. Keyless signing binds signatures to the CI workflow identity, so policy should pin the repository, workflow path and branch or environment that may sign production images. A signature from a developer's laptop workflow, however valid cryptographically, must not satisfy admission. Rotate and revoke by identity rather than by key where possible, and log every admission rejection; a sudden rise in rejections often signals pipeline misconfiguration before it signals attack, and either way it needs an owner.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AmazonECR/latest/userguide/what-is-ecr.html">What is Amazon ECR</a></li>
+<li><a href="https://cloud.google.com/artifact-registry/docs/overview">Artifact Registry overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Digests are identity; tags are labels. Promote digests, never rebuild per environment.</li>
@@ -597,7 +629,7 @@ gate = signature_valid AND provenance_matches_repo AND scan_age &lt; 24h AND no_
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0428-batch-and-hpc-style-compute-per-cloud.html'>&larr; Batch and HPC-style compute per cloud</a><a class='next' href='0430-choosing-a-cloud-workload-data-gravity-team-commercial-factors.html'>Choosing a cloud: workload, data gravity, team, commercial factors &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

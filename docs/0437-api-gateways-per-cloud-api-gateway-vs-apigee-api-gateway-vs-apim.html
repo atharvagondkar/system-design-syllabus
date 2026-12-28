@@ -4,6 +4,9 @@
 <title>API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="api-gateways-per-cloud-api-gateway-vs-apigee-api-gateway-vs-apim">API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,639 words · ~8 min read</div><article><h1 id="api-gateways-per-cloud-api-gateway-vs-apigee-api-gateway-vs-apim">API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>API gateways are the managed front door for APIs: routing, authentication, rate limiting, quotas, request transformation, versioning and analytics. AWS API Gateway, GCP Apigee (and the lighter API Gateway), and Azure API Management (APIM) differ in depth: Apigee and APIM are full API-management platforms with developer portals and productisation; AWS API Gateway is a leaner request router tightly bound to Lambda and AWS services.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">API Gateway vs Apigee/API Gateway vs</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">APIM</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |                  APIM                  |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A gateway earns its place when many consumers, partners or products share APIs and need keys, quotas, plans and observability in one place. For a single internal service behind a load balancer, a gateway can be pure overhead — latency, cost per request, and another config surface.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -561,7 +578,7 @@
 added_latency ≈ 1–10 ms typical (hypothetical), more with transformation/authorizer calls</code></pre>
 <p>Governance scales with the catalogue: API design standards (naming, errors, pagination, idempotency keys) enforced by linting OpenAPI specs in CI, gateway policies templated per environment, and lifecycle states (preview, GA, deprecated, retired) visible in the portal with consumer notifications. Analytics per consumer — latency, error rate, quota headroom — turn support conversations from anecdotes into data, and identify the partners who need migration help before a version sunset becomes an incident.</p>
 <h2 id="worked-example">Worked example</h2>
-<p>Hypothetical partner API: 200 partners, tiered quotas (free 10k/day, paid 1M/day), OAuth2 client credentials, versioned v1/v2, SLA 99.9%. Gateway provides API products per tier, quota counters, spike arrest per partner, JWT validation, request logging to analytics, and a developer portal for self-service keys. Backend services stay private; gateway is the only ingress. Cost check: 300M requests/month at API-Gateway-REST-like pricing (~$3.50/million) ≈ $1,050/month plus caching — acceptable against partner revenue, but the same traffic internal-only would justify HTTP APIs or plain ALB at a fraction. The gateway decision is a product decision, not just a routing one.</p>
+<p>Hypothetical partner API: 200 partners, tiered quotas (free 10k/day, paid 1M/day), OAuth2 client credentials, versioned v1/v2, SLA 99.9%. Gateway provides API products per tier, quota counters, spike arrest per partner, JWT validation, request logging to analytics, and a developer portal for self-service keys. Backend services stay private; gateway is the only ingress. Cost check: 300M requests/month at API-Gateway-REST-like pricing (~\(3.50/million) ≈\)1,050/month plus caching — acceptable against partner revenue, but the same traffic internal-only would justify HTTP APIs or plain ALB at a fraction. The gateway decision is a product decision, not just a routing one.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Dimension</th><th>AWS API Gateway</th><th>Apigee / GCP API Gateway</th><th>Azure APIM</th></tr></thead><tbody>
 <tr><td>Positioning</td><td>Lean router + usage plans</td><td>Full API management / lightweight</td><td>Full API management</td></tr>
@@ -578,6 +595,28 @@ added_latency ≈ 1–10 ms typical (hypothetical), more with transformation/aut
 <p><strong>Q: Long-running operations?</strong> A: Async pattern — 202 + status polling/webhooks; gateway timeouts make synchronous long calls fragile.</p>
 <p><strong>Q: Multi-region APIs?</strong> A: APIM multi-region gateways, Apigee multi-region, AWS regional APIs behind Route 53/CloudFront; quota counters and key replication are the hard part.</p>
 <p><strong>Q: Versioning strategy?</strong> A: URI version for breaking changes, additive evolution otherwise, sunset headers and usage analytics before retiring versions.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="token-buckets-quotas-and-what-a-429-really-costs">Token buckets, quotas, and what a 429 really costs</h3>
+<p>Most gateway throttles (API Gateway usage plans, Apigee SpikeArrest/Quota, APIM rate-limit policies) reduce to a token bucket: tokens refill at rate \(r\), bucket depth \(b\) absorbs bursts, and a request is admitted only when a token is available. Over any window \(t\), admitted requests are bounded by</p>
+<div class="math-display">\[N(t) \le b + r t, \qquad T_{recover}=\frac{b_{spent}}{r}\]</div>
+<p>so a client that spends its whole burst allowance must wait \(b/r\) seconds to regain full burst capacity, regardless of how the vendor dashboard labels the limit. Quotas differ mechanically: a daily quota is a counter with a reset boundary, which invites boundary gaming — a client can fire \(2Q\) requests across midnight while never violating either day's \(Q\). The gateway's own overhead also compounds with authoriser design: a remote JWT introspection or Lambda authoriser call adds its latency serially to every request unless results are cached for the token lifetime, and cache TTL then becomes a revocation delay you have implicitly accepted.</p>
+<h3 id="second-example-connected-device-telemetry-api">Second example: connected-device telemetry API</h3>
+<p>Suppose a hypothetical appliance fleet of \(400{,}000\) devices each posts telemetry every \(60\) seconds through APIM or Apigee, averaging \(6{,}667\) requests per second, but firmware synchronises posts to the top of the minute, compressing arrivals into a \(5\)-second window: instantaneous rate becomes \(80{,}000\) rps, twelve times the mean. A per-device bucket with \(r=1/60\) per second and \(b=3\) admits the burst pattern legitimately while capping a malfunctioning device at three rapid retries; the platform-level spike-arrest, however, must be sized for \(80\)k rps or the gateway itself rejects healthy traffic. Sensitivity: adding uniform jitter of \(\pm30\) seconds to device timers flattens arrivals toward the \(6.7\)k mean, cutting required gateway headroom roughly tenfold without changing daily volume (\(400{,}000 \times 1{,}440 \approx 576\) million requests/day). At a hypothetical USD 3.50 per million, that volume is about USD 2,016/day in per-request fees alone, which flips the decision toward a lightweight HTTP API, ALB-plus-authoriser, or direct MQTT ingestion; at one tenth the fleet size the same maths gives USD 202/day and full API management is easily justified.</p>
+<h3 id="failure-modes-worth-rehearsing">Failure modes worth rehearsing</h3>
+<p>Eventually consistent quota counters across gateway regions let a client exceed limits by spraying regions, so global quotas need either a single counting region or acceptance of \(k\)-fold overrun across \(k\) regions. Transformation policies that rewrite payloads break request signing and idempotency-key hashing downstream. Cached authoriser decisions outlive credential revocation. Finally, gateway retries layered over client retries multiply load: three attempts at each of two layers is nine backend calls for one user action during an outage, precisely when backends can least afford them.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If sustained volume exceeds roughly \(50\) million requests/day and consumers are internal, then price HTTP APIs or plain load balancing before buying management depth.</li>
+<li>If burst-to-mean ratio exceeds \(5\times\), then fix client jitter or bucket depth first; buying gateway capacity for synchronised timers wastes money.</li>
+<li>If revocation must take effect within \(60\) seconds, then cap authoriser cache TTL below that bound and accept the added latency.</li>
+<li>If a quota protects revenue rather than infrastructure, then use rolling windows instead of calendar resets to prevent boundary doubling.</li>
+</ul>
+<p>Versioning economics deserve the same rigour. Running v1 and v2 side by side doubles gateway configuration, authoriser rules, and quota accounting, while consumers migrate at their own pace; usage analytics per version turn sunset from an argument into a date. If v1 still carries \(8\%\) of traffic after two quarters, the remaining consumers are usually the least resourced partners, so migration help and a hard deadline with contractual notice work better than indefinite dual-running. Deprecation headers plus per-consumer dashboards make that conversation factual months before the deadline arrives.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/apigateway/latest/developerguide/welcome.html">AWS API Gateway developer guide</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/api-management/api-management-key-concepts">Azure API Management key concepts</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Apigee/APIM = API product platform; AWS API Gateway = lean router (REST vs HTTP APIs).</li>
@@ -593,7 +632,7 @@ added_latency ≈ 1–10 ms typical (hypothetical), more with transformation/aut
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0436-load-balancing-per-cloud-alb-nlb-vs-cloud-load-balancing-vs-azure-lb-app-gateway.html'>&larr; Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door</a><a class='next' href='0438-secrets-keys-and-certificates-per-cloud-kms-secrets-manager-vs-kms-secret-manage.html'>Secrets, keys and certificates per cloud: KMS/Secrets Manager vs KMS/Secret Manager vs Key Vault &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#token-buckets-quotas-and-what-a-429-really-costs'>Token buckets, quotas, and what a 429 really costs</a><a class='toc-3' href='#second-example-connected-device-telemetry-api'>Second example: connected-device telemetry API</a><a class='toc-3' href='#failure-modes-worth-rehearsing'>Failure modes worth rehearsing</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

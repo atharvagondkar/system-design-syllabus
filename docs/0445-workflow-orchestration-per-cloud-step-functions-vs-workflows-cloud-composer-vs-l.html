@@ -4,6 +4,9 @@
 <title>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-logic-apps-durable-functions">Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,702 words · ~9 min read</div><article><h1 id="workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-logic-apps-durable-functions">Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</h1>
 <blockquote>18.3 Data, messaging &amp; edge per cloud · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Workflow orchestration per cloud — Step Functions (AWS), Workflows + Cloud Composer/Airflow (GCP), Logic Apps + Durable Functions (Azure) — coordinates multi-step processes with state, retries, branching, human approvals and long waits, without hand-rolling state machines in application code.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Step Functions vs Workflows/Cloud</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Composer vs Logic Apps/Durable</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |     Composer vs Logic Apps/Durable     |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Any process that spans services and time — order fulfilment, document approval, data pipelines, agent tool chains — needs durable state and failure handling per step. Orchestrators provide that state machine as a managed service; the alternative is a database table, a poller and a growing pile of edge cases.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +596,29 @@ idempotency_key per step execution → safe retries after timeouts</code></pre>
 <p><strong>Q: Exactly-once step execution?</strong> A: Orchestrator guarantees state transitions; side effects need idempotency keys and dedupe in downstream services.</p>
 <p><strong>Q: Testing workflows?</strong> A: Unit-test step functions, mock service integrations (Step Functions local / test state API), contract-test compensations, chaos-test timeouts.</p>
 <p><strong>Q: Agent tool chains as workflows?</strong> A: Deterministic workflow shell with model-driven steps inside bounded states — approval and audit points stay in the orchestrator, not the prompt.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="retry-budgets-and-fan-out-cost-multiplication">Retry budgets and fan-out cost multiplication</h3>
+<p>Orchestrator retries (Step Functions, Workflows, Logic Apps, Durable Functions) follow exponential backoff, so worst-case time for a step with initial delay \(d\), multiplier \(m\), and \(n\) attempts is</p>
+<div class="math-display">\[T_{worst} = \sum_{i=0}^{n-1} d\,m^{i} + n \times T_{step}, \qquad E[\text{attempts}] = \frac{1}{1-p}\]</div>
+<p>for per-attempt failure probability \(p\). With \(p=0.2\), expected attempts are \(1.25\), but the tail matters: \(1\%\) of executions need four or more attempts, and those executions dominate support tickets. Fan-out multiplies both cost and failure probability: a Map/parallel branch over \(N\) items each succeeding with probability \(q\) succeeds entirely with probability \(q^N\), so \(N=1{,}000\) items at \(q=0.999\) gives only \(37\%\) clean runs; partial-failure handling is therefore the normal path, not an exception. Per-transition pricing compounds similarly: total transitions equal steps times items times retries, so a design that is cheap for one record becomes a line item at batch scale.</p>
+<h3 id="second-example-insurance-claims-intake">Second example: insurance claims intake</h3>
+<p>Suppose a hypothetical insurer processes \(8{,}000\) claims/day through a workflow: document classification, parallel checks (coverage, fraud score, repair-network lookup), human adjuster review for \(15\%\) of claims, and payment. Each claim averages \(18\) state transitions, giving \(144{,}000\) transitions/day; at a hypothetical USD 0.025 per thousand transitions that is USD 3.60/day, negligible beside adjuster time. The fan-out is inside classification: claims carry a median of \(6\) documents, so document-level steps run \(48{,}000\) times/day, and a \(1\%\) document-classification failure rate means about \(6\%\) of claims have at least one failed document needing a fallback path. Sensitivity: if a storm event multiplies claims tenfold to \(80{,}000\)/day for a week, transition cost rises to USD 36/day — still trivial — but human review at \(15\%\) becomes \(12{,}000\) tasks/day against adjuster capacity of \(2{,}000\), so the workflow must triage by claim value and auto-approve low-value claims under a threshold, or queue age explodes. The binding constraint is never the orchestrator; it is the scarcest downstream resource the workflow feeds.</p>
+<h3 id="where-orchestration-designs-rot">Where orchestration designs rot</h3>
+<p>Compensations that refund or release reservations fail themselves, leaving sagas stuck mid-rollback without an operator queue. Workflow definitions versioned in place strand long-running executions on semantics nobody remembers. Payload limits push teams to pass documents through state, hitting size caps only for the largest, most important cases. Timers for human tasks fire during weekends and escalate to empty queues. Callback tokens leaked into logs let anyone resume an approval step. Express/high-volume modes with at-least-once semantics quietly duplicate side effects that Standard mode would have prevented.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(q^N\) for a fan-out falls under \(0.9\), then design partial-success reconciliation as the primary path before launch.</li>
+<li>If human tasks exceed reviewer capacity at \(3\times\) normal volume, then add value-based auto-approval thresholds and queue-age alarms.</li>
+<li>If a step's side effect is not idempotent, then it gets an idempotency key and a dedupe store, regardless of orchestrator guarantees.</li>
+<li>If executions can outlive a deployment cycle, then version workflow definitions and test in-flight migration explicitly.</li>
+</ul>
+<p>Observability for workflows means business-level metrics, not only execution counts. Track cycle time per stage, queue age for human tasks, compensation rate, and the percentage of executions needing manual intervention, segmented by workflow version. A rising manual-intervention rate after a definition change is an early warning that automated paths are failing silently into operator queues. Export execution history to the log platform before console retention expires, because audit and dispute questions routinely arrive months after an execution finished, long past the window where the orchestrator console can answer them.</p>
+<p>Execution-history search by business key — claim number, order id, application reference — should be designed in from the start, because support teams think in those identifiers, not in execution ARNs or run ids.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/step-functions/latest/dg/welcome.html">AWS Step Functions developer guide</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/azure-functions/durable/durable-functions-overview">Azure Durable Functions overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Step Functions (Standard vs Express), Workflows/Composer, Logic Apps/Durable Functions.</li>
@@ -594,7 +634,7 @@ idempotency_key per step execution → safe retries after timeouts</code></pre>
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0444-caching-and-cdn-per-cloud-elasticache-cloudfront-vs-memorystore-cloud-cdn-vs-azu.html'>&larr; Caching and CDN per cloud: ElastiCache/CloudFront vs Memorystore/Cloud CDN vs Azure Managed Redis/Front Door CDN</a><a class='next' href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#retry-budgets-and-fan-out-cost-multiplication'>Retry budgets and fan-out cost multiplication</a><a class='toc-3' href='#second-example-insurance-claims-intake'>Second example: insurance claims intake</a><a class='toc-3' href='#where-orchestration-designs-rot'>Where orchestration designs rot</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

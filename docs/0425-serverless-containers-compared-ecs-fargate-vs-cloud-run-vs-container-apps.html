@@ -4,6 +4,9 @@
 <title>Serverless containers compared: ECS/Fargate vs Cloud Run vs Container Apps · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="serverless-containers-compared-ecs-fargate-vs-cloud-run-vs-container-apps">Serverless containers compared: ECS/Fargate vs Cloud Run vs Container Apps</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Serverless containers compared: ECS/Fargate vs Cloud Run vs Container Apps</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,699 words · ~8 min read</div><article><h1 id="serverless-containers-compared-ecs-fargate-vs-cloud-run-vs-container-apps">Serverless containers compared: ECS/Fargate vs Cloud Run vs Container Apps</h1>
 <blockquote>18.1 Service mapping &amp; compute across clouds · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Serverless containers run container images without managing nodes: ECS on Fargate (AWS), Cloud Run (GCP) and Azure Container Apps scale instances per request or load, bill for allocated CPU/memory while running, and can scale to zero. You keep the container packaging model; the platform owns placement, patching and scaling.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">ECS/Fargate vs Cloud Run vs Container</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Apps</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |                  Apps                  |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>It is the middle rung between functions and Kubernetes: arbitrary binaries, long requests and background workers, without node pools or cluster upgrades. The trade is a narrower feature surface — no DaemonSets, limited networking control, platform-specific scaling semantics.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +596,20 @@ cost ≈ instances × (vCPU × rate_cpu + GB × rate_mem) × seconds_running</co
 <p><strong>Q: Database connections at scale?</strong> A: Cap pool per instance (e.g. 5), compute max instances × pool vs DB limit, add a proxy (RDS Proxy, Cloud SQL connector, PgBouncer) when the product exceeds it.</p>
 <p><strong>Q: Blue/green deploys?</strong> A: Revisions with traffic weights (Cloud Run, Container Apps); ECS via CodeDeploy blue/green with ALB target groups.</p>
 <p><strong>Q: When is Fargate the wrong pick despite AWS?</strong> A: Spiky low-volume HTTP APIs wanting scale-to-zero and per-request billing — App Runner or Lambda fits better; Fargate suits steady services.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Use a payment-webhook receiver as the second example, unlike the steady API above. Traffic averages \(40\) requests/s but spikes to \(3{,}000\) requests/s for \(90\) seconds when a payment provider retries a backlog. Each request verifies a signature (\(15\) ms CPU), writes an idempotency record, enqueues work, and returns; p50 latency is \(60\) ms, mostly waiting on the database. Little's law gives in-flight concurrency \(L=\lambda W\): at peak, \(3{,}000\times0.06=180\) concurrent requests. CPU demand is \(3{,}000\times0.015=45\) vCPU. An instance shape with \(2\) vCPU and concurrency \(30\) therefore needs \(\max(180/30,\ 45/2)=23\) instances at peak, so CPU binds again, but only slightly.</p>
+<div class="math-display">\[N=\max\left(\frac{\lambda W}{c_{\text{instance}}},\ \frac{\lambda t_{\text{CPU}}}{v_{\text{instance}}}\right),\qquad C_{\text{floor}}=N_{\min}\cdot p_{\text{instance}}\cdot T\]</div>
+<p>Sensitivity to latency is where platforms diverge. If the database slows and \(W\) rises to \(300\) ms while CPU per request stays flat, concurrency demand becomes \(900\), requiring \(30\) instances at concurrency \(30\); raising per-instance concurrency to \(80\) would keep the fleet near the CPU bound of \(23\), provided memory per request allows it. At \(8\) MB of request-scoped memory, \(80\) concurrent requests need \(640\) MB plus runtime overhead, feasible in a \(2\) GB instance; at \(40\) MB each, they need \(3.2\) GB and the instance OOM-kills under exactly the spike it was meant to absorb. Concurrency is thus a memory-safety setting as much as an economic one.</p>
+<p>Scale-to-zero economics also invert under retry storms. Keeping \(N_{\min}=3\) warm instances at a hypothetical USD 0.09/instance-hour costs about USD 197/month, trivial beside a missed webhook deadline that triggers provider retries and duplicate downstream work. But cold-start behaviour during the spike matters more than the floor: if new instances take \(8\) seconds to pull a \(1.8\) GB image and boot, the first \(8\) seconds of a \(90\)-second burst queue behind warm capacity, and provider timeouts at \(5\) seconds generate yet more retries, a positive feedback loop. Slim images, lazy imports and startup CPU boost attack the same term from different sides.</p>
+<p>Failure modes include connection multiplication: \(23\) instances each opening a \(20\)-connection pool present \(460\) connections to a database capped at \(300\), so the receiver fails by exhausting its own dependency. Queue-based smoothing helps only after acceptance; the synchronous signature check and idempotency write remain exposed. Regional instance caps and per-service concurrency quotas can also bind before CPU does, turning an autoscaling success story into throttling at the platform edge.</p>
+<p>Rules: if p99 latency is dominated by downstream waits, then raise per-instance concurrency only after checking memory per request at that concurrency. If burst duration is shorter than cold-start time multiplied by ten, then pay for minimum instances. If maximum instances multiplied by pool size exceeds \(70\%\) of database connections, then insert a proxy or shrink pools. If requests carry strict provider deadlines, then shed non-critical work synchronously and enqueue everything else. If traffic becomes steady above roughly \(60\%\) utilisation all day, then re-price against Kubernetes or VMs instead of assuming serverless remains cheaper.</p>
+<p>Queueing delay before instance start is the metric that ties these numbers together. If arrivals spike to \(3{,}000\) requests/s while warm capacity handles \(400\) requests/s and autoscaling adds capacity linearly over \(60\) seconds, backlog grows by roughly the integral of the deficit, on the order of \(78{,}000\) requests, and the last of them waits far beyond provider deadlines even though average capacity eventually suffices. Pre-warming on schedule, when provider retry windows are predictable, or accepting webhooks into a durable queue with a minimal synchronous check, both attack the integral rather than the peak. Report time-to-absorb-burst alongside instance counts in every load test.</p>
+<p>Idempotency storage sizing is easy to overlook in this design. At \(3{,}000\) webhooks/s during bursts and \(40\)/s normally, retaining deduplication keys for \(72\) hours means roughly \(10\) million live keys; at \(200\) bytes each with index overhead, that is several GB, trivial for a managed key-value store but painful if kept in the transactional database's hot table. Expire keys by TTL aligned to the provider's retry horizon, and partition by provider event ID so burst writes do not hotspot one shard.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cloud.google.com/run/docs">Cloud Run documentation</a></li>
+<li><a href="https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html">AWS Fargate for Amazon ECS</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Cloud Run: concurrency-driven, scale-to-zero, revisions. Fargate: task-second billing, no zero. Container Apps: KEDA scalers, scale-to-zero.</li>
@@ -594,7 +625,7 @@ cost ≈ instances × (vCPU × rate_cpu + GB × rate_mem) × seconds_running</co
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0424-managed-kubernetes-compared-eks-vs-gke-vs-aks-auto-mode-autopilot-automatic.html'>&larr; Managed Kubernetes compared: EKS vs GKE vs AKS (+ Auto Mode/Autopilot/Automatic)</a><a class='next' href='0426-functions-compared-lambda-vs-cloud-run-functions-vs-azure-functions.html'>Functions compared: Lambda vs Cloud Run functions vs Azure Functions &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

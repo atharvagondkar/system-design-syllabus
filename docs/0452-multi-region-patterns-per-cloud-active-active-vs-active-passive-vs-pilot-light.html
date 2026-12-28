@@ -4,6 +4,9 @@
 <title>Multi-region patterns per cloud: active-active vs active-passive vs pilot light · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="multi-region-patterns-per-cloud-active-active-vs-active-passive-vs-pilot-light">Multi-region patterns per cloud: active-active vs active-passive vs pilot light</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Multi-region patterns per cloud: active-active vs active-passive vs pilot light</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,643 words · ~8 min read</div><article><h1 id="multi-region-patterns-per-cloud-active-active-vs-active-passive-vs-pilot-light">Multi-region patterns per cloud: active-active vs active-passive vs pilot light</h1>
 <blockquote>18.5 Reliability, DR, compliance &amp; FinOps · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Multi-region patterns place workloads across cloud regions for latency, resilience or residency: active-active (all regions serve traffic), active-passive (standby promoted on failure), pilot light (minimal core running, scale up on disaster), and backup-restore (data copied, infrastructure rebuilt). Each step up buys lower RTO/RPO with money and complexity.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">active-active vs active-passive vs</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">pilot light</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |              pilot light               |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Regions fail rarely and completely — power, networking, control-plane incidents. The pattern choice is an insurance decision: premium paid continuously (duplicate capacity, data replication, operational complexity) against outage cost multiplied by probability. Most workloads need less than they first claim.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -580,6 +597,28 @@ expected_loss ≈ outage_probability × outage_hours × revenue_per_hour   (comp
 <p><strong>Q: Cell-based architecture?</strong> A: Partition users into independent cells (region/AZ-scoped stacks) limiting blast radius; routing layer maps tenants to cells; scales the pattern beyond two regions.</p>
 <p><strong>Q: Failover automation level?</strong> A: Automated for stateless traffic shift; human-declared for writer promotion where split-brain risk exists, with runbooks and drills.</p>
 <p><strong>Q: Multi-region vs multi-cloud for resilience?</strong> A: Multi-region covers most failures; multi-cloud adds provider-exit insurance at large complexity cost — justify separately.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="replication-lag-is-a-queue-and-rpo-follows-from-it">Replication lag is a queue, and RPO follows from it</h3>
+<p>Cross-region replication lag is governed by a simple balance: if the primary generates redo/WAL at rate \(g\) bytes per second and the replication link plus apply process sustains \(b\) bytes per second, backlog \(B\) evolves as \(dB/dt = g - b\) whenever \(B &gt; 0\). Lag in time is \(B/b\), so a write burst that pushes \(g\) above \(b\) for \(T\) seconds creates peak lag of roughly</p>
+<div class="math-display">\[\text{lag}_{\max} \approx \frac{(g - b)\,T}{b}, \qquad \text{RPO}_{\text{realised}} \approx \text{lag at failure} + \text{detection delay}\]</div>
+<p>This is why quoted "typical lag of one second" is not an RPO guarantee: RPO is whatever lag happens to be during the failure, and failures correlate with load spikes, deploys and the network event itself. Sizing follows directly — to hold lag under \(L\) seconds through a burst of factor \(k = g/b\) lasting \(T\), you need \(b \ge gT/(T+L)\), i.e. apply throughput must be provisioned for burst write rates, not averages. The same queueing view prices warm standby scale-up: if the secondary runs at fraction \(f\) of primary capacity and autoscaling adds capacity at rate \(r\) per minute, time to full capacity is \((1-f)/r\) minutes, during which error rates or queueing absorb the difference.</p>
+<h3 id="second-example-a-logistics-api-choosing-pilot-light-versus-warm-standby">Second example: a logistics API choosing pilot light versus warm standby</h3>
+<p>Hypothetical: a shipment-tracking API earns USD 18k per hour at peak, runs USD 42k per month single-region, and faces an estimated \(0.4\) region-impairing events per year averaging \(3\) hours. Expected annual loss unmitigated is \(0.4 \times 3 \times 18\text{k} =\) USD 21.6k — small, because the revenue rate, not the technology, is modest. Pilot light adds USD 6k per month (USD 72k per year) and cuts effective outage to \(40\) minutes, avoiding roughly USD 17k of expected loss; warm standby at USD 16k per month avoids about USD 20k. Neither clears a pure expected-value test, so the honest justification must come from contract penalties or churn: if one customer contract imposes USD 250k credits per region-loss event, expected penalty exposure is USD 100k per year and pilot light suddenly pays. Sensitivity on revenue rate: at USD 90k per hour, expected loss rises to USD 108k and warm standby's extra USD 120k per year over pilot light still fails unless its RTO advantage (\(8\) versus \(40\) minutes) is valued — that gap is worth \(0.4 \times (32/60) \times 90\text{k} \approx\) USD 19k per year. The ladder is climbed by penalties and reputation terms, rarely by raw revenue arithmetic at this scale.</p>
+<h3 id="failure-modes-the-ladder-hides">Failure modes the ladder hides</h3>
+<p>Health-check steering can flap traffic between regions during partial network partitions, doubling write load on both. Promotion runbooks that assume the primary is dead fail when it is merely unreachable, producing two writers. Secondary-region quotas and instance capacity are consumed by every customer failing over simultaneously, so unreserved scale-up is a lottery. Certificate renewal, DNS registrar access and identity federation often sit outside the replicated set and surface mid-incident. Replication of a logical corruption — a bad migration, a mass delete — arrives in the secondary within seconds, which is why point-in-time backups remain necessary beside any standby. Failback is routinely harder than failover because the old primary now holds divergent writes.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If contractual or regulatory loss per event exceeds five times the annual pattern premium, then buy the pattern even when expected-value maths says no.</li>
+<li>If burst write rate \(g\) exceeds \(0.7\,b\) for more than \(10\) minutes daily, then upgrade replication throughput before promising any RPO under a minute.</li>
+<li>If secondary scale-up time \((1-f)/r\) exceeds the RTO, then raise \(f\) or reserve capacity; autoscaling hope is not an RTO.</li>
+<li>If failover has not carried production traffic within the last quarter, then report the pattern as unproven regardless of its diagram.</li>
+<li>If writes cannot be partitioned by geography or tenant, then prefer single-writer active-passive over multi-writer active-active.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html">AWS disaster recovery options in the cloud whitepaper</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/frontdoor/front-door-overview">Microsoft Azure Front Door overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Ladder: backup-restore → pilot light → warm standby → active-active.</li>
@@ -595,7 +634,7 @@ expected_loss ≈ outage_probability × outage_hours × revenue_per_hour   (comp
 <li>Google Cloud Documentation, Landing zone design in Google Cloud: https://cloud.google.com/architecture/landing-zones</li>
 </ul></article><nav class='pager'><a href='0451-developer-platforms-idp-on-cloud-golden-paths-and-paved-roads.html'>&larr; Developer platforms (IDP) on cloud: golden paths and paved roads</a><a class='next' href='0453-backup-and-dr-design-rpo-rto-restore-testing-immutable-backups.html'>Backup and DR design: RPO/RTO, restore testing, immutable backups &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#replication-lag-is-a-queue-and-rpo-follows-from-it'>Replication lag is a queue, and RPO follows from it</a><a class='toc-3' href='#second-example-a-logistics-api-choosing-pilot-light-versus-warm-standby'>Second example: a logistics API choosing pilot light versus warm standby</a><a class='toc-3' href='#failure-modes-the-ladder-hides'>Failure modes the ladder hides</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

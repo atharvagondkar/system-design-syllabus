@@ -4,6 +4,9 @@
 <title>Case: design LLM inference at scale with vLLM (disaggregated, multi-region) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="case-design-llm-inference-at-scale-with-vllm-disaggregated-multi-region">Case: design LLM inference at scale with vLLM (disaggregated, multi-region)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Case: design LLM inference at scale with vLLM (disaggregated, multi-region)</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,801 words · ~9 min read</div><article><h1 id="case-design-llm-inference-at-scale-with-vllm-disaggregated-multi-region">Case: design LLM inference at scale with vLLM (disaggregated, multi-region)</h1>
 <blockquote>17.9 Latest AI case playbooks · Priority P0</blockquote>
 <h2 id="prompt-and-objective">Prompt and objective</h2>
 <p>Design LLM inference at scale with vLLM: serve a 70B-class open model (plus a small 8B router/summariser) to 50k concurrent users across three regions, p95 time-to-first-token (TTFT) under 800 ms, p95 inter-token latency under 60 ms, 99.9% availability, and cost per million output tokens minimised without breaching latency. Workloads mix chat, RAG generation and batch summarisation (hypothetical figures throughout).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">global requests    |     | regional vLLM      |     | GPU pools</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (disaggregated)    | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | global requests    |     | regional vLLM      |     | GPU pools          |
 |                    | --&gt; | (disaggregated)    | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- failover / capacity ----+</code></pre>
+         +---- failover / capacity ----+</code></pre></details></figure>
 <h2 id="clarifying-questions-to-ask-first">Clarifying questions to ask first</h2>
 <ul>
 <li>Model sizes, context lengths, and quantisation tolerance — FP8/INT8 acceptable for which traffic?</li>
@@ -579,9 +590,22 @@
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 <li>Google Cloud Documentation, Gemini Enterprise Agent Platform name changes (Vertex AI -&gt; Agent Platform, Agent Engine -&gt; Agent Runtime, Vertex AI Search -&gt; Agent Search, Vector Search 2.0 -&gt; Agent Retrieval): https://cloud.google.com/gemini-enterprise-agent-platform/vertex-ai-name-changes</li>
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
+</ul>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Consider a different traffic class from the chat sizing above: contract review, where each request carries a \(32{,}000\)-token prompt, emits only \(400\) tokens, and arrives at \(18\) requests/s during a filing deadline. Prefill dominates. For a dense transformer, prefill work is approximately \(2N\) FLOPs per prompt token before attention's quadratic term, with \(N=70\times10^9\) parameters here. Attention adds a term growing with context length \(L\), so doubling \(L\) more than doubles prefill latency once \(L\) is large, while decode cost per emitted token barely moves.</p>
+<div class="math-display">\[T_{\text{prefill}}\approx \frac{2NL+\alpha L^2}{\eta F},\qquad B_{\text{KV}}=L\cdot b_{\text{token}}\]</div>
+<p>With hypothetical effective throughput \(\eta F=5\times10^{14}\) FLOP/s per replica and ignoring \(\alpha L^2\), one prompt needs \(2(70\times10^9)(32{,}000)=4.48\times10^{15}\) FLOPs, or about \(9.0\) s of replica compute. At \(18\) requests/s that is \(162\) replica-equivalents devoted to prefill alone, before queueing headroom. Sensitivity is brutal: halving prompts to \(16{,}000\) tokens halves that term to roughly \(81\) replicas, whereas a \(25\%\) prefix-cache hit on shared boilerplate cuts unique prefill to \(24{,}000\) tokens and the fleet to about \(122\). Conversely, if deadline traffic rises to \(25\) requests/s, prefill demand becomes \(225\) replica-equivalents; adding decode replicas would do nothing for time-to-first-token.</p>
+<p>Disaggregation now has a measurable price. Using \(b_{\text{token}}=164\) KB from the earlier KV estimate, transferring one prompt's KV state moves \(32{,}000\times164\text{ KB}\approx5.25\) GB. Over a hypothetical \(50\) GB/s effective interconnect that takes \(0.105\) s, acceptable beside \(9\) s of prefill; over \(5\) GB/s Ethernet it takes \(1.05\) s and can erase the scheduling gain. The transfer also competes with tensor-parallel collectives if networks are shared, so bandwidth must be measured under load, not read from a link specification. Chunked prefill is the cheaper middle path when prompts are long but arrivals are smooth: interleaving \(2{,}048\)-token prefill chunks with decode steps bounds head-of-line blocking, at some throughput cost from smaller kernels.</p>
+<p>Edge cases cluster around tails rather than averages. A single \(128{,}000\)-token exhibit can occupy KV space equal to four ordinary contracts and, if admitted naively, evict prefix blocks that were serving many tenants. Preemption by recomputation is especially wasteful for long prompts, because discarded work scales with \(L\); swapping KV to CPU memory may be slower per byte yet preserve that expensive prefill. Speculative decoding also changes character here: with only \(400\) output tokens, even a perfect \(2\times\) decode gain saves little end-to-end time, while draft-model memory steals KV capacity. Finally, regional failover is not fungible when documents are residency-pinned, so spare prefill capacity must exist inside the permitted region.</p>
+<p>Decision rules follow from the ratios. If mean unique prompt length exceeds roughly \(8{,}000\) tokens and prefill exceeds \(60\%\) of replica-seconds, then evaluate disaggregated prefill; if KV transfer time exceeds \(15\%\) of prefill time, then keep pools colocated or upgrade interconnect first. If prefix hit rate is below \(10\%\), then do not pay routing complexity for cache affinity. If p95 prompt length is more than \(4\times\) the median, then route by length class and reserve a long-context pool. If output length is under \(500\) tokens, then spend optimisation effort on prefill and admission control before speculative decoding.</p>
+<p>One more sensitivity deserves a number: admission control by token budget rather than request count. If the gateway admits \(18\) requests/s regardless of prompt length, a shift in mix from \(16{,}000\)- to \(48{,}000\)-token prompts triples prefill load while dashboards based on requests/s look unchanged. Metering admitted unique tokens per second, with per-tenant buckets, makes that shift visible and sheddable. Reserve perhaps \(15\%\) of prefill capacity for interactive traffic so batch contract reviews cannot starve chat; when batch queues exceed an age threshold, degrade by truncating exhibits with explicit warnings rather than silently queueing past the filing deadline. Measure cost per reviewed contract, not per token alone, because prefix reuse and prompt mix move that figure independently.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2309.06180">PagedAttention paper</a></li>
+<li><a href="https://docs.vllm.ai/en/latest/">vLLM documentation</a></li>
 </ul></article><nav class='pager'><a href='0420-case-design-an-eval-and-observability-platform-for-agents.html'>&larr; Case: design an eval and observability platform for agents</a><a class='next' href='0422-case-design-a-coding-agent-harness-sandbox-tools-memory-approvals.html'>Case: design a coding-agent harness (sandbox, tools, memory, approvals) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#two-alternates-and-when-each-wins'>Two alternates, and when each wins</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-and-60-90s-closing'>Rubric and 60–90s closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-and-objective'>Prompt and objective</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions-to-ask-first'>Clarifying questions to ask first</a><a class='toc-2' href='#structure-of-the-answer'>Structure of the answer</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#two-alternates-and-when-each-wins'>Two alternates, and when each wins</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#traps'>Traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-and-60-90s-closing'>Rubric and 60–90s closing</a><a class='toc-2' href='#primary-sources'>Primary sources</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

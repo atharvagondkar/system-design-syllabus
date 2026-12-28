@@ -4,6 +4,9 @@
 <title>VPC/VNet design per cloud: subnets, NAT, private endpoints · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,23 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="vpc-vnet-design-per-cloud-subnets-nat-private-endpoints">VPC/VNet design per cloud: subnets, NAT, private endpoints</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>VPC/VNet design per cloud: subnets, NAT, private endpoints</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,621 words · ~8 min read</div><article><h1 id="vpc-vnet-design-per-cloud-subnets-nat-private-endpoints">VPC/VNet design per cloud: subnets, NAT, private endpoints</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>VPC/VNet design defines private network topology in cloud: address ranges, subnets across availability zones, routing, NAT and internet egress, and private endpoints to managed services. AWS VPC, GCP VPC and Azure VNet differ in scope — GCP VPCs are global with regional subnets; AWS VPCs and Azure VNets are regional — which reshapes multi-region and hub-and-spoke designs.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">subnets, NAT, private endpoints</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -545,7 +559,7 @@
            |    subnets, NAT, private endpoints     |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>IP addressing is the one decision that is painful to reverse: overlapping CIDRs block peering, mergers and hybrid connectivity for years. Design addressing like a scarce global resource, keep workloads private by default, and treat every internet path as an explicit, inspected decision.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +592,21 @@ nat_cost ≈ hourly_per_gateway × AZs + GB_processed × per_GB_rate   (centrali
 <p><strong>Q: Multi-region networking difference GCP vs AWS?</strong> A: One global GCP VPC spans regions (subnets per region); AWS needs per-region VPCs joined by Transit Gateway peering / Cloud WAN — routing and CIDR planning differ accordingly.</p>
 <p><strong>Q: Cost traps in VPC design?</strong> A: NAT data processing, cross-AZ traffic, interface endpoint hourly charges per AZ, data transfer out — model them in the design, not after the bill.</p>
 <p><strong>Q: Micro-segmentation approach?</strong> A: Security groups/NSGs referencing groups not CIDRs, network policies in Kubernetes, identity-aware proxies for admin access; zero standing inbound rules.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A second network design problem is a data platform whose workers call one external API aggressively, exposing NAT port exhaustion rather than subnet size. Each NAT gateway public IP offers \(65{,}536\) ports per destination IP, protocol and destination port combination. If \(2{,}000\) workers each open \(40\) concurrent connections to the same API endpoint, demand is \(80{,}000\) simultaneous port mappings, exceeding one NAT IP's capacity for that destination. Connections then fail intermittently with allocation errors that look like flaky upstream behaviour.</p>
+<p>Port demand follows concurrency, which follows latency:</p>
+<div class="math-display">\[P=\lambda_{\text{conn}}\cdot T_{\text{hold}},\qquad N_{\text{NAT IPs}}=\left\lceil\frac{P}{65{,}536\cdot u_{\text{safe}}}\right\rceil\]</div>
+<p>If workers open \(500\) new connections/s and each mapping is held \(180\) seconds including idle timeout, \(P=90{,}000\), requiring two NAT IPs at a safe utilisation \(u_{\text{safe}}=0.7\). Sensitivity is dominated by hold time: connection reuse through keep-alive pools can cut new-connection rate tenfold, collapsing port demand without buying addresses. Conversely, an API that closes connections aggressively forces churn and multiplies mappings. Private endpoints remove this traffic from NAT entirely for cloud services, which is a capacity argument for PrivateLink-style access beyond the security argument.</p>
+<p>Address planning has a similar hidden multiplier with IPv6 transition and secondary CIDR ranges. A VPC allocated a \(/16\) has \(65{,}536\) addresses; three AZs with private subnets of \(/19\) consume \(24{,}576\), public and data subnets perhaps another \(6{,}144\), leaving room to grow. But if Kubernetes pod networking, endpoint ENIs and a future second cluster each demand \(/19\) blocks per AZ, the \(/16\) exhausts in one expansion cycle. Adding secondary CIDR ranges later works only if they were reserved in IPAM and do not collide with on-premises or peered ranges; retrofitting overlapping space is where mergers stall.</p>
+<p>Private DNS failure modes deserve a drill, not a diagram. If endpoint DNS zones are linked to the hub but not to a new spoke, workloads resolve public addresses, route via NAT, and either fail policy checks or silently bypass private access. DNS query volume also scales: \(20{,}000\) pods each resolving service names every \(30\) seconds generate about \(667\) queries/s before retries, enough to matter for resolver endpoint sizing and for cache TTL decisions inside applications.</p>
+<p>Rules: if NAT port utilisation toward one destination exceeds \(60\%\), then add NAT IPs or enforce connection reuse. If a cloud service offers private endpoints, then route that traffic privately before scaling NAT. If forecast IP consumption exceeds \(70\%\) of a VPC range within two years, then allocate larger or secondary ranges from IPAM now. If a new spoke is created, then verify private DNS resolution from inside it before workloads deploy. If egress destinations are few and known, then allowlist them at the firewall rather than permitting general internet access.</p>
+<p>Egress cost modelling belongs in the same review. If workers send \(30\) TB/month through NAT to external APIs, per-GB NAT processing charges can exceed the hourly gateway cost by an order of magnitude, and private endpoints or VPC peering to the provider may be cheaper as well as safer. Conversely, centralising egress through a hub firewall adds cross-AZ traffic charges on every gigabyte. Model three paths — local NAT per AZ, centralised hub egress, private endpoints where available — with real traffic volumes per destination. The cheapest topology on a diagram is often the most expensive once data-processing charges are multiplied by actual flows.</p>
+<p>Flow logs close the loop on these calculations. Sampling NAT and VPC flow records by destination reveals which external endpoints consume ports and egress budget, often surprising teams who assumed traffic was mostly internal. Review top destinations monthly, because a new SaaS integration or telemetry exporter can change egress economics overnight. When a destination grows beyond a threshold, evaluate private connectivity or peering for that single flow rather than redesigning the whole network; targeted fixes beat wholesale topology changes.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/what-is-amazon-vpc.html">What is Amazon VPC</a></li>
+<li><a href="https://cloud.google.com/vpc/docs/vpc">Google Cloud VPC overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>GCP VPC global; AWS/Azure regional. IPAM-governed, non-overlapping CIDRs.</li>
@@ -593,7 +622,7 @@ nat_cost ≈ hourly_per_gateway × AZs + GB_processed × per_GB_rate   (centrali
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0432-iam-compared-aws-iam-vs-gcp-iam-vs-microsoft-entra-id-rbac.html'>&larr; IAM compared: AWS IAM vs GCP IAM vs Microsoft Entra ID + RBAC</a><a class='next' href='0434-hybrid-connectivity-direct-connect-vs-cloud-interconnect-vs-expressroute-vpn-fal.html'>Hybrid connectivity: Direct Connect vs Cloud Interconnect vs ExpressRoute, VPN fallbacks &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,23 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines">CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,612 words · ~8 min read</div><article><h1 id="ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines">CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines</h1>
 <blockquote>18.4 IaC, CI/CD &amp; release engineering · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>CI/CD pipelines build, test, scan, sign and deploy software: GitHub Actions as the common control plane, plus native services (CodePipeline/CodeBuild, Cloud Build, Azure Pipelines) and deploy engines (Argo CD, CodeDeploy, Cloud Deploy, Azure DevOps environments). The pipeline is where supply-chain security and release safety are enforced mechanically.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">build, scan, sign, deploy pipelines</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -545,7 +559,7 @@
            |  build, scan, sign, deploy pipelines   |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A pipeline is a factory with quality gates: every commit produces an immutable artifact with provenance; promotion moves that artifact through environments with increasing scrutiny. If a human can deploy something the pipeline did not build and sign, the gates are decoration.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -582,6 +596,28 @@ change_failure_rate and deployment_frequency (DORA) measure the system, not indi
 <p><strong>Q: Where do database migrations run?</strong> A: As a pipeline stage with expand-contract discipline, backward-compatible schema first, gated separately from app rollout.</p>
 <p><strong>Q: Rollback strategy?</strong> A: Redeploy previous signed digest (fast, known), feature flags for behaviour, migrations designed reversible or forward-fixable.</p>
 <p><strong>Q: Pipeline as compliance evidence?</strong> A: Signed provenance, scan reports, approval records retained and queryable per artifact digest.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="runner-queueing-and-the-flake-rate-tax">Runner queueing and the flake-rate tax</h3>
+<p>Pipeline capacity obeys queueing maths: if jobs arrive at rate \(\lambda\) and each occupies a runner for \(d\) minutes, required runners at utilisation \(\rho\) are \(c = \lambda d / \rho\), and wait time grows as \(\rho/(1-\rho)\). Running a runner fleet (GitHub Actions, CodeBuild, Cloud Build, Azure Pipelines agents) at \(90\%\) utilisation therefore guarantees long queues at exactly the moments everyone pushes — Monday mornings and release days. Test sharding follows Amdahl's law: with serial fraction \(s\) (setup, image pull, reporting), speedup on \(n\) shards is</p>
+<div class="math-display">\[S(n) = \frac{1}{s + (1-s)/n}, \qquad \Pr[\text{green run}] = (1-f)^{k}\]</div>
+<p>where \(f\) is per-test flake probability and \(k\) the test count. The second formula is brutal: \(5{,}000\) tests each flaking with probability \(0.001\) give a green-run probability of \(e^{-5} \approx 0.7\%\), so the suite is effectively always red and engineers learn to merge on red.</p>
+<h3 id="second-example-payments-platform-pipelines">Second example: payments platform pipelines</h3>
+<p>Consider a hypothetical payments company with \(220\) engineers merging \(180\) pull requests/day, each triggering a \(14\)-minute pipeline. Runner demand is \(180 \times 14 = 2{,}520\) runner-minutes/day; spread over a \(10\)-hour working day that is \(4.2\) runners at \(\rho=1\), but arrivals cluster, with \(40\%\) landing in two peak hours, demanding about \(17\) runners to keep peak \(\rho\) near \(0.7\). Sensitivity: sharding tests \(8\)-ways cuts the test stage from \(9\) minutes to about \(2\) minutes including serial setup (\(s \approx 0.15\) gives speedup near \(3.9\times\), not \(8\times\)), reducing pipeline time to \(7\) minutes and peak runner need to roughly \(9\). If flake rate is \(0.05\%\) per test across \(3{,}000\) tests, green probability is \(e^{-1.5} \approx 22\%\), so most merges need a rerun, doubling effective runner demand and adding a median \(7\)-minute delay; quarantining the worst \(20\) tests typically recovers most of that. Signing and scanning stages add fixed minutes that cannot be sharded away, so their placement — parallel with tests, not after — decides whether security gates feel free or punitive.</p>
+<h3 id="supply-chain-and-pipeline-edge-cases">Supply-chain and pipeline edge cases</h3>
+<p>OIDC federation scoped too broadly (any branch, any repo in an org) lets a compromised feature branch assume production deploy roles. Cache poisoning across pull requests from forks can inject malicious build artifacts into trusted pipelines. Scan gates with permanent waivers become audit liabilities; waivers need expiry and owners. Self-hosted runners that persist between jobs leak credentials and filesystem state across repositories. Building artifacts per environment invalidates the signature chain: the scanned image is not the deployed image, and provenance attestations describe a fiction.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If peak runner utilisation exceeds \(0.75\), then add capacity or shard tests before adding pipeline stages; queues will otherwise dominate lead time.</li>
+<li>If green-run probability falls under \(80\%\), then fund flake quarantine as a capacity project, since reruns are consuming the fleet.</li>
+<li>If a scan or sign stage cannot run parallel to tests, then budget its full duration in lead-time targets and resist making it optional.</li>
+<li>If OIDC subject claims are not scoped to repo plus environment, then treat the deploy role as exposed and rescope before the next release.</li>
+</ul>
+<p>Merge queues change pipeline economics in monorepos. Without one, \(30\) pull requests each tested against a slightly stale main can merge into a broken combination, and the ensuing revert storm costs more runner time than the queue would have. With a queue, speculative parallel testing keeps throughput high while guaranteeing the merged result was tested as a whole. The metric to watch is time from approval to merge; if it exceeds an hour at peak, engineers batch larger changes to amortise the wait, and change size — the strongest predictor of failure — grows accordingly.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html">AWS IAM OIDC identity providers</a></li>
+<li><a href="https://cloud.google.com/iam/docs/workload-identity-federation">Google Cloud Workload Identity Federation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Build once, sign, promote the same digest through environments.</li>
@@ -597,7 +633,7 @@ change_failure_rate and deployment_frequency (DORA) measure the system, not indi
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0446-iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management.html'>&larr; IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</a><a class='next' href='0448-gitops-and-progressive-delivery-argo-cd-flux-blue-green-canary-feature-flags.html'>GitOps and progressive delivery: Argo CD/Flux, blue/green, canary, feature flags &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#runner-queueing-and-the-flake-rate-tax'>Runner queueing and the flake-rate tax</a><a class='toc-3' href='#second-example-payments-platform-pipelines'>Second example: payments platform pipelines</a><a class='toc-3' href='#supply-chain-and-pipeline-edge-cases'>Supply-chain and pipeline edge cases</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

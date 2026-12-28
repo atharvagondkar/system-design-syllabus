@@ -4,6 +4,9 @@
 <title>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management">IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,665 words · ~8 min read</div><article><h1 id="iac-compared-terraform-pulumi-vs-cdk-cdktf-vs-bicep-arm-state-management">IaC compared: Terraform/Pulumi vs CDK/CDKTF vs Bicep/ARM, state management</h1>
 <blockquote>18.4 IaC, CI/CD &amp; release engineering · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Infrastructure as Code declares cloud resources in versioned files applied by an engine that diffs desired vs actual state: Terraform/OpenTofu and Pulumi (multi-cloud), AWS CDK (generates CloudFormation), CDKTF (deprecated and archived 2025-12-10; do not adopt for new work), and Azure Bicep/ARM, plus GCP's Terraform provider and Config Connector. State management — where the record of what exists lives, who can lock it, how drift is detected — is the operational core.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Terraform/Pulumi vs CDK/CDKTF vs</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Bicep/ARM, state management</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |      Bicep/ARM, state management       |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>IaC turns infrastructure into software: reviewed, tested, repeatable across environments. The engine choice matters less than module design, state hygiene and policy guardrails. Most IaC pain is state pain: corrupted, locked, drifted or shared state files.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +596,28 @@ pipeline: fmt/lint → validate → policy check (OPA/Sentinel/checkov) → plan
 <p><strong>Q: Importing existing infrastructure?</strong> A: Inventory, import blocks/resources incrementally, plan until clean, then enforce policy; never big-bang rewrite of production state.</p>
 <p><strong>Q: Secrets in IaC?</strong> A: Reference secret managers, never plaintext variables in git; state backend encrypted and access-logged; rotate anything that touched state broadly.</p>
 <p><strong>Q: Drift response?</strong> A: Detect nightly, classify (emergency fix vs unauthorised), codify or revert within SLA, alert on security-relevant drift immediately.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="plan-time-graph-width-and-lock-contention">Plan time, graph width, and lock contention</h3>
+<p>IaC engines walk a dependency graph; apply time is bounded below by the critical path, not total resource count. With parallelism \(P\) (Terraform's default graph walk is commonly tuned around \(10\) concurrent operations) and per-resource API latency \(t_i\),</p>
+<div class="math-display">\[T_{apply} \ge \max\left(\text{critical path},\; \frac{\sum_i t_i}{P}\right), \qquad \Pr[\text{lock wait}] \approx \frac{\text{applies/day} \times T_{apply}}{86{,}400}\]</div>
+<p>The second relation explains state-splitting quantitatively: one shared state applied \(30\) times/day with \(12\)-minute applies is locked \(360\) minutes/day, so a random emergency change has roughly a \(25\%\) chance of queueing behind someone else's apply. Splitting into \(10\) component states cuts each lock's busy fraction roughly tenfold and shrinks blast radius, at the cost of cross-state references that must be versioned like APIs. Bicep/ARM and CloudFormation avoid file-state locking because the cloud service holds state, but they substitute deployment-scope and stack-operation serialisation; the contention moves, it does not vanish. Pulumi and CDK add a compile/synthesis step whose nondeterminism (timestamps, map iteration order) can produce phantom diffs that erode trust in plans.</p>
+<h3 id="second-example-multi-account-network-rollout">Second example: multi-account network rollout</h3>
+<p>Imagine a hypothetical platform team rolling a firewall-rule change to \(140\) AWS accounts plus \(30\) Azure subscriptions. As one Terraform state, the plan touches \(1{,}900\) resources, takes \(25\) minutes, and a single failed account blocks the rest; applied as per-account states from a pipeline matrix, each apply touches about \(14\) resources and finishes in \(90\) seconds, so \(170\) applies at parallelism \(20\) complete in roughly \(13\) minutes with failures isolated per account. Sensitivity: if the change instead touches a shared transit-gateway state that every account depends on, that one state becomes the critical path and its \(18\)-minute apply gates the whole rollout no matter how the rest is sharded — dependency topology, not state count, sets the floor. Drift compounds the picture: if console edits touch \(2\%\) of resources monthly, a \(1{,}900\)-resource state shows about \(38\) drifted resources per plan, burying the intended change in noise, whereas per-account states surface drift where the owning team can act on it.</p>
+<h3 id="failure-modes-in-state-itself">Failure modes in state itself</h3>
+<p>State files contain sensitive values in plaintext-equivalent form, so backend access is effectively secret access. A force-unlock during a genuinely running apply can interleave two writers and corrupt state lineage. Renaming a module without moved blocks plans a destroy-and-recreate of production resources that looks innocuous in a long plan. Provider upgrades can change default arguments, producing diffs across hundreds of resources that nobody intended. Importing resources without matching configuration generates perpetual diffs that train teams to ignore plan output — the most dangerous cultural failure in IaC.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If a state's lock is busy more than \(10\%\) of the working day, then split it by component or environment before adding more resources.</li>
+<li>If a plan routinely exceeds \(200\) resource changes, then shard the state or stage the rollout; reviewers cannot meaningfully approve larger diffs.</li>
+<li>If drift exceeds \(1\%\) of resources monthly, then enforce preventive policy and nightly drift alerts before expanding IaC coverage.</li>
+<li>If a module change renames resources, then require moved/import blocks and a plan showing zero destroys as a merge gate.</li>
+</ul>
+<p>Module supply-chain hygiene mirrors application dependencies. Pin module and provider versions, review changelogs for major bumps, and mirror critical modules internally if registry availability is a concern. A provider release that changes a default — public access, encryption, logging — can alter hundreds of resources on the next plan, so provider upgrades deserve their own pull request with plan review, separate from feature changes. Treat the plan output of a provider bump as a security review, because in effect it is one: defaults are policy, whether or not anyone voted on them.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://developer.hashicorp.com/terraform/language/state">HashiCorp Terraform state documentation</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/overview">Azure Bicep overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Terraform/OpenTofu multi-cloud; Pulumi code-first; CDK→CloudFormation; Bicep→ARM.</li>
@@ -595,7 +634,7 @@ pipeline: fmt/lint → validate → policy check (OPA/Sentinel/checkov) → plan
 <li>HashiCorp Developer, CDK for Terraform (deprecated 2025-12-10): https://developer.hashicorp.com/terraform/cdktf</li>
 </ul></article><nav class='pager'><a href='0445-workflow-orchestration-per-cloud-step-functions-vs-workflows-cloud-composer-vs-l.html'>&larr; Workflow/orchestration per cloud: Step Functions vs Workflows/Cloud Composer vs Logic Apps/Durable Functions</a><a class='next' href='0447-ci-cd-per-cloud-github-actions-build-scan-sign-deploy-pipelines.html'>CI/CD per cloud + GitHub Actions: build, scan, sign, deploy pipelines &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#plan-time-graph-width-and-lock-contention'>Plan time, graph width, and lock contention</a><a class='toc-3' href='#second-example-multi-account-network-rollout'>Second example: multi-account network rollout</a><a class='toc-3' href='#failure-modes-in-state-itself'>Failure modes in state itself</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

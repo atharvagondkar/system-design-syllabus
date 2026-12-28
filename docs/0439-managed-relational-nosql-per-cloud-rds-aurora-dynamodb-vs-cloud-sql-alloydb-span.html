@@ -4,6 +4,9 @@
 <title>Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="managed-relational-nosql-per-cloud-rds-aurora-dynamodb-vs-cloud-sql-alloydb-spanner-firestore-bigtable-vs-azure-sql-cosmos-db">Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 233 words · ~1 min read</div><article><h1 id="managed-relational-nosql-per-cloud-rds-aurora-dynamodb-vs-cloud-sql-alloydb-spanner-firestore-bigtable-vs-azure-sql-cosmos-db">Managed relational/NoSQL per cloud: RDS/Aurora/DynamoDB vs Cloud SQL/AlloyDB/Spanner/Firestore/Bigtable vs Azure SQL/Cosmos DB</h1>
 <blockquote>18.3 Data, messaging &amp; edge per cloud · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Managed databases per cloud span relational (RDS/Aurora, Cloud SQL/AlloyDB, Azure SQL), globally distributed SQL (Spanner, Aurora Global, Cosmos DB), and NoSQL (DynamoDB, Firestore/Bigtable, Cosmos DB). Choosing among them is choosing consistency, partitioning and operational models — the engine name matters less than the guarantees under failure and scale.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">RDS/Aurora/DynamoDB vs Cloud</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">SQL/AlloyDB/Spanner/Firestore/Bigtable</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            | SQL/AlloyDB/Spanner/Firestore/Bigtable |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Relational managed services automate patching, backups and failover for a single-writer database. Distributed databases trade SQL richness or strict consistency for horizontal scale and multi-region writes. The design skill is matching access patterns and consistency needs to the model, then pricing the operational burden you avoid.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +596,28 @@ cosmos_RU: 1 RU ≈ 1 KB point read; complex queries cost tens–hundreds of RU 
 <p><strong>Q: DynamoDB single-table design?</strong> A: Model access patterns first, overload keys/GSIs; accept denormalisation and application-side joins in exchange for predictable latency at scale.</p>
 <p><strong>Q: Cosmos consistency choice?</strong> A: Session consistency default for most apps; strong only where required (latency/cost), eventual for telemetry-like data.</p>
 <p><strong>Q: Migration between clouds?</strong> A: Logical replication/CDC (DMS, Datastream, Data Factory), dual-write avoidance, cutover rehearsal; proprietary features (global tables, RU semantics) are the lock-in to price.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="connections-quorums-and-partition-ceilings">Connections, quorums, and partition ceilings</h3>
+<p>Three different ceilings hide inside managed-database sizing. First, connections: by Little's law, required concurrency \(L = \lambda W\), so a service doing \(\lambda = 4{,}000\) queries per second at \(W = 25\) ms needs only \(100\) concurrent connections; fleets that open \(2{,}000\) mostly idle connections exhaust database memory and file descriptors while doing no extra work, which is why RDS Proxy, Cloud SQL connectors, and Cosmos gateway mode exist. Second, quorum writes: Aurora-style \(4/6\) write quorums tolerate losing two copies, but commit latency is set by the fourth-fastest acknowledgement, so tail latency of storage nodes becomes transaction latency. Third, partition throughput: DynamoDB, Cosmos DB, and Bigtable cap a single partition key well below table capacity, giving</p>
+<div class="math-display">\[\text{effective TPS} \le \min\left(\text{table capacity},\; \frac{\text{per-partition cap}}{\text{hottest key share}}\right)\]</div>
+<p>A key receiving \(20\%\) of writes therefore caps the table at five times the per-partition limit no matter how much total capacity is purchased.</p>
+<h3 id="second-example-flash-sale-inventory-reservations">Second example: flash-sale inventory reservations</h3>
+<p>Take a hypothetical retailer reserving stock for \(300\) SKUs during a sale: \(25{,}000\) reservation writes per second, each item \(1.5\) KB, with the top SKU taking \(18\%\) of traffic (\(4{,}500\) writes/second to one key). On a partition-capped store with a hypothetical per-partition ceiling of \(1{,}000\) write units per second, that single SKU throttles while the table shows abundant spare capacity; write-sharding the hot SKU across \(8\) suffixed keys cuts per-key load to about \(560\) per second but makes available-stock reads an \(8\)-way scatter-gather and complicates the no-oversell invariant. Sensitivity: if item size grows to \(4\) KB because marketing attributes are denormalised into the reservation item, write-unit consumption per reservation roughly triples, and the same traffic needs \(8\) shards to become \(24\), or the attributes move to a separate item. A relational alternative (Aurora/AlloyDB/Azure SQL) serialises the hot row instead: \(4{,}500\) updates per second against one row with \(0.4\) ms lock hold time needs \(1.8\) seconds of lock time per second, which is impossible, so the invariant must move to queued allocation or pre-partitioned stock buckets either way.</p>
+<h3 id="where-managed-promises-end">Where managed promises end</h3>
+<p>Asynchronous global replicas (Aurora Global, Cosmos multi-region with non-strong consistency, DynamoDB global tables) resolve concurrent writes by last-writer-wins or conflict procedures, silently discarding one side of a genuine business conflict. Serverless tiers scale compute faster than connection limits or IOPS ceilings, so the first saturation signal is often throttling, not CPU. Point-in-time recovery restores to a new cluster; applications with hard-coded endpoints or DNS caching can keep writing to the old primary during an incident. Minor-version auto-upgrades can change query plans overnight, which is a performance regression with no deploy to roll back.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If hottest-key share exceeds \(5\%\) of writes, then design write-sharding or bucketed counters before choosing DynamoDB/Cosmos/Bigtable capacity.</li>
+<li>If \(\lambda W\) is under \(20\%\) of open connections, then insert a proxy or pooler before upsizing the database instance.</li>
+<li>If cross-region writes must never lose a committed transaction, then shortlist Spanner-class synchronous replication and price its minimum footprint explicitly.</li>
+<li>If a single row must absorb more than about \(1/(2 \times \text{lock hold time})\) updates per second, then re-model the invariant; no engine fixes serialisation maths.</li>
+</ul>
+<p>Backup economics also differ by model in ways sizing spreadsheets miss. Continuous point-in-time recovery for relational engines stores transaction logs proportional to write volume, so a write-heavy Aurora or AlloyDB cluster can spend more on backup retention than on storage itself. DynamoDB and Cosmos point-in-time features similarly scale with table size and churn. Test restores into an isolated account quarterly and time them: restoring \(4\) TB at an effective \(500\) MB/s takes over two hours before application validation, which may already breach the stated RTO and argues for warm standby replicas for the most critical datasets.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/CHAP_AuroraOverview.html">Amazon Aurora overview</a></li>
+<li><a href="https://cloud.google.com/spanner/docs/overview">Google Cloud Spanner overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Aurora/AlloyDB/Azure SQL: storage-compute separation, single-writer SQL.</li>
@@ -594,7 +633,7 @@ cosmos_RU: 1 RU ≈ 1 KB point read; complex queries cost tens–hundreds of RU 
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0438-secrets-keys-and-certificates-per-cloud-kms-secrets-manager-vs-kms-secret-manage.html'>&larr; Secrets, keys and certificates per cloud: KMS/Secrets Manager vs KMS/Secret Manager vs Key Vault</a><a class='next' href='0440-object-storage-and-lakehouse-per-cloud-s3-vs-gcs-vs-blob-adls-table-formats.html'>Object storage and lakehouse per cloud: S3 vs GCS vs Blob/ADLS + table formats &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#connections-quorums-and-partition-ceilings'>Connections, quorums, and partition ceilings</a><a class='toc-3' href='#second-example-flash-sale-inventory-reservations'>Second example: flash-sale inventory reservations</a><a class='toc-3' href='#where-managed-promises-end'>Where managed promises end</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

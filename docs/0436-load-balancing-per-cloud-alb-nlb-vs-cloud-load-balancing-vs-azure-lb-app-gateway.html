@@ -4,6 +4,9 @@
 <title>Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,12 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="load-balancing-per-cloud-alb-nlb-vs-cloud-load-balancing-vs-azure-lb-app-gateway-front-door">Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 18 · Cloud deployment architecture: AWS · GCP · Azure &rsaquo; <span>Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door</span></nav><div class='page-meta'>18 · Cloud deployment architecture: AWS · GCP · Azure · 1,663 words · ~8 min read</div><article><h1 id="load-balancing-per-cloud-alb-nlb-vs-cloud-load-balancing-vs-azure-lb-app-gateway-front-door">Load balancing per cloud: ALB/NLB vs Cloud Load Balancing vs Azure LB/App Gateway/Front Door</h1>
 <blockquote>18.2 Landing zones, identity &amp; networking · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Cloud load balancing distributes traffic across backends with health checking, TLS termination and (at L7) content-based routing: AWS ALB/NLB/GWLB, Google Cloud Load Balancing (global and regional, external and internal), Azure Load Balancer (L4), Application Gateway (L7 regional) and Front Door (L7 global).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+------------------+  +------------------+  +------------------+
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">AWS        |  |       GCP        |  |      Azure</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">ALB/NLB vs Cloud Load Balancing vs</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Azure LB/App Gateway/Front Door</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">policy / identity / network / cost</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+------------------+  +------------------+  +------------------+
 |       AWS        |  |       GCP        |  |      Azure       |
 +------------------+  +------------------+  +------------------+
          \                    |                    /
@@ -546,7 +563,7 @@
            |    Azure LB/App Gateway/Front Door     |
            +--------------------------------------+
            | policy / identity / network / cost |
-           +--------------------------------------+</code></pre>
+           +--------------------------------------+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Pick the layer first: L4 for raw TCP/UDP throughput and client-IP preservation, L7 for HTTP routing, auth and WAF. Then pick scope: regional for data-residency and simplicity, global anycast for latency and fast regional failover. Most design errors are layer/scope mismatches, not product ignorance.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +595,28 @@ snat_ports_needed ≈ concurrent_flows_to_same_destination (per source IP; 64k h
 <p><strong>Q: Sudden 10× traffic spike?</strong> A: LBs scale but not instantly in all cases; pre-warm/request capacity, cache at CDN, shed load with rate limits, autoscale backends on request count per target.</p>
 <p><strong>Q: mTLS to backends?</strong> A: TLS re-encryption with backend cert validation (ALB/AppGW/Front Door options vary), or service mesh for east-west; document where plaintext exists.</p>
 <p><strong>Q: Zero-downtime deploys behind LB?</strong> A: Blue/green target groups or weighted listener rules, draining, health-gated cutover, automated rollback on error-rate alarms.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="detection-time-is-a-capacity-variable">Detection time is a capacity variable</h3>
+<p>A target is not removed when it fails; it is removed after the health checker has accumulated enough consecutive failures. With probe interval \(I\), unhealthy threshold \(U\), and probe timeout \(T_p\), worst-case detection is approximately</p>
+<div class="math-display">\[T_{detect} \approx U \times I + T_p, \qquad C_{surviving}=C_{total}\left(1-\frac{1}{A}\right)\]</div>
+<p>where \(A\) is the number of availability zones carrying traffic. The second relation is the one capacity plans miss: losing one of three zones removes a third of fleet capacity, so steady-state utilisation per zone must stay below roughly \(66\%\) merely to absorb that loss without queueing, before allowing for the failed zone's traffic arriving as retries. Cross-zone balancing changes the arithmetic only if backends in surviving zones can actually accept the shifted connections; connection limits, thread pools, and downstream quotas are per-instance, not per-load-balancer. Health-check depth interacts with both terms: a probe that calls a shared database can mark every target unhealthy simultaneously, converting a downstream blip into \(C_{surviving}=0\) even though no instance died.</p>
+<h3 id="second-example-game-session-udp-front-door">Second example: game-session UDP front door</h3>
+<p>Consider a hypothetical multiplayer title fronted by NLB-style L4 balancing (or Azure Standard LB / GCP passthrough NLB) because sessions are UDP and client addresses feed anti-cheat scoring. Peak is \(180{,}000\) concurrent sessions, each sending \(20\) packets per second of \(180\) bytes, so ingress is \(180{,}000 \times 20 \times 180 \times 8 \approx 5.2\) Gbps and \(3.6\) million packets per second. Packet rate, not bandwidth, sizes the fleet: if one backend sustains \(250{,}000\) pps at acceptable jitter, the fleet needs \(3.6\text{M}/250\text{k} \approx 15\) backends for load, and \(23\) if one of three zones must be losable while keeping per-backend load under \(80\%\). Sensitivity: doubling packet size to \(360\) bytes doubles bandwidth to \(10.4\) Gbps but leaves backend count unchanged, whereas halving the tick rate to \(10\) pps halves both pps and the required fleet to about \(8\) load-bearing nodes. Flow hashing adds a further skew term: with long-lived sessions, a few heavy matches pinned to one backend cannot be rebalanced mid-flow, so plan for the \(p99\) backend, not the mean.</p>
+<h3 id="where-this-breaks">Where this breaks</h3>
+<p>UDP has no connection to drain, so deregistration silently black-holes in-flight sessions unless the application migrates them. L4 flow-hash stickiness similarly defeats autoscaling: new backends receive only new flows, so a flash crowd of long sessions overloads old nodes while new capacity idles. At L7, an Application Gateway or ALB idle timeout shorter than a long-poll interval produces resets that clients retry in synchrony. Global anycast (Front Door, GCP global ALB) can also route a user to a region whose backends are healthy but whose database is read-only during failover, yielding fast, successful connections to a useless tier.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If per-zone steady utilisation exceeds \(60\%\) in a three-zone design, then add capacity or shed load before peak; zone loss will otherwise queue.</li>
+<li>If \(T_{detect}\) exceeds the error-budget burn you can afford at peak request rate, then shorten \(I\) or lower \(U\), accepting more false-positive drains.</li>
+<li>If sessions outlive your scaling reaction time and cannot migrate, then choose L4 with explicit session draining in the protocol, not L7 cookie stickiness.</li>
+<li>If client IP is a security input, then prefer NLB/passthrough or verify forwarded-header trust end to end before using ALB/App Gateway.</li>
+</ul>
+<p>One more sizing check belongs in every review: TLS termination cost. At \(30{,}000\) new connections per second with full handshakes, cryptographic CPU can exceed request-processing CPU, whereas session resumption and connection reuse cut handshake share sharply. Measure new connections per second separately from requests per second on ALB, Application Gateway, and GCP external ALB dashboards, and alarm when the ratio climbs, because it usually signals a client retry storm or a broken keep-alive configuration rather than genuine growth. Front Door and CloudFront absorb much of this at the edge, which is a concrete reason to terminate TLS globally even when backends are regional.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html">AWS Application Load Balancer introduction</a></li>
+<li><a href="https://cloud.google.com/load-balancing/docs/load-balancing-overview">Google Cloud Load Balancing overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>L7 for HTTP routing/WAF/auth; L4 for TCP/UDP, static IP, client-IP preservation.</li>
@@ -593,7 +632,7 @@ snat_ports_needed ≈ concurrent_flows_to_same_destination (per source IP; 64k h
 <li>Microsoft Learn, Comparing AKS with other Azure container options (AKS Automatic, Container Apps, Functions): https://learn.microsoft.com/en-us/azure/aks/compare-container-options-with-aks</li>
 </ul></article><nav class='pager'><a href='0435-dns-and-traffic-steering-per-cloud-route-53-vs-cloud-dns-vs-azure-dns-traffic-ma.html'>&larr; DNS and traffic steering per cloud: Route 53 vs Cloud DNS vs Azure DNS/Traffic Manager/Front Door</a><a class='next' href='0437-api-gateways-per-cloud-api-gateway-vs-apigee-api-gateway-vs-apim.html'>API gateways per cloud: API Gateway vs Apigee/API Gateway vs APIM &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#detection-time-is-a-capacity-variable'>Detection time is a capacity variable</a><a class='toc-3' href='#second-example-game-session-udp-front-door'>Second example: game-session UDP front door</a><a class='toc-3' href='#where-this-breaks'>Where this breaks</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
