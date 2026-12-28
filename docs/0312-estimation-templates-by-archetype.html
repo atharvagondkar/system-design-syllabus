@@ -4,6 +4,9 @@
 <title>Estimation templates by archetype · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,22 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="estimation-templates-by-archetype">Estimation templates by archetype</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Estimation templates by archetype</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,601 words · ~8 min read</div><article><h1 id="estimation-templates-by-archetype">Estimation templates by archetype</h1>
 <h2 id="definition">Definition</h2>
 <p>Estimation templates by archetype are reusable arithmetic skeletons for back-of-the-envelope sizing: given daily users, actions per user, and payload sizes, derive QPS, storage per year, bandwidth, and cache or shard counts. Each archetype (feed, chat, media, metrics, search) has a characteristic dominant term — fan-out writes, connection count, egress bytes, ingest rate — and the template ensures that term is estimated first and the negligible terms are consciously dropped.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Estimation is not about precision; it is about orders of magnitude that choose architectures. Whether writes are 100 QPS or 100,000 QPS decides between one database and a sharded fleet. Templates prevent the two classic errors: forgetting a multiplier (followers per post, replicas per object, retention days) and polishing a term that does not matter while the dominant term goes uncomputed.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>DAU x actions/day / 86400 = avg QPS;  peak ~= 3x avg
-writes/day x bytes x 365 x replication = storage/year</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">DAU x actions/day / 86400 = avg QPS; peak ~= 3x avg</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">writes/day x bytes x 365 x replication = storage/year</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>DAU x actions/day / 86400 = avg QPS;  peak ~= 3x avg
+writes/day x bytes x 365 x replication = storage/year</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Start from anchors everyone should carry: a day ≈ 86,400 s ≈ 10^5 s, so 1M requests/day ≈ 12 QPS average; peak is typically 2-5× average for consumer traffic, more for event-driven spikes. Then apply the archetype skeleton:</p>
 <pre><code>generic:      QPS = DAU × actions/user/day / 86400;  peak ≈ 3× avg
@@ -574,6 +585,23 @@ shards:       max(throughput need, storage need, connection need) per shard limi
 <p><strong>Q: When does estimation change the design?</strong> A: At thresholds: single DB vs sharding, fan-out strategy, cache feasibility, CDN necessity — name the threshold you crossed.</p>
 <p><strong>Q: Storage estimate seems huge — levers?</strong> A: Retention tiers, compression, dedupe, rollups/downsampling, replication factor, cold object storage.</p>
 <p><strong>Q: How precise should you be?</strong> A: Within 2-3× is success; orders of magnitude choose architecture.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="error-propagation-in-multiplicative-estimates">Error propagation in multiplicative estimates</h3>
+<p>Most capacity estimates multiply several guessed factors: users \(\times\) actions \(\times\) bytes \(\times\) replication \(\times\) retention. If each factor has independent relative uncertainty, variances of logarithms add:</p>
+<div class="math-display">\[\sigma_{\log T}^2=\sum_i \sigma_{\log x_i}^2,\qquad T=\prod_i x_i\]</div>
+<p>Four factors each uncertain by a factor of about \(1.5\) (log standard deviation near \(0.4\)) combine to log standard deviation \(0.8\), roughly a \(2.2\times\) one-sigma range. This is why point estimates are theatre and ranges are engineering. Dominant-term analysis follows: the factor with the largest uncertainty and largest exponent deserves measurement, while precise knowledge of a small additive term barely moves the total. Peak estimation has a similar structure. If daily traffic concentrates into \(H\) active hours, average QPS during those hours is daily volume divided by \(3600H\), not by \(86{,}400\). A service with \(86.4\) million requests/day averages \(1{,}000\) QPS over a day but \(4{,}000\) QPS if concentrated into six hours, before any within-hour burst factor.</p>
+<h3 id="photo-backup-varying-deduplication-and-retention">Photo backup, varying deduplication and retention</h3>
+<p>Consider a hypothetical photo-backup service with \(30\) million users uploading \(6\) photos/day at \(3\) MB each. Ingest is \(180\) million photos/day, or \(540\) TB/day before deduplication. Average upload rate is about \(2{,}083\) photos/s, but evening concentration into five hours raises it to roughly \(10{,}000\) photos/s, and bandwidth at peak reaches about \(30\) GB/s, or \(240\) Gbps, before protocol overhead. Sensitivity to deduplication is large: if \(35\%\) of bytes are duplicates or near-duplicates already stored, unique ingest falls to \(351\) TB/day. Retention policy matters more. Keeping originals indefinitely at replication factor \(3\) implies about \(1.05\) PB/day of physical storage growth after dedupe, absurd without erasure coding and tiering. With erasure coding overhead \(1.4\times\) instead of \(3\times\), growth falls to about \(491\) TB/day. If average photo size rises to \(5\) MB with newer phones, all byte figures scale by \(1.67\times\), while metadata QPS stays unchanged, showing which subsystem each assumption stresses.</p>
+<h3 id="estimation-errors-that-change-architecture">Estimation errors that change architecture</h3>
+<p>Forgetting index overhead underestimates database storage by two to three times. Counting registered users instead of daily active users inflates QPS, while ignoring bots and retries underestimates it. Retry storms multiply load precisely during incidents: if clients retry three times with no backoff, a partial outage can triple offered load. Fan-out estimates using mean followers hide celebrity tails that dominate write bursts. Bandwidth calculations confuse bits and bytes, an eightfold error. Cache sizing from total dataset size rather than working set leads to either waste or useless hit ratios. Retention multiplied by replication is often missed until the storage bill arrives. Finally, estimating only steady state ignores backfills, migrations, and reprocessing, which can exceed production load for days.</p>
+<h3 id="threshold-rules-for-acting-on-estimates">Threshold rules for acting on estimates</h3>
+<p>If peak QPS is within \(3\times\) of a single node's proven capacity, then design for horizontal scaling even if average load looks trivial. If storage growth exceeds \(100\) TB/day after replication, then evaluate erasure coding, compression, and lifecycle tiering before launch. If one assumption changes the answer by more than \(5\times\), then present both branches and name the measurement that would resolve it. If traffic concentrates into under eight hours, then size serving fleets on active-hour QPS, not daily average. If retry behaviour is unknown, then assume at least \(2\times\) offered load during dependency failure and require backoff with jitter. If working set fits in RAM with \(50\%\) headroom, then caching is a primary strategy; if it exceeds RAM by \(10\times\), then cache only the proven hot slice. If estimates land within \(2\)--\(3\times\), then stop refining and move to design decisions.</p>
+<p>Presenting estimates as ranges also improves negotiation. A storage forecast of \(400\)--\(900\) TB with named drivers invites discussion about retention and compression, whereas a single figure invites false confidence. The range should narrow only when a driver is measured, not because a deadline demands certainty the inputs cannot support.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://aws.amazon.com/architecture/well-architected/">AWS Well-Architected Framework</a></li>
+<li><a href="https://sre.google/sre-book/service-level-objectives/">Google SRE service level objectives</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Day ≈ 10^5 s; 1M/day ≈ 12 QPS avg; peak 2-5× avg.</li>
@@ -583,7 +611,7 @@ shards:       max(throughput need, storage need, connection need) per shard limi
 <li>Round hard, keep units, narrate sensitivity to the shakiest assumption.</li>
 </ul></article><nav class='pager'><a href='0311-mapping-prompt-archetypes-to-building-blocks.html'>&larr; Mapping prompt archetypes to building blocks</a><a class='next' href='0313-trade-off-cheat-sheet-consistency-choices-per-feature.html'>Trade-off cheat-sheet: consistency choices per feature &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#error-propagation-in-multiplicative-estimates'>Error propagation in multiplicative estimates</a><a class='toc-3' href='#photo-backup-varying-deduplication-and-retention'>Photo backup, varying deduplication and retention</a><a class='toc-3' href='#estimation-errors-that-change-architecture'>Estimation errors that change architecture</a><a class='toc-3' href='#threshold-rules-for-acting-on-estimates'>Threshold rules for acting on estimates</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

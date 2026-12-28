@@ -4,6 +4,9 @@
 <title>ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="acp-anp-agent-skills-skill-md-and-agents-md-awareness">ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,932 words · ~10 min read</div><article><h1 id="acp-anp-agent-skills-skill-md-and-agents-md-awareness">ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness</h1>
 <blockquote>17.1 Agent protocols: MCP, A2A &amp; interoperability · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Four adjacent conventions, at awareness level. <strong>ACP</strong> (Agent Communication Protocol, originally from IBM's BeeAI project) is a REST-based protocol for agent-to-agent messaging, designed so agents can be exposed and invoked over plain HTTP. <strong>ANP</strong> (Agent Network Protocol) is a decentralised design for open agent networks, using decentralised identifiers (DIDs) and end-to-end encrypted messaging so agents owned by different parties can discover and trust each other without a central platform. <strong>Agent Skills</strong> package reusable agent know-how as a folder containing a <code>SKILL.md</code> file — YAML frontmatter (<code>name</code>, <code>description</code>) plus Markdown instructions, optionally with scripts and reference files — loaded on demand. <strong>AGENTS.md</strong> is a plain-Markdown instruction file placed in a repository (popularised by OpenAI's Codex) telling coding agents how to build, test, and behave in that codebase, analogous to a README written for agents.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">repo AGENTS.md     |     | SKILL.md           |     | agent harness</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (progressive load) | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | repo AGENTS.md     |     | SKILL.md           |     | agent harness      |
 |                    | --&gt; | (progressive load) | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- ACP/ANP awareness ----+</code></pre>
+         +---- ACP/ANP awareness ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>The stack is separating into layers: MCP connects agents to tools, A2A/ACP/ANP connect agents to agents, AG-UI connects agents to frontends — and then there is the <em>knowledge</em> layer: how an agent learns a team's procedures. <code>SKILL.md</code> and <code>AGENTS.md</code> answer that with deliberately boring technology: Markdown files in version control. That is the insight worth stating in an interview — the winning formats are the ones a human can read, diff, and review in a pull request, because agent behaviour becomes auditable configuration rather than opaque prompt archaeology.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +590,28 @@
 <p><strong>Q: Skills versus fine-tuning for procedural knowledge?</strong> A: Skills are editable, reviewable, and versioned today; fine-tuning bakes behaviour in slowly and opaquely. Use skills first, fine-tune only for stable, high-volume behaviour.</p>
 <p><strong>Q: How do you stop <code>AGENTS.md</code> rotting?</strong> A: Keep it short, put commands that CI also runs, review it in the same PRs that change the build, and periodically test a fresh agent session against it.</p>
 <p><strong>Q: What is the security model for shared skills?</strong> A: Treat skills as dependencies: source allowlist, pinned versions, diff review, least-privilege tool access, and sandboxed script execution.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="progressive-disclosure-as-expected-value-arithmetic">Progressive disclosure as expected-value arithmetic</h3>
+<p>Skills and <code>AGENTS.md</code> solve different loading problems. An <code>AGENTS.md</code> file is always-on context for a repository: its cost is paid every session, so it should contain only facts needed nearly every time, such as build and test commands. A skill index is also always-on, but only at description size; the body loads with probability equal to how often the skill triggers. For \(N\) skills with description cost \(a\) tokens, body cost \(b\), and trigger probability \(p\) per session, expected overhead is</p>
+<div class="math-display">\[E[C_{\mathrm{skills}}]=N a + p N b\]</div>
+<p>against \(N b\) for pasting everything into the system prompt. The formula exposes the two failure regimes. When \(p\) is high because descriptions trigger too eagerly, you pay body costs constantly and lose the benefit; when descriptions are so narrow that \(p\) underestimates true need, the agent never loads the procedure and improvises. Description quality is therefore a classifier-tuning problem, with false triggers costing tokens and missed triggers costing correctness. ACP and ANP sit at a different layer entirely: agent-to-agent transport and decentralised identity. Their relevance to a skills decision is mostly negative space, reminding you that procedural knowledge files do not need a network protocol, and network protocols do not supply procedural knowledge.</p>
+<h3 id="a-monorepo-with-120-skills-trigger-rates-varied">A monorepo with 120 skills, trigger rates varied</h3>
+<p>Suppose a hypothetical monorepo accumulates 120 skills, descriptions averaging 45 tokens and bodies averaging 1,800 tokens. The always-loaded index costs 5,400 tokens. If a typical session triggers 2 skills, body cost adds 3,600, for roughly 9,000 tokens of overhead. Pasting all bodies into every session would cost 216,000 tokens, beyond many context windows before any code is read. Sensitivity: if vague descriptions cause 8 triggers per session, overhead climbs to about 19,800 tokens and, worse, irrelevant procedures compete for the model's attention; if bodies bloat to 6,000 tokens because authors paste reference material instead of linking files, even 2 triggers cost 12,000 body tokens and the index advantage erodes. The repository's <code>AGENTS.md</code>, at perhaps 600 tokens covering build, test and generated-code warnings, is cheap precisely because it is always relevant; moving a rarely used release procedure from <code>AGENTS.md</code> into a skill trades 1,800 always-on tokens for 45 index tokens plus occasional loading. Nested <code>AGENTS.md</code> files in packages follow the same logic, nearest file winning, so package-specific commands are paid only in that package's sessions where the harness supports it.</p>
+<h3 id="rot-trust-and-protocol-tourism">Rot, trust and protocol tourism</h3>
+<p>An <code>AGENTS.md</code> that contradicts the actual build is worse than none, because the agent follows it confidently; commands listed there should be commands CI also runs, so drift breaks a build rather than an agent session. Skills that bundle scripts are code dependencies: installing a third-party skill grants its instructions influence and its scripts execution, so pinning, diff review and sandboxing apply. Description stuffing, where authors cram keywords to win triggering, degrades the classifier for everyone, mirroring registry spam in agent discovery. On the protocol side, building on ACP today means betting against the ecosystem's consolidation toward A2A, while ANP's DID-based identity solves cross-organisation trust that most internal deployments do not have; naming either without its layer and adoption status is the interview trap this topic warns about. Version skew between a skill's assumptions and the tools it invokes is another quiet failure, best caught by testing a fresh session against the skill after tool changes.</p>
+<h3 id="placement-rules">Placement rules</h3>
+<ul>
+<li>If guidance is needed in nearly every session in a repo, then put it in <code>AGENTS.md</code> and keep that file short enough to stay true.</li>
+<li>If guidance is procedural and needed occasionally, then make it a skill whose description states concrete use-when triggers.</li>
+<li>If a skill body exceeds a few thousand tokens, then move detail into reference files and deterministic steps into scripts.</li>
+<li>If a skill comes from outside your organisation, then review it like a dependency, pin its version, and sandbox its scripts.</li>
+<li>If agents must cross organisational trust boundaries with no shared platform, then evaluate ANP-style identity; otherwise prefer A2A with conventional auth and a registry.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://agentskills.io/specification">Agent Skills specification</a></li>
+<li><a href="https://agents.md/">AGENTS.md official site</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>ACP = REST agent-to-agent, BeeAI/IBM origin, converged into A2A.</li>
@@ -597,7 +630,7 @@
 <li>AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html</li>
 </ul></article><nav class='pager'><a href='0343-agent-gateway-router-and-ag-ui-agent-to-frontend-event-streaming.html'>&larr; Agent gateway/router and AG-UI: agent-to-frontend event streaming</a><a class='next' href='0345-when-multi-agent-beats-single-agent-and-when-it-loses.html'>When multi-agent beats single-agent (and when it loses) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#progressive-disclosure-as-expected-value-arithmetic'>Progressive disclosure as expected-value arithmetic</a><a class='toc-3' href='#a-monorepo-with-120-skills-trigger-rates-varied'>A monorepo with 120 skills, trigger rates varied</a><a class='toc-3' href='#rot-trust-and-protocol-tourism'>Rot, trust and protocol tourism</a><a class='toc-3' href='#placement-rules'>Placement rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

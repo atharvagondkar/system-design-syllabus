@@ -4,6 +4,9 @@
 <title>Metrics / logging / analytics platform family · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="metrics-logging-analytics-platform-family">Metrics / logging / analytics platform family</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Metrics / logging / analytics platform family</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,700 words · ~8 min read</div><article><h1 id="metrics-logging-analytics-platform-family">Metrics / logging / analytics platform family</h1>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a metrics/logging/analytics platform: services emit metrics, logs, and traces; teams query dashboards and alerts in near real time and analyse history. Objective: high-throughput ingestion, time-series storage with rollups, cardinality control, query performance, and cost management. Constraints: ingest is write-dominated and bursty during incidents (exactly when data matters most); cardinality explosions are the classic outage; retention is tiered by resolution.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">producers          |     | stream ingest +    |     | columnar store /</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">(logs/metrics)     | --&gt; | buffer             | --&gt; | OLAP</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | producers          |     | stream ingest +    |     | columnar store /   |
 | (logs/metrics)     | --&gt; | buffer             | --&gt; | OLAP               |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- alerts + dashboards ----+</code></pre>
+         +---- alerts + dashboards ----+</code></pre></details></figure>
 <h2 id="clarifying-questions">Clarifying questions</h2>
 <p>Ingest volume: events/points per second, log GB/day? Cardinality: series count, label dimensions? Query patterns: dashboards, alerting, ad-hoc investigation? Freshness: alerting latency? Retention per resolution? Multi-tenancy and isolation? Sampling acceptable for traces/logs?</p>
 <h2 id="structure">Structure</h2>
@@ -573,6 +584,19 @@
 <p><strong>Q: Query p99 during incident?</strong> A: Cache dashboards, cap ad-hoc query cost, isolate alerting capacity from exploration.</p>
 <h2 id="rubric-closing">Rubric &amp; closing</h2>
 <p>Strong answers compute points/s and log volume separately, govern cardinality, tier retention with rollups, and protect alerting capacity. Closing: "Collectors push metrics, logs, and sampled traces through a buffered ingestion tier into stream processors that roll up, alert, and write hot time-series plus columnar archives. Cardinality quotas and priority shedding keep incidents from drowning the platform, queries are cost-capped and cached, and retention tiers match resolution to age. Cost is attributed per tenant so volume decisions stay honest."</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Sampling error must be derived before a sampled signal drives an alert. If errors occur with true rate \(p\) and \(n\) independent events are sampled, the standard error of the estimated rate is</p>
+<div class="math-display">\[\sigma_{\hat p}=\sqrt{\frac{p(1-p)}{n}}\]</div>
+<p>Relative error is brutal for rare events: estimating a \(0.1\%\) error rate from \(10{,}000\) samples gives \(\sigma\approx0.032\) percentage points, about \(32\%\) relative error. Tail latency is worse because the \(99\)th percentile depends on the sparsest part of the distribution. Metrics that count every request cheaply should therefore carry alerting, while sampled traces explain causes. Rollups introduce a second approximation: averaging per-instance percentiles is mathematically wrong, whereas mergeable histograms preserve enough distribution to compute quantiles after aggregation.</p>
+<p>Consider a retail platform with \(4{,}500\) stores sending point-of-sale telemetry. Each store emits \(120\) metric series every \(30\) seconds, giving \(18{,}000\) points per second, modest for ingestion. The risk is label design: adding store ID is bounded at \(4{,}500\) values, but adding terminal ID multiplies series by about \(12\), and adding a promotion code with \(30{,}000\) historical values can explode cardinality if old series are not expired. Query cost shows the same multiplication. A dashboard asking for p95 checkout latency by region over \(24\) hours reads \(2880\) raw points per series at \(30\)-second resolution; with \(54{,}000\) terminal series that is about \(156\) million points before filtering. A \(5\)-minute rollup cuts that to roughly \(15.6\) million, and pre-aggregating by region cuts it far more. Sensitivity is driven by retention at raw resolution: extending raw storage from two days to thirty multiplies scan and storage fifteen-fold, while barely improving month-old incident analysis.</p>
+<p>Edge cases include stores reconnecting after an outage and backfilling hours of points with old timestamps, creating late-data storms. Clock drift can place sales in the wrong promotion window. A deploy that renames a label silently splits every dashboard and alert. Cardinality quotas that drop new series may hide exactly the failing store that just came online. Log sampling based on hash of request ID is stable, but sampling based on arrival order biases against bursts. Alert evaluation on rolled-up data can miss a two-minute outage that raw data would catch.</p>
+<p>Tie fidelity to the decision being made. If an alert protects revenue or safety, then base it on unsampled counters or histograms with known error. If a label's value count grows with users, orders, or devices, then keep it in logs or traces rather than metric labels. If dashboards scan more points than a set budget, then require rollups or pre-aggregation instead of larger query nodes. If late data can rewrite history, then define a lateness horizon and mark revised aggregates. If a schema change renames a signal, then dual-emit during migration and test alerts against both names.</p>
+<p>Cost attribution turns cardinality governance from policing into engineering feedback. Charge each team for active series, ingested log bytes, retained storage, and query scan volume, then show the top labels and services driving change. In the retail example, moving from store-level to terminal-level series multiplies active series by about twelve; if a team needs terminal diagnosis only during incidents, sampled or on-demand collection can provide it without permanent cardinality. Sensitivity to retention is similar: keeping raw \(30\)-second data for thirty days instead of two increases that tier fifteen-fold, while five-minute rollups answer most historical questions. Publish a budget per service with alerts at forecast breach, not after invoice arrival. When a quota drops data, emit a visible dropped-series metric and notify the owning team, because silent loss during an incident is worse than an explicit trade-off made in advance. Review the largest series and log producers weekly with their owners, since small label changes compound quietly across thousands of stores and services.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://prometheus.io/docs/concepts/data_model/">Prometheus data model</a></li>
+<li><a href="https://opentelemetry.io/docs/concepts/signals/">OpenTelemetry signals</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Points/s = hosts × series / interval; logs dominate bytes, cardinality dominates risk.</li>
@@ -590,7 +614,7 @@
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0329-file-sync-drive-family.html'>&larr; File sync / Drive family</a><a class='next' href='0331-mcp-architecture-host-client-server-tools-resources-prompts.html'>MCP architecture: host, client, server, tools, resources, prompts &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

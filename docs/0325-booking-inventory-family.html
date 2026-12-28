@@ -4,6 +4,9 @@
 <title>Booking / inventory family · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="booking-inventory-family">Booking / inventory family</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Booking / inventory family</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,593 words · ~8 min read</div><article><h1 id="booking-inventory-family">Booking / inventory family</h1>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a booking/inventory system: hotels, flights, event tickets, or appointments where a finite resource is searched, held, paid for, and confirmed without overselling. Objective: atomic reservation under contention, hold expiry, payment integration, and search/availability consistency. Constraints: browsing traffic dwarfs booking traffic; availability shown in search may be stale, but confirmation must never oversell; abandoned holds must release inventory promptly.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">search             |     | hold with expiry   |     | inventory (source</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">availability       | --&gt; |                    | --&gt; | of truth)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | search             |     | hold with expiry   |     | inventory (source  |
 | availability       | --&gt; |                    | --&gt; | of truth)          |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- release / confirm ----+</code></pre>
+         +---- release / confirm ----+</code></pre></details></figure>
 <h2 id="clarifying-questions">Clarifying questions</h2>
 <p>Resource model: unique units (seat 14A) or pooled counts (rooms of a type)? Overbooking policy allowed? Hold duration during checkout? Payment timing: pay at booking or at property? Cancellation/refund rules and waitlists? Search scale and freshness expectations? Multi-channel inventory (own site plus partners) sharing one pool?</p>
 <h2 id="structure">Structure</h2>
@@ -576,6 +587,19 @@ confirm: held-1, confirmed+1 in one transaction with booking record</code></pre>
 <p><strong>Q: Price changes during checkout?</strong> A: Price locked at hold creation for the hold window; quote ID carries the terms.</p>
 <h2 id="rubric-closing">Rubric &amp; closing</h2>
 <p>Strong answers separate approximate search availability from authoritative booking, use atomic conditional updates, and design hold expiry plus idempotency. Closing: "Search runs on cached, event-refreshed availability for scale, while booking serialises on the authoritative inventory record with a conditional update that makes oversell impossible. Holds with TTL bridge payment, idempotency keys make retries safe, and queues plus purchase limits absorb on-sale contention. The invariant — never confirm more than capacity plus an explicit overbooking allowance — holds under concurrency and partial failure."</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Hold duration converts checkout friction into lost inventory. By Little's law, average units trapped in holds equal hold arrival rate multiplied by mean hold time, \(H=\lambda_h T_h\). Only a fraction \(p\) of holds convert, so inventory denied to other buyers per confirmed booking is approximately</p>
+<div class="math-display">\[\frac{H}{\lambda_h p}=\frac{T_h}{p}\]</div>
+<p>in unit-minutes. Halving hold time and doubling conversion have similar effects on waste, but different user consequences. A long hold protects a payer completing bank authentication; it also lets bots or indecisive shoppers sterilise scarce stock. The optimal TTL therefore varies by scarcity, payment method, and observed completion-time distribution, rather than being one global constant copied from another product.</p>
+<p>Take electric-vehicle fast chargers on a holiday corridor: \(120\) connectors at a site cluster, drivers reserve a \(30\)-minute slot, and peak hold requests reach \(300\) per hour. With a \(12\)-minute mean hold, Little's law gives \(H=5\) chargers' worth of reservation capacity trapped on average, about \(4\%\) of the cluster. If only \(55\%\) convert, each confirmed booking carries roughly \(22\) unit-minutes of hold waste. Shortening the free hold to \(6\) minutes halves trapped capacity, but if bank authentication pushes the \(90\)th-percentile completion time to \(8\) minutes, legitimate conversion may fall. Sensitivity is local: at a rural site with \(20\%\) utilisation, a generous hold costs almost nothing; at the corridor bottleneck during a storm, the same policy creates queues and phantom scarcity. Dynamic policy can shorten holds as remaining inventory falls, while extending them after payment initiation proves intent.</p>
+<p>Edge cases include a driver reserving overlapping slots at several sites, a charger faulting after confirmation, and time-zone or daylight-saving errors in slot boundaries. Payment may succeed after hold expiry, creating a paid customer with no connector. A partner channel may cache availability and sell against an allotment already consumed. No-show policy interacts with fairness: releasing a slot too eagerly punishes a delayed driver, while waiting wastes a scarce charger. Accessibility needs complicate pooled inventory because not every connector fits every vehicle, cable length, or mobility requirement.</p>
+<p>Set policy from scarcity and intent signals. If remaining inventory falls below a threshold such as \(10\%\), then shorten new holds and require payment authorisation earlier. If a user has started strong authentication, then extend that specific hold once rather than lengthening all holds. If payment confirmation arrives after expiry, then automatically rebook, refund, or escalate; never leave the state ambiguous. If one identity holds overlapping scarce slots, then cancel the extras or charge a refundable deposit. If a unit faults, then remap confirmed bookings before opening its capacity to new search traffic.</p>
+<p>Overbooking and waitlists should be modelled as probabilistic inventory, not as a fudge factor. If each confirmed reservation independently no-shows with probability \(q\), the number arriving follows a binomial distribution, and the operator chooses capacity plus allowance so that overflow probability stays below a service target. For \(120\) chargers with a \(12\%\) no-show rate, confirming \(132\) reservations gives expected arrivals near \(116\), yet the upper tail can still exceed \(120\) on an unlucky peak; the exact tail, not the mean, determines how many drivers are turned away. Independence is the fragile assumption: weather, a road closure, or a concert ending makes arrivals correlated, fattening the tail. Waitlist conversion also depends on notice time, because a driver offered a slot two minutes before arrival may already have chosen another site. Measure no-show by lead time, deposit status, weather, and channel, then set allowance per segment. Compensation, priority rebooking, and honest messaging must be budgeted as part of the overbooking decision, because the saving from higher utilisation is paid for by the customers who draw the bad tail. A policy that looks optimal on average can still be unfair if the same group repeatedly bears denial.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/explicit-locking.html">PostgreSQL explicit locking</a></li>
+<li><a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/WorkingWithItems.html">DynamoDB working with items</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Atomic conditional decrement: held+confirmed &lt; total, or no booking.</li>
@@ -593,7 +617,7 @@ confirm: held-1, confirmed+1 in one transaction with booking record</code></pre>
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0324-payments-ledger-family.html'>&larr; Payments / ledger family</a><a class='next' href='0326-ride-hailing-delivery-matching-family.html'>Ride-hailing / delivery matching family &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

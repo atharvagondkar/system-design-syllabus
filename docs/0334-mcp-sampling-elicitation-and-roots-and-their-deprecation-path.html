@@ -4,6 +4,9 @@
 <title>MCP sampling, elicitation and roots (and their deprecation path) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,26 +534,60 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mcp-sampling-elicitation-and-roots-and-their-deprecation-path">MCP sampling, elicitation and roots (and their deprecation path)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>MCP sampling, elicitation and roots (and their deprecation path)</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,669 words · ~8 min read</div><article><h1 id="mcp-sampling-elicitation-and-roots-and-their-deprecation-path">MCP sampling, elicitation and roots (and their deprecation path)</h1>
 <h2 id="definition">Definition</h2>
 <p>Sampling, elicitation, and roots are MCP's client-side capabilities: sampling lets a server request a model completion through the host; elicitation lets a server ask the user for structured input via the host; roots declare filesystem boundaries the host grants a server. Precision matters here: in revision 2026-07-28, roots, sampling and protocol logging are formally deprecated (SEP-2577, minimum twelve-month window), while elicitation is not deprecated — its server-initiated request form is replaced by MRTR <code>input_required</code> results. Callbacks complicate stateless scaling, consent, and security review, which is why the direction is client-driven multi-round-trip plus explicit per-request context. Designing with them today means using them defensively and planning migration.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">MCP server         |     | MRTR               |     | host: user/model</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | input_required     | --&gt; | input</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | MCP server         |     | MRTR               |     | host: user/model   |
 |                    | --&gt; | input_required     | --&gt; | input              |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- sampling/roots deprecated ----+</code></pre>
+         +---- sampling/roots deprecated ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Each feature is a server reaching back into the host: sampling borrows the user's model (and budget), elicitation borrows the user's attention, roots borrow the user's filesystem. All three invert the usual trust direction, which is why hosts gate them with consent and why the protocol is moving toward explicit, client-driven flows where the host stays in control of model calls, user prompts, and file access.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Sampling: server sends a sampling/createMessage request with messages, model preferences (hints, cost/speed/intelligence priorities), and token limits; the host may fulfil with its model, possibly after user approval, and returns the completion. Legitimate uses: a server summarising its own retrieved data, agentic servers that need reasoning mid-tool. Risks: cost amplification (server spends user's tokens), recursive loops (sampling that triggers tools that sample), prompt injection through server-crafted messages, and data exfiltration into server-visible prompts. Controls: per-server sampling budgets/rate limits, user consent, model allowlists, logging, and recursion depth caps.</p>
 <p>Elicitation: server requests structured input with a JSON Schema (form mode) or directs the user to a URL (URL mode for sensitive flows like OAuth/payment, so secrets never pass through the server or model). The host renders the form; the user accepts, declines, or cancels; values return to the server. Risks: phishing-like prompts impersonating the host, over-collection of personal data, consent fatigue. Controls: host-branded UI clearly attributing the requesting server, schema restrictions (no password fields in form mode), and decline paths that tools handle gracefully.</p>
 <p>Roots: host declares URI roots (typically file:// directories) the server may operate within; servers query roots/list and receive change notifications. Roots are advisory unless the server enforces them — a malicious or buggy server can ignore roots, so real enforcement needs OS sandboxing/permissions, with roots as the declared contract. Deprecation direction: pass relevant context explicitly per request, use MRTR input_required for user/model input, and treat filesystem scope as host-enforced sandbox policy rather than protocol negotiation.</p>
-<pre><code>sampling:    server -&gt; host: createMessage(messages, prefs) ; host approves/budgets
+<figure class="diagram"><svg viewBox="0 0 860 350" role="img" aria-label="How it works / Formal theory" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">sampling: server</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">host: createMessage(messages, prefs) ; host</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">approves/budgets</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="113" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="138" text-anchor="middle">elicitation: server</text>
+<line class="dg-arrow" x1="406" y1="133" x2="454" y2="133" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="129" text-anchor="middle">host: elicit(schema | url) ; user</text>
+<text class="dg-text" x="652" y="146" text-anchor="middle">accepts/declines/cancels</text>
+<line class="dg-arrow" x1="430" y1="162" x2="430" y2="196" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="207" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="232" text-anchor="middle">roots: host</text>
+<line class="dg-arrow" x1="406" y1="227" x2="454" y2="227" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="202" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="223" text-anchor="middle">server: [file:///workspace/project] ; advisory</text>
+<text class="dg-text" x="652" y="240" text-anchor="middle">without sandbox</text>
+<line class="dg-arrow" x1="430" y1="256" x2="430" y2="290" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="296" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="320" text-anchor="middle">migration: MRTR input_required + explicit context + host-enforced sandboxing</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>sampling:    server -&gt; host: createMessage(messages, prefs) ; host approves/budgets
 elicitation: server -&gt; host: elicit(schema | url) ; user accepts/declines/cancels
 roots:       host -&gt; server: [file:///workspace/project] ; advisory without sandbox
-migration:   MRTR input_required + explicit context + host-enforced sandboxing</code></pre>
+migration:   MRTR input_required + explicit context + host-enforced sandboxing</code></pre></details></figure>
 <h2 id="worked-example">Worked example</h2>
 <p>Hypothetical: a data-analysis MCP server uses sampling to summarise query results before returning them, elicitation to ask which date range and output format the user wants, and roots to confine CSV exports to the project folder. Host policy: sampling capped at 20k tokens/day for this server with per-request approval above 2k tokens; elicitation forms labelled with the server name; exports enforced by launching the server in a sandbox with only the root mounted writable. Migration plan: replace sampling with returning raw results for the host model to summarise (or MRTR sampling requests), elicitation with input_required schemas, roots with explicit path arguments validated against host policy. Behaviour preserved, callback surface removed.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
@@ -569,6 +606,28 @@ migration:   MRTR input_required + explicit context + host-enforced sandboxing</
 <p><strong>Q: Do roots secure the filesystem?</strong> A: No — advisory contract; enforce with sandboxing, permissions, and path validation.</p>
 <p><strong>Q: Host declines elicitation — tool behaviour?</strong> A: Degrade: use defaults, return a clear error the model can relay, never block indefinitely.</p>
 <p><strong>Q: Migration strategy off callbacks?</strong> A: MRTR input_required for input/sampling, explicit context per request, host-enforced sandbox scope.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="borrowing-model-attention-and-filesystem-priced">Borrowing model, attention and filesystem, priced</h3>
+<p>Each legacy client capability consumes a different host resource, and each has a compounding failure shape. Sampling consumes tokens: if one sampled completion can trigger tool calls that sample again with branching factor \(b\) and depth \(d\), worst-case completions grow as</p>
+<div class="math-display">\[N_{\mathrm{sample}}=\sum_{j=0}^{d} b^{j}=\frac{b^{d+1}-1}{b-1}\quad (b&gt;1)\]</div>
+<p>so modest branching explodes quickly. Elicitation consumes human attention, and its cost is behavioural: every prompt trains the user either to read carefully or to click through, so prompt frequency degrades the value of future prompts. Roots consume neither, but they create a false sense of boundary, because a declaration the server may ignore has enforcement value exactly zero unless the host also sandboxes the process. The 2026-07-28 direction follows from these prices: sampling and roots are deprecated with a long window, elicitation survives but moves into client-driven MRTR <code>input_required</code> results, and filesystem scope becomes host-enforced policy rather than negotiated advice. Designing today means budgeting all three resources explicitly while the migration completes.</p>
+<h3 id="a-contract-review-server-under-three-budgets">A contract-review server under three budgets</h3>
+<p>Consider a hypothetical legal contract-review server that, in a legacy design, samples the host model to summarise each clause, elicits the governing jurisdiction, and relies on roots to confine exports to a matter folder. A 60-clause contract at 1,500 sampled tokens per clause spends 90,000 tokens before the host model reasons at all. If clause summaries occasionally trigger a comparison tool that samples again, with \(b=2\) and depth capped at \(d=3\), the multiplier is \(1+2+4+8=15\) in the worst branch, which is why a depth cap without a token budget is theatre. Sensitivity: returning clause text for the host model to summarise, or batching ten clauses per sampling request, cuts requests from 60 to 6 and lets the host apply its own caching; but if clauses average 4,000 tokens of raw text, returning everything costs 240,000 context tokens, worse than sampling. The crossover depends on compression ratio: sampling wins only when summary tokens plus overhead stay well below raw text the host would otherwise ingest. Jurisdiction, by contrast, is a single elicitation with a closed enum, cheap attention spent once, and exports need a sandbox mount, not a root declaration.</p>
+<h3 id="misuse-patterns-to-design-against">Misuse patterns to design against</h3>
+<p>A server can craft sampling messages that embed instructions aimed at the host model, turning a summarisation request into an injection channel; the host should treat sampled prompts as untrusted content and log them. Elicitation forms that mimic host security dialogs are phishing with better typography, so attribution, restricted schemas, and URL mode for secrets are load-bearing. Declined or cancelled elicitation must be a normal branch, because a tool that errors opaquely teaches the model to retry and re-prompt. Roots fail in both directions: a server ignoring them escapes scope, while a host declaring stale roots after a folder move breaks legitimate work. Capability absence is another edge: hosts that never supported sampling will simply refuse, and a server hard-requiring it is undeployable there. During deprecation, dual-path code doubles the test matrix, which argues for migrating the highest-risk capability first.</p>
+<h3 id="migration-thresholds">Migration thresholds</h3>
+<ul>
+<li>If sampled tokens per task can exceed a per-server daily budget you set in advance, then return data for the host model or move the request to MRTR with explicit approval.</li>
+<li>If sampling recursion depth would exceed 2, then refuse server-side; branching arithmetic makes deeper caps meaningless without token accounting.</li>
+<li>If elicited data is a secret, credential, or payment detail, then use URL mode or an out-of-band flow, never a form field passing through model-visible content.</li>
+<li>If filesystem confinement actually matters, then enforce it with sandbox mounts and path validation, and treat roots only as documentation of intent.</li>
+<li>If a capability is deprecated in the current revision, then build new features on its replacement and keep the legacy path behind a flag with a removal date.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://blog.modelcontextprotocol.io/posts/2026-07-28/">The 2026-07-28 MCP specification announcement</a></li>
+<li><a href="https://modelcontextprotocol.io/docs/draft/learn/architecture">Model Context Protocol architecture overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Sampling = server borrows model/budget: cap tokens, consent, depth limits.</li>
@@ -583,7 +642,7 @@ migration:   MRTR input_required + explicit context + host-enforced sandboxing</
 <li>Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/</li>
 </ul></article><nav class='pager'><a href='0333-mcp-stateless-revision-2026-07-28-no-handshake-no-sessions-mrtr.html'>&larr; MCP stateless revision (2026-07-28): no handshake, no sessions, MRTR</a><a class='next' href='0335-mcp-auth-oauth-2-1-audience-bound-tokens-cimd-no-token-passthrough.html'>MCP auth: OAuth 2.1, audience-bound tokens, CIMD, no token passthrough &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#borrowing-model-attention-and-filesystem-priced'>Borrowing model, attention and filesystem, priced</a><a class='toc-3' href='#a-contract-review-server-under-three-budgets'>A contract-review server under three budgets</a><a class='toc-3' href='#misuse-patterns-to-design-against'>Misuse patterns to design against</a><a class='toc-3' href='#migration-thresholds'>Migration thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

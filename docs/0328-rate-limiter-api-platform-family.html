@@ -4,6 +4,9 @@
 <title>Rate limiter / API platform family · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="rate-limiter-api-platform-family">Rate limiter / API platform family</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Rate limiter / API platform family</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,669 words · ~8 min read</div><article><h1 id="rate-limiter-api-platform-family">Rate limiter / API platform family</h1>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a rate limiter / API platform: enforce per-client quotas (requests per second/minute, burst allowances) across a fleet of API servers, with fair sharing, clear 429 responses, and usage analytics/billing. Objective: algorithm choice, distributed counter accuracy vs latency, and platform features (keys, tiers, quotas). Constraints: limiter must not become the bottleneck or single point of failure; decisions in single-digit milliseconds; limits per API key, user, IP, and endpoint tier.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">API clients        |     | gateway + quota    |     | counter store</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | check              | --&gt; | (sharded)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | API clients        |     | gateway + quota    |     | counter store      |
 |                    | --&gt; | check              | --&gt; | (sharded)          |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- usage metering ----+</code></pre>
+         +---- usage metering ----+</code></pre></details></figure>
 <h2 id="clarifying-questions">Clarifying questions</h2>
 <p>Limit dimensions: per key/user/IP/endpoint, global vs per-region? Accuracy requirement: strict billing-grade or approximate abuse protection? Burst tolerance? Latency budget added per request? Behaviour on limiter failure: fail open or closed? Tiers/plans and quota resets? Analytics/billing metering accuracy?</p>
 <h2 id="structure">Structure</h2>
@@ -576,6 +587,19 @@ GCRA (generic cell rate algorithm): token bucket equivalent, one timestamp state
 <p><strong>Q: Cost-weighted limits for expensive endpoints?</strong> A: Charge tokens by estimated cost class; separate buckets per endpoint tier.</p>
 <h2 id="rubric-closing">Rubric &amp; closing</h2>
 <p>Strong answers pick token bucket/GCRA with reasoning, quantify the central-store hop, offer token leasing for scale, and separate metering from limiting. Closing: "Gateways enforce token buckets per key and endpoint tier, with counters in a sharded Redis using atomic scripts, or leased token chunks locally when latency demands. Responses carry limit headers and Retry-After, failure mode is chosen per endpoint class, and billing metering runs as its own accurate pipeline. The limiter adds milliseconds, not a single point of failure."</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Cost-weighted limiting needs a token price that tracks resource consumption. If request class \(i\) consumes expected cost \(c_i\) and a tenant receives budget rate \(R\) cost units per second, admission follows a bucket whose refill is \(R\) and whose debit is \(c_i\):</p>
+<div class="math-display">\[B(t)=\min\left(B_{max},\,B(t^-)+R\Delta t-c_i\right),\qquad \text{admit if }B(t^-)+R\Delta t\ge c_i\]</div>
+<p>The difficulty is that cost is often known only after execution, especially for generated tokens, search fan-out, or report size. Charging an estimate upfront and reconciling afterwards bounds abuse while preserving fairness, but reconciliation can drive a bucket negative and create debt. A maximum debit and a minimum charge prevent both free huge requests and death by tiny ones. Percentile cost, not mean cost, should set the estimate when tail requests dominate capacity.</p>
+<p>Consider an AI API with \(3{,}000\) tenant keys and a shared inference fleet able to process \(9\) million output tokens per minute. A standard tenant plan allows \(60{,}000\) cost tokens per minute with burst to \(120{,}000\). A short classification request debiting \(200\) tokens permits \(300\) requests per minute sustained, while a long report debiting \(8{,}000\) permits only \(7.5\) per minute. If estimates understate true cost by \(25\%\) for report traffic, that tenant effectively receives \(75{,}000\) tokens per minute and can crowd out others. Token leasing adds bounded error: if \(40\) gateway nodes each lease \(500\) tokens for a hot tenant, up to \(20{,}000\) tokens may be spent beyond the central view before reconciliation, one third of the minute budget. Sensitivity improves by leasing smaller chunks to hot keys, at the price of more central calls; cold keys can lease larger chunks because contention is unlikely.</p>
+<p>Edge cases include clients splitting one job into many requests to exploit rounding, retries charged repeatedly for server failures, and streaming responses where the client disconnects after the model has done the work. Clock skew can refill buckets early on some nodes. A tenant may create many keys to multiply quotas unless limits also bind to the billing account. Emergency traffic from a hospital or payment provider may deserve priority, but priority without a separate capacity reservation merely steals from others unpredictably. Returning exact remaining budget can help attackers time bursts, while returning nothing harms legitimate client pacing.</p>
+<p>Make the accounting explicit. If request cost varies by more than an order of magnitude, then use cost-weighted debits rather than request counts. If post-hoc reconciliation can create large debt, then reserve the \(95\)th-percentile estimate upfront and refund the difference. If leased-token error exceeds a small fraction of a tenant's budget, then shrink leases for hot keys or check centrally. If server errors caused the retry, then do not debit the retry against the tenant. If many keys map to one payer, then enforce both per-key and per-account buckets so key creation cannot manufacture quota.</p>
+<p>Fairness under overload needs a policy beyond per-tenant buckets. If the inference fleet saturates, admitting requests strictly by arrival lets a tenant with many parallel clients capture capacity even inside its token budget, while interactive users wait behind batch reports. Weighted fair queueing by tenant class, with separate queues for interactive and batch work, protects latency-sensitive traffic. In the AI API example, reserving \(70\%\) of the \(9\) million tokens per minute for interactive requests leaves \(2.7\) million for batch, which can be delayed or priced lower. Sensitivity depends on burst correlation: month-end reporting can make many tenants batch simultaneously, so admission should consider queue delay, not only bucket balance. Return a clear signal distinguishing rate limiting from capacity shedding, because clients should retry the former after a short interval and reschedule the latter. Metering must record admitted, rejected, and shed work separately for billing disputes.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc6585">RFC 6585 additional status codes</a></li>
+<li><a href="https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/rate_limit_filter">Envoy rate limit filter</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Token bucket: refill rate = sustained limit, bucket size = burst; GCRA equivalent.</li>
@@ -593,7 +617,7 @@ GCRA (generic cell rate algorithm): token bucket equivalent, one timestamp state
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0327-notification-system-family.html'>&larr; Notification system family</a><a class='next' href='0329-file-sync-drive-family.html'>File sync / Drive family &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

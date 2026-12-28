@@ -4,6 +4,9 @@
 <title>MCP stateless revision (2026-07-28): no handshake, no sessions, MRTR · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mcp-stateless-revision-2026-07-28-no-handshake-no-sessions-mrtr">MCP stateless revision (2026-07-28): no handshake, no sessions, MRTR</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>MCP stateless revision (2026-07-28): no handshake, no sessions, MRTR</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,672 words · ~8 min read</div><article><h1 id="mcp-stateless-revision-2026-07-28-no-handshake-no-sessions-mrtr">MCP stateless revision (2026-07-28): no handshake, no sessions, MRTR</h1>
 <h2 id="definition">Definition</h2>
 <p>The MCP revision 2026-07-28 (the current revision as of December 2026, succeeding 2025-11-25) removes the <code>initialize</code>/<code>initialized</code> handshake and protocol sessions (<code>Mcp-Session-Id</code>): each request is self-contained, carrying protocol version, client identity and capabilities in <code>_meta</code> (clients may first call <code>server/discover</code>), and Multi Round-Trip Requests (MRTR, SEP-2322) replace server-initiated <code>elicitation/create</code>, <code>sampling/createMessage</code> and <code>roots/list</code> requests by returning a result with <code>resultType: "input_required"</code>, <code>inputRequests</code> and opaque <code>requestState</code> that the client fulfils and retries with as <code>inputResponses</code>, echoing <code>requestState</code> unchanged. The goal is to make MCP servers behave like ordinary stateless HTTP services — horizontally scalable, cacheable, and friendly to load balancers, serverless, and standard observability.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">client request +   |     | stateless MCP      |     | tools/resources</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">_meta              | --&gt; | server (any        | --&gt; |</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">|     | replica)           |     |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | client request +   |     | stateless MCP      |     | tools/resources    |
 | _meta              | --&gt; | server (any        | --&gt; |                    |
 |                    |     | replica)           |     |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- MRTR input_required -&gt; retry ----+</code></pre>
+         +---- MRTR input_required -&gt; retry ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Stateful sessions made every MCP server a snowflake: sticky load balancing, session stores, connection affinity, and painful rolling deploys — all for a protocol whose calls are mostly independent. The stateless revision applies the REST lesson: put the state in the request (or in explicit handles the client passes back), and any replica can serve any call. MRTR applies the same lesson to callbacks: instead of the server calling back into the client mid-request, it returns a typed request for more input and the client resumes.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -576,6 +590,28 @@
 <p><strong>Q: Prevent double execution on retry?</strong> A: Idempotency keys, continuation redemption records, tools designed to be safely repeatable.</p>
 <p><strong>Q: What state remains server-side?</strong> A: Durable domain state (tasks, data) behind explicit handles; no ambient per-connection session.</p>
 <p><strong>Q: Mixed protocol versions in fleet?</strong> A: Version declared per request; servers support a window and error clearly outside it.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="what-statelessness-actually-trades">What statelessness actually trades</h3>
+<p>Removing the handshake and <code>Mcp-Session-Id</code> does not delete state; it relocates state into each request and into explicit handles. Let a session-based design pay a one-off negotiation cost \(A\) plus small per-call metadata \(m\), amortised over \(k\) calls, while the stateless design repeats fuller metadata \(M\) per call and occasionally pays an MRTR round trip. The wire overhead comparison is roughly</p>
+<div class="math-display">\[\text{session: } A + k m \qquad\text{versus}\qquad \text{stateless: } k M + r\,C_{\mathrm{MRTR}}\]</div>
+<p>where \(r\) is the number of input-required rounds. For long sessions with tiny calls, stateless metadata is the larger term, which is the honest cost. What it buys is scheduling freedom: with no affinity, the probability that a given call lands on a sick replica is just that replica's traffic share, deploys need no session draining, and autoscaling follows request rate directly. Cacheable discovery with <code>ttlMs</code> and <code>cacheScope</code> further removes repeated list calls, often a larger saving than the metadata added. The continuation in <code>requestState</code> is client-carried state, so its integrity, expiry and binding to user and tool are part of the protocol's security, not an implementation detail.</p>
+<h3 id="insurance-intake-that-needs-documents-mid-call">Insurance intake that needs documents mid-call</h3>
+<p>Take a hypothetical motor-insurance claim tool. Most submissions complete in one call, but some need a police report number or a photo upload confirmation, which the server requests through an MRTR <code>input_required</code> result carrying <code>inputRequests</code> and opaque <code>requestState</code>; the host collects the answer and retries with <code>inputResponses</code>, echoing the state unchanged. Suppose 20,000 claims arrive daily, 18% need one extra round, and 3% need two. Expected calls per claim are \(1 + 0.18 + 0.03 = 1.21\) if those percentages are of all claims needing at least one and at least two rounds respectively, so the endpoint sees about 24,200 calls rather than 20,000. Sensitivity: if a stricter fraud screen raises the figures to 45% and 15%, expected calls become 1.60 per claim, or 32,000 daily, and user-facing latency grows because each round waits on a human, not a server. That sensitivity argues for asking for likely documents up front in the tool schema when the extra-round rate climbs, reserving MRTR for genuinely conditional questions.</p>
+<h3 id="edge-cases-created-by-carrying-state">Edge cases created by carrying state</h3>
+<p>A client can replay an old <code>requestState</code> after the underlying claim has changed, so servers should version and expire continuations and check redemption before side effects. A client can also drop the state entirely, which must be a clean restart, never a half-applied claim. Because capabilities arrive per request in <code>_meta</code>, a buggy or malicious client can claim support it lacks; the server should treat the eventual <code>inputResponses</code> as the real test and fail legibly. Mixed-version fleets add another seam: a request declaring an unsupported protocol version deserves an error listing supported versions, not silent downgrade. Cache hints cut both ways, since a generous <code>ttlMs</code> on <code>tools/list</code> delays visibility of an emergency tool withdrawal; cache scope and TTL are safety parameters. Finally, stateless replicas make request logs self-contained, but only if trace context is propagated deliberately.</p>
+<h3 id="rules-for-the-stateless-design">Rules for the stateless design</h3>
+<ul>
+<li>If a tool needs information only sometimes, then use MRTR input-required rounds; if it needs the same field on over roughly a third of calls, then promote that field into the initial schema.</li>
+<li>If a continuation can trigger payment, booking, or claim creation, then sign it, bind it to user and tool, expire it in minutes, and record redemption before executing.</li>
+<li>If discovery responses are cached, then keep <code>ttlMs</code> short enough that revoking a dangerous tool propagates within your incident-response budget.</li>
+<li>If replicas are interchangeable, then still pin durable domain state behind explicit handles such as task IDs, never in replica memory.</li>
+<li>If a client declares capabilities in <code>_meta</code>, then authorise from authenticated identity anyway; declarations describe features, not trust.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://blog.modelcontextprotocol.io/posts/2026-07-28/">The 2026-07-28 MCP specification announcement</a></li>
+<li><a href="https://modelcontextprotocol.io/docs/draft/learn/architecture">Model Context Protocol architecture overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>No handshake, no sessions: version + capabilities travel per request.</li>
@@ -590,7 +626,7 @@
 <li>Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/</li>
 </ul></article><nav class='pager'><a href='0332-mcp-transports-stdio-vs-streamable-http.html'>&larr; MCP transports: stdio vs Streamable HTTP</a><a class='next' href='0334-mcp-sampling-elicitation-and-roots-and-their-deprecation-path.html'>MCP sampling, elicitation and roots (and their deprecation path) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#what-statelessness-actually-trades'>What statelessness actually trades</a><a class='toc-3' href='#insurance-intake-that-needs-documents-mid-call'>Insurance intake that needs documents mid-call</a><a class='toc-3' href='#edge-cases-created-by-carrying-state'>Edge cases created by carrying state</a><a class='toc-3' href='#rules-for-the-stateless-design'>Rules for the stateless design</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

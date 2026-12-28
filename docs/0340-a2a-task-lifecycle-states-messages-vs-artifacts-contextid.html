@@ -4,6 +4,9 @@
 <title>A2A task lifecycle: states, messages vs artifacts, contextId · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,26 +534,74 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="a2a-task-lifecycle-states-messages-vs-artifacts-contextid">A2A task lifecycle: states, messages vs artifacts, contextId</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>A2A task lifecycle: states, messages vs artifacts, contextId</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,639 words · ~8 min read</div><article><h1 id="a2a-task-lifecycle-states-messages-vs-artifacts-contextid">A2A task lifecycle: states, messages vs artifacts, contextId</h1>
 <h2 id="definition">Definition</h2>
 <p>A2A task lifecycle defines the states a delegated unit of work moves through — in A2A 1.0 spelled <code>TASK_STATE_SUBMITTED</code>, <code>TASK_STATE_WORKING</code>, <code>TASK_STATE_INPUT_REQUIRED</code>, <code>TASK_STATE_AUTH_REQUIRED</code>, <code>TASK_STATE_COMPLETED</code>, <code>TASK_STATE_FAILED</code>, <code>TASK_STATE_CANCELED</code>, <code>TASK_STATE_REJECTED</code> (0.x used hyphenated names such as <code>input-required</code>) — and the distinction between messages (conversational turns) and artefacts (deliverable outputs), all grouped by contextId for multi-turn collaboration. Precise lifecycle semantics let clients build reliable UX and automation on top of opaque agents whose internal progress they cannot see.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">submitted          |     | working / input-   |     | completed/failed/c</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | required           | --&gt; | anceled</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | submitted          |     | working / input-   |     | completed/failed/c |
 |                    | --&gt; | required           | --&gt; | anceled            |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- contextId groups tasks ----+</code></pre>
+         +---- contextId groups tasks ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A task is a ticket with a status board. Messages are the discussion thread on the ticket; artefacts are the attached deliverable. Context is the project folder grouping related tickets and discussion. Confusing these — treating a chatty status message as the deliverable, or starting a new context for every follow-up — breaks clients that need to track, resume, and audit delegated work.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>States and transitions:</p>
-<pre><code>submitted -&gt; working -&gt; completed | failed | canceled | rejected
+<figure class="diagram"><svg viewBox="0 0 860 508" role="img" aria-label="How it works / Formal theory" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">submitted</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">working</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">completed | failed | canceled |</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">rejected</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="132" text-anchor="middle">working</text>
+<line class="dg-arrow" x1="258" y1="128" x2="306" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">input-required</text>
+<line class="dg-arrow" x1="554" y1="128" x2="602" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="132" text-anchor="middle">working (clarification loop)</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="197" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="222" text-anchor="middle">working</text>
+<line class="dg-arrow" x1="258" y1="217" x2="306" y2="217" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="197" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="222" text-anchor="middle">auth-required</text>
+<line class="dg-arrow" x1="554" y1="217" x2="602" y2="217" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="192" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="213" text-anchor="middle">working (credential/consent</text>
+<text class="dg-text" x="726" y="230" text-anchor="middle">needed)</text>
+<line class="dg-arrow" x1="430" y1="246" x2="430" y2="280" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="286" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="310" text-anchor="middle">terminal: completed, failed, canceled, rejected (no further transitions)</text>
+<line class="dg-arrow" x1="430" y1="330" x2="430" y2="364" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="370" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="394" text-anchor="middle">task: { id, contextId, status: {state, message?, timestamp},</text>
+<line class="dg-arrow" x1="430" y1="414" x2="430" y2="448" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="454" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="478" text-anchor="middle">artifacts: [...], history: [messages] }</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>submitted -&gt; working -&gt; completed | failed | canceled | rejected
 working -&gt; input-required -&gt; working   (clarification loop)
 working -&gt; auth-required -&gt; working    (credential/consent needed)
 terminal: completed, failed, canceled, rejected (no further transitions)
 task: { id, contextId, status: {state, message?, timestamp},
-        artifacts: [...], history: [messages] }</code></pre>
+        artifacts: [...], history: [messages] }</code></pre></details></figure>
 <p>Messages have roles (user/agent), parts (text, file, data), and optionally reference tasks/artefacts. Artefacts have IDs, names, descriptions, and parts; they may stream incrementally (append chunks) for long deliverables. ContextId groups tasks and messages into one collaboration: follow-up messages with the same contextId let the agent use prior conversation; a new contextId starts fresh. Clients must not assume context implies shared state beyond what the agent declares — opacity again — but should reuse context for related work and start new contexts for unrelated or sensitive work to bound data sharing.</p>
 <p>Idempotency and concurrency: message sends may carry client-generated IDs to dedupe retries; multiple tasks can run in one context; cancellation is a request the agent honours cooperatively, with terminal state reported truthfully. History: servers may return message history with tasks (capability-declared), with retention limits. Errors: failed tasks carry a status message explaining failure class (invalid input, upstream error, policy refusal as rejected) so clients can decide retry vs escalate. Auth-required pauses work until credentials/consent arrive out of band, rather than failing.</p>
 <h2 id="worked-example">Worked example</h2>
@@ -573,6 +624,28 @@ task: { id, contextId, status: {state, message?, timestamp},
 <p><strong>Q: Task stuck in working?</strong> A: Heartbeat/status timestamps, client timeout policy, cancellation, escalation path.</p>
 <p><strong>Q: Auth-required vs failed?</strong> A: Auth-required is resumable pause for credentials/consent; failed is terminal.</p>
 <p><strong>Q: Duplicate message send on retry?</strong> A: Client message IDs with server dedupe; task creation idempotent per key.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="state-dwell-time-is-the-real-lifecycle-metric">State dwell time is the real lifecycle metric</h3>
+<p>The named states, from <code>TASK_STATE_SUBMITTED</code> through working, input-required and auth-required to the terminal completed, failed, canceled and rejected, matter less as labels than as dwell-time buckets. Total task latency decomposes as</p>
+<div class="math-display">\[T_{\mathrm{task}}=T_{\mathrm{queued}}+T_{\mathrm{working}}+n_{\mathrm{input}}\,T_{\mathrm{wait,human}}+n_{\mathrm{auth}}\,T_{\mathrm{wait,auth}}\]</div>
+<p>where the human and auth waits are outside the agent's control yet dominate wall-clock time. Measuring each term separately prevents two classic misdiagnoses: blaming an agent for slowness caused by unanswered clarifications, and excusing a slow agent because clarifications hide its working time. History growth has its own arithmetic. If each message averages \(m\) bytes and a context accumulates \(k\) messages across tasks, returning full history costs \(k m\) per fetch, quadratic in conversation length across repeated fetches. Artefacts should not ride along in that growth: they are deliverables with identity, media type and retention, fetched deliberately, while messages are the negotiation that produced them. ContextId is the grouping key that makes this accounting possible, and also the privacy boundary that decides which prior messages an agent may legitimately reuse.</p>
+<h3 id="mortgage-underwriting-with-clarification-loops">Mortgage underwriting with clarification loops</h3>
+<p>Take a hypothetical lender delegating income verification to a specialist agent. A task enters working, then input-required asking for a missing payslip, then working again, then auth-required while the applicant consents to a bank-data pull, and finally completes with an artefact containing the verified income figure and evidence references. Suppose median working time is 4 minutes, each input round waits a median of 3 hours for the applicant, and 35% of tasks need one round while 10% need two. Expected human wait is \((0.35+0.10)\times 3\) hours if those are probabilities of at least one and at least two rounds, about 1.35 hours, dwarfing the 4 minutes of agent work. Sensitivity: cutting clarification need by pre-validating documents before delegation, say to 15% and 3%, reduces expected wait to roughly 0.54 hours, a bigger product win than halving agent working time. Reusing the same contextId for a follow-up affordability task lets the agent reuse verified income; starting a fresh context for a different applicant is not tidiness but a confidentiality requirement, since constraint bleed here means leaking one person's finances into another's assessment.</p>
+<h3 id="lifecycle-traps-in-production">Lifecycle traps in production</h3>
+<p>Clients that treat a status message as the deliverable will automate on chatter, so artefact presence, not message tone, should trigger downstream steps. Input-required without expiry leaves tasks and their reserved resources hanging; auth-required needs the same discipline plus a clear resumption path. Cancellation is cooperative, so a client that immediately starts a replacement task may pay for two agents working the same problem unless it waits for the terminal state or accepts the overlap cost explicitly. Rejected and failed must stay distinct, because rejection signals policy or scope refusal where retrying unchanged is pointless, while failure may be transient. History returned by default can leak sensitive prior turns into logs and prompts; request it explicitly, cap it, and redact. Artefact streaming with append semantics needs chunk identity, or a reconnect duplicates sections of a deliverable. Metrics per state, especially input-required frequency per skill, reveal whether an Agent Card promises more autonomy than the agent delivers.</p>
+<h3 id="rules-keyed-to-the-state-machine">Rules keyed to the state machine</h3>
+<ul>
+<li>If human wait dominates \(T_{\mathrm{task}}\), then invest in pre-delegation validation and better first messages before optimising agent speed.</li>
+<li>If a follow-up needs prior constraints, then reuse the contextId; if the subject or sensitivity changes, then start a new context without exception.</li>
+<li>If a task sits in input-required or auth-required past its expiry, then terminate it and release reservations rather than letting it linger.</li>
+<li>If downstream automation consumes results, then trigger on artefacts with validated schema and checksum, never on status messages.</li>
+<li>If rejection rates rise for a skill, then fix the card's stated scope or the client's targeting instead of retrying identical delegations.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://a2a-protocol.org/dev/specification/">Agent2Agent protocol specification</a></li>
+<li><a href="https://a2a-protocol.org/v0.3.0/specification/">Agent2Agent protocol specification 0.3.0</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>States: submitted, working, input/auth-required, completed/failed/canceled/rejected.</li>
@@ -587,7 +660,7 @@ task: { id, contextId, status: {state, message?, timestamp},
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0339-a2a-protocol-agent-cards-skills-discovery-and-opaque-agents.html'>&larr; A2A protocol: Agent Cards, skills, discovery and opaque agents</a><a class='next' href='0341-a2a-streaming-push-notifications-and-polling-trade-offs.html'>A2A streaming, push notifications and polling trade-offs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#state-dwell-time-is-the-real-lifecycle-metric'>State dwell time is the real lifecycle metric</a><a class='toc-3' href='#mortgage-underwriting-with-clarification-loops'>Mortgage underwriting with clarification loops</a><a class='toc-3' href='#lifecycle-traps-in-production'>Lifecycle traps in production</a><a class='toc-3' href='#rules-keyed-to-the-state-machine'>Rules keyed to the state machine</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

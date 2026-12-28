@@ -4,6 +4,9 @@
 <title>When multi-agent beats single-agent (and when it loses) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="when-multi-agent-beats-single-agent-and-when-it-loses">When multi-agent beats single-agent (and when it loses)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>When multi-agent beats single-agent (and when it loses)</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,724 words · ~9 min read</div><article><h1 id="when-multi-agent-beats-single-agent-and-when-it-loses">When multi-agent beats single-agent (and when it loses)</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A <strong>single-agent</strong> system is one model loop with tools and a context window, however many steps it takes. A <strong>multi-agent</strong> system splits work across multiple model loops — separate contexts, often separate prompts, tools, or models — that coordinate by messages, handoffs, or shared state. The design question is not "how many agents sound impressive" but whether the task's structure rewards decomposition enough to pay the coordination tax: extra tokens, latency, failure modes, and the loss of a single coherent context.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">single agent       |     | decompose?         |     | multi-agent (if it</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">baseline           | --&gt; | parallel?          | --&gt; | pays)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | single agent       |     | decompose?         |     | multi-agent (if it |
 | baseline           | --&gt; | parallel?          | --&gt; | pays)              |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- cost/latency/quality eval ----+</code></pre>
+         +---- cost/latency/quality eval ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Two credible camps frame the debate. Anthropic's research system — an orchestrator spawning parallel subagents to search — reported large quality gains on breadth-first research, at roughly 15× the token cost of a single chat. Cognition's counter-argument ("don't build multi-agents") is that agents making interdependent decisions without shared context produce incoherent results: two subagents each make locally reasonable choices that conflict, like two engineers editing the same design without talking. Both are right, about different task shapes. Parallelisable, independent, read-heavy work rewards many agents; tightly coupled, write-heavy, sequential-decision work punishes them.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -577,6 +588,28 @@ value test: quality_gain x task_value  &gt;  extra_tokens x price + coordination
 <p><strong>Q: How do you get parallelism without full multi-agent complexity?</strong> A: Parallel tool calls from one loop, or subagents-as-tools for bounded subtasks with distilled returns, keeping one accountable synthesist.</p>
 <p><strong>Q: How would you prove multi-agent is better for a given product?</strong> A: A/B on a fixed eval set measuring quality, latency, and cost per successful task — not per run — including coupled-task cases where it might regress.</p>
 <p><strong>Q: What caps prevent cost blow-up?</strong> A: Per-run token/dollar budget, max subagents, max depth, step limits per agent, and an orchestrator that stops spawning when marginal findings flatten.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="break-even-needs-a-quality-term-not-just-speed">Break-even needs a quality term, not just speed</h3>
+<p>Amdahl-style latency reasoning and token multiplication are necessary but insufficient, because the real question is whether decomposition buys correctness. Model a task as \(n\) subtasks. A single agent succeeds with probability \(P_1\). A multi-agent design succeeds when subtasks succeed and their outputs compose, so with per-subtask success \(q\), composition success \(g\), and verifier catch rate \(v\) on subtask errors, a rough model is</p>
+<div class="math-display">\[P_{\mathrm{multi}}\approx g\,\prod_{j=1}^{n}\bigl(q_j+(1-q_j)v_j\bigr)\]</div>
+<p>The composition term \(g\) is where coupled tasks die: each subagent makes locally sensible choices, and the probability that \(n\) independent choice sets are mutually consistent falls as coupling rises. Verifiers raise the product term but cannot repair inconsistent decisions they cannot see. Cost per successful task, the honest denominator, is run cost divided by success probability, so an architecture that is three times pricier and ten points more accurate may still lose. Context isolation is the genuine counterweight: when raw material exceeds one window, a single agent's \(P_1\) collapses from truncation and distraction, while subagents returning distilled briefs keep the lead context clean. The decision is therefore empirical per task class, measured on evals that include coupled cases, not settled by architecture preference.</p>
+<h3 id="security-log-triage-versus-contract-drafting">Security-log triage versus contract drafting</h3>
+<p>Consider a hypothetical security operations task: triaging alerts across 14 cloud regions, each region's logs independent, findings checkable against known indicators. A single agent works sequentially for about 70 minutes and fills its context with raw log excerpts. Seven subagents each cover two regions in parallel and return structured findings; wall-clock falls to roughly 15 minutes including synthesis, token cost rises from 90,000 to about 260,000, and a verifier re-checks flagged indicators. Sensitivity: if alert volume doubles, subagent count can double with near-linear benefit because regions stay independent, whereas the single agent's context pressure worsens nonlinearly. Now vary coupling instead: drafting one contract with interdependent clauses split across four agents produces inconsistent definitions and cross-references, so \(g\) drops, say, to 0.7, and even with strong subtask quality the product cannot beat one agent holding the whole document. If a lead agent instead drafts sequentially and subagents only review independently, writes stay single-threaded, \(g\) recovers, and the extra agents contribute intelligence rather than competing actions. The same headcount, rearranged, flips the verdict.</p>
+<h3 id="failure-modes-that-evals-must-catch">Failure modes that evals must catch</h3>
+<p>Orchestrators that decompose by org chart, researcher then writer then editor, pay handoff loss at every boundary for tasks one loop handles coherently. Subagents with overlapping write access create conflicts no participant owns, and merge effort quietly eats the parallelism gain. Vague briefs multiply error: five subagents execute five interpretations, and synthesis cannot recover the intended one. Uncapped spawning turns a hard task into a budget incident, so token, depth, subagent-count and wall-clock ceilings belong in the runtime, not in prompt pleading. Evaluation on breadth-first tasks alone manufactures false confidence; coupled-task suites are where regressions hide. Debugging without per-agent traces, inputs, outputs and cost, makes a bad final answer unattributable, which in production means the architecture cannot be improved systematically. Finally, token-matched baselines matter: some multi-agent gains shrink when the single agent is allowed the same total compute for self-consistency or longer reasoning.</p>
+<h3 id="decision-thresholds">Decision thresholds</h3>
+<ul>
+<li>If subtasks are independent, read-heavy and individually verifiable, then multi-agent parallelism is a strong candidate; pilot it against a token-matched single agent.</li>
+<li>If subtasks write shared state or make interdependent decisions, then keep one accountable writer and use other agents for review or retrieval only.</li>
+<li>If cost per successful task, not per run, is higher than the single-agent baseline on your eval set, then do not ship the decomposition.</li>
+<li>If raw material fits comfortably in one context with room to reason, then context isolation is not a justification; find another or stay single.</li>
+<li>If you cannot trace each subagent's inputs, outputs and spend, then cap the design at subagents-as-tools until observability exists.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.anthropic.com/engineering/multi-agent-research-system">Anthropic, How we built our multi-agent research system</a></li>
+<li><a href="https://cognition.ai/blog/dont-build-multi-agents">Cognition, Don't build multi-agents</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Win: independent, parallel, read-heavy, verifiable subtasks; context firewalls.</li>
@@ -587,7 +620,7 @@ value test: quality_gain x task_value  &gt;  extra_tokens x price + coordination
 <li>Judge on cost per successful task, with evals covering coupled cases.</li>
 </ul></article><nav class='pager'><a href='0344-acp-anp-agent-skills-skill-md-and-agents-md-awareness.html'>&larr; ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness</a><a class='next' href='0346-orchestrator-worker-supervisor-pattern-design.html'>Orchestrator–worker / supervisor pattern design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#break-even-needs-a-quality-term-not-just-speed'>Break-even needs a quality term, not just speed</a><a class='toc-3' href='#security-log-triage-versus-contract-drafting'>Security-log triage versus contract drafting</a><a class='toc-3' href='#failure-modes-that-evals-must-catch'>Failure modes that evals must catch</a><a class='toc-3' href='#decision-thresholds'>Decision thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

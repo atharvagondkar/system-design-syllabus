@@ -4,6 +4,9 @@
 <title>MCP long-running tasks and progress/cancellation semantics · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mcp-long-running-tasks-and-progress-cancellation-semantics">MCP long-running tasks and progress/cancellation semantics</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>MCP long-running tasks and progress/cancellation semantics</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,655 words · ~8 min read</div><article><h1 id="mcp-long-running-tasks-and-progress-cancellation-semantics">MCP long-running tasks and progress/cancellation semantics</h1>
 <h2 id="definition">Definition</h2>
 <p>MCP long-running tasks (in 2026-07-28 an extension, <code>io.modelcontextprotocol/tasks</code>, SEP-2663, with poll-based <code>tasks/get</code> and <code>tasks/update</code>; change notifications move to <code>subscriptions/listen</code>) extend tool calls beyond request-response: a call returns a task handle, the work proceeds asynchronously, and the client polls or receives progress notifications, fetches the result when complete, or cancels. Progress reporting (fraction complete, status message), cancellation semantics (cooperative, best-effort, with defined states), and result retention/expiry are the design surface. This pattern serves operations lasting seconds to hours — builds, data jobs, research, media generation — that cannot hold an HTTP request or model turn open.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">tools/call submit  |     | task handle +      |     | progress / result</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | worker             | --&gt; | (TTL)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | tools/call submit  |     | task handle +      |     | progress / result  |
 |                    | --&gt; | worker             | --&gt; | (TTL)              |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- cancel cooperatively ----+</code></pre>
+         +---- cancel cooperatively ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Synchronous tool calls force a bad choice for slow work: block the conversation, time out and lose the result, or lie about completion. Tasks turn a tool call into a job ticket: submit, get a handle, check back, cancel if needed. The hard parts are the same as any job system — state machine, idempotent submission, cancellation honesty, and not leaking resources when clients disappear.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -572,6 +583,28 @@ idempotency: client key on submission; duplicate submit returns same task</code>
 <p><strong>Q: Polling load at scale?</strong> A: Backoff with jitter, notifications where possible, cheap status endpoint separate from result fetch.</p>
 <p><strong>Q: Task needs user input midway?</strong> A: input_required state with schema (MRTR); resume on response, timeout if abandoned.</p>
 <p><strong>Q: Prevent queue flooding?</strong> A: Per-identity concurrency/rate quotas, admission control with retry guidance, priority lanes.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="polling-load-and-queueing-delay-derived">Polling load and queueing delay, derived</h3>
+<p>A task system has two independent capacity questions: how much status traffic clients generate, and how long work waits for workers. For \(N\) active tasks polled every \(\Delta\) seconds, status load is simply</p>
+<div class="math-display">\[\lambda_{\mathrm{poll}}=\frac{N}{\Delta},\qquad \text{mean detection lag}\approx\frac{\Delta}{2}\]</div>
+<p>for completions uniformly distributed between polls. Queueing is less forgiving. With arrival rate \(\lambda\), mean service time \(1/\mu\) per worker and \(c\) workers, utilisation \(\rho=\lambda/(c\mu)\) must stay below 1, and waiting time grows sharply as \(\rho\) approaches 1, roughly like \(1/(1-\rho)\) in simple models. Admission control exists because accepting a task whose expected queue wait already exceeds its deadline converts a clean rejection into a late failure that also consumed storage and user hope. Progress reporting interacts with both: frequent progress updates are cheap individually, yet a worker emitting updates every second for thousands of tasks creates the same aggregation problem as polling, just server-initiated. Under the 2026-07-28 tasks extension, <code>tasks/get</code> polling is the baseline and change notifications move to <code>subscriptions/listen</code>, so designs should assume polling works and treat notifications as an optimisation.</p>
+<h3 id="a-genomics-pipeline-at-two-arrival-rates">A genomics pipeline at two arrival rates</h3>
+<p>Suppose a hypothetical sequencing-analysis tool takes a mean of 25 minutes per sample on a pool of 200 workers. Capacity is \(200/25\) samples per minute, or 480 per hour. At 380 arrivals per hour, \(\rho = 380/480 \approx 0.79\), queues are noticeable but stable. Sensitivity is nonlinear: a 20% arrival increase to 456 per hour pushes \(\rho\) to 0.95, where small bursts create long waits, and at 500 per hour the queue grows without bound until deadlines start failing tasks that should have been rejected at submission. Polling tells a parallel story: 5,000 active tasks polled every 30 seconds generate about 167 status requests per second with mean completion-detection lag near 15 seconds, acceptable for 25-minute jobs; polling every 5 seconds raises that to 1,000 requests per second to save about 12 seconds of lag nobody values. Backoff that lengthens \(\Delta\) as tasks age, plus jitter to avoid synchronised polls after a deploy, keeps status traffic proportional to information gained.</p>
+<h3 id="semantics-that-bite-after-launch">Semantics that bite after launch</h3>
+<p>Cancellation that reports success before workers actually stop creates billing and resource disputes, so terminal states must reflect reality, including the race where completion wins. A task stuck in <code>input_required</code> because the user closed the host needs an expiry that releases its worker reservation, or abandoned prompts become a denial-of-service on your own pool. Result retention is a privacy decision as much as a storage one: retaining inputs and artefacts for a stated TTL, with deletion on request, beats indefinite logs. Progress fractions that move backwards when a retry restarts a stage erode trust; report stage and attempt alongside fraction. Idempotency keys need a retention window at least as long as client retry behaviour, otherwise a late duplicate submits a second expensive job. Per-identity quotas must count queued plus running work, or one tenant floods the queue while staying under a running-only limit.</p>
+<h3 id="admission-and-polling-rules">Admission and polling rules</h3>
+<ul>
+<li>If forecast \(\rho\) exceeds about 0.85 for a sustained window, then add workers, shed low-priority load, or reject at submission with retry guidance.</li>
+<li>If mean task duration is over ten minutes, then poll intervals under 30 seconds need explicit justification in detection-lag value.</li>
+<li>If cancellation cannot stop work within a stated bound, then say so in the tool description and charge only for elapsed work per policy.</li>
+<li>If a task waits for input beyond its expiry, then transition it to a terminal state and release reserved capacity automatically.</li>
+<li>If results contain sensitive data, then bind task IDs to the submitting identity, use unguessable IDs, and expire artefacts on the published TTL.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://blog.modelcontextprotocol.io/posts/2026-07-28/">The 2026-07-28 MCP specification announcement</a></li>
+<li><a href="https://modelcontextprotocol.io/docs/draft/learn/architecture">Model Context Protocol architecture overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Submit → task handle → progress → terminal state; results retained with TTL.</li>
@@ -586,7 +619,7 @@ idempotency: client key on submission; duplicate submit returns same task</code>
 <li>Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/</li>
 </ul></article><nav class='pager'><a href='0337-mcp-tool-schema-design-and-annotations-hints-are-not-enforcement.html'>&larr; MCP tool schema design and annotations (hints are not enforcement)</a><a class='next' href='0339-a2a-protocol-agent-cards-skills-discovery-and-opaque-agents.html'>A2A protocol: Agent Cards, skills, discovery and opaque agents &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#polling-load-and-queueing-delay-derived'>Polling load and queueing delay, derived</a><a class='toc-3' href='#a-genomics-pipeline-at-two-arrival-rates'>A genomics pipeline at two arrival rates</a><a class='toc-3' href='#semantics-that-bite-after-launch'>Semantics that bite after launch</a><a class='toc-3' href='#admission-and-polling-rules'>Admission and polling rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

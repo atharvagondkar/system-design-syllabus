@@ -4,6 +4,9 @@
 <title>Trade-off cheat-sheet: consistency choices per feature · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,22 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="trade-off-cheat-sheet-consistency-choices-per-feature">Trade-off cheat-sheet: consistency choices per feature</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Trade-off cheat-sheet: consistency choices per feature</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,576 words · ~8 min read</div><article><h1 id="trade-off-cheat-sheet-consistency-choices-per-feature">Trade-off cheat-sheet: consistency choices per feature</h1>
 <h2 id="definition">Definition</h2>
 <p>A consistency cheat sheet maps product features to the weakest consistency model that still preserves their invariants, because stronger consistency costs latency, availability, and money. The spectrum runs from linearizability (every operation appears instantaneous in a single global order) through sequential and causal consistency, read-your-writes and monotonic reads (session guarantees), to eventual consistency with conflict resolution. The skill is choosing per feature, not per system: one product legitimately uses linearizable inventory, causal comments, and eventual like-counts simultaneously.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Consistency is a budget spent where users can perceive or lose money from anomalies. Nobody is harmed if a like count is 1,204 versus 1,207 for ten seconds; somebody is harmed if two buyers both purchase the last seat, or a balance goes negative. Ask for each feature: what breaks, who notices, and can it be repaired later? If repair is possible and harm is cosmetic, eventual consistency buys availability and latency cheaply.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Linearizable &gt; sequential &gt; causal &gt; session (RYW) &gt; eventual
-   strengthen only where the feature's invariant demands it</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Linearizable &gt; sequential &gt; causal &gt; session (RYW) &gt; eventual</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">strengthen only where the feature's invariant demands it</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Linearizable &gt; sequential &gt; causal &gt; session (RYW) &gt; eventual
+   strengthen only where the feature's invariant demands it</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Models and their costs. Linearizable reads/writes need coordination (consensus, quorum with R+W&gt;N, or single-leader with synchronous replication) and pay cross-region latency: a quorum spanning continents cannot answer faster than inter-region RTT, 100-300 ms. Causal consistency tracks dependencies with vector clocks or version vectors and needs no global coordination, suiting comments, chat, and collaborative edits. Session guarantees (read-your-writes, monotonic reads) are achievable with sticky routing or version tokens at modest cost. Eventual consistency with last-writer-wins or CRDTs maximises availability and write throughput.</p>
 <pre><code>quorum: R + W &gt; N  -&gt; read/write sets overlap (with version checks)
@@ -568,6 +579,23 @@ feature test: invariant? money/safety? user-visible anomaly? repairable?</code><
 <p><strong>Q: How do you guarantee read-your-writes?</strong> A: Return a version token on write; reads wait/route until replica reaches that version, or read from leader briefly.</p>
 <p><strong>Q: Counter accuracy for billing?</strong> A: Billing is a ledger, not a counter: append-only records, strong per account, aggregates derived.</p>
 <p><strong>Q: CAP in one sentence?</strong> A: Under partition choose availability or consistency; PACELC adds the everyday latency-consistency trade when no partition exists.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="quorum-latency-and-stale-read-probability">Quorum latency and stale-read probability</h3>
+<p>Quorum systems trade latency for overlap. With \(N\) replicas, write quorum \(W\), and read quorum \(R\), overlap requires \(R+W&gt;N\). Latency is set by the \(W\)-th fastest replica for writes and the \(R\)-th fastest for reads, so larger quorums wait for slower replicas. If replica response times are independent and each exceeds \(50\) ms with probability \(0.05\), a write quorum of \(2\) of \(3\) exceeds \(50\) ms only when at least two replicas are slow:</p>
+<div class="math-display">\[P=\binom{3}{2}(0.05)^2(0.95)+(0.05)^3\approx0.00725\]</div>
+<p>That is \(0.7\%\), far better than waiting for all three, which exceeds \(50\) ms with probability \(1-0.95^3\approx14.3\%\). Availability under replica failure follows binomial arithmetic too. With per-replica availability \(0.99\) and quorums of \(2\) of \(3\), the system serves when at least two replicas are up, giving availability near \(0.9997\). Stale reads remain possible when read and write quorums overlap on a replica that has not yet received the newest version during concurrent writes, which is why version vectors and read repair accompany quorum arithmetic. Consistency is a probability and latency budget, not a slogan.</p>
+<h3 id="collaborative-shopping-list-varying-conflict-rate">Collaborative shopping list, varying conflict rate</h3>
+<p>Imagine a hypothetical shared shopping list used by households, where two members edit simultaneously before a store trip. Eventual consistency with mergeable item sets fits because adding milk and adding eggs commute. Conflict arises only when both change the same item's quantity. Suppose each list receives \(30\) edits/day concentrated in a \(20\)-minute planning window, and replication lag between regions is \(2\) seconds. The chance a given edit collides with another edit to the same item within the lag window is small unless the list has few items. Sensitivity: if the household has only \(5\) recurring items and edits cluster on them, same-item collisions become common, and last-writer-wins would silently drop quantity changes. A counter CRDT or additive merge then beats stronger consistency, because the semantics allow merging. Contrast a pharmacy refill quota in the same app: exceeding a legal limit cannot be merged away, so that feature needs strong per-account checks. Same product, opposite answers, decided by whether conflicts are semantically repairable.</p>
+<h3 id="anomalies-users-actually-encounter">Anomalies users actually encounter</h3>
+<p>Read-your-writes failures appear as disappearing posts after redirect, often because reads route to a lagging replica. Monotonic-read violations make comments vanish and reappear as requests bounce between replicas. Causal violations show replies before the message they answer. Last-writer-wins with skewed clocks discards the genuinely later update. Session tokens that expire mid-flow silently downgrade guarantees. Strong consistency in one region can still produce stale cross-region reads if the client fails over without version checks. CRDT tombstones accumulate if deletions are never compacted, turning a correctness mechanism into storage growth. Finally, compensating transactions in sagas can fail themselves, leaving visible intermediate states that product copy must explain.</p>
+<h3 id="per-feature-selection-rules">Per-feature selection rules</h3>
+<p>If an anomaly can create money, oversell inventory, or violate law, then use linearizable or serialisable handling for that record. If conflicts merge semantically, as with sets, counters, and carts, then prefer CRDT-style eventual consistency over coordination. If users must see their own writes, then implement read-your-writes with version tokens before considering global strong consistency. If cross-region latency budget is under \(50\) ms, then do not place synchronous quorum writes across continents for that feature. If replica lag p99 exceeds the staleness users tolerate, then add read repair, sticky routing, or freshness indicators. If a counter determines billing, then treat it as a ledger with append-only records, not an approximate tally. If a feature is read-mostly and cosmetic, then cache aggressively and spend consistency budget elsewhere.</p>
+<p>Operational visibility matters as much as the model chosen. Dashboards showing replication lag, conflict rate, and read-repair volume by feature let teams verify that the promised guarantee is the delivered one. Without those signals, eventual consistency can quietly become unbounded staleness during incidents while product copy still promises freshness.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf">Amazon Dynamo paper</a></li>
+<li><a href="https://research.google/pubs/spanner-googles-globally-distributed-database/">Google Spanner paper</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Choose per feature by harm: invariant/money → strong; cosmetic/repairable → eventual.</li>
@@ -577,7 +605,7 @@ feature test: invariant? money/safety? user-visible anomaly? repairable?</code><
 <li>Conditional writes, idempotency keys, single-writer-per-key strengthen selectively.</li>
 </ul></article><nav class='pager'><a href='0312-estimation-templates-by-archetype.html'>&larr; Estimation templates by archetype</a><a class='next' href='0314-trade-off-cheat-sheet-fan-out-caching-and-storage-picks.html'>Trade-off cheat-sheet: fan-out, caching and storage picks &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#quorum-latency-and-stale-read-probability'>Quorum latency and stale-read probability</a><a class='toc-3' href='#collaborative-shopping-list-varying-conflict-rate'>Collaborative shopping list, varying conflict rate</a><a class='toc-3' href='#anomalies-users-actually-encounter'>Anomalies users actually encounter</a><a class='toc-3' href='#per-feature-selection-rules'>Per-feature selection rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

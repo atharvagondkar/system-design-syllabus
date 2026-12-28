@@ -4,6 +4,9 @@
 <title>URL shortener / pastebin family · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,7 +534,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="url-shortener-pastebin-family">URL shortener / pastebin family</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>URL shortener / pastebin family</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,667 words · ~8 min read</div><article><h1 id="url-shortener-pastebin-family">URL shortener / pastebin family</h1>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a URL shortener (and its pastebin sibling): create a short code for a long URL or text paste, redirect visitors fast, support custom aliases, expiry, and click analytics. Objective: demonstrate key generation, read-heavy scaling, caching, and abuse control. Constraints to assume and state: redirects are latency-critical (p99 under 100 ms), creation is comparatively rare, codes must not collide or be guessable for private pastes, and analytics must not slow the redirect path.</p>
 <h2 id="clarifying-questions">Clarifying questions</h2>
@@ -539,8 +542,33 @@
 <h2 id="structure">Structure</h2>
 <p>API: POST /links {url, alias?, ttl?} → code; GET /{code} → 301/302 redirect; GET /links/{code}/stats. Components: stateless API tier, key-generation service or counter-based allocation, primary store mapping code → URL/metadata, cache for hot codes, async click pipeline (queue → stream aggregation → analytics store), CDN/edge caching for popular redirects where semantics allow.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[POST /links] --&gt; [Code generator: base62] --&gt; [Store: code -&gt; URL]
-[GET /{code}] --&gt; [Cache] --&gt; [302 redirect]   analytics async via queue</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 172" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="44" text-anchor="middle">[POST /links]</text>
+<line class="dg-arrow" x1="184" y1="39" x2="232" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="50" rx="10"/>
+<text class="dg-text" x="319" y="35" text-anchor="middle">[Code generator:</text>
+<text class="dg-text" x="319" y="52" text-anchor="middle">base62]</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="44" text-anchor="middle">[Store: code</text>
+<line class="dg-arrow" x1="628" y1="39" x2="676" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="19" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="44" text-anchor="middle">URL]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="113" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="138" text-anchor="middle">[GET /{code}]</text>
+<line class="dg-arrow" x1="258" y1="133" x2="306" y2="133" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="113" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="138" text-anchor="middle">[Cache]</text>
+<line class="dg-arrow" x1="554" y1="133" x2="602" y2="133" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="108" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="129" text-anchor="middle">[302 redirect] analytics async</text>
+<text class="dg-text" x="726" y="146" text-anchor="middle">via queue</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[POST /links] --&gt; [Code generator: base62] --&gt; [Store: code -&gt; URL]
+[GET /{code}] --&gt; [Cache] --&gt; [302 redirect]   analytics async via queue</code></pre></details></figure>
 <h2 id="quantified-model-solution">Quantified model solution</h2>
 <p>Hypothetical scale: 10M new links/day, 1B redirects/day. Redirects ≈ 11,600 QPS average, ~35k peak; writes ≈ 116 QPS average. Read:write ≈ 100:1 — a caching and read-replica problem, not a write problem. Storage: 10M × 500 B (code, URL, metadata, indexes) = 5 GB/day, ~1.8 TB/year before replication; trivially shardable, and even a single well-indexed store with replicas survives early scale.</p>
 <p>Code generation: base62 alphabet; 7 characters give 62^7 ≈ 3.5 trillion codes. Options: (a) distributed counter (range allocation to app servers, encode counter in base62) — no collisions, but sequential codes are enumerable; mitigate by permuting/obfuscating or using longer random codes for private items. (b) Random codes with uniqueness check — collision probability by birthday bound: at 1B codes in 3.5T space, collisions on insert are rare and retry is cheap. (c) Hash of URL truncated — dedupes identical URLs but leaks equality and complicates custom aliases/expiry. Default answer: counter ranges for public short links, random 10-12 char codes for unlisted pastes.</p>
@@ -566,6 +594,19 @@
 <p><strong>Q: 100× writes?</strong> A: Shard by code, stateless random generation, async metadata enrichment; reads still cache-dominated.</p>
 <h2 id="rubric-closing">Rubric &amp; closing</h2>
 <p>Strong answers quantify the 100:1 read skew, justify code generation with collision maths, keep analytics off the redirect path, and handle abuse/expiry. Closing (60-90s): "Creation allocates a base62 code from pre-allocated counter ranges, stored with metadata; redirects are cache-first with 302s, falling through to sharded storage on miss; clicks stream asynchronously into aggregates. The design scales reads via cache, CDN, and replicas, and the main risks — enumeration, hot keys, abusive links — are handled with random codes for private items, hot-key replication, and scanning plus takedown."</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Hot-link capacity is governed less by total redirects than by concentration on one code. If a code receives share \(s\) of \(R\) requests per second and a cache tier serves each key from \(k\) replicas, the hottest replica sees roughly \(sR/k\) before local caching. Queueing delay rises nonlinearly as utilisation \(\rho\) approaches one; a simple \(M/M/1\) intuition gives mean waiting proportional to</p>
+<div class="math-display">\[W\propto\frac{\rho}{1-\rho}\]</div>
+<p>so moving from \(\rho=0.8\) to \(\rho=0.95\) multiplies the queueing factor from \(4\) to \(19\). This is why a viral code needs key replication, request coalescing, or edge caching even when fleet-average utilisation looks comfortable. Creation capacity follows a different constraint: code-space occupancy. With alphabet size \(a\), length \(L\), and \(n\) issued codes, random-insert collision probability per attempt is near \(n/a^L\), so retry cost stays negligible until occupancy becomes a visible fraction of the space.</p>
+<p>Use a stadium QR-code scenario rather than steady web traffic. A printed code on \(60{,}000\) seats is scanned by \(35\%\) of attendees within four minutes, producing \(21{,}000\) redirects, averaging \(88\) per second but peaking near \(400\) per second as a goal replay prompts simultaneous scans. That is trivial globally, yet if all requests hash to one cache shard also serving a sponsor link at \(3{,}000\) requests per second, the combined key can saturate a single-threaded shard. Replicating the hot mapping to \(16\) edge locations and allowing a \(30\)-second CDN TTL cuts origin lookups to at most about two per location per minute, while click counting becomes approximate. Sensitivity flips if the destination must change instantly for safety: shortening TTL to \(2\) seconds raises origin refreshes fifteen-fold but still leaves only about \(480\) lookups per minute across locations. The expensive requirement is exact, immediate per-scan attribution, because it forces every scan through a counting path; sampled or batched counters remove that coupling.</p>
+<p>Edge cases include scanners prefetching links, security tools detonating URLs, and users photographing a code for later use after expiry. A destination that redirects again can create loops or open-redirect chains that evade initial malware checks. Custom aliases raise trademark, profanity, and squatting disputes, while deleted destinations may remain in browser or messaging-app previews. Pastebin variants add content-type sniffing: a text paste served as HTML becomes stored cross-site scripting unless content disposition and sniffing protections are explicit. Clock skew can expire links early in one region, and analytics bots can make a private paste appear popular enough to trigger retention or abuse rules.</p>
+<p>Decide by concentration and mutability. If one code exceeds roughly \(5\%\) of redirect traffic or saturates a shard, then replicate that key and cache at the edge rather than scaling the whole fleet. If takedown must take effect within seconds, then use short TTLs plus active purge and accept approximate click counts. If codes protect private material, then use long random codes and treat rate limiting as secondary. If destination changes are rare but attribution is contractual, then keep \(302\) redirects and batch events with durable client-side beacons where possible. If alias demand creates disputes, then reserve namespaces and publish a reclaim policy before opening custom names.</p>
+<p>Analytics design should state its error bounds as plainly as redirect latency. If click events are batched every \(30\) seconds from \(200\) edge locations, a dashboard can lag by batch interval plus stream processing, while a lost batch undercounts by the scans in that window. For the stadium code, \(21{,}000\) scans with \(1\%\) event loss means about \(210\) missing clicks, immaterial for crowd operations but material if a sponsor pays per scan. Sampling changes the maths: counting one scan in ten and multiplying by ten gives an estimate whose relative standard error near \(\sqrt{(1-p)/(np)}\) is about \(2\%\) for \(21{,}000\) scans at \(p=0.1\). Deduplication is harder than counting because the same phone may scan twice, a scanner may prefetch, and a photograph may be scanned days later. Define a click as a redirect served, a unique device, or a landing-page beacon, and do not silently switch definitions between reports. That definition drives storage, privacy retention, and dispute handling.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc3986">RFC 3986 URI</a></li>
+<li><a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html">DynamoDB developer guide</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>62^7 ≈ 3.5T codes; counter ranges avoid collisions, random codes avoid enumeration.</li>
@@ -575,7 +616,7 @@
 <li>Pastebin: object storage for content, metadata DB, atomic burn-after-read.</li>
 </ul></article><nav class='pager'><a href='0318-cost-pass-unit-economics-of-your-design.html'>&larr; Cost pass: unit economics of your design</a><a class='next' href='0320-social-feed-timeline-family.html'>Social feed / timeline family &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

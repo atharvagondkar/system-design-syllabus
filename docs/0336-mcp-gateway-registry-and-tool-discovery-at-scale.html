@@ -4,6 +4,9 @@
 <title>MCP gateway, registry and tool discovery at scale · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mcp-gateway-registry-and-tool-discovery-at-scale">MCP gateway, registry and tool discovery at scale</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>MCP gateway, registry and tool discovery at scale</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,708 words · ~9 min read</div><article><h1 id="mcp-gateway-registry-and-tool-discovery-at-scale">MCP gateway, registry and tool discovery at scale</h1>
 <h2 id="definition">Definition</h2>
 <p>An MCP gateway is an intermediary that aggregates many MCP servers behind one endpoint for hosts: routing tool calls, enforcing authentication/authorisation policy, applying rate limits and budgets, logging/auditing, and presenting a curated, namespaced tool catalogue. A registry is the catalogue service where servers are published, discovered, versioned, and vetted. Together they are the enterprise control plane for agent tools — the equivalent of an API gateway plus service registry, adapted to model-facing semantics like tool-schema size and consent.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">hosts              |     | MCP gateway        |     | upstream MCP</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (policy/audit)     | --&gt; | servers</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | hosts              |     | MCP gateway        |     | upstream MCP       |
 |                    | --&gt; | (policy/audit)     | --&gt; | servers            |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- registry: vet/version/revoke ----+</code></pre>
+         +---- registry: vet/version/revoke ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Connecting a host directly to fifty servers means fifty credential sets, fifty trust decisions, and a model drowning in hundreds of tool schemas. The gateway collapses that to one governed connection: identity is checked once, policy (which teams may use which tools, with what limits) is enforced centrally, and the catalogue exposed to the model is filtered per user and task. The registry answers the prior question: which servers exist, who owns them, and are they safe to connect at all?</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -571,6 +582,28 @@ tool search: semantic retrieval over tool descriptions for large catalogues</cod
 <p><strong>Q: Compromised server response?</strong> A: Revoke in registry/gateway, rotate its credentials, audit its past calls, notify owners — one action propagates.</p>
 <p><strong>Q: Gateway latency budget?</strong> A: Stateless routing, cached policy/catalogue, scanning sized to risk; single-digit ms added typically.</p>
 <p><strong>Q: Versioning tool schemas?</strong> A: Registry pins versions, compatibility checks in CI, gradual rollout per host cohort.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="filtering-is-a-recall-problem-wearing-a-security-hat">Filtering is a recall problem wearing a security hat</h3>
+<p>A gateway that filters an 800-tool catalogue down to what a model sees is solving two problems at once: policy, meaning which tools this user may use, and retrieval, meaning which of the permitted tools are relevant to this task. Let the permitted set have size \(P\), the exposed set size \(k\), and suppose tool search has recall \(q\) for the one tool actually needed. The probability the model can even attempt the right call is bounded by \(q\), regardless of model quality, while context cost scales with \(k\) times mean schema size. Expected utility looks like</p>
+<div class="math-display">\[U(k) \approx q(k)\,V - c\,k\,\bar{s} - r(k)\]</div>
+<p>where \(V\) is task value, \(c\) is per-token cost, \(\bar{s}\) mean schema tokens, and \(r(k)\) captures selection confusion that rises as similar tools accumulate. This is why bigger exposed sets are not monotonically better: \(q(k)\) saturates while the other terms keep growing. The registry feeds this equation by supplying vetted metadata, owners, versions and data classifications; the gateway enforces it per request with authentication, quotas, scanning, circuit breakers and audit. Revocation speed belongs in the same model, because a compromised server's damage scales with how long its tools remain exposed.</p>
+<h3 id="a-hospital-network-catalogue-tuned-by-top-k">A hospital network catalogue, tuned by top-k</h3>
+<p>Imagine a hypothetical hospital group with 140 registered MCP servers exposing 1,900 tools across clinical, scheduling, billing and facilities domains. A nurse's permitted set is 260 tools; exposing all of them at 170 tokens each costs 44,200 context tokens per turn. Tool search exposing the top 25 costs about 4,250 tokens. Suppose offline evaluation shows recall of the needed tool at \(k=10\) is 0.86, at \(k=25\) is 0.95, and at \(k=60\) is 0.98. Moving from 25 to 60 buys three points of recall for 5,950 extra tokens every turn and more near-duplicate scheduling tools competing for selection. Sensitivity: if descriptions improve so recall at \(k=25\) reaches 0.98, the larger set is pure cost; if a new clinical domain has poorly written descriptions and recall at 25 drops to 0.80, widening \(k\) temporarily is cheaper than failed tasks while descriptions are fixed. The gateway can also blend strategies, always pinning a small set of role-critical tools and retrieving the rest, which lifts recall where failure is dangerous.</p>
+<h3 id="gateway-failure-modes-with-teeth">Gateway failure modes with teeth</h3>
+<p>A registry entry whose tool descriptions contain injected instructions poisons every host the gateway serves, so vetting and description scanning are supply-chain controls, not paperwork. Namespacing prevents collisions, yet two similarly described tools from different servers can still split selection probability; the registry should flag near-duplicates at publish time. Policy that exists only at the gateway is bypassed by direct server connections unless network rules force the path. Audit logs that capture raw arguments become a secondary medical-record store, needing redaction, retention limits and access control of their own. Circuit breakers tuned per server can hide a flapping upstream by silently removing its tools, which is graceful for chat and dangerous if the missing tool was the safety check. Shadow evaluation of new server versions must avoid duplicating side-effecting calls; mirror reads, never writes.</p>
+<h3 id="operating-thresholds">Operating thresholds</h3>
+<ul>
+<li>If exposed schemas exceed roughly 10,000 tokens for a routine role, then add retrieval or role filtering rather than enlarging context budgets.</li>
+<li>If tool-search recall at your chosen \(k\) falls below about 0.95 on evaluation tasks, then fix descriptions first and widen \(k\) only as a measured stopgap.</li>
+<li>If a server lacks an owner, data classification, or vetted version in the registry, then the gateway should not expose it to production hosts.</li>
+<li>If revoking a compromised server takes longer than a few minutes to propagate, then treat the catalogue cache TTL as an incident-response bug.</li>
+<li>If a tool is safety-critical for a role, then pin it into the exposed set instead of trusting retrieval to surface it.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://modelcontextprotocol.io/docs/draft/learn/architecture">Model Context Protocol architecture overview</a></li>
+<li><a href="https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization">MCP authorization specification, 2025-11-25</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Registry: publish, vet, version, discover servers with owners and data class.</li>
@@ -586,7 +619,7 @@ tool search: semantic retrieval over tool descriptions for large catalogues</cod
 <li>Model Context Protocol, Authorization specification (OAuth 2.1, CIMD, audience binding, no token passthrough; pre-2026-07-28 text, read with the 2026-07-28 release notes above): https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization</li>
 </ul></article><nav class='pager'><a href='0335-mcp-auth-oauth-2-1-audience-bound-tokens-cimd-no-token-passthrough.html'>&larr; MCP auth: OAuth 2.1, audience-bound tokens, CIMD, no token passthrough</a><a class='next' href='0337-mcp-tool-schema-design-and-annotations-hints-are-not-enforcement.html'>MCP tool schema design and annotations (hints are not enforcement) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#filtering-is-a-recall-problem-wearing-a-security-hat'>Filtering is a recall problem wearing a security hat</a><a class='toc-3' href='#a-hospital-network-catalogue-tuned-by-top-k'>A hospital network catalogue, tuned by top-k</a><a class='toc-3' href='#gateway-failure-modes-with-teeth'>Gateway failure modes with teeth</a><a class='toc-3' href='#operating-thresholds'>Operating thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

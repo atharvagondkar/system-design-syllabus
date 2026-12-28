@@ -4,6 +4,9 @@
 <title>A2A streaming, push notifications and polling trade-offs · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="a2a-streaming-push-notifications-and-polling-trade-offs">A2A streaming, push notifications and polling trade-offs</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>A2A streaming, push notifications and polling trade-offs</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,660 words · ~8 min read</div><article><h1 id="a2a-streaming-push-notifications-and-polling-trade-offs">A2A streaming, push notifications and polling trade-offs</h1>
 <h2 id="definition">Definition</h2>
 <p>A2A clients track long-running tasks three ways: streaming (Server-Sent Events delivering status and artefact updates as they happen), push notifications (server webhooks to a client-registered callback on state changes), and polling (client periodically fetches task state). The trade-off is latency and freshness versus connection management, reachability, and operational complexity, chosen per task duration and client topology — interactive UI, backend service, or batch automation.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">client agent       |     | stream (SSE) /     |     | remote agent task</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | push webhook       | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | client agent       |     | stream (SSE) /     |     | remote agent task  |
 |                    | --&gt; | push webhook       | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- poll = reconciliation ----+</code></pre>
+         +---- poll = reconciliation ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Streaming is watching the kitchen pass: immediate, but you must stay at the counter. Push is a text when your table is ready: efficient, but the restaurant needs your number and you must trust the text. Polling is walking up to ask every few minutes: simple and robust, wasteful and slow to notice. Real systems mix them: stream while the user watches, push for background completion, poll as the reconciliation backstop.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -570,6 +581,28 @@ hybrid:    push/stream primary + slow poll reconciliation</code></pre>
 <p><strong>Q: Webhook security?</strong> A: Signed payloads, timestamp tolerance, SSRF validation of callback URLs, minimal payload + authenticated fetch.</p>
 <p><strong>Q: Polling interval choice?</strong> A: From task duration distribution and load budget; backoff as task ages, jitter always.</p>
 <p><strong>Q: Streaming reconnect duplicates?</strong> A: Event IDs and artefact chunk identity; client applies idempotently.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="optimising-the-poll-interval-instead-of-guessing-it">Optimising the poll interval instead of guessing it</h3>
+<p>Polling trades server load against detection lag, and the trade has an optimum once both sides carry prices. For \(N\) concurrent tasks polled every \(\Delta\) seconds, request load is \(N/\Delta\) and mean lag is \(\Delta/2\). If each poll costs \(c_p\) in infrastructure and each second of completion lag costs \(c_\ell\) in user or downstream value, total cost rate is</p>
+<div class="math-display">\[C(\Delta)=\frac{N c_p}{\Delta}+\frac{N c_\ell \Delta}{2},\qquad \Delta^{*}=\sqrt{\frac{2 c_p}{c_\ell}}\]</div>
+<p>under the simplifying assumption that lag cost accrues per task. The striking feature is that \(\Delta^{*}\) does not depend on \(N\): scale changes total cost, not the optimal interval, until rate limits or connection limits bind. Streaming replaces poll load with held connections and event fan-out, cost roughly proportional to concurrent streams and event rate, while push replaces both with webhook delivery infrastructure, retries, and the obligation to verify signatures and deduplicate at-least-once notifications. Hybrids exist because each mechanism fails differently: streams break on disconnects, webhooks fail when receivers are down, and polling, for all its waste, is self-healing, which is why a slow reconciliation poll remains the backstop even in push-first designs.</p>
+<h3 id="fleet-maintenance-agents-three-ways-to-listen">Fleet-maintenance agents, three ways to listen</h3>
+<p>Imagine a hypothetical logistics platform delegating vehicle-diagnostics tasks to specialist agents, with 60,000 tasks active at peak and median duration 40 minutes. Polling every 60 seconds means 1,000 requests per second, mostly reporting no change, with mean completion lag of 30 seconds. Polling every 10 seconds cuts lag to about 5 seconds but raises load to 6,000 requests per second; with ETags most responses are tiny, yet authentication, routing and logging still cost real CPU. Sensitivity to task duration matters more than to count: if a software update makes median duration 4 minutes instead of 40, a 60-second interval means lag is a large fraction of task life and clients perceive the system as broken, arguing for streaming or push for that task class. Conversely, overnight batch diagnostics with no waiting human can poll every 10 minutes, dropping load to 100 requests per second, because lag cost \(c_\ell\) is near zero. The same platform should therefore run different notification strategies per task class, chosen from duration and lag value, not one global setting.</p>
+<h3 id="failure-physics-of-each-channel">Failure physics of each channel</h3>
+<p>SSE streams die silently through buffering proxies and idle timeouts; heartbeats, disabled buffering, and resumable event IDs are the countermeasures, and clients must apply artefact chunks idempotently after reconnect. Webhooks arrive duplicated and out of order, so sequence numbers or state timestamps plus a confirming fetch prevent a stale working notification from overwriting a completed state. Webhook endpoints are an SSRF surface: validate callback URLs, block internal addresses, sign payloads, and keep payloads minimal with details fetched over an authenticated channel. Polling clients that synchronise, for example after a mass reconnect, create thundering herds unless jitter spreads them. Push registration itself can leak: a webhook URL containing a secret token will end up in logs unless handled as a credential. Terminal-state retention bounds all of this, because a client that missed every notification must still be able to fetch the outcome hours later.</p>
+<h3 id="channel-selection-rules">Channel selection rules</h3>
+<ul>
+<li>If a human watches progress interactively, then stream; if a backend system reacts to completion, then use signed push with deduplication.</li>
+<li>If median task duration is under about five poll intervals, then polling alone will feel broken, so shorten the interval or change channel.</li>
+<li>If clients cannot receive inbound connections, then do not design around raw webhooks; use platform push as a wake-up plus fetch.</li>
+<li>If notifications drive money or safety actions, then confirm state with an authenticated fetch before acting on any single notification.</li>
+<li>If you adopt push or streaming, then keep a slow reconciliation poll, because missed events are a when, not an if.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://a2a-protocol.org/dev/specification/">Agent2Agent protocol specification</a></li>
+<li><a href="https://html.spec.whatwg.org/multipage/server-sent-events.html">Server-Sent Events, HTML standard</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Stream for interactive, push for backend, poll as universal backstop.</li>
@@ -584,7 +617,7 @@ hybrid:    push/stream primary + slow poll reconciliation</code></pre>
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0340-a2a-task-lifecycle-states-messages-vs-artifacts-contextid.html'>&larr; A2A task lifecycle: states, messages vs artifacts, contextId</a><a class='next' href='0342-mcp-a2a-composition-mcp-inside-an-a2a-agent-a2a-agent-as-mcp-tool-mcp-server-del.html'>MCP ↔ A2A composition: MCP inside an A2A agent, A2A agent as MCP tool, MCP server delegating via A2A &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#optimising-the-poll-interval-instead-of-guessing-it'>Optimising the poll interval instead of guessing it</a><a class='toc-3' href='#fleet-maintenance-agents-three-ways-to-listen'>Fleet-maintenance agents, three ways to listen</a><a class='toc-3' href='#failure-physics-of-each-channel'>Failure physics of each channel</a><a class='toc-3' href='#channel-selection-rules'>Channel selection rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

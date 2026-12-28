@@ -4,6 +4,9 @@
 <title>Chat / messaging family · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="chat-messaging-family">Chat / messaging family</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Chat / messaging family</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,761 words · ~9 min read</div><article><h1 id="chat-messaging-family">Chat / messaging family</h1>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design chat/messaging (1:1 and group): send/receive messages in near real time, delivery and read receipts, offline delivery, message history sync across devices, typing/presence indicators. Objective: connection tier at scale, per-conversation ordering, durable storage, and sync semantics. Constraints: messages must not be lost once acknowledged; ordering matters within a conversation, not globally; mobile clients disconnect constantly and must catch up efficiently.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">mobile/web clients |     | WebSocket gateways |     | conversation log +</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; |                    | --&gt; | fan-out</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | mobile/web clients |     | WebSocket gateways |     | conversation log + |
 |                    | --&gt; |                    | --&gt; | fan-out            |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- offline sync / push wake-up ----+</code></pre>
+         +---- offline sync / push wake-up ----+</code></pre></details></figure>
 <h2 id="clarifying-questions">Clarifying questions</h2>
 <p>Group size limits (small groups vs broadcast channels)? End-to-end encryption required? Media attachments and size limits? Retention/history depth and search? Delivery guarantees and receipt semantics? Multi-device sync and conflict rules? Presence/typing fidelity vs cost? Scale: DAU, messages/day, concurrent connections?</p>
 <h2 id="structure">Structure</h2>
@@ -571,6 +582,19 @@
 <p><strong>Q: Gateway region dies?</strong> A: Clients reconnect elsewhere with backoff; session registry rebuilds; stored messages unaffected, sync fills gaps.</p>
 <h2 id="rubric-closing">Rubric &amp; closing</h2>
 <p>Strong answers size the connection tier, sequence per conversation, dedupe resends, and treat push as a hint. Closing: "Clients hold WebSocket connections to a gateway tier; messages are sequenced and durably logged per conversation, fanned out to online members, and synced by cursor to offline ones, with push as a wake-up. Idempotent client IDs make retries safe, presence is TTL-based and ephemeral, and large groups switch from fan-out to pull. Scale comes from partitioning by conversation and keeping gateways replaceable."</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Receipt and presence traffic can exceed message traffic unless state is represented as high-water marks. In a group of \(G\) members, per-message delivered and read events for every recipient create \(O(G)\) receipt updates per message and potentially \(O(G^2)\) notifications if everyone watches everyone else. A per-member cursor \(s_i\), meaning "read through sequence \(s_i\)", compresses progress into one monotonic value. The sender's aggregate state can be derived from quantiles of \(\{s_i\}\) rather than stored per message:</p>
+<div class="math-display">\[\text{read fraction}(m)=\frac{|\{i:s_i\ge m\}|}{G}\]</div>
+<p>Updating a cursor is idempotent and order-tolerant because taking \(\max(s_i,\text{new})\) ignores stale receipts. The trade-off is expressiveness: cursors cannot show that a member read message \(50\) but skipped \(49\), which is usually acceptable in large groups and wrong for compliance acknowledgements.</p>
+<p>Take a hospital on-call system with \(180{,}000\) staff, \(1.8\) million messages daily, and incident channels averaging \(240\) members. A severe outage generates \(600\) messages in one channel over an hour. Per-recipient read receipts would create up to \(600\times239\approx143{,}400\) receipt events for that channel, dwarfing the \(600\) clinical or operational messages and waking mobile radios repeatedly. Cursor updates batched every \(20\) seconds per active member produce at most \(240\times180=43{,}200\) updates in the hour, and typically far fewer because only readers advance. Sensitivity depends on acknowledgement semantics: if \(30\) named responders must explicitly confirm a safety instruction, individual signed acknowledgements for that message are worth their cost, while ambient read state for the other \(210\) observers is not. Sync shows a similar split. A phone offline for a weekend might miss \(4{,}000\) messages across \(90\) conversations; sending \(90\) cursor ranges and streaming deltas avoids a full inbox rebuild, but one busy channel can still dominate bytes unless media is deferred.</p>
+<p>Edge cases include a device restoring an old backup and presenting a cursor ahead of the server, multi-device read state racing, and a member removed from a group while queued messages remain on their phone. End-to-end encryption prevents server-side search and makes lost-device recovery a key-management problem, not a database restore. Push providers may delay or coalesce wake-ups, so an urgent alert needs an escalation path outside chat. Presence can leak work patterns, and typing indicators in a sensitive channel may reveal activity before a message is sent. Message edits and deletes conflict with audit retention in regulated settings.</p>
+<p>Choose state granularity by consequence. If acknowledgement creates legal or safety accountability, then store per-person, per-message receipts for that message class. If the group exceeds roughly \(100\) members, then default to cursor-based read fractions and sampled presence. If a client cursor is ahead of the server log, then force a bounded resync rather than trusting local state. If push delivery is not acknowledged within the escalation window, then fall back to SMS, voice, or paging for critical roles. If encryption prevents server recovery, then make backup-key loss consequences explicit before enrolment, not during an incident.</p>
+<p>Connection-tier sizing should include reconnect storms, not just steady concurrency. If \(180{,}000\) staff devices lose a gateway region and reconnect with jitter over \(5\) minutes, the system absorbs \(600\) new connections per second plus authentication and cursor sync for each. Without jitter, a \(30\)-second reconnect wave means \(6{,}000\) connections per second and a simultaneous request for missed messages. Each sync that returns an average of \(40\) messages at \(300\) bytes is only \(12\) KB, yet \(180{,}000\) such syncs move about \(2.2\) GB and, more importantly, trigger \(7.2\) million message reads concentrated on hot incident channels. Staggering by device cohort and serving channel deltas from a read replica or cache prevents recovery traffic from becoming a second outage. Sensitivity depends on message size: image attachments must stay lazy, because one \(2\) MB photo in every sync would multiply bytes by orders of magnitude. The gateway plan therefore needs admission control that prioritises authentication and urgent channels over history backfill.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc6455">RFC 6455 WebSocket</a></li>
+<li><a href="https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns">Apple push notifications</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Per-conversation sequence numbers; never global order or wall clocks.</li>
@@ -588,7 +612,7 @@
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0320-social-feed-timeline-family.html'>&larr; Social feed / timeline family</a><a class='next' href='0322-video-streaming-youtube-family.html'>Video streaming / YouTube family &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

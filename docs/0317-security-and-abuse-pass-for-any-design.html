@@ -4,6 +4,9 @@
 <title>Security and abuse pass for any design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="security-and-abuse-pass-for-any-design">Security and abuse pass for any design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Security and abuse pass for any design</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,571 words · ~8 min read</div><article><h1 id="security-and-abuse-pass-for-any-design">Security and abuse pass for any design</h1>
 <h2 id="definition">Definition</h2>
 <p>A security and abuse pass is a structured review layered onto any design: authentication (who is calling), authorisation (what they may do), data protection (encryption, minimisation, retention), and abuse resistance (rate limits, fraud, spam, scraping, denial of service). It uses threat modelling — assets, entry points, trust boundaries, attacker goals, often organised with STRIDE — to spend controls where risk concentrates instead of sprinkling generic "use HTTPS and JWT" over the diagram.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Every public endpoint is an invitation to strangers with scripts. Attackers optimise for the cheapest path: credential stuffing against login, ID enumeration against object URLs, quota exhaustion against expensive endpoints, and social engineering against recovery flows. The pass asks, for each surface, "what does abuse cost us, what does it earn them, and what raises their cost above their profit?"</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Design] --&gt; [AuthN] [AuthZ] [Data protection] [Abuse: rate/fraud/spam]
+<figure class="diagram"><svg viewBox="0 0 860 246" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">[Design]</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">[AuthN] [AuthZ] [Data protection] [Abuse:</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">rate/fraud/spam]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">threat-model each entry point</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">[Controls + residual risk]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Design] --&gt; [AuthN] [AuthZ] [Data protection] [Abuse: rate/fraud/spam]
                     |  threat-model each entry point
                     v
-             [Controls + residual risk]</code></pre>
+             [Controls + residual risk]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Walk the request path. Edge: TLS everywhere, WAF/bot management, DDoS absorption (anycast CDN), request size and rate limits per IP/account/API key. Identity: OAuth 2.1/OIDC for user auth, short-lived access tokens with rotating refresh tokens, MFA/passkeys for sensitive actions, password hashing with Argon2/bcrypt, breached-password screening, login throttling and credential-stuffing defences. Authorisation: server-side checks on every object access (preventing IDOR/BOLA — the most common API flaw), least-privilege roles, scoped API keys, and tenant isolation enforced in the data layer, not just the UI.</p>
 <p>Data: encryption in transit and at rest, field-level encryption/tokenisation for payment and health data, secrets in a manager with rotation, PII minimisation and retention/deletion pipelines, audit logs that are append-only and tamper-evident. Abuse economics:</p>
@@ -570,6 +588,19 @@ expensive endpoints (search, export, LLM calls): quotas, CAPTCHA/step-up, pricin
 <p><strong>Q: Public API abuse?</strong> A: Keys with scopes and quotas, layered rate limits, bot management, pricing for expensive operations, anomaly alerts.</p>
 <p><strong>Q: Secrets management?</strong> A: Central manager, short-lived credentials, rotation, no secrets in code or images, audit access.</p>
 <p><strong>Q: Breach happens anyway — design for it?</strong> A: Minimise and tokenise data, segment networks, immutable audit logs, rehearsed revocation and notification runbook.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Abuse controls can be sized from attacker throughput and secret entropy. Suppose a bearer code has \(H\) unpredictable bits and an attacker can test \(r\) guesses per second against \(N\) valid codes. For small probabilities, the chance of at least one hit over \(t\) seconds is approximately</p>
+<div class="math-display">\[P(\text{hit})\approx 1-\exp\left(-\frac{Nrt}{2^H}\right)\approx\frac{Nrt}{2^H}\]</div>
+<p>The \(N\) term is routinely forgotten: a code that looks safe for one account may be weak across millions of live codes. Rate limiting reduces \(r\), expiry reduces \(t\), and longer codes raise \(H\) exponentially. Detection changes the equation only when alerts trigger revocation before expected time-to-hit, \(2^H/(Nr)\), has elapsed. Controls should therefore be compared by which variable they move and at what user friction, rather than accumulated as a generic checklist.</p>
+<p>Take a hypothetical gift-card balance checker, distinct from file sharing. Cards carry a \(10\)-digit numeric code, so \(H\approx33.2\) bits, and \(4\) million cards are active. A distributed attacker testing \(20{,}000\) codes per second has an expected first hit after \(2^{33.2}/(4\times10^6\times20{,}000)\approx128\) seconds. Even throttling the whole endpoint to \(2{,}000\) guesses per second merely stretches that to about \(21\) minutes, while harming legitimate holiday traffic. Extending the secret portion to \(16\) digits raises \(H\) to roughly \(53\) bits and expected time at the original rate to about \(5.8\) years. Sensitivity is dominated by live-code count: a promotion that doubles active cards halves time-to-hit, whereas halving attacker rate only doubles it. The design answer is a long random secret, a separate non-secret card identifier, progressive friction after failures, and no balance disclosure before stronger proof of possession.</p>
+<p>Several edge cases bypass neat entropy maths. Codes generated from timestamps, sequential stock ranges, or a weak random source have far less entropy than their length suggests. Error timing, distinct messages for "unknown card" versus "wrong PIN", and partial-balance responses create oracles. Attackers may exploit support-desk resets, partner APIs with weaker limits, or cached authorisation after a card is frozen. Conversely, aggressive IP blocking can lock out a shopping centre behind carrier-grade NAT, and CAPTCHA challenges can exclude legitimate assistive-technology users. Fraud controls also create privacy risk if device fingerprints and failed-attempt histories are retained indefinitely.</p>
+<p>Use explicit thresholds. If \(Nrt/2^H\) exceeds the accepted loss probability for the code lifetime, then lengthen the secret or shorten validity; do not rely on obscurity. If failures cluster by card prefix, device, or ASN while successes stay flat, then step up friction for that cohort instead of throttling everyone. If an endpoint reveals whether an object exists, then return indistinguishable responses and equalise obvious timing paths. If a partner cannot enforce equivalent limits, then give that partner scoped credentials, lower quotas, and separate revocation. If support can override a control, then require dual approval, record the reason, and alert on override velocity.</p>
+<p>Measure control effectiveness with canary secrets and synthetic abuse, not only blocked-request counts. Plant gift cards with known codes in partner feeds and support tools; any balance check against a canary that was never issued reveals leakage or enumeration. Track failed attempts per successful redemption, distinct codes tried per device, and time between first failure burst and revocation. In the hypothetical, if defenders detect enumeration after \(5\) minutes at \(20{,}000\) guesses per second, the attacker has already tried \(6\) million codes against \(4\) million active cards in a \(10^{10}\) space, giving an expected \(2{,}400\) hits before response. That arithmetic shows detection cannot rescue a short secret. With a \(16\)-digit secret, the same burst has expected hits near \(6\times10^6\times4\times10^6/10^{16}=0.0024\), so alerting becomes a useful second layer. Report these expected-hit numbers beside friction metrics such as challenge completion rate, because a control that stops fraud by stopping customers is not a win.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://owasp.org/API-Security/editions/2023/en/0x11-t10/">OWASP API security</a></li>
+<li><a href="https://pages.nist.gov/800-63-3/sp800-63b.html">NIST digital identity</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Threat-model per surface: asset, entry point, attacker profit, control, residual risk.</li>
@@ -579,7 +610,7 @@ expensive endpoints (search, export, LLM calls): quotas, CAPTCHA/step-up, pricin
 <li>Minimise, encrypt, tokenise; append-only audit; rehearse revocation.</li>
 </ul></article><nav class='pager'><a href='0316-failure-drill-routine-for-any-design.html'>&larr; Failure-drill routine for any design</a><a class='next' href='0318-cost-pass-unit-economics-of-your-design.html'>Cost pass: unit economics of your design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

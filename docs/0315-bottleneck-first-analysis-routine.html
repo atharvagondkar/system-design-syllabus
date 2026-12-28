@@ -4,6 +4,9 @@
 <title>Bottleneck-first analysis routine · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,33 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="bottleneck-first-analysis-routine">Bottleneck-first analysis routine</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Bottleneck-first analysis routine</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,609 words · ~8 min read</div><article><h1 id="bottleneck-first-analysis-routine">Bottleneck-first analysis routine</h1>
 <h2 id="definition">Definition</h2>
 <p>Bottleneck-first analysis is a routine for scaling a design: identify the resource that saturates first as load grows — CPU, memory, disk IOPS, network, a lock, a hot partition, a downstream quota — quantify its headroom, relieve it, then repeat, because relieving one bottleneck exposes the next. It replaces generic "add caching and sharding" with a sequenced argument tied to numbers: current utilisation, growth factor, and the specific mechanism that saturates.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A system scales like a chain fails: at its weakest link, and only there. Adding servers behind a saturated database, or caching in front of a CPU-bound encoder, changes nothing except cost. The routine forces the question "what breaks first at 10×, and how do you know?" — the answer, with arithmetic, is usually the difference between a senior and a mid-level design discussion.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Design] --&gt; [Utilisation per resource: rho = lambda/mu]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Design]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Utilisation per resource: rho = lambda/mu]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">first to saturate = bottleneck</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[Relieve it]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Repeat: what breaks next?]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Design] --&gt; [Utilisation per resource: rho = lambda/mu]
                     |  first to saturate = bottleneck
                     v
-             [Relieve it] --&gt; [Repeat: what breaks next?]</code></pre>
+             [Relieve it] --&gt; [Repeat: what breaks next?]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Step 1: model load per tier from estimation (QPS, bytes, fan-out). Step 2: compute utilisation per resource using Little's Law and service limits:</p>
 <pre><code>Little's Law: concurrency L = arrival rate λ × latency W
@@ -571,6 +591,23 @@ headroom factor = capacity / current load, per resource</code></pre>
 <p><strong>Q: Cache hit ratio high but DB still overloaded?</strong> A: Misses concentrated on hot keys (stampede) or write path dominates; coalesce, negative-cache, examine write QPS.</p>
 <p><strong>Q: Latency p99 bad, averages fine?</strong> A: Queueing at high ρ, GC, retries, or a slow dependency in the chain; measure per-hop tail, add deadlines and hedging carefully.</p>
 <p><strong>Q: When do you shard?</strong> A: When one node's write/storage/connection ceiling is the proven bottleneck and cheaper levers (index, cache, batch) are exhausted.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="queueing-delay-and-the-cost-of-high-utilisation">Queueing delay and the cost of high utilisation</h3>
+<p>For a simple queue, mean response time grows as service time divided by \(1-\rho\), where \(\rho\) is utilisation. The multiplier is \(2\) at \(\rho=0.5\), \(5\) at \(\rho=0.8\), \(10\) at \(\rho=0.9\), and \(20\) at \(\rho=0.95\):</p>
+<div class="math-display">\[W=\frac{S}{1-\rho},\qquad \rho=\frac{\lambda}{\mu}\]</div>
+<p>Capacity planning that targets \(90\%\) average utilisation therefore budgets for tenfold queueing delay before bursts. Variability worsens it: Kingman's approximation shows waiting also scales with the squared coefficients of variation of arrivals and service, so bursty traffic or variable service times need more headroom than smooth traffic at the same utilisation. Serial dependency chains compound tail latency. If a request calls \(10\) services and each has a \(1\%\) chance of exceeding its p99 threshold, the chance at least one does is \(1-0.99^{10}\approx9.6\%\), so system p99 is far worse than component p99. Amdahl's law caps parallel relief: with serial fraction \(s=0.05\), infinite parallelism yields at most \(20\times\) speedup, and \(32\) workers yield about \(12.5\times\).</p>
+<h3 id="image-moderation-pipeline-varying-burstiness">Image moderation pipeline, varying burstiness</h3>
+<p>Suppose a hypothetical image-moderation pipeline processes \(12\) million images/day, averaging \(139\) images/s, with each image needing \(0.8\) GPU-seconds of inference. Average GPU demand is about \(111\) GPUs at full utilisation, or \(159\) GPUs at a safer \(\rho=0.7\). Uploads concentrate after events: peak reaches \(6\times\) average for \(30\) minutes, or about \(833\) images/s. Sizing for peak at \(\rho=0.7\) would require roughly \(952\) GPUs, mostly idle otherwise. Sensitivity to latency tolerance changes the answer completely. If moderation may lag by \(15\) minutes for non-viral content, a queue absorbs the burst: excess arrivals are \((833-222)\times1800\approx1.1\) million images if provisioned for \(222\) images/s, draining afterwards at spare capacity. If instead images must be cleared within \(5\) seconds before publication, queueing is not available and the fleet, autoscaling speed, or a cheaper first-stage model must cover peak. A tiered design where a small model clears \(85\%\) of obviously safe images cuts GPU demand roughly fivefold, moving the bottleneck to the uncertain \(15\%\).</p>
+<h3 id="bottlenecks-that-hide-from-aggregate-metrics">Bottlenecks that hide from aggregate metrics</h3>
+<p>A hot partition saturates one shard while fleet utilisation looks low. Connection pools exhaust before CPU does, presenting as latency rather than errors. Garbage collection pauses create periodic tail spikes invisible in averages. Downstream rate limits convert your scaling into someone else's queue. Disk fsync latency dominates when batching is disabled, even at modest write rates. Lock contention makes throughput flat as nodes are added, which aggregate CPU graphs misdiagnose as insufficient capacity. Retry amplification turns a downstream slowdown into self-inflicted overload. Memory bandwidth, not core count, limits some inference and compression workloads. Finally, cost can be the bottleneck: a design that scales technically but loses money per request has still found its constraint.</p>
+<h3 id="routine-expressed-as-thresholds">Routine expressed as thresholds</h3>
+<p>If utilisation of any resource exceeds \(0.7\) at peak, then treat it as the probable bottleneck and quantify queueing delay before adding unrelated capacity. If one shard exceeds \(3\times\) mean shard load, then fix key distribution before scaling the fleet. If serial fraction exceeds \(5\%\), then partition or shorten the serial section instead of adding workers. If a request fans out to more than \(10\) dependencies, then budget tail latency multiplicatively and consider hedging, deadlines, or removing calls. If bursts last under \(30\) minutes and delay is tolerable, then queue and smooth rather than provisioning for peak. If retries exceed \(10\%\) of requests during an incident, then shed load and enforce backoff before scaling. If relieving the bottleneck does not move end-to-end latency, then remeasure; the constraint was elsewhere.</p>
+<p>Load testing should reproduce skew and burst shape, not only average rate. A test with uniform keys and smooth arrivals can pass while production fails on one celebrity key or a synchronised client retry. Matching the distribution of keys, payload sizes, and arrival timing makes bottleneck findings transferable to real traffic.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.brendangregg.com/usemethod.html">Brendan Gregg USE method</a></li>
+<li><a href="https://sre.google/sre-book/monitoring-distributed-systems/">Google SRE monitoring distributed systems</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>L = λW; ρ = λ/μ; delay multiplier ≈ 1/(1-ρ) — headroom is latency insurance.</li>
@@ -580,7 +617,7 @@ headroom factor = capacity / current load, per resource</code></pre>
 <li>Always finish with "then X breaks next, relieved by Y".</li>
 </ul></article><nav class='pager'><a href='0314-trade-off-cheat-sheet-fan-out-caching-and-storage-picks.html'>&larr; Trade-off cheat-sheet: fan-out, caching and storage picks</a><a class='next' href='0316-failure-drill-routine-for-any-design.html'>Failure-drill routine for any design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#queueing-delay-and-the-cost-of-high-utilisation'>Queueing delay and the cost of high utilisation</a><a class='toc-3' href='#image-moderation-pipeline-varying-burstiness'>Image moderation pipeline, varying burstiness</a><a class='toc-3' href='#bottlenecks-that-hide-from-aggregate-metrics'>Bottlenecks that hide from aggregate metrics</a><a class='toc-3' href='#routine-expressed-as-thresholds'>Routine expressed as thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

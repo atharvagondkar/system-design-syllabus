@@ -4,6 +4,9 @@
 <title>Data flywheel and feedback-loop design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="data-flywheel-and-feedback-loop-design">Data flywheel and feedback-loop design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 15 · AI/ML system design &rsaquo; <span>Data flywheel and feedback-loop design</span></nav><div class='page-meta'>15 · AI/ML system design · 1,520 words · ~8 min read</div><article><h1 id="data-flywheel-and-feedback-loop-design">Data flywheel and feedback-loop design</h1>
 <h2 id="definition">Definition</h2>
 <p>A data flywheel is a designed feedback loop in which product usage generates data that improves the model, whose improvement attracts more usage. Feedback-loop design is the engineering of that cycle: what events to log, how labels are derived, how quickly data reaches training, and how bias from the model's own decisions is corrected. A flywheel is not automatic; most products collect data that is unlabelled, biased, or too slow to compound, and some loops run in reverse, degrading quality as they spin.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Each revolution should make the next easier: better recommendations → more listening → richer taste profiles → better recommendations. But a loop that only learns from what it already shows is a hamster wheel: it spins faster while going nowhere, narrowing catalogue exposure and mistaking its own choices for user preference. The design work is keeping the loop honest — exploration, unbiased logging, and labels reflecting outcomes, not just clicks.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Model decisions] --&gt; [User feedback/labels] --&gt; [Training data]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Model decisions]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[User feedback/labels]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Training data]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">exploration + propensity logging</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">retrain &lt;</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Model decisions] --&gt; [User feedback/labels] --&gt; [Training data]
         ^  exploration + propensity logging              |
-        +---------------- retrain &lt;---------------------+</code></pre>
+        +---------------- retrain &lt;---------------------+</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Four stations. (1) Instrumentation: log impressions with full context — candidates considered, scores, positions, model version, and the propensity (probability) of the action taken. Without propensities, offline correction is impossible. (2) Label construction: join impressions to outcomes (click, purchase, retention, dispute) over a defined window; delayed and censored outcomes need maturity rules. (3) Training cadence: batch daily/weekly for stability, streaming updates for fast signals, validation gates before promotion. (4) Serving: the improved model changes what users see, closing the loop — and changing the data distribution, which is why step 1 logs everything.</p>
 <p>Bias correction uses inverse propensity scoring:</p>
@@ -567,6 +587,23 @@ exploration: ε-greedy or Thompson sampling guarantees propensities &gt; 0</code
 <p><strong>Q: Loop degrading quality — diagnose.</strong> A: Label definition, feedback narrowing (coverage/diversity), drift, proxy diverging from retention or revenue.</p>
 <p><strong>Q: New users get poor recommendations?</strong> A: Content/context priors, onboarding signals, popularity with diversity, fast session adaptation.</p>
 <p><strong>Q: Streaming vs daily batch?</strong> A: Streaming for signals decaying in minutes; batch for stable validated gains. Many systems run both.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="why-inverse-propensity-weighting-explodes">Why inverse propensity weighting explodes</h3>
+<p>Offline policy evaluation reweights logged rewards by how unlikely the logged action was under the old policy. For action \(a\) with propensity \(\pi(a\mid x)\), the IPS estimator is unbiased when propensities are correct and positive, but its variance contains terms proportional to \(1/\pi\):</p>
+<div class="math-display">\[\operatorname{Var}(\hat V_{\text{IPS}})\;\propto\;\frac{1}{N}\,\mathbb{E}\!\left[\frac{r^2}{\pi(a\mid x)}\right]\]</div>
+<p>Actions taken with propensity \(0.001\) contribute weight \(1{,}000\), so a handful of lucky rewards can dominate the estimate. Clipping weights at, say, \(50\) or \(100\) trades bias for variance. Effective sample size makes the damage visible: \(\text{ESS}=(\sum w_i)^2/\sum w_i^2\). A log of one million impressions can have ESS in the hundreds if weights are skewed, meaning offline conclusions rest on very little information. Self-normalised IPS and doubly robust estimators reduce variance by adding a reward model, but they do not create support where exploration never went. Logging propensities is therefore not bookkeeping; it determines what questions the data can answer.</p>
+<h3 id="language-learning-app-varying-exploration-rate">Language-learning app, varying exploration rate</h3>
+<p>Imagine a hypothetical language app choosing among exercise types to maximise seven-day retention. It logs \(4\) million sessions/day. Under the current policy, a promising speaking exercise is shown to beginners with propensity \(0.002\), yielding about \(8{,}000\) such sessions daily but IPS weights of \(500\). If rewards are binary with mean \(0.3\), those rare cases dominate variance and ESS collapses. Sensitivity: raising exploration for beginners so propensity becomes \(0.02\) produces \(80{,}000\) sessions/day and weights of \(50\), cutting the variance contribution from that action roughly tenfold. The cost is short-term: if speaking exercises initially retain \(2\) points worse than the incumbent for beginners, exposing an extra \(72{,}000\) sessions/day risks about \(1{,}440\) retained users/day during learning. Whether that is worthwhile depends on how many future beginners benefit from knowing the true effect. If the segment is \(20\) million users over a year, resolving a \(1\)-point retention difference is worth far more than the exploration cost; if the feature will be retired in a month, it is not.</p>
+<h3 id="loops-that-learn-the-wrong-lesson">Loops that learn the wrong lesson</h3>
+<p>Optimising immediate clicks while retention is the goal creates a proxy loop that improves its own metric and harms the product. Delayed labels joined with too short a window mark slow converters as failures, biasing against considered purchases. Instrumentation changes silently alter event definitions, so the model learns a logging artefact as if behaviour changed. Popularity feedback narrows exposure until niche items have no data, after which the absence of data is mistaken for absence of demand. User deletion and consent withdrawal, if not propagated, leave training sets legally and ethically stale. Adversarial users can poison feedback with coordinated clicks or reviews. Finally, attribution error credits the flywheel for growth actually caused by marketing, seasonality, or a competitor's outage.</p>
+<h3 id="rules-for-exploration-labels-and-loop-health">Rules for exploration, labels, and loop health</h3>
+<p>If ESS falls below \(1\%\) of logged impressions, then do not trust offline policy comparisons until exploration or clipping is fixed. If an action's propensity is below \(0.005\) for a segment you intend to optimise, then either explore deliberately or exclude that action from offline claims. If label maturity requires \(30\) days, then train responsiveness models on fast proxies but gate promotion on matured outcomes. If catalogue coverage drops for two consecutive retrains while engagement rises, then suspect narrowing and increase new-item exploration. If an instrumentation schema changes, then version the dataset and compare label rates before and after before training. If exploration cost exceeds the value of the decision it informs, then reduce it; exploration is purchased information, not a virtue. If poisoned or bot feedback exceeds a small threshold in any slice, then quarantine that slice from training until cleaned.</p>
+<p>Data contracts should specify completeness, not only schema. A pipeline delivering perfectly formatted events for only \(80\%\) of impressions still biases training toward whichever surfaces survived. Monitoring event volume by client version, platform, and region turns silent instrumentation loss into an alert before the next model learns from a distorted sample.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://vowpalwabbit.org/">Vowpal Wabbit</a></li>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Log impressions with candidates, scores, position, model version, propensity.</li>
@@ -576,7 +613,7 @@ exploration: ε-greedy or Thompson sampling guarantees propensities &gt; 0</code
 <li>Deletion/consent propagates to training data; audit the loop quarterly.</li>
 </ul></article><nav class='pager'><a href='0309-ml-model-deployment-shadow-canary-rollback.html'>&larr; ML model deployment: shadow, canary, rollback</a><a class='next' href='0311-mapping-prompt-archetypes-to-building-blocks.html'>Mapping prompt archetypes to building blocks &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#why-inverse-propensity-weighting-explodes'>Why inverse propensity weighting explodes</a><a class='toc-3' href='#language-learning-app-varying-exploration-rate'>Language-learning app, varying exploration rate</a><a class='toc-3' href='#loops-that-learn-the-wrong-lesson'>Loops that learn the wrong lesson</a><a class='toc-3' href='#rules-for-exploration-labels-and-loop-health'>Rules for exploration, labels, and loop health</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Trade-off cheat-sheet: fan-out, caching and storage picks · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="trade-off-cheat-sheet-fan-out-caching-and-storage-picks">Trade-off cheat-sheet: fan-out, caching and storage picks</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Trade-off cheat-sheet: fan-out, caching and storage picks</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,595 words · ~8 min read</div><article><h1 id="trade-off-cheat-sheet-fan-out-caching-and-storage-picks">Trade-off cheat-sheet: fan-out, caching and storage picks</h1>
 <h2 id="definition">Definition</h2>
 <p>This cheat sheet covers three recurring picks: fan-out strategy (push on write, pull on read, or hybrid), caching placement and policy, and storage engine selection per access pattern. Each pick is a function of measurable quantities — follower distribution, read/write ratio, key skew, query shape, payload size — so the sheet is organised as decision rules with thresholds rather than product preferences. Stating the quantity that flips the decision is what makes the answer engineering rather than opinion.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Fan-out, caching, and storage are all the same underlying trade: pay at write time or pay at read time, in exchange for latency, freshness, or cost. Fan-out on write precomputes timelines so reads are trivial; fan-out on read computes at view time so writes are trivial. Caches precompute answers for hot keys; indexes precompute query paths. Every pick moves work to where the ratio of reads to writes makes it cheapest.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Fan-out: push (fast read) vs pull (cheap write) -&gt; hybrid by followers
-Cache:   cache-aside vs write-through;  Storage: by access pattern</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Fan-out: push (fast read) vs pull (cheap write)</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">hybrid by followers</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Cache: cache-aside vs write-through; Storage: by access pattern</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Fan-out: push (fast read) vs pull (cheap write) -&gt; hybrid by followers
+Cache:   cache-aside vs write-through;  Storage: by access pattern</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Fan-out decision: compare write amplification against read cost.</p>
 <pre><code>write fan-out cost/day  = posts/day × followers/post (timeline inserts)
@@ -568,6 +582,23 @@ rule: if followers &gt;&gt; reads-per-post, pull; celebrity threshold often 10k-
 <p><strong>Q: Postgres or DynamoDB for user profiles?</strong> A: Postgres until write scale or multi-region active-active forces KV; profiles need occasional queries and constraints.</p>
 <p><strong>Q: Where do counters live?</strong> A: Sharded counters in cache/KV with periodic flush; billing-grade counts in a ledger instead.</p>
 <p><strong>Q: How many stores is too many?</strong> A: Each needs an owner, backup, and consistency story; add only when access pattern clearly mismatches existing stores.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="cache-hit-ratio-under-skewed-access">Cache hit ratio under skewed access</h3>
+<p>Caching pays when access is skewed. Under Zipf-like popularity where the \(i\)-th most popular item receives share proportional to \(i^{-\alpha}\), caching the top \(K\) of \(N\) items captures approximately:</p>
+<div class="math-display">\[h(K)\approx\frac{\sum_{i=1}^{K} i^{-\alpha}}{\sum_{i=1}^{N} i^{-\alpha}}\]</div>
+<p>For \(\alpha=1\), \(N=10\) million, and \(K=100{,}000\) (top \(1\%\)), hit ratio is roughly \(\ln(100{,}000)/\ln(10{,}000{,}000)\approx11.5/16.1\approx71\%\). Doubling cache to \(200{,}000\) items raises it only to about \(76\%\), showing diminishing returns. Database load after caching is \((1-h)\lambda\), so moving hit ratio from \(90\%\) to \(95\%\) halves database traffic, while moving from \(50\%\) to \(55\%\) barely matters. Fan-out has the same skew structure: total timeline inserts equal posts multiplied by follower counts, and a power-law follower distribution means a tiny fraction of authors generate most inserts. Storage picks follow access shape similarly; point lookups reward key-value stores, range scans reward ordered indexes, and full scans reward columnar layout because each avoids reading irrelevant bytes.</p>
+<h3 id="news-aggregator-varying-read-to-write-ratio">News aggregator, varying read-to-write ratio</h3>
+<p>Consider a hypothetical news aggregator with \(40\) million daily readers, \(200{,}000\) articles/day, and each reader opening \(25\) articles. Reads total \(1\) billion/day, about \(11{,}574\) QPS average and perhaps \(35{,}000\) QPS at peak. Writes are negligible by comparison. If the top \(20{,}000\) articles attract \(80\%\) of reads, caching those article bodies at \(50\) KB each needs only \(1\) GB, yet removes most origin load. Sensitivity to skew is decisive: if personalisation fragments attention so the top \(20{,}000\) articles attract only \(25\%\) of reads, the same cache leaves \(75\%\) of peak traffic, about \(26{,}000\) QPS, hitting the origin. Fan-out choice flips with ratio too. Precomputing personalised front pages for \(40\) million users at \(2\) KB each writes \(80\) GB per refresh cycle; refreshing hourly is \(1.92\) TB/day of writes to serve reads that might be cached more cheaply. If only \(10\%\) of users open the app on a given day, pull-on-read with caching wins; if \(90\%\) open it repeatedly, precomputation becomes attractive.</p>
+<h3 id="operational-traps-behind-tidy-picks">Operational traps behind tidy picks</h3>
+<p>Cache stampedes occur when a hot key expires and thousands of requests rebuild it simultaneously. Negative caching without short TTLs hides newly created content. Write-through caches can become the bottleneck if every write updates cache and database serially. Fan-out on write creates write bursts during viral events exactly when the system is busiest. Hybrid fan-out needs a merge path that deduplicates celebrity posts already pushed to some followers. Storage engines chosen for peak scale impose operational costs at ordinary scale: compaction, rebalancing, and backup expertise. Object storage is cheap for blobs but poor for mutable metadata. Search indexes lag primary stores, so recently deleted content may remain discoverable. Each additional store also needs deletion propagation for privacy compliance.</p>
+<h3 id="flip-conditions-stated-as-thresholds">Flip conditions stated as thresholds</h3>
+<p>If the top \(1\%\) of keys attract over \(70\%\) of reads, then cache-first design is justified; if they attract under \(30\%\), then invest in origin scaling or precomputation instead. If hit ratio improvement from \(90\%\) to \(95\%\) halves database load, then fund cache memory before database replicas. If an author has more followers than the system can insert within the freshness SLO, then pull-merge that author at read time. If reads per precomputed artefact fall below one before it expires, then stop precomputing it. If a query pattern needs joins or ad-hoc filters weekly, then keep a relational store in the architecture even at large scale. If blobs exceed roughly \(1\) MB or dominate database size, then move them to object storage behind a CDN. If a second store cannot name its owner, backup, and deletion story, then do not add it yet.</p>
+<p>Cache warming after deploys or failovers deserves explicit planning. A cold cache can send peak traffic straight to the origin, recreating the outage the cache was meant to prevent. Gradual traffic shifting, prewarming hot keys, and request coalescing during warmup keep hit ratio recovery from becoming a second incident.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+<li><a href="https://cassandra.apache.org/doc/latest/">Apache Cassandra documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Push vs pull: compare posts×followers against reads×followees; hybrid for celebrity tail.</li>
@@ -577,7 +608,7 @@ rule: if followers &gt;&gt; reads-per-post, pull; celebrity threshold often 10k-
 <li>State the measured ratio that flips each decision.</li>
 </ul></article><nav class='pager'><a href='0313-trade-off-cheat-sheet-consistency-choices-per-feature.html'>&larr; Trade-off cheat-sheet: consistency choices per feature</a><a class='next' href='0315-bottleneck-first-analysis-routine.html'>Bottleneck-first analysis routine &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#cache-hit-ratio-under-skewed-access'>Cache hit ratio under skewed access</a><a class='toc-3' href='#news-aggregator-varying-read-to-write-ratio'>News aggregator, varying read-to-write ratio</a><a class='toc-3' href='#operational-traps-behind-tidy-picks'>Operational traps behind tidy picks</a><a class='toc-3' href='#flip-conditions-stated-as-thresholds'>Flip conditions stated as thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>MCP architecture: host, client, server, tools, resources, prompts · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mcp-architecture-host-client-server-tools-resources-prompts">MCP architecture: host, client, server, tools, resources, prompts</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>MCP architecture: host, client, server, tools, resources, prompts</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,718 words · ~9 min read</div><article><h1 id="mcp-architecture-host-client-server-tools-resources-prompts">MCP architecture: host, client, server, tools, resources, prompts</h1>
 <h2 id="definition">Definition</h2>
 <p>The Model Context Protocol (MCP) is a client-server protocol, built on JSON-RPC 2.0, that standardises how an AI application (the host) connects a model to external tools, data, and prompt templates. The host is the user-facing application containing the model and conversation; it creates one client per server connection; each server exposes capabilities: tools (model-invoked functions), resources (application-controlled readable data identified by URI), and prompts (user-invoked templates). Capability declaration (per request in <code>_meta</code> since 2026-07-28; negotiated in the <code>initialize</code> handshake in earlier revisions) declares what each side supports, so features degrade gracefully across versions.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">host               |     | MCP client         |     | MCP server: tools/</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">(model+consent)    | --&gt; | (1/server)         | --&gt; | resources/prompts</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | host               |     | MCP client         |     | MCP server: tools/ |
 | (model+consent)    | --&gt; | (1/server)         | --&gt; | resources/prompts  |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- tool result = untrusted data ----+</code></pre>
+         +---- tool result = untrusted data ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Before MCP, every AI app hand-wired every integration: N apps × M tools of bespoke glue. MCP turns that into N+M implementations of one protocol, the way USB-C replaced per-device cables. The host/client/server split matters for trust: the host owns the model, the user relationship, and consent; servers are untrusted-ish capability providers whose tool descriptions and outputs enter the model's context and must be treated as data, not instructions from the user.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -570,6 +581,28 @@ host:      owns model, UI, consent, policy; one client instance per server</code
 <p><strong>Q: How does the host prevent tool-output injection?</strong> A: Treat outputs as data, consent gates for actions, allowlists, least-privilege credentials, and output scanning where warranted.</p>
 <p><strong>Q: Fifty servers connected — context problem?</strong> A: Tool search/deferred loading, per-task subsets, schema summarisation; measure selection accuracy as tools grow.</p>
 <p><strong>Q: Version skew between host and server?</strong> A: Capability negotiation and graceful degradation; pin/test server versions in enterprise deployments.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="context-is-the-scarce-resource-not-connections">Context is the scarce resource, not connections</h3>
+<p>A host can open many client connections cheaply; what it cannot do is present every advertised schema on every model turn for free. Let server \(i\) expose \(n_i\) tools whose serialised definitions average \(s_i\) tokens, let \(R\) be resource text admitted this turn, and let \(H\) be conversation plus system instructions. The prompt-side load attributable to MCP is approximately</p>
+<div class="math-display">\[C_{\mathrm{MCP}}=\sum_i n_i s_i + R,\qquad C_{\mathrm{total}}=H+C_{\mathrm{MCP}}+C_{\mathrm{results}}\]</div>
+<p>where \(C_{\mathrm{results}}\) grows as tool outputs are appended. Two consequences follow mechanically. First, schema cost is paid repeatedly if the host resends definitions each turn, so a catalogue that looks harmless in a 200,000-token window can still dominate latency and price across a 30-turn session. Second, resources and tools compete for the same budget even though different parties control them: an application-selected 40,000-token resource can crowd out the very tool definitions needed to act on it. Namespacing solves name collisions, not this arithmetic. Deferred loading changes the sum by replacing \(n_i\) with the much smaller retrieved subset \(k_i\), at the price of a retrieval step whose misses are invisible to the model.</p>
+<h3 id="a-retail-host-with-the-catalogue-varied">A retail host, with the catalogue varied</h3>
+<p>Consider a hypothetical retail-operations host connected to inventory, pricing, orders, returns, warehouse, courier, payments, CRM and promotions servers: nine clients, 214 tools in total, averaging 180 tokens per definition once descriptions, enums and examples are included. Exposing everything costs \(214 \times 180 = 38{,}520\) tokens before the user speaks. Filtering by the signed-in role to 61 tools cuts that to 10,980 tokens, a saving of 27,540 tokens per turn; over 25 turns with no prompt-cache discount, that is roughly 688,000 input tokens avoided for one session. Sensitivity is mostly linear in schema verbosity: if richer descriptions push the average to 320 tokens, the unfiltered catalogue becomes 68,480 tokens and even the filtered set reaches 19,520, whereas trimming descriptions to 110 tokens makes full exposure 23,540. The decision therefore flips with authoring style, not server count alone. A returns investigation also illustrates primitive choice: the order record arrives as an application-selected resource, the refund is a model-invoked tool requiring consent, and a user-invoked prompt template standardises the apology draft, so each control plane stays with its intended owner.</p>
+<h3 id="where-the-split-leaks">Where the split leaks</h3>
+<p>Failure often sits between primitives rather than inside one. A prompt template whose arguments are filled from an untrusted resource can smuggle instructions into a user-trusted slot. A resource URI template may let the model, via a tool argument elsewhere, traverse beyond the intended collection if the host expands templates without checking the resulting URI. Two servers can advertise identically named tools with different side effects; prefixing helps the model, but consent dialogs must show the originating server or the user approves the wrong one. Capability skew is subtler: a server that assumes elicitation-style input, deprecated sampling, or a particular <code>_meta</code> field must degrade to a plain tool error the model can relay, not hang. Finally, one slow client must not serialise the host; per-server timeouts and circuit breaking keep a dead promotions server from blocking a refund.</p>
+<h3 id="thresholds-worth-encoding">Thresholds worth encoding</h3>
+<ul>
+<li>If \(\sum_i n_i s_i\) exceeds about 15% of the usable context window, then switch from full exposure to role filtering or tool search before adding another server.</li>
+<li>If a datum is read for context and the application chooses it, then model it as a resource; if the model decides whether and when to act, then make it a tool; if a human explicitly starts a canned workflow, then use a prompt.</li>
+<li>If a tool can move money, delete records, or message customers, then require host consent naming server, tool and arguments, regardless of how benign its description sounds.</li>
+<li>If two servers need the same credential scope, then still issue separate credentials, because revocation granularity is per client connection.</li>
+<li>If a resource read would exceed a preset token cap, then return a summary plus a narrower URI rather than truncating silently mid-record.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://modelcontextprotocol.io/docs/draft/learn/architecture">Model Context Protocol architecture overview</a></li>
+<li><a href="https://blog.modelcontextprotocol.io/posts/2026-07-28/">The 2026-07-28 MCP specification announcement</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Host owns model/consent; client = one connection; server exposes tools/resources/prompts.</li>
@@ -584,7 +617,7 @@ host:      owns model, UI, consent, policy; one client instance per server</code
 <li>Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/</li>
 </ul></article><nav class='pager'><a href='0330-metrics-logging-analytics-platform-family.html'>&larr; Metrics / logging / analytics platform family</a><a class='next' href='0332-mcp-transports-stdio-vs-streamable-http.html'>MCP transports: stdio vs Streamable HTTP &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#context-is-the-scarce-resource-not-connections'>Context is the scarce resource, not connections</a><a class='toc-3' href='#a-retail-host-with-the-catalogue-varied'>A retail host, with the catalogue varied</a><a class='toc-3' href='#where-the-split-leaks'>Where the split leaks</a><a class='toc-3' href='#thresholds-worth-encoding'>Thresholds worth encoding</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

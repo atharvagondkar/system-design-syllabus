@@ -4,6 +4,9 @@
 <title>Notification system family · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="notification-system-family">Notification system family</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Notification system family</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,671 words · ~8 min read</div><article><h1 id="notification-system-family">Notification system family</h1>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a notification system: product events trigger push, email, SMS, and in-app notifications to millions of users, respecting preferences, quiet hours, and provider limits. Objective: fan-out architecture, deduplication, prioritisation, deliverability, and user controls. Constraints: transactional messages (OTP, receipts) are latency-critical and must not queue behind marketing blasts; providers (APNs/FCM, email, SMS) have quotas and failure modes; duplicate or spammy notifications destroy trust and app installs.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">event producers    |     | preference +       |     | APNs/FCM/email/SMS</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | dedupe             | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | event producers    |     | preference +       |     | APNs/FCM/email/SMS |
 |                    | --&gt; | dedupe             | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- delivery receipts ----+</code></pre>
+         +---- delivery receipts ----+</code></pre></details></figure>
 <h2 id="clarifying-questions">Clarifying questions</h2>
 <p>Channels and volumes per channel? Transactional vs marketing mix and latency SLOs? Preference model: per-category opt-in/out, quiet hours, frequency caps? Templates/localisation? Delivery tracking and analytics needs? Scheduled/delayed notifications? Compliance: consent records, unsubscribe, regional rules?</p>
 <h2 id="structure">Structure</h2>
@@ -572,6 +583,19 @@
 <p><strong>Q: Provider outage?</strong> A: Queue with TTL (stale notifications dropped, not delivered late), secondary provider for critical channels.</p>
 <h2 id="rubric-closing">Rubric &amp; closing</h2>
 <p>Strong answers isolate priority lanes, dedupe, respect preferences at dispatch, and manage provider quotas/reputation. Closing: "Events enter priority lanes — transactional isolated from marketing — pass preference, quiet-hour, and frequency-cap checks at dispatch, and fan out through per-channel adapters with provider-aware throttling. Idempotency keys and coalescing prevent duplicates and spam, token/address hygiene protects deliverability, and stale messages expire instead of arriving late. Analytics with holdouts keep volume honest against user value."</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Notification capacity is constrained by provider quotas and by user attention, two budgets that must both balance. For a campaign of \(M\) messages, provider throughput \(q\), and a send window \(W\), feasibility requires \(M\le qW\) after reserving capacity for transactional traffic. Attention cost can be modelled as expected opt-outs:</p>
+<div class="math-display">\[E[\text{opt-outs}]=M\cdot p_{optout}(\text{frequency, relevance, hour})\]</div>
+<p>where \(p_{optout}\) rises nonlinearly once frequency passes a user's tolerance. A campaign that fits the provider quota can still destroy future reach. Conversely, a highly relevant fraud alert justifies interruption because expected loss avoided per message is large. Prioritisation should therefore rank by value density and deadline, not by which internal team submitted first.</p>
+<p>Take a retail bank sending \(6\) million card-offer pushes over a weekend while fraud alerts average \(40\) per second and spike to \(900\) per second during an attack. If the push provider allows \(25{,}000\) messages per second for the app, the campaign alone needs only four minutes of raw throughput, which makes it look harmless. The real constraint is a per-user cap of two marketing pushes weekly and a quiet-hours rule across time zones, spreading eligible sends over many hours. During the fraud spike, reserving even \(5\%\) of provider capacity gives \(1{,}250\) messages per second for alerts, enough for the spike with headroom. Sensitivity shifts if the provider throttles the app for invalid tokens: at a \(12\%\) dead-token rate, effective campaign reach falls and reputation risk rises, so cleaning the registry beats buying throughput. SMS fallback for \(900\) fraud alerts per second at USD \(0.03\) each costs USD \(27\) per second, or about USD \(97{,}000\) per hour, so fallback must target high-risk transactions rather than every alert.</p>
+<p>Edge cases include a user travelling across time zones, a shared family device showing a private balance alert, and an opted-out user receiving a "service" message that is really marketing. Template variables can leak another customer's name if rendering joins the wrong profile. Delivery receipts may arrive after a second fallback has already sent, creating duplicates across channels. A/B tests can contaminate frequency caps when each variant counts separately. Provider feedback loops for bounces and complaints may lag, so a bad list can damage sender reputation before dashboards move.</p>
+<p>Govern by deadline, value, and consent. If a message loses value within minutes, then place it in a reserved lane with provider headroom and a priced fallback. If expected opt-outs exceed the campaign's measured incremental value, then cut audience or frequency before sending. If token invalidity crosses a threshold such as \(5\%\), then pause bulk sends and clean the registry. If consent status is ambiguous, then treat marketing as not consented and keep only genuinely transactional content. If fallback duplicates are possible, then carry one idempotency key across channels and suppress later sends when delivery is confirmed.</p>
+<p>Frequency governance needs a single ledger across teams, because each sender sees only its own campaign. Record every marketing send by user, category, channel, and timestamp, then evaluate caps against that shared history at dispatch. If five teams each send twice weekly under separate rules, the user receives ten messages and blames the app, not the org chart. In the bank example, a two-per-week cap across \(6\) million eligible customers still permits \(12\) million sends weekly, so the cap is a ceiling rather than a target. Holdout measurement should estimate incremental account openings or card spend per thousand sends, with opt-outs and app uninstalls as costs. Sensitivity to relevance is large: a message triggered by a customer's own travel booking can tolerate higher frequency than a generic offer. Classify messages by user intent and time sensitivity, and let that classification, not sender seniority, allocate attention.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://firebase.google.com/docs/cloud-messaging">Firebase Cloud Messaging</a></li>
+<li><a href="https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns">Apple push notifications</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Priority lanes: OTP/receipts never queue behind campaigns.</li>
@@ -589,7 +613,7 @@
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0326-ride-hailing-delivery-matching-family.html'>&larr; Ride-hailing / delivery matching family</a><a class='next' href='0328-rate-limiter-api-platform-family.html'>Rate limiter / API platform family &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Mapping prompt archetypes to building blocks · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mapping-prompt-archetypes-to-building-blocks">Mapping prompt archetypes to building blocks</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Mapping prompt archetypes to building blocks</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,664 words · ~8 min read</div><article><h1 id="mapping-prompt-archetypes-to-building-blocks">Mapping prompt archetypes to building blocks</h1>
 <h2 id="definition">Definition</h2>
 <p>Mapping prompt archetypes to building blocks is the skill of recognising which canonical system a novel interview prompt really is — feed, chat, booking, ledger, search, media pipeline, rate limiter — and assembling its known components before inventing anything. Most prompts are recombinations: a "design a fitness app" prompt is ingestion plus time-series storage plus a feed; "design a ticket marketplace" is inventory contention plus payments plus search. The mapping is done from access patterns and invariants, not from the product's surface story.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Experienced designers hear verbs, not nouns. "Users follow each other and see updates" means fan-out, whatever the app is called. "Only one buyer can get this seat" means atomic reservation. "Money must never be created or lost" means a ledger. Once the verb pattern is named, the hard parts, data model, and failure modes come with it, and interview time goes to the twist that makes this prompt different rather than rediscovering basics.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Prompt] --&gt; [Entities + invariants + scale shape] --&gt; [Archetype match]
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">[Prompt]</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">[Entities + invariants + scale</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">shape]</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">[Archetype match]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">[Building blocks + hard part]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Prompt] --&gt; [Entities + invariants + scale shape] --&gt; [Archetype match]
                                                               |
                                                               v
-                                              [Building blocks + hard part]</code></pre>
+                                              [Building blocks + hard part]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Decompose the prompt into four questions. (1) What are the entities and their access patterns — read/write ratio, key distribution, query shapes? (2) What invariants must hold — uniqueness, ordering, no-oversell, exactly-one-owner? (3) What is the scale shape — QPS, payload size, fan-out factor, retention? (4) What latency and consistency does each operation need? Then match against archetypes:</p>
 <pre><code>feed/timeline      -&gt; fan-out on write vs read, celebrity hybrid
@@ -576,6 +594,22 @@ notifications      -&gt; queue, provider fan-out, preference + dedupe</code></pr
 <p><strong>Q: How do you avoid sounding templated?</strong> A: Use the archetype for structure, then quantify with this prompt's numbers and address its specific twist and failure modes.</p>
 <p><strong>Q: When is a custom design justified over the archetype?</strong> A: When a stated constraint breaks the archetype's assumptions — e.g. offline-first invalidates server-authoritative ordering.</p>
 <p><strong>Q: What if scale is tiny?</strong> A: Say so and design simply; archetype recognition includes recognising when one database suffices.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="archetype-choice-as-a-contention-calculation">Archetype choice as a contention calculation</h3>
+<p>Mapping a prompt to an archetype becomes rigorous when the dominant invariant is priced. For booking-like prompts, conflict probability depends on how many users contend for the same slot within the hold window. If requests for a particular slot arrive as a Poisson process with rate \(\lambda\) and a hold lasts \(h\) seconds, the chance another request arrives during the hold is:</p>
+<div class="math-display">\[P(\text{contention})=1-e^{-\lambda h}\]</div>
+<p>At \(\lambda=0.01\) requests/s for a slot and \(h=300\) s, contention probability is about \(95\%\) for that hot slot, even if average utilisation across all slots is low. The archetype is therefore determined by the hottest key, not mean load. Feed prompts have the analogous fan-out identity: write cost scales with followers, read cost with followees scanned, and the crossover is where posts \(\times\) followers equals reads \(\times\) followees. Ledger prompts are identified by conservation invariants rather than volume; even ten transactions per second need double-entry thinking if money must not appear or vanish. Naming the archetype is thus a claim about which equation governs the design.</p>
+<h3 id="restaurant-waitlist-varying-hot-spot-concentration">Restaurant waitlist, varying hot-spot concentration</h3>
+<p>Take a hypothetical prompt: design a waitlist for popular restaurants. Superficially it resembles a queue, but mapping by verbs reveals three archetypes: booking inventory for table slots, notifications when a table frees, and geo search for nearby restaurants. Suppose \(2{,}000\) restaurants each release \(40\) tables on a Friday evening, giving \(80{,}000\) slots, while \(300{,}000\) diners attempt bookings. Average demand is \(3.75\) diners per slot, already contentious. Sensitivity to concentration is decisive: if the top \(5\%\) of restaurants attract \(50\%\) of demand, their \(4{,}000\) slots face \(150{,}000\) attempts, or \(37.5\) per slot, so atomic holds with short TTLs and fair queueing dominate. The remaining restaurants average under two attempts per slot and could use simpler first-come logic. Search traffic might be \(20\times\) booking writes, yet it is not the hard part because stale availability in search is tolerable if reservation revalidates. The design spends complexity on the hot inventory path and keeps discovery eventually consistent.</p>
+<h3 id="mis-mapping-traps-in-unfamiliar-prompts">Mis-mapping traps in unfamiliar prompts</h3>
+<p>Surface nouns mislead: a “social” app for surgeons sharing case notes may be a compliance and access-control system, not a feed. Conversely, a plain CRUD prompt can hide a ledger if balances, credits, or quotas must be conserved. Real-time collaboration looks like chat until convergence under concurrent edits becomes the invariant, at which point operational transformation or CRDTs matter. Analytics prompts can secretly be billing systems if counts determine invoices, raising accuracy requirements. Offline-first twists invalidate server-authoritative archetypes for ordering and conflict resolution. Scale can also flip the mapping: a rate limiter for one API key is a counter, but for millions of tenants with fairness guarantees it becomes a distributed approximation problem. Finally, regulatory audit requirements can turn an ordinary event log into the primary product surface.</p>
+<h3 id="rules-for-committing-to-a-mapping">Rules for committing to a mapping</h3>
+<p>If an invariant forbids double-allocation, negative balances, or duplicate identity, then start from booking, ledger, or uniqueness archetypes regardless of product story. If the hottest key receives over \(100\times\) mean traffic, then design for that key explicitly with partitioning, queueing, or read-time merge. If reads outnumber writes by more than \(50:1\) and staleness is tolerable, then favour precomputation, caching, and fan-out on write. If writes dominate and each write touches many readers, then favour pull models and accept read cost. If the twist breaks an archetype assumption, such as offline operation or multi-region active-active writes, then state which block changes and keep the rest standard. If estimated scale fits one database with headroom, then say so and spend remaining effort on correctness rather than distributed machinery. If two archetypes conflict, then separate authoritative and discovery paths instead of forcing one consistency model.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://aws.amazon.com/architecture/">AWS Architecture Center</a></li>
+<li><a href="https://sre.google/sre-book/table-of-contents/">Google SRE book</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Hear verbs: follow→fan-out, reserve→atomic hold, transfer→ledger, prefix→index, nearby→spatial.</li>
@@ -585,7 +619,7 @@ notifications      -&gt; queue, provider fan-out, preference + dedupe</code></pr
 <li>The twist modifies one block — identify which, and design for it explicitly.</li>
 </ul></article><nav class='pager'><a href='0310-data-flywheel-and-feedback-loop-design.html'>&larr; Data flywheel and feedback-loop design</a><a class='next' href='0312-estimation-templates-by-archetype.html'>Estimation templates by archetype &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#archetype-choice-as-a-contention-calculation'>Archetype choice as a contention calculation</a><a class='toc-3' href='#restaurant-waitlist-varying-hot-spot-concentration'>Restaurant waitlist, varying hot-spot concentration</a><a class='toc-3' href='#mis-mapping-traps-in-unfamiliar-prompts'>Mis-mapping traps in unfamiliar prompts</a><a class='toc-3' href='#rules-for-committing-to-a-mapping'>Rules for committing to a mapping</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

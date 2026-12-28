@@ -4,6 +4,9 @@
 <title>MCP transports: stdio vs Streamable HTTP · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mcp-transports-stdio-vs-streamable-http">MCP transports: stdio vs Streamable HTTP</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>MCP transports: stdio vs Streamable HTTP</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,728 words · ~9 min read</div><article><h1 id="mcp-transports-stdio-vs-streamable-http">MCP transports: stdio vs Streamable HTTP</h1>
 <h2 id="definition">Definition</h2>
 <p>MCP defines two standard transports: stdio, where the host launches the server as a local subprocess and exchanges newline-delimited JSON-RPC over its stdin/stdout, and Streamable HTTP, where a remote server exposes a single HTTP endpoint accepting POSTed JSON-RPC messages and optionally streaming responses via Server-Sent Events. Transport choice determines deployment topology, authentication, scalability, and trust boundary: stdio implies local code execution with user privileges; HTTP implies a network service needing auth, TLS, and multi-tenancy design.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">host subprocess    |     | JSON-RPC messages  |     | remote server</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">(stdio)            | --&gt; |                    | --&gt; | (Streamable HTTP)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | host subprocess    |     | JSON-RPC messages  |     | remote server      |
 | (stdio)            | --&gt; |                    | --&gt; | (Streamable HTTP)  |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- SSE / subscriptions ----+</code></pre>
+         +---- SSE / subscriptions ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Stdio is a plug-in on your desk: zero network, zero auth ceremony, but the server code runs as you, so installing it is an act of trust like running any binary. Streamable HTTP is a web API: centrally operated, updatable, and scalable, but now identity, authorisation, rate limits, and session management are your problems. The protocol messages are the same; everything around them changes.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -573,6 +584,28 @@ streamable HTTP: POST /mcp  (JSON-RPC) -&gt; JSON response OR text/event-stream
 <p><strong>Q: Why single endpoint with optional SSE?</strong> A: Simpler than separate REST+websocket surfaces; POST for requests, streaming only when server needs to push.</p>
 <p><strong>Q: Session affinity problems?</strong> A: Sticky routing or shared session state; stateless revisions remove the issue by carrying context per request.</p>
 <p><strong>Q: Protect a localhost HTTP server?</strong> A: Bind loopback, validate Origin, require auth token; treat browsers as attackers.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="two-transports-two-capacity-equations">Two transports, two capacity equations</h3>
+<p>Stdio capacity is bounded by one pipe and one child process per host. If a tool result is \(B\) bytes and the effective pipe plus serialisation throughput is \(W\) bytes per second, transfer alone costs \(B/W\), with no network round trip but also no sharing: \(U\) users means \(U\) processes, \(U\) copies of any local index, and \(U\) chances for version drift. Streamable HTTP inverts this. With request rate \(\lambda\), mean handler time \(T\), and Little's law, mean in-flight requests are</p>
+<div class="math-display">\[L=\lambda T,\qquad \text{replicas}\;\gtrsim\;\frac{\lambda T}{\rho_{\max}}\]</div>
+<p>for target utilisation \(\rho_{\max}\) per replica. Streaming responses add a second term: each open SSE stream holds a connection and a small buffer for its whole lifetime, so connection count tracks concurrent long calls, not request rate. Heartbeats every \(h\) seconds across \(N\) streams generate \(N/h\) tiny messages per second, trivial bandwidth yet enough to defeat idle-timeout reaping only when \(h\) is safely below the smallest proxy timeout on the path. Under the 2026-07-28 revision the absence of sessions means HTTP replicas need no affinity, while <code>subscriptions/listen</code> streams are the deliberate, opt-in exception that still pins a connection.</p>
+<h3 id="laboratory-instruments-versus-a-shared-service">Laboratory instruments versus a shared service</h3>
+<p>Imagine a hypothetical genomics lab whose sequencer control server must touch local device files: stdio is natural, results are small, and one scientist owns the machine. The same organisation later offers a variant-annotation server to 4,000 researchers. Suppose peak load is 900 calls per second, mean handler time 120 ms, and each replica is run at \(\rho_{\max}=0.7\) in-flight equivalents of, say, 40 concurrent handlers. Then \(L=900 \times 0.12=108\) concurrent handlers, needing at least \(108/0.7 \approx 154\) handler slots, or four replicas at 40 slots each. Sensitivity: if an upstream database slows mean handling to 400 ms, \(L\) jumps to 360 and the fleet needs about thirteen replicas for the same headroom, even though request rate never changed. Conversely, caching annotations so 60% of calls finish in 10 ms drops the blended mean to \(0.6(10)+0.4(120)=54\) ms and roughly halves the fleet. Transport overhead, a few milliseconds of TLS and HTTP framing, is noise beside that upstream term, which is why profiling handler time beats arguing about wire format.</p>
+<h3 id="transport-specific-traps">Transport-specific traps</h3>
+<p>A stdio server that prints a friendly startup banner to stdout corrupts the first JSON-RPC frame; diagnostics belong on stderr, and hosts should surface a bounded stderr tail when a child dies. Large results over stdio can deadlock naive implementations that write a huge request while the child simultaneously writes a huge response into a full pipe buffer, so both sides need asynchronous reads. On HTTP, the classic failures are buffering intermediaries that hold SSE events, load balancers closing idle streams, and clients retrying a non-idempotent POST after a timeout when the original may still be executing. A localhost HTTP server additionally faces browser-originated attacks, hence Origin validation and loopback binding; stdio avoids that surface but substitutes full local code execution. Neither transport authenticates the human by itself: stdio inherits the launching user, HTTP needs tokens checked per request.</p>
+<h3 id="choosing-with-numbers-attached">Choosing, with numbers attached</h3>
+<ul>
+<li>If the server needs local files, devices, or OS state and serves one user, then prefer stdio and treat installation as code review.</li>
+<li>If more than a handful of users share the capability, or central audit and revocation matter, then choose Streamable HTTP even if a stdio prototype already works.</li>
+<li>If p95 handler time exceeds roughly ten times the network round trip, then spend effort on caching and upstream capacity before transport tuning.</li>
+<li>If progress events must arrive within a second, then verify SSE end to end through every proxy; if any hop buffers, fall back to polling rather than shipping a frozen UI.</li>
+<li>If a call can outlive the shortest idle timeout on the path, then either heartbeat at under half that timeout or return a task handle instead of holding the stream.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://modelcontextprotocol.io/specification/2025-06-18/basic/transports">MCP transports specification, 2025-06-18 baseline</a></li>
+<li><a href="https://blog.modelcontextprotocol.io/posts/2026-07-28/">The 2026-07-28 MCP specification announcement</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>stdio: subprocess, stdin/stdout JSON-RPC, stderr for logs, trust = code execution.</li>
@@ -588,7 +621,7 @@ streamable HTTP: POST /mcp  (JSON-RPC) -&gt; JSON response OR text/event-stream
 <li>Model Context Protocol, Transports (handshake-era stdio/Streamable HTTP baseline; superseded in part by 2026-07-28): https://modelcontextprotocol.io/specification/2025-06-18/basic/transports</li>
 </ul></article><nav class='pager'><a href='0331-mcp-architecture-host-client-server-tools-resources-prompts.html'>&larr; MCP architecture: host, client, server, tools, resources, prompts</a><a class='next' href='0333-mcp-stateless-revision-2026-07-28-no-handshake-no-sessions-mrtr.html'>MCP stateless revision (2026-07-28): no handshake, no sessions, MRTR &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#two-transports-two-capacity-equations'>Two transports, two capacity equations</a><a class='toc-3' href='#laboratory-instruments-versus-a-shared-service'>Laboratory instruments versus a shared service</a><a class='toc-3' href='#transport-specific-traps'>Transport-specific traps</a><a class='toc-3' href='#choosing-with-numbers-attached'>Choosing, with numbers attached</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

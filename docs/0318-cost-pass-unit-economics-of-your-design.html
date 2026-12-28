@@ -4,6 +4,9 @@
 <title>Cost pass: unit economics of your design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cost-pass-unit-economics-of-your-design">Cost pass: unit economics of your design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Cost pass: unit economics of your design</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,579 words · ~8 min read</div><article><h1 id="cost-pass-unit-economics-of-your-design">Cost pass: unit economics of your design</h1>
 <h2 id="definition">Definition</h2>
 <p>A cost pass computes unit economics for a design: cost per request, per user per month, per GB stored or delivered, and how those units scale with growth. It covers compute, storage, egress, third-party APIs, and operational overhead, then identifies the dominant cost driver and the levers that move it — caching, tiering, compression, batching, spot capacity, architecture changes. A design that is technically elegant but costs more per user than revenue per user is a failed design.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Cloud bills are architecture diagrams rendered in currency. Egress fees punish chatty cross-region designs; per-request pricing punishes polling; always-on fleets punish spiky workloads that serverless or autoscaling would smooth. The cost pass simply reads the diagram with prices attached and asks which box's bill grows fastest, and whether the business metric grows with it.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Units x price: compute, storage, egress, APIs] --&gt; [Monthly cost]
-        / MAU or per 1k requests = unit economics; cut dominant term</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Units x price: compute, storage, egress, APIs]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Monthly cost]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">/ MAU or per 1k requests = unit economics; cut dominant term</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Units x price: compute, storage, egress, APIs] --&gt; [Monthly cost]
+        / MAU or per 1k requests = unit economics; cut dominant term</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Build the model bottom-up from estimation quantities:</p>
 <pre><code>monthly cost = Σ (units_i × price_i)  for compute, storage, egress, requests, APIs
@@ -570,6 +584,19 @@ managed services: per-request/per-unit pricing vs self-hosted TCO incl. on-call<
 <p><strong>Q: Cut the bill 30% without hurting SLOs?</strong> A: Cache offload, tiering/retention, right-sizing, spot for batch, committed discounts — ordered by measured share.</p>
 <p><strong>Q: Multi-region cost impact?</strong> A: Replication transfer, duplicated fleets, egress; justify with latency/availability requirements per tier.</p>
 <p><strong>Q: How do you prevent cost incidents?</strong> A: Budgets and anomaly alerts, quotas per tenant/endpoint, rate limits on expensive paths, load shedding.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Unit economics should expose the break-even point of an optimisation, not just rank line items. For a cache in front of an expensive model or database call, let \(c_m\) be miss cost, \(c_h\) hit cost, \(F\) fixed monthly cache cost, \(Q\) monthly requests, and \(h\) hit ratio. Monthly saving is</p>
+<div class="math-display">\[S=Q\left[h(c_m-c_h)\right]-F,\qquad h^*=\frac{F}{Q(c_m-c_h)}\]</div>
+<p>where \(h^*\) is the minimum hit ratio that pays. This derivation separates traffic scale from cache quality: doubling \(Q\) halves the required hit ratio, while a small difference between hit and miss cost makes caching theatre. The same form applies to precomputation, with storage and refresh replacing \(F\), and to reserved capacity, where utilisation replaces hit ratio. Always state whether engineering time and incident risk sit inside \(F\); excluding them systematically favours self-hosted complexity.</p>
+<p>Consider a hypothetical internal support assistant answering \(2.4\) million questions monthly. An uncached retrieval-plus-model answer costs USD \(0.018\) in variable infrastructure and API charges; a semantic-cache hit costs USD \(0.0015\). The cache cluster, evaluation, and extra operations cost USD \(6{,}000\) per month. Break-even is \(6{,}000/[2.4\times10^6(0.018-0.0015)]\approx15.2\%\). At a measured \(38\%\) hit ratio, gross variable saving is about USD \(15{,}048\), leaving roughly USD \(9{,}048\) monthly after fixed cost, or USD \(0.0038\) per question. Sensitivity cuts both ways: if model prices fall \(40\%\) while hit cost stays fixed, \(c_m\) becomes USD \(0.0108\) and break-even rises to \(26.9\%\), still viable but much less compelling. If traffic halves during a product migration, break-even doubles to about \(30\%\) and the same cache is marginal. Quality is a hidden price too: a stale cached policy answer that creates one avoidable escalation per \(20{,}000\) hits can erase the saving, so hit rate must be reported beside wrong-answer rate.</p>
+<p>Edge cases include cache keys that accidentally include timestamps, personalised answers leaking across tenants, and invalidation storms after a policy update. Spot capacity can look cheap until checkpointing and rework consume the discount. Egress estimates fail when retries, cross-zone replication, or observability exports exceed user traffic. Per-tenant averages conceal a whale whose custom retention or model choice drives marginal cost, while free-tier abuse can turn a variable-cost feature into an unbounded liability. Currency, tax, committed-use expiry, and provider price changes also belong in sensitivity ranges for annual decisions.</p>
+<p>Apply decision rules tied to measured shares. If the dominant term is under \(20\%\) of unit cost, then stop micro-optimising it and look for a product or architecture change. If utilisation is below the break-even implied by a commitment discount, then stay elastic even when the hourly rate looks worse. If a cache's hit ratio is within five points of \(h^*\), then require quality and invalidation evidence before expanding it. If one tenant's marginal cost exceeds its price for two billing cycles, then reprice, quota, or isolate that workload. If forecast error can breach budget before the next review, then add per-endpoint quotas and anomaly alerts at design time.</p>
+<p>Validate the model against invoices and product telemetry monthly, then decompose variance into price, volume, mix, and efficiency effects. If the support assistant's cost per question rises, determine whether traffic grew, cache hit ratio fell, model mix shifted to a pricier tier, or answers lengthened. Each cause has a different owner and remedy. A compact sensitivity table helps: at hit ratios of \(20\%\), \(38\%\), and \(55\%\), monthly net saving in the example is roughly USD \(1{,}920\), USD \(9{,}048\), and USD \(15{,}768\) using the stated prices. That spread argues for investing in cache-key quality and invalidation before negotiating a small model discount. Include the cost of evaluation and incident review in \(F\), because a cache that needs weekly manual purging is not the same product as one with reliable invalidation. Finally, express the result in a unit the business already manages, such as cost per resolved ticket, so a cheaper answer that creates repeat contacts is exposed.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/welcome.html">AWS cost optimisation</a></li>
+<li><a href="https://cloud.google.com/architecture/framework/cost-optimization">Google Cloud cost framework</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Unit cost = monthly total / MAU or per 1k requests; compare with revenue per unit.</li>
@@ -579,7 +606,7 @@ managed services: per-request/per-unit pricing vs self-hosted TCO incl. on-call<
 <li>Budget alerts and quotas are part of the design, not finance afterthoughts.</li>
 </ul></article><nav class='pager'><a href='0317-security-and-abuse-pass-for-any-design.html'>&larr; Security and abuse pass for any design</a><a class='next' href='0319-url-shortener-pastebin-family.html'>URL shortener / pastebin family &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

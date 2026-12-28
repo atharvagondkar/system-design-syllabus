@@ -4,6 +4,9 @@
 <title>Ride-hailing / delivery matching family · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="ride-hailing-delivery-matching-family">Ride-hailing / delivery matching family</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Ride-hailing / delivery matching family</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,697 words · ~8 min read</div><article><h1 id="ride-hailing-delivery-matching-family">Ride-hailing / delivery matching family</h1>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design ride-hailing/delivery matching: riders request trips, nearby drivers receive offers, one accepts, both track each other live, trip completes with payment and rating. Objective: geospatial indexing, real-time location ingestion, matching under latency constraints, and surge/ETA systems. Constraints: matching decisions in seconds; driver locations update every few seconds; supply/demand imbalance is local and temporal; safety and fraud signals matter.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">rider + driver     |     | geo index +        |     | trip state machine</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">location           | --&gt; | matching           | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | rider + driver     |     | geo index +        |     | trip state machine |
 | location           | --&gt; | matching           | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- ETA / surge feedback ----+</code></pre>
+         +---- ETA / surge feedback ----+</code></pre></details></figure>
 <h2 id="clarifying-questions">Clarifying questions</h2>
 <p>Scale: cities, drivers online, requests/minute peak? Vehicle classes and pooling/shared rides? Matching objective: nearest, ETA, fairness, utilisation? Pricing: upfront, metered, surge policy and caps? Delivery variant constraints (batching, time windows)? Offline/dead-zone behaviour? Safety: identity verification, trip sharing, emergency features?</p>
 <h2 id="structure">Structure</h2>
@@ -571,6 +582,19 @@
 <p><strong>Q: Location update cost at 10×?</strong> A: Adaptive update rate (moving vs idle, in-trip vs available), delta compression, cell-level aggregation for surge.</p>
 <h2 id="rubric-closing">Rubric &amp; closing</h2>
 <p>Strong answers size location ingest, index by cells with neighbour expansion, rank by ETA, and design offer cascades plus surge smoothing. Closing: "Driver locations stream into a cell-sharded geo index with TTL freshness; matching expands rings around the rider, ranks by routed ETA, and offers with short accept windows, batching assignments in dense areas. Trip state is server-authoritative and idempotent, pricing responds to smoothed cell-level supply and demand, and geography shards both scale and failure. Safety, fraud, and payment holds are built into the trip lifecycle, not bolted on."</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Batch matching trades a few seconds of waiting for a better global assignment. In a zone with request arrival rate \(\lambda\) and batching window \(w\), each round contains about \(n=\lambda w\) requests. A naive assignment comparing every rider with every nearby courier costs \(O(n^2)\) candidate evaluations, while spatial pruning keeps each request to \(k\) plausible couriers, giving roughly \(O(nk)\) scoring before optimisation. The benefit of waiting grows when supply is dense enough that choices exist; the cost is added pickup latency and food cooling. A useful objective is</p>
+<div class="math-display">\[\min\sum_{i,j}x_{ij}\left(\text{ETA}_{ij}+\alpha\,\text{lateness}_{ij}+\beta\,\text{unfairness}_{ij}\right)\]</div>
+<p>subject to each order and courier being assigned at most once in the round. The weights \(\alpha\) and \(\beta\) encode policy: pure ETA minimisation can starve peripheral neighbourhoods or repeatedly burden the same couriers.</p>
+<p>Consider dinner delivery in one dense district: \(1{,}800\) orders per hour at peak, or \(0.5\) per second, with \(420\) couriers online. A \(4\)-second batch contains only about two new orders on average, so joint optimisation has little to rearrange unless unassigned orders accumulate. Extending the window to \(20\) seconds yields roughly ten orders per round and better pairing, but adds an average \(10\) seconds before dispatch. If median courier pickup ETA is \(6\) minutes, that delay is under \(3\%\) and may be repaid by avoiding a bad assignment that adds \(4\) minutes. Sensitivity depends on density: during rain, arrivals double while courier speed falls \(25\%\), so batches fill faster but ETAs worsen; a fixed window should shrink because choice is abundant and lateness risk is high. In a sparse suburb with \(60\) orders per hour, even a \(30\)-second window averages half an order, so greedy dispatch with a wider search radius is more honest.</p>
+<p>Edge cases include courier location jumps from GPS multipath in dense streets, restaurants marking food ready before it is, and orders that must not be batched because of allergens, temperature, or alcohol age checks. A courier may accept then lose connectivity in a lift, leaving assignment state uncertain. Surge pricing can pull couriers from adjacent zones and create a shortage there, a spatial feedback loop. Batching two deliveries can improve platform cost while making the second customer subsidise the first with cold food. Safety rules may forbid a pickup route that the ETA model prefers.</p>
+<p>Adapt the window to density and risk. If expected orders per batch are below about three, then dispatch greedily instead of pretending to optimise. If predicted lateness crosses the promised window, then break batches and prioritise the at-risk order even at higher cost. If courier location is stale beyond a short threshold, then exclude that courier from tight assignments until a fresh fix arrives. If surge in one zone drains neighbours below minimum coverage, then cap incentives or coordinate zones jointly. If an order has handling constraints, then encode them as hard assignment constraints, never as soft score penalties.</p>
+<p>ETA calibration deserves the same rigour as assignment quality. Compare predicted pickup and delivery times with realised times by zone, hour, weather, and courier experience, then report bias as well as error. If predictions are systematically \(3\) minutes optimistic in rain, matching will over-batch and promise times the fleet cannot meet. In the dinner district, \(1{,}800\) orders per hour with a \(6\)-minute median pickup implies about \(180\) couriers are travelling to restaurants at any moment by Little's law, before delivery legs are counted. That sanity check exposes whether \(420\) online couriers are truly available or mostly already committed. Sensitivity to restaurant preparation time is equally important: a kitchen delay distribution with a long tail should trigger later courier dispatch, even if travel ETA is accurate. Feed realised preparation, pickup, and drop-off timestamps back into the model, and separate platform-caused lateness from restaurant or customer delay when judging couriers.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://h3geo.org/docs/">H3 documentation</a></li>
+<li><a href="https://redis.io/docs/latest/develop/data-types/geospatial/">Redis geospatial data</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Location ingest: drivers × update rate; 500k/4s = 125k updates/s.</li>
@@ -588,7 +612,7 @@
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0325-booking-inventory-family.html'>&larr; Booking / inventory family</a><a class='next' href='0327-notification-system-family.html'>Notification system family &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

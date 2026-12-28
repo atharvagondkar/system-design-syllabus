@@ -4,6 +4,9 @@
 <title>Failure-drill routine for any design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,27 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="failure-drill-routine-for-any-design">Failure-drill routine for any design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Failure-drill routine for any design</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,631 words · ~8 min read</div><article><h1 id="failure-drill-routine-for-any-design">Failure-drill routine for any design</h1>
 <h2 id="definition">Definition</h2>
 <p>The failure drill is a routine applied to any design: enumerate components, kill each one on paper, and state blast radius, user-visible effect, detection signal, and recovery path. It covers node loss, zone/region loss, dependency outage, bad deploy, data corruption, and overload — because production failures are usually partial and correlated, not clean total outages. The output is a table of failure → impact → mitigation, plus the handful of mitigations worth building before launch.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Systems do not fail like light switches; they fail like weather — degraded, regional, and at peak traffic. A dependency that times out slowly is worse than one that refuses connections, because threads pile up waiting. The drill's value is discovering, while it is still cheap, which single component's death takes everything with it, and which "redundant" pair shares a hidden common cause.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Each component] --kill on paper--&gt; [Blast radius + user effect]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Each component] --kill on paper</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Blast radius + user effect]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Detection + recovery path]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Each component] --kill on paper--&gt; [Blast radius + user effect]
                                           |
                                           v
-                              [Detection + recovery path]</code></pre>
+                              [Detection + recovery path]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>For each component ask five questions: What if it dies? What if it is slow? What if it returns wrong data? What if it is overloaded? What if its replacement is also broken (bad deploy, corrupted backup)? Then map mitigations from a standard kit: redundancy across failure domains (AZs, regions), health checks with draining, timeouts with deadlines propagated end-to-end, retries with exponential backoff and jitter (bounded, idempotent operations only), circuit breakers, bulkheads (isolated thread/connection pools), load shedding and admission control, queues to absorb bursts, graceful degradation (serve stale cache, disable non-core features), and tested backups with point-in-time recovery.</p>
 <p>Quantify with availability arithmetic:</p>
@@ -571,6 +585,19 @@ retry amplification: 3 retries at 3 layers = (1+3)^3 = up to 64x load on a strug
 <p><strong>Q: How do you choose RTO/RPO?</strong> A: From business cost of downtime and data loss per failure class; price active-active against pilot-light honestly.</p>
 <p><strong>Q: Retry policy?</strong> A: Idempotent only, exponential backoff with jitter, bounded attempts, retry budget, one layer owns retries.</p>
 <p><strong>Q: Prove backups work?</strong> A: Scheduled restore drills into isolated environments with integrity checks; an untested backup is a hope.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A paper drill becomes engineering when each row carries a recovery-time budget rather than an adjective such as "brief". For a queued subsystem, let \(B\) be messages accumulated during an outage, \(\mu\) the healthy drain rate, and \(\lambda\) the continuing arrival rate. Backlog clears only when spare capacity exists:</p>
+<div class="math-display">\[\text{recovery time}=\frac{B}{\mu-\lambda}\qquad(\mu&gt;\lambda)\]</div>
+<p>The denominator explains why a service running at \(95\%\) utilisation recovers painfully: only \(5\%\) of capacity attacks the backlog, so a ten-minute interruption can create hours of staleness. Detection and failover add serially, \(T_{user}=T_{detect}+T_{promote}+T_{drain}\), whereas parallel mitigations help only if they do not contend for the same database, quota, or operator. Availability has the same serial trap. If request success needs a gateway, authorisation, inventory, and payment path with availabilities \(a_i\), then \(A=\prod a_i\) before retries; retries raise apparent success while multiplying downstream attempts, so the drill must budget both outcomes separately.</p>
+<p>Consider a different hypothetical: a railway disruption-alert service normally sends \(18{,}000\) messages per minute, can dispatch \(30{,}000\) per minute, and loses its primary region for \(12\) minutes. Arrivals held at the edge create \(B=216{,}000\) messages. After failover, spare capacity is \(12{,}000\) per minute, giving an \(18\)-minute drain and a last alert roughly \(30\) minutes old. If a storm simultaneously doubles arrivals to \(36{,}000\) per minute, \(\mu-\lambda\) turns negative and the queue never recovers without shedding, extra capacity, or expiring obsolete alerts. Sensitivity is sharp near saturation: raising dispatch capacity by only \(20\%\), to \(36{,}000\), halves drain time at normal arrivals; dropping stale messages older than five minutes could instead discard most of the backlog because a departed train's platform change has negative value. The correct mitigation therefore depends on message half-life, not merely queue depth.</p>
+<p>Edge cases hide in "successful" failover. A standby promoted with \(90\) seconds of replication lag may resurrect cancelled alerts; clients retrying with fresh identifiers defeat deduplication; DNS clients ignore short TTLs; and a control plane needed to change traffic may be inside the failed region. Clock disagreement can make leases appear valid on both sides, while a backup restored into production can reintroduce deleted accounts or revoked tokens. Partial dependency failure is nastier still: authorisation returning in \(8\) seconds rather than erroring consumes worker pools, so timeouts must be shorter than the caller's remaining deadline and bulkheads must reserve capacity for cancellation and health traffic.</p>
+<p>Decision rules follow from the arithmetic. If \(\lambda/\mu&gt;0.8\) for a queue whose contents age badly, then provision burst headroom or pre-authorise expiry-based shedding before launch. If failover can replay side effects, then require idempotency keys and a replay window longer than maximum client retry time. If two replicas share config, identity, or a single operator action, then classify them as one failure domain regardless of their zones. If recovery requires a human to edit DNS, keys, or quotas, then count that person's response time inside RTO and rehearse it out of hours. If restored data can violate deletions or payments, then restore into quarantine and reconcile before reopening writes.</p>
+<p>A useful drill artefact is a recovery budget table with one row per failure class and columns for detection, decision, traffic shift, data reconciliation, and backlog drain. Assign each column an owner and a measured time from the last exercise; unmeasured entries get a pessimistic placeholder rather than zero. For the alert service, suppose detection takes \(90\) seconds, promotion \(4\) minutes, and client reconnects add \(2\) minutes of jittered delay. Those \(7.5\) minutes precede the \(18\)-minute drain calculated earlier, so user-visible recovery is closer to \(26\) minutes than to the database failover time quoted in isolation. Sensitivity analysis should vary two inputs together, because outages correlate with load: a region loss during the morning peak combines larger \(B\) with larger \(\lambda\), squeezing \(\mu-\lambda\) from both sides. Record also what must never happen during recovery, such as duplicate payment capture or resurrection of deleted data, and make those invariants automated checks. A drill that ends with "failover worked" but no invariant evidence has tested plumbing, not safety.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html">AWS reliability pillar</a></li>
+<li><a href="https://sre.google/workbook/table-of-contents/">Google SRE workbook</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Kill each component on paper: dies / slow / wrong / overloaded / bad replacement.</li>
@@ -580,7 +607,7 @@ retry amplification: 3 retries at 3 layers = (1+3)^3 = up to 64x load on a strug
 <li>Test failover and restores; untested redundancy is decoration.</li>
 </ul></article><nav class='pager'><a href='0315-bottleneck-first-analysis-routine.html'>&larr; Bottleneck-first analysis routine</a><a class='next' href='0317-security-and-abuse-pass-for-any-design.html'>Security and abuse pass for any design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

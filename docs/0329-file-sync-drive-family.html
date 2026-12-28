@@ -4,6 +4,9 @@
 <title>File sync / Drive family · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="file-sync-drive-family">File sync / Drive family</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>File sync / Drive family</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,710 words · ~9 min read</div><article><h1 id="file-sync-drive-family">File sync / Drive family</h1>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design file sync/storage (Drive/Dropbox family): users upload files, sync across devices, share with others, access version history, work offline. Objective: chunking and deduplication, metadata consistency, sync protocol, conflict handling. Constraints: files up to GBs on unreliable networks; sync must be bandwidth-efficient (delta/chunk-level); sharing permissions are security-critical; offline edits on two devices must reconcile without silent data loss.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">device sync client |     | chunk + hash       |     | object store +</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | manifest           | --&gt; | metadata</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | device sync client |     | chunk + hash       |     | object store +     |
 |                    | --&gt; | manifest           | --&gt; | metadata           |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- conflict resolution ----+</code></pre>
+         +---- conflict resolution ----+</code></pre></details></figure>
 <h2 id="clarifying-questions">Clarifying questions</h2>
 <p>Max file size, total storage per user, file count? Sync latency expectation? Version history retention? Sharing model: links, per-user permissions, org controls? Offline support and conflict policy? Search/preview/collaboration in scope? Encryption: at rest, in transit, end-to-end?</p>
 <h2 id="structure">Structure</h2>
@@ -573,6 +584,19 @@
 <p><strong>Q: Ransomware encrypts synced files?</strong> A: Version history with retention lock, anomaly detection on mass change, point-in-time restore.</p>
 <h2 id="rubric-closing">Rubric &amp; closing</h2>
 <p>Strong answers chunk with content-defined boundaries, negotiate missing chunks, separate metadata from content, and define conflict policy. Closing: "Files are split into content-addressed chunks; clients upload only chunks the server lacks, and a versioned manifest commits atomically after content lands. Metadata — tree, versions, permissions — lives in a sharded store checked on every access, while sync streams changes by cursor and conflicts keep both copies. Dedupe and tiering control storage cost, and sharing tokens are expiring and revocable."</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Chunk size balances delta efficiency against manifest and request overhead. For a file of size \(F\) split into chunks of average size \(c\), the manifest holds about \(F/c\) hashes. With \(32\)-byte hashes plus metadata, say \(48\) bytes per entry, manifest size is roughly \(48F/c\). Smaller chunks localise edits and improve deduplication, but increase hash computation, metadata operations, and per-chunk request overhead:</p>
+<div class="math-display">\[\text{overhead ratio}\approx\frac{48}{c}+\frac{\text{fixed cost per chunk}}{c}\]</div>
+<p>Content-defined boundaries add another effect: after an insertion, boundaries resynchronise, so only nearby chunks change. Fixed-size blocks do not resynchronise, and one inserted byte can shift every later block, destroying dedupe for the rest of the file. The optimum chunk size therefore depends on edit pattern and file type, not just total storage.</p>
+<p>Take an architecture studio syncing \(2{,}000\) project files averaging \(800\) MB, mostly CAD and rendered images. At \(4\) MB average chunks, each file has about \(200\) chunks and a manifest near \(9.6\) KB, trivial beside the content. Dropping to \(256\) KB chunks gives about \(3{,}200\) chunks and a \(154\) KB manifest; still small, but a full verification pass now makes sixteen times as many metadata checks. If a typical save changes \(3\) MB scattered across the file, \(4\) MB content-defined chunks might re-upload \(8\) to \(16\) MB, while \(256\) KB chunks might re-upload \(3\) to \(5\) MB. Sensitivity depends on link speed: on a \(20\) Mbps site connection, saving \(10\) MB saves four seconds per save, worthwhile across hundreds of daily saves; on gigabit fibre, metadata latency and client CPU dominate. Already-compressed renders gain little from smaller chunks because tiny edits rewrite large compressed regions, whereas uncompressed project files benefit greatly.</p>
+<p>Edge cases include a file being written while it is chunked, producing a manifest that never existed as a coherent version. Ransomware can encrypt files faster than version retention notices, and sync faithfully propagates the damage. A shared folder member may delete content for everyone if permissions conflate edit and administer rights. Hash collisions are negligible with a strong hash, but a malicious client can claim to possess chunks it does not, poisoning dedupe unless possession is proven or content is verified on first upload. Placeholder files can trigger mass downloads when antivirus or backup software touches every path.</p>
+<p>Choose parameters by workload evidence. If files are large and edits are localised, then use content-defined chunking with sub-megabyte targets despite manifest growth. If content is already compressed or encrypted, then use larger chunks because delta locality is poor. If a save is in progress, then snapshot or wait for quiescence before committing a manifest. If mass-change velocity exceeds a threshold, then pause propagation and offer point-in-time rollback before overwriting history. If dedupe crosses trust boundaries, then require proof of possession or accept the existence-leak trade-off explicitly.</p>
+<p>Sync correctness can be tested with property-based simulations that generate random edits, renames, deletions, offline periods, and device restores, then assert that no acknowledged version disappears. The studio workload is a good stress case because large files make naive retries expensive and shared folders multiply actors. A simulation with \(50\) simulated devices editing overlapping project trees can reveal cursor bugs that unit tests miss, such as a rename racing a delete or a restored laptop re-uploading stale chunks as a new version. Measure convergence time, conflicted-copy rate, bytes transferred per edit, and manifest commits rejected due to missing chunks. Sensitivity to clock skew should be tested explicitly by offsetting device clocks by hours; version vectors and server sequence numbers must make the outcome independent of wall time. Keep an audit trail of manifest lineage so support can explain which device created a conflict and when.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html">Amazon S3 multipart upload</a></li>
+<li><a href="https://docs.ipfs.tech/concepts/content-addressing/">IPFS content addressing</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Content-defined chunks ~4 MB, SHA-256 addressed; upload missing only.</li>
@@ -590,7 +614,7 @@
 <li>Microsoft Learn, What is Foundry IQ? (Azure AI Search is now Foundry IQ; agentic retrieval): https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/what-is-foundry-iq</li>
 </ul></article><nav class='pager'><a href='0328-rate-limiter-api-platform-family.html'>&larr; Rate limiter / API platform family</a><a class='next' href='0330-metrics-logging-analytics-platform-family.html'>Metrics / logging / analytics platform family &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

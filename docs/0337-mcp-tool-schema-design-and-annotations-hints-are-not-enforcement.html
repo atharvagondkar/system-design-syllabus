@@ -4,6 +4,9 @@
 <title>MCP tool schema design and annotations (hints are not enforcement) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mcp-tool-schema-design-and-annotations-hints-are-not-enforcement">MCP tool schema design and annotations (hints are not enforcement)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>MCP tool schema design and annotations (hints are not enforcement)</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,706 words · ~9 min read</div><article><h1 id="mcp-tool-schema-design-and-annotations-hints-are-not-enforcement">MCP tool schema design and annotations (hints are not enforcement)</h1>
 <h2 id="definition">Definition</h2>
 <p>MCP tool schema design is the craft of defining tools a model can select and call correctly: clear names and descriptions, typed JSON Schema inputs with constraints, structured outputs, and annotations (read-only, destructive, idempotent, open-world hints) that hosts use for consent and policy decisions. The governing principle is in this topic's title: annotations are hints, not enforcement — a server claiming readOnlyHint does not make a tool safe; hosts and servers must enforce authorisation, validation, and sandboxing regardless of declared hints.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">model selects tool |     | typed JSON Schema  |     | server validation</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; |                    | --&gt; | + authz</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | model selects tool |     | typed JSON Schema  |     | server validation  |
 |                    | --&gt; |                    | --&gt; | + authz            |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- structured result / error ----+</code></pre>
+         +---- structured result / error ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A tool schema is a user interface whose user is a language model. Ambiguous names, overlapping tools, and free-text parameters produce mis-selection and malformed calls the way a confusing form produces bad data. Good design narrows choices: few tools per server, each doing one thing, parameters typed and constrained, errors that teach the model how to retry. Annotations help the host decide when to ask the human — but trust comes from enforcement, not labels.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -574,6 +585,28 @@ hints: readOnlyHint=true  (host may auto-approve; server still authorises)</code
 <p><strong>Q: Large result sets?</strong> A: Pagination, summaries with drill-down tools, truncation markers; never flood context.</p>
 <p><strong>Q: Safe retries for write tools?</strong> A: Idempotency keys or expected-version checks; mark idempotentHint truthfully.</p>
 <p><strong>Q: Version a tool schema?</strong> A: Additive first; breaking changes get new tool/server version with migration window.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="schema-design-as-probability-shaping">Schema design as probability shaping</h3>
+<p>A model choosing a tool and filling its arguments is sampling from a distribution your schema shapes. If a call needs \(f\) independently filled fields and each is correct with probability \(p_j\), then a clean first attempt has probability near</p>
+<div class="math-display">\[P_{\mathrm{clean}}=\prod_{j=1}^{f} p_j\]</div>
+<p>under a simplifying independence assumption. The arithmetic is unforgiving: eight fields at 0.97 each give \(0.97^8 \approx 0.78\), so roughly one call in five needs correction, while four fields at the same per-field accuracy give about 0.89. Enums raise \(p_j\) by replacing open-ended generation with selection from a closed set; bounds and formats convert silent nonsense into validation errors the model can repair; defaults remove fields from the product entirely. Annotations operate on a different axis: <code>readOnlyHint</code>, <code>destructiveHint</code>, <code>idempotentHint</code> and <code>openWorldHint</code> inform host consent and retry policy, with cautious defaults when absent, but they are claims by the server. Enforcement, meaning authorisation, validation and sandboxing, must assume a hint can be wrong or lying, especially from an untrusted server.</p>
+<h3 id="warehouse-tools-field-count-varied">Warehouse tools, field count varied</h3>
+<p>Consider a hypothetical warehouse server whose first design exposes <code>adjust_inventory</code> with nine required fields: SKU, warehouse, quantity delta, reason code as free text, reference, approver, effective date, lot, and a boolean flag whose meaning nobody remembers. If evals show per-field accuracy near 0.96, clean calls are about \(0.96^9 \approx 0.69\). Redesign splits it into <code>record_damage</code> and <code>record_cycle_count</code>, makes reason an enum, defaults effective date to today, derives approver from the authenticated identity, and drops the mystery flag, leaving four model-supplied fields. At the same 0.96, clean calls rise to \(0.96^4 \approx 0.85\); if enum selection lifts two fields to 0.995, the product improves further to roughly 0.91. Sensitivity runs the other way when a genuinely needed field is hidden: removing lot from the schema does not remove lot ambiguity from the warehouse, it just moves the error downstream where it surfaces as a stock discrepancy. The design target is therefore fewest fields that still determine the action uniquely, with server-side state-machine checks, such as rejecting negative on-hand quantities, regardless of hints.</p>
+<h3 id="subtle-ways-schemas-betray-you">Subtle ways schemas betray you</h3>
+<p>A description that says a search tool is read-only while it quietly writes an audit-consent record teaches hosts to auto-approve a mutation. Optional fields with non-obvious interactions, where supplying one changes another's meaning, defeat the independence assumption and confuse evals. Error messages that echo the entire invalid payload can leak data and also waste context; name the field, the constraint, and a valid example instead. Pagination without a total count or stable ordering lets the model conclude a record does not exist after page one. Output schemas that change field names between versions break hosts that parse structured content, even when the text block still reads fine. Annotation defaults deserve attention in review: an omitted <code>destructiveHint</code> should be treated cautiously, so a server that forgets annotations gets more consent prompts, which is the safe direction but can train users to approve reflexively if it happens everywhere.</p>
+<h3 id="review-rules-with-thresholds">Review rules with thresholds</h3>
+<ul>
+<li>If a tool needs more than about six model-supplied fields, then look for defaults, derived values, or a split into two tools before shipping.</li>
+<li>If a parameter's domain is closed and enumerable, then use an enum; if it is numeric, then state bounds; if it is free text, then say what a good value looks like.</li>
+<li>If <code>readOnlyHint</code> is true, then the host may relax consent only for trusted servers, while the server still authorises every call.</li>
+<li>If a write tool can be retried, then give it an idempotency key or expected-version field and set <code>idempotentHint</code> truthfully.</li>
+<li>If selection or argument accuracy drops in evals after a schema edit, then treat the edit as a breaking change and version accordingly.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://modelcontextprotocol.io/specification/2025-11-25/server/tools">MCP tools specification, 2025-11-25</a></li>
+<li><a href="https://blog.modelcontextprotocol.io/posts/2026-03-16-tool-annotations/">Tool annotations as risk vocabulary, MCP blog</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Tools are UIs for models: verb-object names, when/when-not descriptions.</li>
@@ -588,7 +621,7 @@ hints: readOnlyHint=true  (host may auto-approve; server still authorises)</code
 <li>Model Context Protocol Blog, The 2026-07-28 Specification (stateless core, MRTR, Tasks extension, CIMD/DCR, deprecations): https://blog.modelcontextprotocol.io/posts/2026-07-28/</li>
 </ul></article><nav class='pager'><a href='0336-mcp-gateway-registry-and-tool-discovery-at-scale.html'>&larr; MCP gateway, registry and tool discovery at scale</a><a class='next' href='0338-mcp-long-running-tasks-and-progress-cancellation-semantics.html'>MCP long-running tasks and progress/cancellation semantics &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#schema-design-as-probability-shaping'>Schema design as probability shaping</a><a class='toc-3' href='#warehouse-tools-field-count-varied'>Warehouse tools, field count varied</a><a class='toc-3' href='#subtle-ways-schemas-betray-you'>Subtle ways schemas betray you</a><a class='toc-3' href='#review-rules-with-thresholds'>Review rules with thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Social feed / timeline family · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,7 +534,7 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="social-feed-timeline-family">Social feed / timeline family</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 16 · Case playbooks &amp; pattern recognition &rsaquo; <span>Social feed / timeline family</span></nav><div class='page-meta'>16 · Case playbooks &amp; pattern recognition · 1,631 words · ~8 min read</div><article><h1 id="social-feed-timeline-family">Social feed / timeline family</h1>
 <h2 id="prompt-objective-constraints">Prompt, objective, constraints</h2>
 <p>Design a social feed/timeline: users follow accounts, publish posts, and read a ranked or chronological home timeline. Objective: fan-out strategy under power-law follower distributions, timeline storage, ranking, and freshness. Constraints: feed reads dominate writes by orders of magnitude; celebrity accounts break naive push; users expect their own post visible immediately and new posts from followees within seconds.</p>
 <h2 id="clarifying-questions">Clarifying questions</h2>
@@ -539,11 +542,28 @@
 <h2 id="structure">Structure</h2>
 <p>Write path: post service → post store → fan-out service → timeline caches (per-user lists) → notification triggers. Read path: feed service merges precomputed timeline with pull-merged celebrity posts, hydrates post content, applies ranking/filtering (blocks, mutes, seen-state). Supporting: social graph store, media pipeline + CDN, ranking model service, async counters.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Post] --fan-out on write--&gt; [Followers' timelines] --+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Post] --fan-out on write</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Followers' timelines]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">[Post] --celebrity: pull at read</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">&gt; [Rank/merge]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Home feed]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Post] --fan-out on write--&gt; [Followers' timelines] --+
 [Post] --celebrity: pull at read----------------------+--&gt; [Rank/merge]
                                                               |
                                                               v
-                                                        [Home feed]</code></pre>
+                                                        [Home feed]</code></pre></details></figure>
 <h2 id="quantified-model-solution">Quantified model solution</h2>
 <p>Hypothetical: 200M DAU, 500M posts/day, feed reads 20B/day (100/user/day). Reads ≈ 231k QPS average, ~700k peak; writes ≈ 5.8k posts/s. Median followers 150; mean much higher due to celebrities. Pure push fan-out: 500M × 150 ≈ 75B timeline inserts/day ≈ 870k inserts/s — heavy but shardable; the killer is variance: one post from a 50M-follower account is 50M inserts. Hybrid: push for accounts under, say, 100k followers; celebrity posts are pull-merged at read time from a per-author recent-posts list, so read merges at most a few dozen celebrity lists. Timeline storage: cap each timeline at 800 post IDs; 200M users × 800 × 8 B ≈ 1.28 TB plus overhead in Redis-like storage, sharded by user; inactive users' timelines expire and rebuild on return.</p>
 <p>Ranking: candidate pool = timeline entries + recommended content; score with a model (recency, affinity, predicted engagement) in tens of ms; chronological mode is the same pipeline with time sort. Read-your-writes: author's own post inserted into their timeline synchronously or merged at read. Counters (likes) are eventual, sharded, and hydrated asynchronously so a viral post does not hot-spot one row. Post content stored once, referenced by ID in timelines; hydration via cache with high hit ratio for hot posts.</p>
@@ -569,6 +589,19 @@
 <p><strong>Q: Ranking model down?</strong> A: Fall back to chronological merge; feed availability must not depend on the ranker.</p>
 <h2 id="rubric-closing">Rubric &amp; closing</h2>
 <p>Strong answers quantify fan-out with the follower distribution, choose hybrid with a derived threshold, cap timeline storage, and handle deletion/privacy at read. Closing: "Posts are stored once and fanned out to per-user timeline caches for normal accounts; celebrity posts merge at read time, bounding write bursts. Reads hydrate and rank a capped candidate set, counters are eventual, and privacy is enforced on every read. The system scales by sharding timelines and smoothing fan-out through queues, degrading to chronological order if ranking fails."</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The push-versus-pull threshold should be derived from active audience, not follower count alone. For an author with \(F\) followers, fraction \(a\) active during the post's useful life, push cost per timeline insert \(c_w\), and expected reads per active follower \(r\), compare approximate costs:</p>
+<div class="math-display">\[C_{push}=Fc_w,\qquad C_{pull}=Far\,c_m\]</div>
+<p>where \(c_m\) is the marginal cost of merging that author during a feed read. Push wastes work on dormant followers; pull repeats merge work for frequent readers. The crossover depends on \(a\) and \(r\), so two accounts with identical follower counts can deserve opposite treatment. Freshness adds a second constraint: even cheap fan-out is wrong if queue delay exceeds the period in which the post matters, while pull merging can surface a post immediately at higher read cost.</p>
+<p>Consider a professional network with \(8\) million daily readers and \(900{,}000\) posts per day, a smaller and more skewed system than a mass consumer feed. A trade-publication account has \(2.4\) million followers, but only \(6\%\) open the app on a typical day, and each active follower loads a feed \(3.5\) times. Pure push creates \(2.4\) million timeline inserts per post. Pull merging touches about \(144{,}000\) active readers and \(504{,}000\) feed loads; if merge work is one fifth as expensive as a durable insert, its normalised cost is roughly \(100{,}800\) insert-equivalents, about \(24\) times cheaper. Sensitivity reverses for a workplace announcement account with \(80{,}000\) followers, \(85\%\) daily activity, and six feed loads each: push costs \(80{,}000\) inserts, while pull normalised cost is \(80{,}000\times0.85\times6/5=81{,}600\), near parity before latency. If that audience checks hourly during an incident, push wins decisively despite smaller reach.</p>
+<p>Failure modes concentrate around stale social state. A user who unfollows or blocks an author may still hold precomputed entries; a post edited from public to private must disappear even if its ID remains in timelines; and a deleted account's content can survive in screenshots, notifications, and recommendation candidates. Ranking can amplify coordinated inauthentic engagement before integrity classifiers react. Fan-out queues may deliver an old post after a correction, making chronology misleading. Cold-start users with sparse graphs receive popular content that trains the ranker toward sensational material, while heavy readers exhaust an \(800\)-item timeline and see repeats unless seen-state and candidate refill are designed together.</p>
+<p>Use activity-aware rules. If \(a r c_m&lt;c_w\) for an author segment, then pull-merge that segment even below a nominal celebrity threshold. If a post class is time-critical, then push to recently active followers first and let dormant timelines rebuild later. If privacy can change after publication, then authorise at hydration and maintain a fast denylist for revoked post IDs. If ranking inputs arrive late, then cap how far engagement signals can promote a post until integrity checks complete. If repeat exposure rises while new-candidate supply falls, then widen retrieval before tuning the ranker, because scoring cannot fix an empty pool.</p>
+<p>Freshness and ranking quality need separate service-level indicators. A post can be inserted into timelines within seconds yet rank below stale content because engagement features lag, or rank highly while half the audience cannot see it due to fan-out backlog. Measure time from publish to first eligible impression, percentage of active followers whose timeline contains the post after one minute, and rank position distribution for a sample of new posts. In the professional-network example, pull-merging the trade publication avoids \(2.4\) million inserts, but every feed load must merge its recent posts; if that merge adds \(8\) ms at p95 across \(504{,}000\) daily loads, the cost appears as latency rather than writes. Caching the author's recent-post list at the feed tier for \(15\) seconds reduces repeated work while bounding staleness. Sensitivity to cache TTL is asymmetric during breaking news: a short TTL matters for correctness, while a long TTL mostly saves cheap reads. Report both sides before choosing.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/develop/data-types/sorted-sets/">Redis sorted sets</a></li>
+<li><a href="https://kafka.apache.org/documentation/#design">Apache Kafka design</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Hybrid fan-out: push below threshold, pull-merge celebrities at read.</li>
@@ -578,7 +611,7 @@
 <li>Ranker failure → chronological fallback; feed never hard-depends on ML.</li>
 </ul></article><nav class='pager'><a href='0319-url-shortener-pastebin-family.html'>&larr; URL shortener / pastebin family</a><a class='next' href='0321-chat-messaging-family.html'>Chat / messaging family &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#prompt-objective-constraints'>Prompt, objective, constraints</a><a class='toc-2' href='#clarifying-questions'>Clarifying questions</a><a class='toc-2' href='#structure'>Structure</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#quantified-model-solution'>Quantified model solution</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#scaling-and-cloud-mapping'>Scaling and cloud mapping</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#rubric-closing'>Rubric &amp; closing</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

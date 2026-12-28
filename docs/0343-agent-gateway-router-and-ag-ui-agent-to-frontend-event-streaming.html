@@ -4,6 +4,9 @@
 <title>Agent gateway/router and AG-UI: agent-to-frontend event streaming · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="agent-gateway-router-and-ag-ui-agent-to-frontend-event-streaming">Agent gateway/router and AG-UI: agent-to-frontend event streaming</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Agent gateway/router and AG-UI: agent-to-frontend event streaming</span></nav><div class='page-meta'>17 · Latest AI systems design · 2,053 words · ~10 min read</div><article><h1 id="agent-gateway-router-and-ag-ui-agent-to-frontend-event-streaming">Agent gateway/router and AG-UI: agent-to-frontend event streaming</h1>
 <blockquote>17.1 Agent protocols: MCP, A2A &amp; interoperability · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>An <strong>agent gateway/router</strong> is the control point between clients and a fleet of agents, models, and tools: it authenticates the caller, selects a route (which agent, model tier, or tool set), enforces token, cost, and rate budgets, applies policy, and handles fallback when a provider fails. <strong>AG-UI</strong> (Agent–User Interaction Protocol, from the CopilotKit team) is the complementary southbound-to-frontend protocol: a typed, streaming event vocabulary by which an agent backend reports what it is doing to a user interface while a run is still in progress. The gateway decides <em>where work goes</em>; AG-UI decides <em>how progress is rendered</em> — the agent-to-frontend leg MCP (tools) and A2A (agents) leave unspecified.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">frontend UI        |     | agent              |     | agent run (AG-UI</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | gateway/router     | --&gt; | events)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | frontend UI        |     | agent              |     | agent run (AG-UI   |
 |                    | --&gt; | gateway/router     | --&gt; | events)            |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- reconnect: replay/snapshot ----+</code></pre>
+         +---- reconnect: replay/snapshot ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A chat API returning one blob after 40 seconds is unusable for an agent that plans, calls tools, edits state, and may need approval midway. The UI needs streaming text, tool cards, updating state — and must survive a laptop lid closing. So treat the run as an append-only event log with typed events, and the UI as a reducer folding events into view state. The gateway, meanwhile, is where routing economics live: cheap model first, escalate on low confidence, never let one tenant burn the shared provider quota.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -575,6 +586,28 @@ cost check before each model call: spent + est_next_call &lt;= min(request_budge
 <p><strong>Q: Where does routing intelligence live — gateway or agent?</strong> A: Coarse, policy-driven routing (tenant, cost tier, residency, provider health) in the gateway; fine-grained decisions needing task context (escalate because the draft failed verification) inside the agent, which can request escalation through the gateway.</p>
 <p><strong>Q: How do you stop one tenant starving others at the provider?</strong> A: Per-tenant token and concurrency quotas at the gateway, queueing with fairness (e.g. weighted fair queueing), and reserving headroom so interactive traffic is not blocked by batch runs.</p>
 <p><strong>Q: SSE or WebSockets for AG-UI?</strong> A: SSE when the flow is mostly server-to-client and approvals/interrupts can be separate POSTs; WebSockets when the client sends frequent upstream signals such as voice frames or collaborative edits.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="snapshot-versus-delta-break-even-and-replay-cost">Snapshot-versus-delta break-even, and replay cost</h3>
+<p>AG-UI state synchronisation is a compression decision with a correctness obligation. Let state size be \(S\) bytes, average JSON Patch delta be \(d\) bytes, and updates per run be \(u\). Sending a snapshot on every update costs \(uS\); snapshot once plus deltas costs \(S + u d\). Deltas win whenever \(d\) is meaningfully below \(S\), but they introduce version dependence: a delta applied to the wrong base corrupts the client's copy silently unless state carries a version and mismatch triggers a fresh <code>STATE_SNAPSHOT</code>. Replay after disconnect has similar arithmetic. If events average \(e\) bytes and a run emits events at rate \(f\) for duration \(T\), the retained log is \(e f T\) per run; multiplied by concurrent runs, retention policy becomes a storage budget, not an afterthought. The gateway side contributes routing economics: expected run cost under a cheap-first policy is</p>
+<div class="math-display">\[E[C]=C_{\mathrm{small}}+p_{\mathrm{escalate}}\,C_{\mathrm{frontier}}+p_{\mathrm{fail}}\,C_{\mathrm{retry}}\]</div>
+<p>so escalation probability, not headline model price, is usually the lever. Budgets must be checked before each model call using estimated input tokens, because a single long-context call can overshoot a cap that post-hoc accounting merely records.</p>
+<h3 id="a-financial-adviser-copilot-under-disconnects">A financial-adviser copilot under disconnects</h3>
+<p>Picture a hypothetical adviser copilot whose shared state is a client portfolio object of 350 KB, updated after each of 12 tool calls in a planning run. Snapshots every time move about 4.2 MB per run; one snapshot plus deltas averaging 3 KB moves roughly 386 KB, an elevenfold reduction that matters on branch-office connections. Sensitivity: if the state object is instead a small 8 KB form and deltas average 5 KB because most fields change each step, snapshots cost 96 KB against about 68 KB for deltas, a marginal saving that may not justify delta-versioning complexity. Disconnects change the calculus again: if 8% of 2,000 daily runs disconnect mid-run and replay from last sequence number saves re-running work averaging USD 0.60 of model spend, expected saving is \(0.08 \times 2000 \times 0.60\), about USD 96 daily, against storing event logs capped at, say, 2 MB per run for 24 hours. Routing sensitivity is sharper: if escalation probability drifts from 25% to 45% because the small model's confidence threshold was tuned on easier questions, blended cost rises even though no price changed, so the gateway should alert on \(p_{\mathrm{escalate}}\) itself.</p>
+<h3 id="where-the-frontend-stream-lies-to-you">Where the frontend stream lies to you</h3>
+<p>A <code>STATE_DELTA</code> applied after a missed event produces a plausible but wrong portfolio, and the user may approve a trade against stale numbers; version checks and snapshot fallback are safety features here. Tool-call argument deltas can expose secrets or other tenants' identifiers if the gateway forwards raw internals to the browser, so filtering belongs before the stream, not in UI code. Approval pauses that are implemented as hung HTTP requests die with proxies; the pause must be a persisted run state resumed by a separate decision post. Fallback across providers is safe for model generation and dangerous for side-effecting tools, where a retry can duplicate an order. Event retention without caps grows until replay storage crowds out the run store, while retention too short converts every long disconnect into a full restart. Ordering assumptions also bite: clients should fold events in arrival sequence per run and treat timestamps as informational, not as a sorting key.</p>
+<h3 id="gateway-and-stream-thresholds">Gateway and stream thresholds</h3>
+<ul>
+<li>If average delta size exceeds about half the snapshot size, then simplify to snapshots and spend the complexity budget elsewhere.</li>
+<li>If state informs an approval, then version every snapshot and delta, and force resync on mismatch before enabling the approve control.</li>
+<li>If escalation probability moves more than a few points week over week, then investigate routing thresholds before renegotiating model prices.</li>
+<li>If a run can outlive a browser session, then persist run state and event sequence server-side; the stream is a view, never the record.</li>
+<li>If a tool has side effects, then exclude it from automatic provider fallback unless it carries an idempotency key.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.ag-ui.com/concepts/events">AG-UI events documentation</a></li>
+<li><a href="https://docs.ag-ui.com/concepts/architecture">AG-UI core architecture documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Gateway = auth, routing, budgets, policy, fallback, audit; AG-UI = typed agent-to-frontend events.</li>
@@ -593,7 +626,7 @@ cost check before each model call: spent + est_next_call &lt;= min(request_budge
 <li>AWS Documentation, Amazon Bedrock AgentCore overview (Harness, Runtime, Gateway, MCP/A2A): https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html</li>
 </ul></article><nav class='pager'><a href='0342-mcp-a2a-composition-mcp-inside-an-a2a-agent-a2a-agent-as-mcp-tool-mcp-server-del.html'>&larr; MCP ↔ A2A composition: MCP inside an A2A agent, A2A agent as MCP tool, MCP server delegating via A2A</a><a class='next' href='0344-acp-anp-agent-skills-skill-md-and-agents-md-awareness.html'>ACP, ANP, Agent Skills (SKILL.md) and AGENTS.md awareness &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#snapshot-versus-delta-break-even-and-replay-cost'>Snapshot-versus-delta break-even, and replay cost</a><a class='toc-3' href='#a-financial-adviser-copilot-under-disconnects'>A financial-adviser copilot under disconnects</a><a class='toc-3' href='#where-the-frontend-stream-lies-to-you'>Where the frontend stream lies to you</a><a class='toc-3' href='#gateway-and-stream-thresholds'>Gateway and stream thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

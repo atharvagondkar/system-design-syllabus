@@ -4,6 +4,9 @@
 <title>MCP auth: OAuth 2.1, audience-bound tokens, CIMD, no token passthrough · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mcp-auth-oauth-2-1-audience-bound-tokens-cimd-no-token-passthrough">MCP auth: OAuth 2.1, audience-bound tokens, CIMD, no token passthrough</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>MCP auth: OAuth 2.1, audience-bound tokens, CIMD, no token passthrough</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,732 words · ~9 min read</div><article><h1 id="mcp-auth-oauth-2-1-audience-bound-tokens-cimd-no-token-passthrough">MCP auth: OAuth 2.1, audience-bound tokens, CIMD, no token passthrough</h1>
 <h2 id="definition">Definition</h2>
 <p>MCP authorisation for remote servers is built on OAuth 2.1: the MCP server acts as an OAuth resource server, the client obtains access tokens from an authorisation server, and tokens are audience-bound to the specific MCP server they were issued for. Client ID Metadata Documents (CIMD) let clients identify themselves via a hosted metadata document URL instead of pre-registration, and token passthrough — forwarding a token the client received for another service onward to downstream APIs — is prohibited. Together these rules prevent confused-deputy attacks across the agent tool chain.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">MCP client + PKCE  |     | authorization      |     | MCP server (aud-</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | server (CIMD)      | --&gt; | bound token)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | MCP client + PKCE  |     | authorization      |     | MCP server (aud-   |
 |                    | --&gt; | server (CIMD)      | --&gt; | bound token)       |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- token exchange downstream ----+</code></pre>
+         +---- token exchange downstream ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>An agent with twenty tool servers is a deputy holding twenty keys. If tokens are not bound to their intended server, a malicious or compromised server can replay a token meant for it against your email or payment API. Audience binding makes each key fit one lock. CIMD solves the registration bottleneck: thousands of MCP clients cannot pre-register with every authorisation server, so identity becomes a verifiable document the client hosts, like a business card with cryptographic accountability.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -572,6 +583,28 @@ CIMD: client_id = https://client.example/metadata.json (fetched + validated)</co
 <p><strong>Q: CIMD vs dynamic registration?</strong> A: CIMD gives accountable, host-verifiable client identity without pre-registration; anonymous registration is abuse-prone.</p>
 <p><strong>Q: Scope design for tools?</strong> A: Read/write split, per-domain scopes, step-up for destructive tools, short lifetimes.</p>
 <p><strong>Q: Token stolen — blast radius?</strong> A: One audience, limited scopes, short expiry; revocation and anomaly detection bound the rest.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="blast-radius-is-a-product-not-a-vibe">Blast radius is a product, not a vibe</h3>
+<p>Audience binding, scopes and lifetime multiply together to bound what a stolen token can do. A useful mental model for exposure \(E\) from one leaked credential is</p>
+<div class="math-display">\[E \;\propto\; (\text{audiences accepted}) \times (\text{actions in scope}) \times (\text{records reachable}) \times (\text{remaining lifetime})\]</div>
+<p>Audience validation collapses the first factor to one server; least-privilege scopes shrink the second; per-record authorisation shrinks the third; short expiry with refresh rotation shrinks the fourth. Token passthrough breaks the model entirely, because the downstream service sees a token minted for someone else, its audience check either fails or, worse, was never implemented, and audit trails attribute actions to the wrong party. Token exchange restores each factor per hop: the new token names the downstream audience, carries narrowed scopes, and preserves user identity for attribution. CIMD addresses a different term in the system, client identity: instead of anonymous dynamic registration, the <code>client_id</code> is an HTTPS URL whose metadata document the authorisation server fetches, validates, and can hold accountable by domain, with DCR deprecated in the 2026-07-28 revision but retained for compatibility.</p>
+<h3 id="an-hr-benefits-server-varying-lifetime">An HR benefits server, varying lifetime</h3>
+<p>Suppose a hypothetical HR benefits MCP server issues tokens with scopes for reading balances and, after step-up consent, changing elections. Validation cost is dominated by signature checking against cached keys: at \(\lambda=2{,}000\) requests per second with a \(0.05\) ms verification, that is \(\lambda \times 0.00005 = 0.1\) CPU-seconds per second, negligible, while fetching CIMD metadata per authorisation would be wasteful, so cache it with the document's own cache headers and refetch on mismatch. Now vary lifetime \(L\). With a \(L=60\)-minute access token, a token leaked at a random moment has an average of \(L/2=30\) minutes of usability; cutting lifetime to \(L=5\) minutes reduces average exposure to \(2.5\) minutes, a twelvefold reduction, at the cost of twelve times as many refreshes. If 50,000 employees' hosts refresh hourly, that is about 14 refreshes per second; at five-minute lifetimes it is roughly 167 per second, still trivial for an authorisation server, provided refresh rotation detects reuse. Sensitivity flips only when clients are intermittently connected, such as field devices offline for hours, where very short lifetimes convert security into lockouts and argue for sender-constrained tokens instead.</p>
+<h3 id="where-oauth-deployments-still-go-wrong">Where OAuth deployments still go wrong</h3>
+<p>Validating the signature but not <code>aud</code> is the canonical confused-deputy hole, and accepting several audiences quietly reopens it. The RFC 9207 <code>iss</code> response parameter matters when a client talks to multiple authorisation servers: without checking it, a code from a malicious issuer can be redeemed at the wrong place. CIMD introduces its own fetch surface, so metadata URLs need SSRF defences, redirect discipline, size limits, and verification that redirect URIs in the request match the document exactly. Scope design fails when one broad scope covers both reading a directory and exporting it, because consent screens then describe neither action honestly. Step-up flows can loop if the client requests the same insufficient scope repeatedly instead of escalating. Finally, authentication success is routinely mistaken for authorisation: the server must still check that this user may touch this record with this tool.</p>
+<h3 id="enforceable-rules">Enforceable rules</h3>
+<ul>
+<li>If <code>aud</code> does not exactly equal your server's canonical URI, then reject the token, however valid its signature and issuer look.</li>
+<li>If a downstream API is needed, then obtain a token for that audience by exchange or client credentials; never forward the inbound token.</li>
+<li>If a tool writes, deletes, or exports, then put it behind a distinct scope and step-up consent rather than widening the read scope.</li>
+<li>If token lifetime exceeds about 15 minutes for an internet-facing server, then justify it against refresh capacity and consider sender constraining.</li>
+<li>If client identity arrives via CIMD, then validate the fetched metadata, cache it boundedly, and bind credentials to the issuer that minted them.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization">MCP authorization specification, 2025-11-25</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc8707.html">RFC 8707, Resource Indicators for OAuth 2.0</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>OAuth 2.1 auth code + PKCE; MCP server is a resource server.</li>
@@ -587,7 +620,7 @@ CIMD: client_id = https://client.example/metadata.json (fetched + validated)</co
 <li>Model Context Protocol, Authorization specification (OAuth 2.1, CIMD, audience binding, no token passthrough; pre-2026-07-28 text, read with the 2026-07-28 release notes above): https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization</li>
 </ul></article><nav class='pager'><a href='0334-mcp-sampling-elicitation-and-roots-and-their-deprecation-path.html'>&larr; MCP sampling, elicitation and roots (and their deprecation path)</a><a class='next' href='0336-mcp-gateway-registry-and-tool-discovery-at-scale.html'>MCP gateway, registry and tool discovery at scale &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#blast-radius-is-a-product-not-a-vibe'>Blast radius is a product, not a vibe</a><a class='toc-3' href='#an-hr-benefits-server-varying-lifetime'>An HR benefits server, varying lifetime</a><a class='toc-3' href='#where-oauth-deployments-still-go-wrong'>Where OAuth deployments still go wrong</a><a class='toc-3' href='#enforceable-rules'>Enforceable rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

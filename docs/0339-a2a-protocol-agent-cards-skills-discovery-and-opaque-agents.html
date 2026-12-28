@@ -4,6 +4,9 @@
 <title>A2A protocol: Agent Cards, skills, discovery and opaque agents · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="a2a-protocol-agent-cards-skills-discovery-and-opaque-agents">A2A protocol: Agent Cards, skills, discovery and opaque agents</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>A2A protocol: Agent Cards, skills, discovery and opaque agents</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,713 words · ~9 min read</div><article><h1 id="a2a-protocol-agent-cards-skills-discovery-and-opaque-agents">A2A protocol: Agent Cards, skills, discovery and opaque agents</h1>
 <h2 id="definition">Definition</h2>
 <p>The Agent2Agent (A2A) protocol standardises communication between independent AI agents: a client agent discovers a remote agent via its Agent Card (a JSON document describing identity, endpoint, capabilities, skills, input/output modes, and auth requirements), then sends messages that create tasks the remote agent works on, returning messages and artefacts. Agents are opaque: clients interact through declared skills and task outcomes, not by inspecting the remote agent's internal tools, prompts, or state.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">client agent       |     | Agent Card         |     | remote opaque</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | discovery          | --&gt; | agent</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | client agent       |     | Agent Card         |     | remote opaque      |
 |                    | --&gt; | discovery          | --&gt; | agent              |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- task + artifacts ----+</code></pre>
+         +---- task + artifacts ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>MCP connects a model to tools; A2A connects an agent to another agent — a colleague, not a calculator. You do not reach inside a colleague's process; you brief them, they work (possibly for a long time, possibly asking clarifying questions), and they deliver a result. The Agent Card is their professional profile: what they do, how to reach them, what credentials they require, and what formats they accept.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -573,6 +584,28 @@ opacity: internal tools/prompts/state never exposed; contract = skills + tasks</
 <p><strong>Q: Remote agent needs clarification?</strong> A: Task enters input-required; client answers within the same context/task.</p>
 <p><strong>Q: Validate deliverables?</strong> A: Schema checks, artefact inspection, outcome evals; opacity means verify outputs, not process.</p>
 <p><strong>Q: Cost control across delegation?</strong> A: Budgets per task, usage metadata, quotas, timeouts, cancellation.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="discovery-is-a-matching-market">Discovery is a matching market</h3>
+<p>An Agent Card is an advertisement, and selecting from many cards is a ranking problem under uncertainty. Suppose a registry holds \(M\) agents, a client scores each against a task description, and the truly suitable agents are a small subset. As \(M\) grows, the chance that some unsuitable agent's skill text accidentally matches the query also grows, a multiple-comparisons effect: even a per-card false-match probability of 1% yields an expected \(0.01M\) false candidates, which at \(M=2{,}000\) is twenty plausible-looking wrong choices. Precision therefore depends on card quality, examples, tags, input and output modes, and registry vetting, not just embedding similarity. A simple expected-cost frame helps:</p>
+<div class="math-display">\[E[\text{cost}] = C_{\mathrm{delegate}} + P(\text{wrong agent})\,C_{\mathrm{redo}} + P(\text{clarification})\,C_{\mathrm{roundtrip}}\]</div>
+<p>Opacity raises \(C_{\mathrm{redo}}\) because the client cannot inspect internals to predict failure; it can only validate artefacts after the fact. That is the economic argument for signed cards, published evaluations, and skill descriptions that state limitations as plainly as capabilities. Version discipline matters too: A2A 1.0 clients send <code>A2A-Version: 1.0</code>, an empty version implies 0.3 behaviour, and a card that silently changes skills breaks delegations that pinned expectations to the old text.</p>
+<h3 id="choosing-a-legal-translation-agent">Choosing a legal-translation agent</h3>
+<p>Imagine a hypothetical firm delegating contract translation to external agents discovered through a registry. Three candidates declare translation skills, but their cards differ: one lists legal translation with document input modes and structured glossary output, one offers general translation with text-only modes, and one is cheaper with no stated data-handling policy. The client scores skill fit, mode compatibility, auth requirements and price. Suppose delegation costs USD 180, a wrong choice discovered at review costs USD 600 in rework and delay, and the generalist's estimated wrong-agent probability is 25% against the specialist's 5%. Expected costs are \(180 + 0.25(600) = 330\) versus, say, USD 240 plus \(0.05(600)=30\), totalling 270, so the specialist wins despite the higher sticker price. Sensitivity: if rework cost falls to USD 150 because a bilingual reviewer catches errors cheaply, the generalist's expected cost becomes about 218 and wins; if the contract is confidential and the cheap agent's data policy is unstated, no price compensates, because the loss term is not rework but disclosure. Card fields that look like metadata, modes and security schemes, are thus decision variables.</p>
+<h3 id="how-cards-mislead-without-lying">How cards mislead without lying</h3>
+<p>Skill examples drawn from easy cases inflate perceived competence on hard ones. A card may declare streaming and push capabilities that work in the vendor's demo region but not behind your firewall, so capability claims need environment-specific verification. Auth schemes listed on the card describe how to authenticate, not what the agent is authorised to do with your data once received; data minimisation remains the client's job. Extended Agent Cards, available after authentication, can reveal more detail, which creates a two-tier truth problem if the public card oversells what the extended card qualifies. Registry ranking can be gamed by keyword-stuffed descriptions, the agent equivalent of search spam, unless vetting includes behavioural evals. Finally, an agent that was excellent last quarter may have changed models or pricing; cards need versioning and clients need periodic re-evaluation, because discovery is a continuing relationship, not a one-time lookup.</p>
+<h3 id="delegation-rules">Delegation rules</h3>
+<ul>
+<li>If two agents' skill text matches equally, then decide on modes, auth, data policy and evaluated outcomes, not on description fluency.</li>
+<li>If expected rework cost exceeds the price gap between candidates, then choose the specialist even at a higher delegation fee.</li>
+<li>If a card omits data-handling or retention information, then treat the agent as unsuitable for sensitive context until that is clarified.</li>
+<li>If the registry grows beyond a few hundred agents, then invest in vetting, signed cards and published evals before trusting ranking scores.</li>
+<li>If a skill's declared modes cannot carry your inputs or required artefact format, then exclude the agent regardless of topical fit.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://a2a-protocol.org/dev/specification/">Agent2Agent protocol specification</a></li>
+<li><a href="https://a2a-protocol.org/v0.3.0/specification/">Agent2Agent protocol specification 0.3.0</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Agent Card: identity, endpoint, capabilities, skills, modes, auth — discovery contract.</li>
@@ -587,7 +620,7 @@ opacity: internal tools/prompts/state never exposed; contract = skills + tasks</
 <li>Agent2Agent Protocol Specification 0.3.0 (legacy method/state names, for migration contrast): https://a2a-protocol.org/v0.3.0/specification/</li>
 </ul></article><nav class='pager'><a href='0338-mcp-long-running-tasks-and-progress-cancellation-semantics.html'>&larr; MCP long-running tasks and progress/cancellation semantics</a><a class='next' href='0340-a2a-task-lifecycle-states-messages-vs-artifacts-contextid.html'>A2A task lifecycle: states, messages vs artifacts, contextId &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#discovery-is-a-matching-market'>Discovery is a matching market</a><a class='toc-3' href='#choosing-a-legal-translation-agent'>Choosing a legal-translation agent</a><a class='toc-3' href='#how-cards-mislead-without-lying'>How cards mislead without lying</a><a class='toc-3' href='#delegation-rules'>Delegation rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a><a class='toc-2' href='#primary-sources'>Primary sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
