@@ -4,6 +4,9 @@
 <title>Failover mechanics: detection, promotion, fencing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="failover-mechanics-detection-promotion-fencing">Failover mechanics: detection, promotion, fencing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Failover mechanics: detection, promotion, fencing</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 926 words · ~5 min read</div><article><h1 id="failover-mechanics-detection-promotion-fencing">Failover mechanics: detection, promotion, fencing</h1>
 <h2 id="definition">Definition</h2>
 <p>Failover is the controlled transfer of a primary role — database writer, leader, region endpoint — to a standby after failure or planned maintenance. Its mechanics separate into detection (deciding the primary is truly gone), promotion (making a standby authoritative), and fencing (ensuring the old primary cannot continue acting). Most failover disasters come not from slow promotion but from ambiguous detection and absent fencing, where two primaries accept writes simultaneously and the system must later reconcile divergent histories, a far worse outcome than brief unavailability.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Declaring a leader dead is a judgement call under uncertainty: a silent primary may be crashed, partitioned, or merely slow, and each guess has a price. Promote too eagerly and you get split-brain; wait too long and downtime stretches. Fencing is the seatbelt for the eager case — even if the old primary wakes up believing it still leads, revoked credentials, storage locks, or epoch checks stop it from doing damage. Good failover design assumes detection will sometimes be wrong and makes being wrong survivable.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Primary] --heartbeat--&gt; [Detector / quorum] --promote--&gt; [Standby]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Primary] --heartbeat</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Detector / quorum] --promote</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Standby]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">fence old primary first</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">clients reconnect</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">(prevent split-brain writes)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Primary] --heartbeat--&gt; [Detector / quorum] --promote--&gt; [Standby]
     ^                            | fence old primary first
-    +---- clients reconnect -----+  (prevent split-brain writes)</code></pre>
+    +---- clients reconnect -----+  (prevent split-brain writes)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Detection uses heartbeats with timeouts, health checks from multiple vantage points, and quorum: a majority of witnesses agreeing the primary is unreachable is stronger evidence than one observer's silence. Timeout choice trades false positives against RTO; failure detectors in practice use phi-accrual or adaptive thresholds rather than fixed counts. Leases bound leadership in time: a primary must renew its lease to keep writing, so a partitioned primary's authority expires on its own even if nobody can reach it to tell it so.</p>
 <p>Promotion picks the most up-to-date standby (highest log position), replays remaining WAL, increments an epoch or term number, and updates routing — DNS, a proxy, a config service, or client discovery — to point at the new primary. Epochs make stale leaders detectable: every write carries the epoch, and storage or replicas reject writes from older epochs.</p>
@@ -570,6 +593,20 @@ lease: leader may write only while now &lt; lease_expiry (with clock-skew margin
 <p><strong>Q2. How do leases help?</strong> Leadership expires unless renewed, so an isolated primary stops writing by itself within the lease term plus clock-skew margin, without needing to be reached.</p>
 <p><strong>Q3. What determines RTO?</strong> Detection timeout, promotion work such as WAL replay, and client redirection through DNS/proxy/pool refresh — the last is often the longest tail.</p>
 <p><strong>Q4. How do you test failover safely?</strong> Regular planned failovers for maintenance, game days killing primaries in production-like conditions, and verifying clients reconnect and epochs reject stale writes.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Failure detection is a hypothesis test with asymmetric costs, and phi-accrual detectors make the trade explicit. Heartbeats arrive with mean interval \(\mu\) and standard deviation \(\sigma\); when silence lasts \(t\), the detector estimates the probability that a live node's heartbeat would be delayed at least that long, and reports \(\phi = -\log_{10}(P_{later})\). Thresholding \(\phi\) adapts to jitter: a link with stable 1-second heartbeats triggers suspicion quickly, while a lossy WAN link earns more patience automatically. The fundamental limit remains: no detector distinguishes a crashed primary from a partitioned one, because both present as silence. Quorum changes the question from "is it dead?" to "can a majority agree on a successor?", which is answerable. With \(2f+1\) witnesses, \(f\) can be unreachable while a majority still forms, and two disjoint majorities cannot both exist, which is the actual split-brain prevention mechanism.</p>
+<div class="math-display">\[\phi(t) = -\log_{10} P(\text{heartbeat delay} &gt; t), \qquad
+quorum = f+1 \text{ of } 2f+1, \qquad
+RTO = T_{detect} + T_{promote} + T_{redirect}\]</div>
+<p>Leases add a time-based fence: if a leader holds a lease of length \(L\) and clock skew is bounded by \(\epsilon\), a successor must wait until \(L + \epsilon\) after the last renewal before safely assuming leadership, unless storage checks epochs. Shortening \(L\) speeds failover but increases renewal traffic and false expiry under pauses; a garbage-collection pause longer than \(L\) makes a healthy leader lose authority, which is safe only if epoch fencing rejects its subsequent writes. Promotion choice also has arithmetic: picking a standby lagging by \(B\) bytes of WAL adds replay time \(B / replay\ rate\) to RTO, or discards those transactions if promoted without replay.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a database cluster uses 2-second heartbeats, declares suspicion after 10 seconds of silence, confirms with a three-witness quorum in 3 seconds, promotes a standby lagging 240 MB of WAL replaying at 80 MB/s (3 seconds), and clients redirect through a proxy in 4 seconds. RTO is about \(10+3+3+4 = 20\) seconds. Sensitivity: halving heartbeat interval to 1 second and suspicion threshold to 5 seconds cuts detection to about 5 seconds and RTO to 15, but a single 6-second GC pause now triggers a needless failover. If WAL lag doubles to 480 MB because the standby was busy with backups, replay adds 6 seconds and RTO becomes 23; if lag grows to 4 GB, replay alone is 50 seconds and dominates everything else, arguing for lag-based promotion eligibility rather than faster heartbeats.</p>
+<p>More edge cases: a primary that is alive but its disk is full, accepting connections and failing writes, so liveness checks pass while the service is down; fencing that revokes credentials but leaves long-lived connections authenticated; a witness placed in the same failure domain as the primary, so quorum fails exactly when needed; failover during a deploy, when the standby runs different schema versions; and automated failback flapping between two nodes each believing the other is faulty. Time itself is a dependency: NTP steps can expire leases early or extend them. Finally, clients that cache the primary's address in a connection pool with no maximum lifetime can pin traffic to a fenced node indefinitely, turning correct server-side failover into a client-side outage.</p>
+<p>Decision rules: if writes must never diverge, then require quorum plus epoch fencing before promotion, because detection alone cannot prove death. If RTO budget is under a minute, then shorten detection but keep fencing, because false positives become likely and must be harmless. If standby lag exceeds a threshold, then exclude it from promotion or accept and announce data loss, because silent RPO violation is worse than longer RTO. If clock skew cannot be bounded, then prefer epoch checks over pure leases, because time-based authority rests on the skew assumption. If clients cannot rediscover endpoints quickly, then put a proxy in front, because redirect time will otherwise dominate RTO.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/high-availability.html">PostgreSQL high availability documentation</a></li>
+<li><a href="https://etcd.io/docs/v3.5/learning/api_guarantees/">etcd API guarantees</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Failover = detection + promotion + fencing; fencing bounds wrong detection.</li>
@@ -579,7 +616,7 @@ lease: leader may write only while now &lt; lease_expiry (with clock-skew margin
 <li>Split-brain with divergent writes is worse than brief downtime.</li>
 </ul></article><nav class='pager'><a href='0198-redundancy-patterns-active-active-vs-active-passive.html'>&larr; Redundancy patterns: active-active vs active-passive</a><a class='next' href='0200-graceful-degradation-and-feature-shedding.html'>Graceful degradation and feature shedding &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

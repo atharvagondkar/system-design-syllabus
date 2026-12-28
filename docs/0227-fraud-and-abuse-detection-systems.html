@@ -4,6 +4,9 @@
 <title>Fraud and abuse detection systems · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="fraud-and-abuse-detection-systems">Fraud and abuse detection systems</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>Fraud and abuse detection systems</span></nav><div class='page-meta'>11 · Security &amp; privacy · 894 words · ~4 min read</div><article><h1 id="fraud-and-abuse-detection-systems">Fraud and abuse detection systems</h1>
 <h2 id="definition">Definition</h2>
 <p>Fraud and abuse detection systems identify malicious or policy-violating behaviour — payment fraud, account takeover, fake accounts, spam, promo abuse, scraping — in time to block, challenge, or review it. Architecture combines real-time scoring on the transaction path, using rules and machine-learning models over behavioural and device signals, with offline analysis that discovers new patterns and retrains models. The governing trade-off is precision against recall under adversarial adaptation: every false positive insults a good customer, every false negative costs money, and attackers probe defences to learn their thresholds.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Fraud detection is a classifier operating against opponents who read its outputs. Block too visibly and attackers learn exactly which signal betrayed them; score silently and step up friction selectively, and they learn less. Base rates dominate the maths: when fraud is 0.1% of transactions, even a 99%-accurate detector flags mostly innocents, so thresholds, review queues, and customer-friction budgets are product decisions, not just model metrics.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Transaction] --&gt; [Signals + ML score] --&gt; [Allow/challenge/block]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Transaction]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Signals + ML score]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Allow/challenge/block]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">labels: chargebacks (delayed)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Transaction] --&gt; [Signals + ML score] --&gt; [Allow/challenge/block]
                         ^  labels: chargebacks (delayed)
-                        +------------------------------------------+</code></pre>
+                        +------------------------------------------+</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Signals layer from cheap to rich: velocity checks (accounts, cards, devices, IPs per time window), device fingerprinting and reputation, behavioural biometrics, network/graph features (shared devices, cards, addresses across accounts), and transaction context (amount, merchant, geography, time). Rules encode known attacks with instant deployability; ML models (gradient-boosted trees classically, graph and sequence models increasingly) score nuanced risk. Decisions tier by score: allow, challenge (MFA, CAPTCHA, verification), manual review, block — with the challenge tier absorbing uncertainty instead of binary errors.</p>
 <pre><code>base-rate maths: fraud 0.1%, detector 99% sensitive &amp; specific
@@ -572,6 +589,18 @@ feedback loop: chargebacks/labels arrive days–weeks later; label delay shapes 
 <p><strong>Q2. Rules or ML?</strong> Both: rules for known attacks with instant control, ML for nuanced scoring, graph features for rings — layered with shared signals.</p>
 <p><strong>Q3. How do you handle label delay?</strong> Train on matured labels, use proxy signals for recent data, monitor drift, and validate challengers in shadow before promotion.</p>
 <p><strong>Q4. What should a blocked attacker learn?</strong> As little as possible: generic responses and selective friction deny them a clean oracle for probing thresholds.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Thresholds from costs, not scores.</strong> A fraud score is useful only through the decision it triggers, and the optimal threshold falls out of a cost matrix. Let \(p\) be the calibrated probability a transaction is fraudulent, \(L\) the loss if fraud succeeds, \(F\) the cost of blocking a legitimate customer (lost margin, support, churn), and \(c\) the cost of a challenge. Allowing costs \(pL\) in expectation; blocking costs \((1-p)F\); block when \(pL &gt; (1-p)F\), i.e. when:</p>
+<div class="math-display">\[p &gt; p^{*} = \frac{F}{L + F}\]</div>
+<p>If $L = $400$ (chargeback plus goods plus fees) and $F = $25\(, then\)p^{*} \approx 5.9\%$ — far below the intuitive "more likely than not", because losses are asymmetric. A challenge tier inserts a third option costing roughly $c$ plus residual fraud that passes it, which dominates in a middle band of $p$ whose width grows as challenges get cheaper and more discriminating. Calibration is the hidden requirement: if the model's "0.1" actually means 2% fraud, every threshold derived from it is wrong by 5x, so reliability diagrams matter as much as AUC. Review queues obey queueing arithmetic too: if flagged volume $\lambda\(exceeds analyst capacity\)\mu$, the queue grows without bound and effective decision latency becomes "never", which silently converts review into allow; prioritising by expected loss $pL$ rather than arrival order keeps the marginal reviewed case worth more than its handling cost.</p>
+<p><strong>Second example (hypothetical).</strong> A hypothetical marketplace selling gift cards processes 300,000 orders daily with 0.4% fraud — 1,200 fraudulent orders — averaging $180 loss each, about $216,000 daily exposure. A model flags the riskiest 2% (6,000 orders) capturing 85% of fraud (1,020 orders); precision is 17%, so blocking all flags would insult about 4,980 good customers daily. Tiering instead: block the top 0.3% (900 orders, mostly fraud), challenge the next 1.7% (5,100 orders) with verification that 90% of good users pass and 85% of fraud abandons, allow the rest. Expected fraud loss falls to roughly the uncaught 15% plus challenge leakage, about $35,000–$45,000 daily, with good-user hard blocks in the low hundreds. Sensitivity check: doubling fraud rate to 0.8% during a holiday attack doubles \(L\)-weighted exposure and, per the threshold formula, should lower \(p^{*}\) and widen the challenge band; halving challenge pass discrimination (fraud abandonment 85% to 40%) roughly triples leakage through the middle tier, showing challenge quality, not model AUC, is the binding term.</p>
+<p><strong>Edge cases beyond the usual list.</strong> First-party ("friendly") fraud — genuine customers disputing genuine purchases — poisons labels because the transaction signals look legitimate. Synthetic identities are aged for months with clean behaviour before busting out, defeating velocity rules tuned for smash-and-grab. Label leakage creeps in when features accidentally encode post-transaction information, inflating offline metrics that collapse in production. Selective labels mean blocked transactions never reveal whether they were fraud, so training data systematically lacks the hardest examples. Attackers probe with small transactions to map thresholds, then strike just below them; randomised or amount-dependent thresholds blunt the oracle. Account-farming for promo abuse may involve no payment fraud at all, so payment-centric signals miss it entirely.</p>
+<p><strong>Decision rules.</strong> If loss and false-block costs are known, then set thresholds from \(p^{*} = F/(L+F)\) with calibrated scores, because round-number score cutoffs ignore asymmetry. If flagged volume exceeds review capacity, then prioritise by expected loss and add a challenge tier, because an unbounded queue is an allow-all policy in disguise. If labels arrive weeks late, then train on matured cohorts and monitor drift on proxy signals, because recent data is systematically mislabelled as clean. If attackers can observe block reasons, then return generic responses, because specific reasons are free training data for the adversary.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.stripe.com/radar/transaction-risk-prevention?locale=en-GB">Stripe Radar: transaction risk prevention</a></li>
+<li><a href="https://owasp.org/www-project-automated-threats-to-web-applications/">OWASP Automated Threats to Web Applications</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Signals: velocity, device, behaviour, graph links, transaction context.</li>
@@ -581,7 +610,7 @@ feedback loop: chargebacks/labels arrive days–weeks later; label delay shapes 
 <li>Track fraud loss, false positives, challenge pass rate together.</li>
 </ul></article><nav class='pager'><a href='0226-ddos-mitigation-layers.html'>&larr; DDoS mitigation layers</a><a class='next' href='0228-pii-handling-data-minimisation-compliance-gdpr-dpdp.html'>PII handling, data minimisation, compliance (GDPR/DPDP) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

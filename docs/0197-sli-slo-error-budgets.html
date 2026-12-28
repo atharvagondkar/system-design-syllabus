@@ -4,6 +4,9 @@
 <title>SLI/SLO/error budgets · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="sli-slo-error-budgets">SLI/SLO/error budgets</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>SLI/SLO/error budgets</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,609 words · ~8 min read</div><article><h1 id="sli-slo-error-budgets">SLI/SLO/error budgets</h1>
 <h2 id="definition">Definition</h2>
 <p>An SLI (service level indicator) is a measured ratio of good events to total events, such as successful requests over all requests or requests faster than a threshold over all requests. An SLO (service level objective) is the target for that ratio over a window, for example 99.9% of requests succeed over 30 days. The error budget is the allowed failure implied by the SLO — the remaining 0.1% — treated as a spendable resource that governs release velocity, reliability work, and alerting. Together they convert 'is the service reliable enough?' from an argument into arithmetic.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Perfection is not a target, it is a budget of zero, and a zero budget means never shipping anything. Error budgets make the trade explicit: if users cannot distinguish 99.95% from 100%, the gap is permission to move fast, and when the budget is spent, reliability work outranks features until it refills. The budget is shared between the team that ships changes and the team that gets paged, which is precisely why it settles arguments that opinions cannot.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Good events / total events] = SLI  vs  SLO target (e.g. 99.9%/30d)
-Error budget = 1 - SLO  --&gt;  burn rate  --&gt;  alert / freeze / ship</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Good events / total events] = SLI vs SLO target (e.g. 99.9%/30d)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Error budget = 1 - SLO</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">burn rate</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">alert / freeze / ship</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Good events / total events] = SLI  vs  SLO target (e.g. 99.9%/30d)
+Error budget = 1 - SLO  --&gt;  burn rate  --&gt;  alert / freeze / ship</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Choose SLIs from the user's seat: availability (non-5xx responses), latency (fraction under, say, 300 ms), correctness or freshness where relevant. Ratios of events beat averages because they compose and because a mean latency hides the tail users actually feel. Windows are typically rolling 30 days; budgets refill as old failures age out.</p>
 <pre><code>error_budget = 1 − SLO            99.9% → 0.1% of events may fail
@@ -570,6 +587,20 @@ time_to_exhaustion = budget_remaining / current_burn (events or hours)</code></p
 <p><strong>Q2. What is burn rate and why alert on it?</strong> Observed error rate divided by budgeted rate; it pages proportionally to how fast the budget dies, catching outages fast and slow leaks eventually, without noise pages.</p>
 <p><strong>Q3. What happens when the budget is exhausted?</strong> Pre-agreed policy: feature freeze or heightened launch review, reliability work prioritised, until rolling-window recovery restores budget.</p>
 <p><strong>Q4. SLI vs SLO vs SLA?</strong> SLI is the measurement, SLO the internal target, SLA the contractual promise with penalties — set SLO stricter than SLA for margin.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>An error budget is a rate allowance, and burn-rate alerting is really a statement about time to exhaustion. If the SLO permits error fraction \(b = 1 - SLO\) over window \(W\), and the current error fraction is \(e\), burn rate is \(e/b\) and the budget lasts \(W \cdot b/e\) at that pace, assuming traffic is uniform. Traffic is rarely uniform, which is why event-based budgets behave differently from time-based ones: an outage at 03:00 with one-tenth the traffic spends one-tenth the event budget of the same outage at noon, even though both last an hour. Composite SLOs multiply: a journey depending serially on components with availabilities \(a_i\) cannot exceed \(\prod a_i\) unless fallbacks break the chain, so an SLO must be allocated across dependencies like a budget, not wished into existence. Latency SLOs need the same care: requiring 95% of requests under 300 ms permits the slowest 5% to be arbitrarily bad, so pairing a p95 threshold with a p99 threshold bounds both the body and the tail.</p>
+<div class="math-display">\[burn = \frac{e}{1-SLO}, \qquad
+T_{exhaust} = \frac{budget\ remaining}{e \cdot \lambda}, \qquad
+A_{journey} \le \prod_i a_i\]</div>
+<p>Statistical noise sets a floor on useful alerting windows. With \(N\) events in a window and true error rate \(e\), observed errors fluctuate with standard deviation about \(\sqrt{N e (1-e)}\), so a low-traffic service cannot distinguish 0.1% from 0.2% errors over an hour; multi-window alerts and minimum-traffic guards exist to keep Poisson noise from paging humans. Rolling windows also create a cliff: a large incident ages out of a 30-day window all at once, restoring budget suddenly rather than gradually, which policy should anticipate.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a checkout service handles 40 million requests per 30 days with a 99.95% SLO, giving a budget of 20,000 failed requests. A payment-provider degradation causes 0.4% errors at a peak rate of 900 requests/s. Burn rate is \(0.004/0.0005 = 8\), and failures accumulate at 3.6/s, exhausting the whole budget in about 5,556 seconds, roughly 93 minutes. Sensitivity: if the SLO were tightened to 99.99%, budget falls to 4,000 and the same incident exhausts it in about 19 minutes, while burn rate jumps to 40 — the incident did not change, only the promise did. If traffic halved overnight to 450/s at the same error fraction, exhaustion takes about 186 minutes, showing why event-based budgets forgive off-peak failures that time-based downtime accounting would punish equally.</p>
+<p>Further edge cases: synthetic health checks counted as good events, diluting real user failures; retries inflating the denominator so a struggling service looks healthier the more it retries; partial failures where requests succeed but return stale or wrong data, invisible to availability SLIs; a single large customer dominating traffic so the aggregate SLI hides everyone else's outage; and planned load tests deliberately spending budget. Freshness SLOs for pipelines have a similar trap: measuring lag at the consumer hides data that never arrived. SLOs for rare but critical journeys, such as password reset, may have too few events for ratios and need synthetic probes plus per-event review instead.</p>
+<p>Decision rules: if a dependency's SLO is looser than your target, then add redundancy, caching, or degradation before promising the tighter number, because multiplication caps you. If traffic is strongly diurnal, then prefer event-based budgets, because user impact scales with requests, not clock time. If burn rate exceeds about 10 sustained over an hour, then page, because exhaustion is measured in hours; if burn is near 1, then ticket, because the fix is engineering, not heroics. If event volume is low, then lengthen windows or use synthetic SLIs, because ratio noise will otherwise dominate. If budget is healthy but a launch is irreversible, then still canary it, because budget measures past permission, not future safety.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/sre-book/service-level-objectives/">Google SRE Book: service level objectives</a></li>
+<li><a href="https://sre.google/workbook/alerting-on-slos/">Google SRE Workbook: alerting on SLOs</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>SLI = good events / total events, measured at the user edge.</li>
@@ -579,7 +610,7 @@ time_to_exhaustion = budget_remaining / current_burn (events or hours)</code></p
 <li>Your SLO cannot exceed dependency SLOs without redundancy or degradation.</li>
 </ul></article><nav class='pager'><a href='0018-handling-follow-up-twists-and-changing-requirements.html'>&larr; Handling follow-up twists and changing requirements</a><a class='next' href='0198-redundancy-patterns-active-active-vs-active-passive.html'>Redundancy patterns: active-active vs active-passive &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

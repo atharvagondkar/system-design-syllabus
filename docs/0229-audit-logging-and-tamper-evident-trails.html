@@ -4,6 +4,9 @@
 <title>Audit logging and tamper-evident trails · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="audit-logging-and-tamper-evident-trails">Audit logging and tamper-evident trails</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>Audit logging and tamper-evident trails</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,891 words · ~9 min read</div><article><h1 id="audit-logging-and-tamper-evident-trails">Audit logging and tamper-evident trails</h1>
 <h2 id="definition">Definition</h2>
 <p>An audit log is a durable, append-only record of security-relevant actions: who (authenticated principal, service identity, or API key), did what (verb and resource), when (trusted timestamp), from where (IP, device, session), with what result, and ideally the before/after state or a reference to it. It differs from debug/application logs, which are high-volume, sampled, and disposable. A tamper-evident trail adds cryptographic evidence that records were not altered, deleted, or reordered after the fact, without necessarily making alteration impossible. WORM (write once, read many) storage, object-lock retention, and separate administrative domains make alteration hard; hashing makes it detectable.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Think of a bank ledger crossed with a sealed evidence bag. Ordinary logs answer 'why did the request fail?'; audit logs answer 'who exported the customer table at 02:13, and can we prove nobody edited that answer later?' The adversary in scope includes a malicious insider or a compromised application credential, so the writer of an event must not also hold delete rights over its history. Separation of duties is the core intuition: the application may append, auditors may read, and nobody in the normal path may rewrite.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Events] --&gt; [Append-only log: hash-chained] --&gt; [Anchor: KMS signature]
-                  tamper-evident: alter/delete/reorder breaks chain</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Events]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Append-only log: hash-chained]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Anchor: KMS signature]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">tamper-evident: alter/delete/reorder breaks chain</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Events] --&gt; [Append-only log: hash-chained] --&gt; [Anchor: KMS signature]
+                  tamper-evident: alter/delete/reorder breaks chain</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Emit events at the authorisation decision point, not only in the UI, and capture denied attempts as well as successes. A useful schema is fixed and versioned: <code>event_id, ts, actor_id, actor_type, tenant_id, action, resource_type, resource_id, outcome, source_ip, session_id, request_id, before_hash, after_hash, reason</code>. Avoid storing secrets, full payloads, or unnecessary PII; store hashes or field-level diffs of sensitive values.</p>
 <p>Tamper evidence usually uses a hash chain per stream (per tenant or per shard, to avoid a global serialisation point):</p>
@@ -572,6 +589,18 @@ H_n = SHA256(H_{n-1} || canonical(event_n) || n)</code></pre>
 <p><strong>Q: An attacker compromises the app server. What survives?</strong> A: Events already relayed to a separate account with object-lock and anchored heads cannot be rewritten undetectably. The exposure is the unrelayed tail, so minimise relay lag, alert on it, and fail closed for privileged actions.</p>
 <p><strong>Q: How do you prove a specific event existed at a given time?</strong> A: Show the event, its position in the chain or Merkle inclusion proof, and the signed anchor covering it with its timestamp. That proves existence no later than the anchor time, subject to clock trust.</p>
 <p><strong>Q: What do you do when verification fails?</strong> A: Treat it as a security incident: freeze retention/deletion, preserve the suspect segment and anchors, identify the first divergent sequence number, and scope which actions after that point cannot be trusted.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Derivation: anchoring interval bounds the rewrite window.</strong> Let a stream accept events at rate \(\lambda\) events/s and anchor its head every \(T\) seconds. An attacker who can rewrite unanchored storage can undetectably replace at most the events since the last externally signed anchor, because any change to an anchored prefix changes \(H_n\) and fails against the signed head. The expected exposed tail, assuming compromise uniformly within an interval, is half the interval's events:</p>
+<div class="math-display">\[E[\text{exposed}] = \frac{\lambda T}{2}, \qquad \text{worst case} = \lambda T\]</div>
+<p>Verification cost is the other side of the trade. Recomputing a chain segment of \(N\) events costs \(N\) hashes; with Merkle batching, proving one event costs \(\lceil \log_2 N \rceil\) hashes, so batch size trades proof size against anchor frequency. Hashing throughput is rarely binding: SHA-256 at even a conservative 200 MB/s per core over 700-byte events sustains roughly 285,000 events/s/core, far above typical per-stream rates once sharded. The binding constraints are instead fsync/append latency on the outbox relay and KMS signing quotas if \(T\) is made very small across many streams. Total signatures per day scale as streams \(\times 86400/T\), so halving \(T\) doubles signing calls while only halving expected exposure — diminishing returns once \(T\) is below your detection-and-response time.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a fintech ledger audit stream (separate from the SaaS example above) records 3 million privileged actions/day across 32 streams, about 1.09 events/s/stream average but 40 events/s/stream at peak. Anchoring every 60 s gives worst-case exposed tail \(40 \times 60 = 2{,}400\) events/stream at peak, expected 1,200. Signatures: \(32 \times 1{,}440 = 46{,}080\)/day. Sensitivity: if peak rate doubles to 80 events/s, worst-case exposure doubles to 4,800 events while signature count is unchanged — exposure scales with \(\lambda\), not with signing cost. If instead \(T\) halves to 30 s, exposure halves to 1,200 worst case but signatures double to 92,160/day. If event size doubles to 1.4 KB, storage doubles but neither exposure nor proof size changes, because hashes are fixed-size. So tune \(T\) for exposure, shard count for throughput, and retention/compression for storage independently.</p>
+<p><strong>Edge cases beyond the basics.</strong> (1) <em>Forked chains after failover:</em> two relays appending to the same stream during a partition create divergent heads; sequence allocation must be single-writer per stream or forks must be detectable and reconcilable, never silently merged. (2) <em>Clock rollback:</em> an NTP correction moving event time backwards breaks naive time-ordered queries; order by sequence number, treat timestamps as metadata. (3) <em>Schema evolution:</em> adding a field changes canonical bytes; version the canonicalisation and verify old segments under their original version forever. (4) <em>Crypto-shredding conflict:</em> GDPR/DPDP erasure of a subject inside an immutable chain requires per-subject encryption keys destroyed on erasure, or storing only hashes of personal fields, otherwise immutability and erasure collide. (5) <em>Anchor key compromise:</em> a stolen signing key lets an attacker anchor a forged chain going forward; keep keys in HSM/KMS with separate admin domain and publish anchors to a second account so history before compromise stays verifiable. (6) <em>Backpressure amnesia:</em> spool files filling during a sink outage silently drop oldest events unless spool-full is fail-closed and alarmed.</p>
+<p><strong>Decision rules.</strong> If an action grants privilege, exports data, or deletes records, then fail closed when audit append is unavailable, because an unaudited privileged action is worse than a delayed one. If actions are high-volume reads, then fail open with local spooling plus lag alerts, because blocking reads creates a denial-of-service lever. If one tenant exceeds roughly a third of a stream's throughput, then give it a dedicated stream, because its burst otherwise defines everyone else's anchor exposure. If regulators or customers must verify without trusting you, then use Merkle transparency-style proofs with externally published roots, because a private hash chain only convinces parties who trust your anchor store. If retention exceeds the lifetime of your hash algorithm's safety margin, then plan re-anchoring with a stronger hash before the old one weakens, because verification must outlive the cryptography.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc6962">RFC 6962: Certificate Transparency</a></li>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html">Amazon S3 Object Lock</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Schema: actor, action, resource, outcome, time, source, request/session ID, before/after hash — no secrets.</li>
@@ -581,7 +610,7 @@ H_n = SHA256(H_{n-1} || canonical(event_n) || n)</code></pre>
 <li>Audit denials and reads/exports, not just successful writes; alert on ingest lag and sequence gaps.</li>
 </ul></article><nav class='pager'><a href='0228-pii-handling-data-minimisation-compliance-gdpr-dpdp.html'>&larr; PII handling, data minimisation, compliance (GDPR/DPDP)</a><a class='next' href='0230-input-validation-injection-and-ssrf-defences.html'>Input validation, injection and SSRF defences &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

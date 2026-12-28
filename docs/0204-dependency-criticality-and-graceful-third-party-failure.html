@@ -4,6 +4,9 @@
 <title>Dependency criticality and graceful third-party failure · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="dependency-criticality-and-graceful-third-party-failure">Dependency criticality and graceful third-party failure</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Dependency criticality and graceful third-party failure</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,622 words · ~8 min read</div><article><h1 id="dependency-criticality-and-graceful-third-party-failure">Dependency criticality and graceful third-party failure</h1>
 <h2 id="definition">Definition</h2>
 <p>Dependency criticality analysis classifies every external system a service relies on — databases, payment providers, auth, maps, email, third-party APIs — by what happens to user journeys when it fails, slows, or returns wrong data. Graceful third-party failure means designing so a dependency's outage degrades the product proportionally rather than totally: core journeys survive on fallbacks, queues, or cached data while dependent features pause. The premise is that dependencies fail on their schedule, not yours, and their SLO is a ceiling on yours unless the architecture decouples you from it.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Your availability is the product of your dependencies' availabilities along any synchronous path: five 99.9% dependencies in series give roughly 99.5%, before your own code fails at all. The design question for each dependency is therefore not 'is it reliable?' but 'what do users experience during its worst hour?' If the honest answer is 'our homepage errors because the recommendations vendor is down', the vendor has been promoted, accidentally, to a core system.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Your service] --sync call--&gt; [Third-party dependency]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Your service] --sync call</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Third-party dependency]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">timeout budget, cache, fallback, alternate provider</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">composite availability = product of dependencies</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Your service] --sync call--&gt; [Third-party dependency]
       |  timeout budget, cache, fallback, alternate provider
-      +-- composite availability = product of dependencies</code></pre>
+      +-- composite availability = product of dependencies</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Map dependencies per user journey and tier them: critical (checkout cannot complete without payments), important (search works without personalisation), optional (social sharing widgets). For each, define failure behaviour: timeout budget, circuit breaker, fallback (cache, static, queued retry, alternate provider), and user-visible messaging. Synchronous calls are the risk multiplier; converting to asynchronous patterns — accept the order, queue the email, reconcile the payment webhook later — removes dependencies from the user's critical path entirely.</p>
 <pre><code>composite_availability = Π dependency_availability (series path)
@@ -571,6 +588,21 @@ timeout budget: Σ dependency timeouts &lt; user-facing deadline</code></pre>
 <p><strong>Q2. Why does series availability matter?</strong> Availabilities multiply along synchronous paths, so several good dependencies compose into a mediocre system unless fallbacks or async patterns break the chain.</p>
 <p><strong>Q3. When is multi-provider worth it?</strong> For critical dependencies where outage cost exceeds duplicate integration and reconciliation, and only with tested failover.</p>
 <p><strong>Q4. What do you monitor per dependency?</strong> Latency percentiles, error rate, timeout and breaker state, quota headroom, and credential/cert expiry.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Dependency analysis starts with series and parallel availability, then asks what breaks the multiplication. For synchronous dependencies with availabilities \(a_i\), journey availability is at most \(\prod a_i\); adding a fallback that succeeds with probability \(f\) when the primary fails changes that dependency's effective availability to \(a + (1-a)f\), which is why a mediocre fallback is so powerful: with \(a=0.999\) and \(f=0.9\), effective availability becomes 0.9999, buying a nine. Latency composes the same way: sequential calls add their distributions, so p99 of the sum is not the sum of p99s but grows with each hop, while parallel calls take the maximum, making the slowest of many dependencies the latency setter. Timeout allocation follows: given user deadline \(T\), each dependency gets a slice, and slices must sum below \(T\) with margin for retries, or the deadline is fiction. Quota is a hidden dependency: if a vendor allows \(Q\) requests per minute and your peak needs more, effective availability at peak is capped at \(Q/\lambda\) regardless of their uptime.</p>
+<div class="math-display">\[A_{journey} \le \prod_i a_i, \qquad
+a_{eff} = a + (1-a)f, \qquad
+\sum_i timeout_i + margin \le T, \qquad
+A_{peak} \le \frac{Q}{\lambda_{peak}}\]</div>
+<p>Correlation defeats naive multiplication in both directions: dependencies sharing a cloud region, identity provider, or DNS fail together, so parallel redundancy across them buys less than \(1-(1-a)^2\) suggests, while series estimates assuming independence may understate joint outage probability. Mapping shared substrates is therefore part of criticality analysis, not an afterthought. Wrong-data failures break the model entirely: a dependency returning stale prices with 200 OK has perfect availability and negative value, so correctness checks, sanity bounds, and reconciliation belong in the fallback design.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a travel checkout depends synchronously on payments at 99.95%, fraud screening at 99.9%, and currency conversion at 99.9%, giving series availability about \(0.9995 \times 0.999 \times 0.999 \approx 99.75\%\), roughly 108 minutes of failure per month. Caching exchange rates with a fallback succeeding 95% of the time lifts conversion's effective availability to \(0.999 + 0.001 \times 0.95 = 0.99995\), and journey availability to about 99.845%. Making fraud screening asynchronous for low-risk orders, with post-hoc review, removes it from the series product for most traffic, approaching the payment-only 99.95%. Sensitivity: if payment availability halves its error rate improvement in reverse — dropping to 99.9% — it becomes the binding constraint and no fallback elsewhere recovers the journey; investment must go to a second processor. If fallback success \(f\) drops to 0.5 because the cache is cold during the vendor's outage, the conversion gain halves, showing fallback readiness, not existence, is the variable.</p>
+<p>More edge cases: dependency deprecation deadlines arriving during your peak season; sandbox environments that behave unlike production, hiding rate-limit behaviour; webhook-based integrations where the vendor's retry storm after your outage floods you on recovery; data-residency or licensing terms that forbid the obvious alternate provider; and credentials rotating on the vendor's schedule, not yours. Observability can mislead when vendor status pages lag reality, so measure from your own traffic. Exit costs deserve the same analysis as entry: data export formats, historical records, and customer-facing identifiers issued by the vendor determine whether switching is a project or a hostage negotiation.</p>
+<p>Decision rules: if a dependency is optional for the journey, then load it asynchronously with silent failure, because series multiplication is self-inflicted. If a fallback exists, then test it under load regularly, because \(f\) decays when unexercised. If one dependency's availability caps the journey below target, then invest there first — second provider, queue, or cache — because improving others cannot lift the product. If vendor quota is below your peak need, then negotiate, cache, or shed before launch, because peak availability is capped arithmetically. If two supposedly independent providers share a substrate, then discount the redundancy, because correlated failure removes the parallel gain.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker">Microsoft Azure circuit breaker pattern</a></li>
+<li><a href="https://aws.amazon.com/builders-library/avoiding-fallback-in-distributed-systems/">Amazon Builders Library: avoiding fallback in distributed systems</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Series availability multiplies: 5 × 99.9% ≈ 99.5%.</li>
@@ -580,7 +612,7 @@ timeout budget: Σ dependency timeouts &lt; user-facing deadline</code></pre>
 <li>Untested alternate provider is a second dependency, not redundancy.</li>
 </ul></article><nav class='pager'><a href='0203-incident-response-and-postmortem-driven-design.html'>&larr; Incident response and postmortem-driven design</a><a class='next' href='0205-capacity-planning-and-headroom-policy.html'>Capacity planning and headroom policy &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

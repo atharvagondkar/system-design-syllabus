@@ -4,6 +4,9 @@
 <title>Multi-AZ design and AZ failure blast radius · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,26 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="multi-az-design-and-az-failure-blast-radius">Multi-AZ design and AZ failure blast radius</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Multi-AZ design and AZ failure blast radius</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,573 words · ~8 min read</div><article><h1 id="multi-az-design-and-az-failure-blast-radius">Multi-AZ design and AZ failure blast radius</h1>
 <h2 id="definition">Definition</h2>
 <p>Multi-AZ design spreads a system across availability zones — physically separate facilities within a cloud region, with independent power and networking but low-latency links — so the loss of one zone does not cause an outage. AZ failure blast radius analysis asks what actually breaks when a zone disappears: instances, database replicas, queues, and the capacity and quorum consequences for survivors. It is the standard first tier of redundancy because synchronous replication and consensus are feasible at intra-region latencies, unlike cross-region where physics forces asynchronous trade-offs.</p>
 <h2 id="intuition">Intuition</h2>
 <p>An AZ is a building that can burn, flood, or lose power without taking its neighbours with it — mostly. The design work is verifying that 'mostly': shared control planes, regional services, and your own single points (one NAT gateway, one database primary, one config store) quietly re-couple zones. Multi-AZ on a diagram is easy; the blast-radius question — simulate the zone vanishing at peak and enumerate what users see — is where honesty enters.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>        [Load balancer]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Load balancer]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">/ | \</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[AZ-a] [AZ-b] [AZ-c] each &lt;=67% peak: lose one, survivors cope</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Load balancer]
        /       |        \
-   [AZ-a]    [AZ-b]    [AZ-c]    each &lt;=67% peak: lose one, survivors cope</code></pre>
+   [AZ-a]    [AZ-b]    [AZ-c]    each &lt;=67% peak: lose one, survivors cope</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Stateless tiers run instances in at least two, preferably three AZs behind a load balancer with health checks; capacity policy ensures survivors absorb peak load (three AZs ⇒ run ≤67% at peak). Data tiers use synchronous replication or quorum consensus across zones: managed databases with multi-AZ standby, Raft/Paxos systems with one voter per AZ, quorum reads/writes (R+W&gt;N) so one zone's loss leaves a majority. Queue and stream systems replicate partitions across AZs with in-sync replica requirements.</p>
 <pre><code>3 AZs, survive 1: provisioned ≥ peak × 3/2; normal peak utilisation ≤ 67%
@@ -571,6 +585,19 @@ cross-AZ latency ~0.5–2 ms: sync replication viable; cross-region 30–150 ms:
 <p><strong>Q2. What still couples AZs together?</strong> Regional control planes, shared dependencies, single egress/NAT, DNS, secrets/config stores, and your own deployment pipeline.</p>
 <p><strong>Q3. Sync or async replication within a region?</strong> Sync is viable at ~1 ms cross-AZ latency and gives zero-loss promotion; the cost is write latency coupled to the slowest replica.</p>
 <p><strong>Q4. How do you verify blast radius?</strong> Game-day AZ drains at realistic load, checking capacity absorption, promotion, quota headroom, and user-visible SLIs.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Multi-AZ maths has two separate constraints that are often conflated: capacity absorption and quorum survival. For \(A\) zones carrying peak load \(\lambda\) with per-instance rate \(\mu\), losing one zone leaves \((A-1)/A\) of provisioned capacity, so normal peak utilisation must satisfy \(\rho \le (A-1)/A\) if service is to continue undegraded. That gives 50% for two zones, 67% for three and 75% for four — diminishing returns that explain why three is the common sweet spot. Quorum systems add a discrete constraint: with \(2f+1\) voters tolerating \(f\) failures, placement must ensure no single zone holds more than \(f\) voters. Three voters, one per zone, tolerate one zone loss; five voters placed 2-2-1 also tolerate one zone, but placed 3-1-1 they do not, because losing the three-voter zone destroys majority despite five replicas existing. Availability composition is multiplicative for serial dependencies: if the surviving zones depend on a regional control plane with availability \(a_c\), effective availability during a zone event is bounded by \(a_c\) regardless of instance count.</p>
+<div class="math-display">\[\rho_{peak} \le \frac{A-1}{A}, \qquad A_{system} = \prod_i a_i \ \text{for serial dependencies}\]</div>
+<p>Cross-zone synchronous replication costs one inter-zone round trip per commit, typically 0.5–2 ms, which is affordable; the expensive mistake is chatty protocols doing many sequential cross-zone round trips per request, multiplying that cost by the chattiness factor.</p>
+<p><strong>Second example (hypothetical).</strong> A ledger service runs 120 instances over three zones at 55% peak utilisation, with a five-voter consensus group placed 2-2-1. Zone loss raises utilisation to \(55\%\times 3/2=82.5\%\) — above the queueing knee for its latency SLO, so the design survives but degrades, and the honest fix is 150 instances to land at 66% post-loss, or explicit load shedding of reporting traffic. Sensitivity: if peak traffic grows 20% without added instances, normal utilisation becomes 66% and post-loss utilisation hits 99%, converting a zone event into a cascade; headroom policy must therefore be rechecked against growth, not set once. If a fourth zone were added at the same instance count, post-loss utilisation would be \(55\%\times4/3\approx73\%\), but quorum placement and cross-zone traffic costs rise, so the fourth zone buys capacity smoothness, not proportionally more safety.</p>
+<p>Edge cases beyond singletons and uneven quorums: partial zone failure where instances are up but network paths between zones are impaired, so health checks pass while replication stalls; correlated capacity shortage, where every tenant evacuates into the same surviving zones and the provider cannot honour scale-out; DNS or load-balancer health-check intervals that keep sending traffic to a dead zone for minutes; and stateful tiers whose standby is synchronous but whose read replicas all sit in the failed zone, so reads collapse onto the primary. Evacuation itself is a load event: connection re-establishment and cache coldness in surviving zones temporarily lower \(\mu\) just as \(\lambda\) per instance rises.</p>
+<p>Decision rules: if post-loss utilisation would exceed roughly 80%, then add capacity or predefine shedding because queueing delay, not raw throughput, will breach the SLO. If the data tier needs consensus, then use three zones with one voter each before considering two, because two-zone quorum cannot survive a zone loss cleanly. If the control plane is regional, then pre-provision surviving-zone capacity instead of relying on scale-out during the event, because the mechanism you need may share the failure. If cross-zone traffic cost dominates, then prefer zone-local routing with tested failover, because locality savings are real only when failover is automatic. If evacuation has never been rehearsed at peak-like load, then treat multi-AZ as unproven, because quota and cold-cache effects only appear under real shift.</p>
+<p>Measure zone evacuation time in rehearsals the way you measure deploy time, because the interval between zone impairment and stable surviving capacity is the real blast-radius duration, and it is usually dominated by detection and traffic shift rather than instance startup.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-regions-availability-zones.html">Amazon EC2 — Regions and Availability Zones</a></li>
+<li><a href="https://docs.aws.amazon.com/wellarchitected/2024-06-27/framework/rel_fault_isolation_select_location.html">AWS Well-Architected — Select Locations for Multi-Location Deployment</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>3 AZs survive 1 loss at peak ⇒ run ≤67% peak utilisation.</li>
@@ -580,7 +607,7 @@ cross-AZ latency ~0.5–2 ms: sync replication viable; cross-region 30–150 ms:
 <li>Rehearse AZ evacuation; partial degradation is nastier than clean loss.</li>
 </ul></article><nav class='pager'><a href='0207-load-testing-and-soak-testing.html'>&larr; Load testing and soak testing</a><a class='next' href='0209-multi-region-data-residency-latency-failover.html'>Multi-region: data residency, latency, failover &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

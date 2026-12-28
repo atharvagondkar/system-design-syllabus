@@ -4,6 +4,9 @@
 <title>OAuth 2.0 and OIDC flows · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,42 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="oauth-2-0-and-oidc-flows">OAuth 2.0 and OIDC flows</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>OAuth 2.0 and OIDC flows</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,630 words · ~8 min read</div><article><h1 id="oauth-2-0-and-oidc-flows">OAuth 2.0 and OIDC flows</h1>
 <h2 id="definition">Definition</h2>
 <p>OAuth 2.0 is an authorisation framework letting a user grant an application limited access to resources without sharing credentials, via access tokens issued by an authorisation server. OpenID Connect (OIDC) layers authentication on top: an ID token (JWT) attesting who logged in, plus a userinfo endpoint. The distinction matters because OAuth alone was not designed to prove identity, and using an access token as a login proof is a classic vulnerability. Flows differ by client type: authorization code with PKCE for user-facing apps, client credentials for service-to-service, device flow for input-constrained devices.</p>
 <h2 id="intuition">Intuition</h2>
 <p>OAuth is the valet key: it starts the car and opens the boot but not the glovebox, and it can be revoked without changing the locks. The user never hands over the master key (password); instead the authorisation server issues scoped, expiring tokens. OIDC adds the driver's licence check — a signed statement of who presented themselves — so 'log in with X' rests on identity proof, not merely on holding a valet key someone else may have issued.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[User] --&gt; [Authorisation server: login + consent] --&gt; [Auth code]
+<figure class="diagram"><svg viewBox="0 0 860 246" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">[User]</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">[Authorisation server: login +</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">consent]</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">[Auth code]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="132" text-anchor="middle">[Client] --code + PKCE verifier</text>
+<line class="dg-arrow" x1="258" y1="128" x2="306" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">[Token endpoint]</text>
+<line class="dg-arrow" x1="554" y1="128" x2="602" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="108" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="132" text-anchor="middle">[Access token]</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">[Client] --access token</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">[API] [ID token: identity, for client]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[User] --&gt; [Authorisation server: login + consent] --&gt; [Auth code]
 [Client] --code + PKCE verifier--&gt; [Token endpoint] --&gt; [Access token]
-[Client] --access token--&gt; [API]      [ID token: identity, for client]</code></pre>
+[Client] --access token--&gt; [API]      [ID token: identity, for client]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Authorization code flow with PKCE: the app redirects the user to the authorisation server, which authenticates them and returns a short-lived code; the app exchanges code plus a PKCE verifier (hash of a secret it generated) for tokens over a back channel. PKCE prevents code interception, making the flow safe for mobile and SPA clients without client secrets. Access tokens (minutes to an hour) call APIs with scopes; refresh tokens (rotating) obtain new access tokens; ID tokens carry identity claims for the client, never sent to APIs as credentials.</p>
 <pre><code>authorize → code (single-use, ~1 min) → token exchange + PKCE verifier
@@ -572,6 +602,18 @@ refresh token: rotating, reuse detection, revocable</code></pre>
 <p><strong>Q2. Why PKCE?</strong> It binds the authorization code to the client that requested it via a hashed secret, preventing intercepted codes being exchanged by attackers.</p>
 <p><strong>Q3. Which flow for service-to-service?</strong> Client credentials with scoped tokens, ideally backed by mTLS or signed assertions for client authentication.</p>
 <p><strong>Q4. What do scopes and audience each bound?</strong> Scopes bound permitted actions; audience binds which API may accept the token — both limit leaked-token blast radius.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Why PKCE and short codes work.</strong> The authorization code is a bearer artefact briefly exposed through redirects, browser history, and logs, so its security rests on lifetime, single use, and binding. PKCE binds it to a secret: the client sends \(\text{code\_challenge} = \text{BASE64URL}(\text{SHA256}(\text{code\_verifier}))\) and later proves possession of the verifier. A verifier of 43–128 characters from a 66-character alphabet carries at least \(43 \log_2 66 \approx 260\) bits before hashing, so an interceptor who steals the code faces a preimage problem, not a guessing problem:</p>
+<div class="math-display">\[P(\text{forge verifier}) \approx \frac{q}{2^{256}} \quad \text{for } q \text{ offline hash attempts}\]</div>
+<p>Even \(q = 10^{18}\) attempts leaves success probability near \(10^{-59}\). Contrast the code itself: if it were only, say, 8 decimal digits with a 10-minute life and no rate limit, \(10^8\) possibilities is brute-forceable; real codes are long, single-use, and expire in about a minute, making online guessing negligible and replay detectable. Scope and audience bound the other dimension: expected damage from a leaked access token scales with \(\text{scope breadth} \times \text{remaining lifetime} \times \text{number of accepting APIs}\), so audience restriction divides the last term to one API and short lifetimes shrink the middle term. OIDC's <code>nonce</code> and <code>state</code> close distinct holes — <code>state</code> binds the response to the browser session that started the flow (login CSRF), <code>nonce</code> binds the ID token to the authentication request (replay/substitution) — and omitting either leaves a hole the other cannot cover.</p>
+<p><strong>Second example (hypothetical).</strong> A hypothetical account-aggregation app reads bank balances via OAuth with a read-only scope, 10-minute access tokens, and rotating refresh tokens. Suppose 500,000 users connect, each refreshing every 10 minutes while active, but only 5% are active in a given hour: refresh load is about \(25{,}000/600 \approx 42\) requests/second, trivial. If an access token leaks from a log, worst-case exposure is 10 minutes of read-only balance access for one user at one audience. Sensitivity check: extending access-token life to 24 hours cuts refresh traffic 144-fold — saving almost nothing, since 42/second was already negligible — while multiplying worst-case leak exposure 144-fold to a full day. Halving scope from read-write to read-only, by contrast, removes the catastrophic tail entirely. The arithmetic consistently favours short lifetimes and narrow scopes because refresh infrastructure is cheap relative to breach impact.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Mix-up attacks exploit clients talking to multiple authorisation servers, tricking them into sending a code to the wrong issuer; issuer identification in the response and strict per-issuer configuration prevent it. Consent phishing needs no technical flaw: a malicious app with a plausible name requests broad scopes and users approve, so verified-app programmes and scope warnings matter. Token substitution occurs when an attacker injects their own ID token into a victim's session, binding the victim's account to the attacker's identity at a relying party. Device-flow phishing social-engineers users into entering attacker-generated codes. Pushed authorization requests (PAR) and sender-constrained tokens (DPoP, mTLS-bound) harden the request and token-binding layers respectively when assurance demands rise.</p>
+<p><strong>Decision rules.</strong> If the client cannot keep a secret (mobile, SPA, desktop), then use authorization code with PKCE and no client secret, because embedded secrets are extractable. If there is no user, then use client credentials with mTLS or signed assertions, because a shared secret alone is the weakest client authentication. If you need login, then validate an OIDC ID token's issuer, audience, expiry, and nonce, because an access token proves delegation, not identity. If a token can move money or change recovery settings, then sender-constrain it, because bearer tokens make any leak instantly usable.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc7636.html">RFC 7636: Proof Key for Code Exchange (PKCE)</a></li>
+<li><a href="https://openid.net/specs/openid-connect-core-1_0.html">OpenID Connect Core 1.0 specification</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Authorization code + PKCE for user apps; client credentials for services; device flow for TVs/CLIs.</li>
@@ -581,7 +623,7 @@ refresh token: rotating, reuse detection, revocable</code></pre>
 <li>Implicit and password flows are deprecated — never collect user passwords.</li>
 </ul></article><nav class='pager'><a href='0218-sessions-vs-jwt-revocation-storage-expiry.html'>&larr; Sessions vs JWT: revocation, storage, expiry</a><a class='next' href='0220-rbac-vs-abac-and-permission-modelling.html'>RBAC vs ABAC and permission modelling &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

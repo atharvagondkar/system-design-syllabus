@@ -4,6 +4,9 @@
 <title>Sessions vs JWT: revocation, storage, expiry · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="sessions-vs-jwt-revocation-storage-expiry">Sessions vs JWT: revocation, storage, expiry</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>Sessions vs JWT: revocation, storage, expiry</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,577 words · ~8 min read</div><article><h1 id="sessions-vs-jwt-revocation-storage-expiry">Sessions vs JWT: revocation, storage, expiry</h1>
 <h2 id="definition">Definition</h2>
 <p>Server-side sessions store authentication state on the server, identified by an opaque random session ID in a cookie; JWTs (JSON Web Tokens) carry signed claims in the token itself, verified statelessly by any service holding the key. The trade-off is revocation and control versus statelessness and scale: sessions can be killed instantly and keep data server-side, while JWTs avoid a lookup per request and travel well across services and domains, but a stolen or stale JWT remains valid until expiry unless extra revocation machinery reintroduces the state it avoided.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A session ID is a coat-check ticket: worthless alone, and the venue can refuse it any time. A JWT is a stamped wristband: any door can verify the stamp without phoning the office, but once issued it works until it expires, even if the wearer is ejected. Most real systems blend them — short-lived access tokens for stateless verification, refresh tokens or server sessions for control — because the pure forms each surrender something important.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Session: [Browser cookie: opaque ID] --&gt; [Server session store]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Session: [Browser cookie: opaque ID]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Server session store]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">JWT: [Browser: signed token]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">&gt; [Verify signature, no lookup]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">revocation: sessions instant; JWT needs denylist/short expiry</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Session: [Browser cookie: opaque ID] --&gt; [Server session store]
 JWT:     [Browser: signed token] -----&gt; [Verify signature, no lookup]
-         revocation: sessions instant; JWT needs denylist/short expiry</code></pre>
+         revocation: sessions instant; JWT needs denylist/short expiry</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Session mechanics: on login, generate a high-entropy ID (≥128 bits), store session data server-side (Redis, database) with idle and absolute expiry, set an HttpOnly, Secure, SameSite cookie. Revocation is deletion; concurrent-session limits, device lists, and instant logout fall out naturally. Cost is a store lookup per request, mitigated by in-memory caches and the fact that the lookup is small and fast.</p>
 <p>JWT mechanics: header.payload.signature, signed with HMAC (shared secret) or asymmetric keys (RS256/ES256, verifiable via published JWKS). Claims include subject, issuer, audience, expiry, and scopes. Verification checks signature, expiry, issuer, and audience — skipping audience or accepting alg=none are classic vulnerabilities. Payload is base64, not encrypted: never put secrets in it.</p>
@@ -571,6 +591,18 @@ revocation options for JWT: denylist (state returns), short expiry, token versio
 <p><strong>Q2. How do you revoke a JWT?</strong> You mostly wait for short expiry; denylists or token-version checks reintroduce state, which is why access tokens stay minutes-lived.</p>
 <p><strong>Q3. Where should browser tokens live?</strong> HttpOnly Secure SameSite cookies, or behind a BFF; localStorage exposes tokens to any XSS.</p>
 <p><strong>Q4. Why rotate refresh tokens?</strong> Each use issues a new token and invalidates the old; reuse of an old one signals theft and triggers family revocation.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Sizing the state you were avoiding.</strong> A server session store is rarely the bottleneck people fear. By Little's law, concurrent lookups \(L = \lambda W\); at \(\lambda = 60{,}000\) requests/second with a \(W = 0.4\) ms Redis lookup, only about 24 lookups are in flight, trivially parallel. Memory is equally modest: 8 million active sessions at 300 bytes of serialised state plus overhead, say 600 bytes effective, is roughly 4.8 GB before replication. The real cost is coupling: every service depends on store availability and cross-region replication lag. JWT verification inverts the cost — signature checking is local, perhaps 20–80 microseconds for ES256 — but revocation exposure becomes a time integral. If tokens live \(T\) minutes and theft is detected uniformly within the window, expected remaining misuse is:</p>
+<div class="math-display">\[E[\text{misuse window}] = \int_0^T \frac{T-t}{T}\,dt = \frac{T}{2}\]</div>
+<p>So a 15-minute access token yields about 7.5 expected minutes of post-detection misuse unless a denylist or token-version check reintroduces state. Shortening \(T\) is not free either: refresh traffic scales as \(\lambda_{\text{refresh}} \approx \frac{\text{active users}}{T}\), so halving \(T\) doubles refresh load and doubles the chance a refresh outage logs everyone out. The design variable is therefore not "stateless or not" but where on the exposure-versus-coupling curve each action class sits; reads can tolerate \(T/2\) exposure, payout changes cannot, which is precisely what step-up checks exploit.</p>
+<p><strong>Second example (hypothetical).</strong> A hypothetical consumer media service has 2 million daily users, averaging 90 API calls each, i.e. about 2,083 requests/second average and perhaps 12,000/second at peak. With server sessions, peak lookup concurrency at 0.5 ms is about 6 in flight; a small replicated Redis cluster is bored. With 60-minute JWTs and no revocation, a stolen token's expected remaining life is 30 minutes — acceptable for watching video, unacceptable for changing the account email, so that one action demands re-authentication. Sensitivity check: doubling token life to 120 minutes halves refresh traffic but doubles expected misuse to 60 minutes, while halving it to 30 minutes doubles refresh calls to roughly 1,111/second average (2 million users refreshing twice hourly), still modest. The binding constraint is not throughput at all; it is how long a hijacked account can alter recovery settings, which argues for action-tiered freshness rather than a global lifetime.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Concurrent browser tabs racing refresh-token rotation can trigger false reuse detection and log out legitimate users unless rotation has a short grace window for the immediately previous token. Cookie tossing from a compromised subdomain can plant session cookies for the parent domain if <code>Domain</code> attributes are loose. Clock skew between issuers and verifiers silently extends or truncates JWT validity, so <code>exp</code> checks need a small, explicit leeway, not library defaults nobody chose. Session fixation survives login if the ID is not rotated at authentication and at privilege escalation. Key rotation for JWT signing needs overlapping JWKS publication: publish the new key before signing with it, retire the old only after the longest token lifetime, or valid tokens fail verification fleet-wide.</p>
+<p><strong>Decision rules.</strong> If instant revocation, device lists, or concurrent-session limits are product requirements, then choose server sessions or a BFF, because bolting a denylist onto JWTs rebuilds sessions badly. If many independent services must verify without a shared store, then choose short-lived JWTs and accept \(T/2\) exposure for low-risk actions only. If the client is a browser, then keep tokens out of localStorage, because any XSS becomes durable token theft. If refresh tokens exist, then rotate them with reuse detection and family revocation, because an unrotated refresh token is just a long-lived password.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc7519.html">RFC 7519: JSON Web Token</a></li>
+<li><a href="https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html">OWASP Session Management Cheat Sheet</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Session = opaque ID + server state: revocable, lookup per request.</li>
@@ -580,7 +612,7 @@ revocation options for JWT: denylist (state returns), short expiry, token versio
 <li>HttpOnly/Secure/SameSite cookies; step-up MFA for sensitive actions.</li>
 </ul></article><nav class='pager'><a href='0217-authentication-vs-authorisation.html'>&larr; Authentication vs authorisation</a><a class='next' href='0219-oauth-2-0-and-oidc-flows.html'>OAuth 2.0 and OIDC flows &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

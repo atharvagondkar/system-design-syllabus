@@ -4,6 +4,9 @@
 <title>Authentication vs authorisation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="authentication-vs-authorisation">Authentication vs authorisation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>Authentication vs authorisation</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,563 words · ~8 min read</div><article><h1 id="authentication-vs-authorisation">Authentication vs authorisation</h1>
 <h2 id="definition">Definition</h2>
 <p>Authentication verifies who a principal is — proving identity via passwords, tokens, biometrics, or certificates. Authorisation decides what that authenticated principal may do — which resources, actions, and data scopes are permitted. The distinction is foundational because the mechanisms, failure modes, and audit questions differ: authentication failures let strangers in, authorisation failures let legitimate users exceed their bounds, and the second is historically the more exploited class in web applications, typically as broken access control where changing an ID in a request exposes another user's data.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Authentication is showing ID at the door; authorisation is which rooms your badge opens. Confusing them produces systems that carefully verify identity at login and then trust any logged-in user to fetch any record by guessing its identifier. Every request needs both answers, freshly: who is asking, and are they allowed to do this specific thing to this specific resource? The second question, asked per object, is where real security lives.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[User] --credentials--&gt; [Authentication: who are you?] --&gt; [Identity]
-[Identity] --&gt; [Authorisation: may you do this?] --&gt; [Allow / deny]</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[User] --credentials</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Authentication: who are you?]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Identity]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="128" text-anchor="middle">[Identity]</text>
+<line class="dg-arrow" x1="258" y1="123" x2="306" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="119" text-anchor="middle">[Authorisation: may you do</text>
+<text class="dg-text" x="430" y="136" text-anchor="middle">this?]</text>
+<line class="dg-arrow" x1="554" y1="123" x2="602" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="128" text-anchor="middle">[Allow / deny]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[User] --credentials--&gt; [Authentication: who are you?] --&gt; [Identity]
+[Identity] --&gt; [Authorisation: may you do this?] --&gt; [Allow / deny]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Authentication factors combine something known (password), held (device, token, key), or inherent (biometric), with MFA raising assurance for sensitive actions. Protocols such as OIDC handle federated identity; sessions or tokens carry the authenticated context between requests. Assurance levels matter: a password-only session may browse, while changing payout details demands step-up authentication with a second factor.</p>
 <p>Authorisation models range from ACLs per resource, through role-based (RBAC) and attribute-based (ABAC) policies, to relationship-based checks (owner, member, shared-with). Enforcement must be server-side, per request and per object, deny-by-default, and centralised enough to audit — scattered ad-hoc checks are where gaps breed. Policy engines (OPA, Cedar) separate policy from code for testability.</p>
@@ -571,6 +595,18 @@ deny by default; explicit allow; log denials for detection</code></pre>
 <p><strong>Q2. What is IDOR and how is it prevented?</strong> Insecure direct object reference: accessing others' objects by ID; prevent with per-object ownership/relationship checks and cross-user access tests.</p>
 <p><strong>Q3. Where should checks live?</strong> Server-side, deny-by-default, centralised policy where possible, applied at the data-access layer so new endpoints inherit protection.</p>
 <p><strong>Q4. Why step-up authentication?</strong> Sensitive actions deserve higher assurance than browsing; re-verify with MFA before payout changes, exports, or privilege grants.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Coverage arithmetic.</strong> Authentication strength and authorisation coverage multiply, they do not substitute. Let \(a\) be the probability an attacker obtains any valid low-privilege account (self-registration often makes \(a \approx 1\)), let \(c\) be the fraction of object-access paths that enforce a per-object check, and let \(N\) be the number of reachable objects. If unprotected paths expose objects uniformly, expected exposed objects are roughly:</p>
+<div class="math-display">\[E[\text{exposed}] \approx a \cdot (1-c) \cdot N\]</div>
+<p>The derivation is deliberately brutal: with \(N=2{,}000{,}000\) records and an apparently excellent \(c=0.999\), about \(2{,}000\) records remain reachable, because the missing 0.1% is usually one forgotten export, search, or bulk endpoint rather than a random slice. Coverage must therefore be measured over <em>paths</em> (REST, GraphQL fields, batch jobs, signed URLs, websocket subscriptions, admin impersonation), not over lines of policy code. Assurance composes similarly: if a session was authenticated at level \(L_1\) (password) and an action needs \(L_2\) (hardware-backed MFA), no amount of authorisation correctness repairs the gap, because the principal itself may be the attacker. Conversely step-up cannot fix a missing ownership check; the legitimate-but-curious user passes every factor. This is why the two checks answer different predicates — \(\text{authN}: \text{principal} = p\) versus \(\text{authZ}: (p, \text{action}, \text{object}, \text{context}) \in \text{allow}\) — and why conflating them in one boolean <code>isLoggedIn</code> destroys information the second predicate needs, such as authentication age, factor type, and delegation chain.</p>
+<p><strong>Second example (hypothetical).</strong> A hypothetical invoicing SaaS has 40,000 tenants, 3.2 million invoices, and 140 API routes. An audit finds per-object checks on 139 routes; the missing one is a PDF-export route accepting sequential invoice IDs. Here \(1-c = 1/140 \approx 0.007\), yet the exposed set is not 0.7% of invoices — the export route can enumerate all 3.2 million, so \(E[\text{exposed}]\) approaches \(N\) for a patient attacker at, say, 20 requests/second, i.e. full enumeration in about 44 hours, or under 3 hours at 300 requests/second across distributed IPs. Sensitivity check: halving the rate limit to 10 requests/second only doubles enumeration time to roughly 89 hours; it does not change the outcome class. Doubling check coverage by fixing that single route, by contrast, collapses exposure to near zero. The lesson is that sensitivity to \(c\) near 1 is discontinuous when one path is a bulk oracle, while sensitivity to throttling is merely linear — spend on the check, use throttling as detection.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Time-of-check/time-of-use races let a user pass a check, lose membership mid-request, and still complete a long export started earlier; bind authorisation to the data snapshot or re-check at commit. Search indexes leak through counts and snippets even when document fetch is protected, so filters must be pushed into the query, not applied to the result page. Negative authorisation (explicit bans, legal holds) must override group-derived allows, or a removed-but-still-in-a-group user retains access. Confused-deputy flows arise when a background worker runs with service privileges on user-supplied IDs. Finally, error semantics matter: distinguishing 403 from 404 confirms existence, which is itself information for sensitive object types.</p>
+<p><strong>Decision rules.</strong> If an endpoint accepts an object identifier, then enforce ownership or relationship at the data-access layer, because route-level checks are forgotten exactly once. If the action moves money, exports bulk data, or changes credentials, then require step-up authentication <em>and</em> a fresh authorisation decision, because session age and cached roles are both stale evidence. If a check cannot be evaluated (policy service down, attribute missing), then deny for writes and sensitive reads, because fail-open converts an outage into a breach. If support or admin impersonation exists, then scope it, time-box it, and log actor-versus-owner separately, because otherwise forensics cannot attribute actions.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://owasp.org/Top10/A01_2021-Broken_Access_Control/">OWASP Top 10: Broken Access Control</a></li>
+<li><a href="https://pages.nist.gov/800-63-3/sp800-63b.html">NIST SP 800-63B: Authentication and Lifecycle Management</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Authenticate who; authorise what, per request, per object, server-side.</li>
@@ -580,7 +616,7 @@ deny by default; explicit allow; log denials for detection</code></pre>
 <li>Step-up MFA for sensitive actions beyond session assurance.</li>
 </ul></article><nav class='pager'><a href='0216-data-corruption-and-logical-failure-recovery.html'>&larr; Data corruption and logical-failure recovery</a><a class='next' href='0218-sessions-vs-jwt-revocation-storage-expiry.html'>Sessions vs JWT: revocation, storage, expiry &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

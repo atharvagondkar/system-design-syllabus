@@ -4,6 +4,9 @@
 <title>Database failover and connection storms · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="database-failover-and-connection-storms">Database failover and connection storms</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Database failover and connection storms</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,593 words · ~8 min read</div><article><h1 id="database-failover-and-connection-storms">Database failover and connection storms</h1>
 <h2 id="definition">Definition</h2>
 <p>Database failover promotes a replica to primary when the current primary fails, restoring write availability. Connection storms are the secondary disaster: thousands of application instances simultaneously discovering the failure, retrying, and reconnecting to the new primary, overwhelming it with connection setup, authentication, and queued queries at its most fragile moment. The pair must be designed together, because a technically successful promotion followed by a self-inflicted connection flood still reads to users as an outage — and can knock the new primary over, triggering another failover cycle.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Imagine a stadium exit reopening after a blockage: everyone surges at once and the doorway jams worse than before. Applications behave identically — pooled connections die together, health checks fire together, retry timers align — unless jitter and backoff deliberately desynchronise them. The new primary is also at its weakest: cold caches, empty buffer pool, possibly replaying WAL. Failover design is therefore as much about pacing the crowd as about electing the new leader.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[App fleet: pools] ==connection storm==&gt; [New DB primary]
-   defences: proxy/pooler, backoff+jitter, cap pool size, warm caches</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[App fleet: pools] ==connection storm=</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[New DB primary]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">defences: proxy/pooler, backoff+jitter, cap pool size, warm caches</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[App fleet: pools] ==connection storm==&gt; [New DB primary]
+   defences: proxy/pooler, backoff+jitter, cap pool size, warm caches</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Promotion mechanics: detect primary failure (with quorum/fencing discipline), select the most current replica, replay remaining WAL, increment epoch, and redirect clients via proxy, DNS, or service discovery. A proxy layer (PgBouncer, ProxySQL, cloud RDS Proxy) is the storm absorber: applications hold connections to the proxy, which queues, pools, and re-establishes a bounded number of backend connections to the new primary, so client reconnect behaviour is decoupled from database connection capacity.</p>
 <pre><code>storm size ≈ app_instances × pool_size   (500 × 50 = 25,000 connection attempts)
@@ -570,6 +584,18 @@ retry: exponential backoff, base 100 ms, cap ~30 s, full jitter mandatory</code>
 <p><strong>Q2. What does a proxy actually buy?</strong> Connection multiplexing and pacing: thousands of client connections become a bounded backend pool, and reconnect surge is absorbed in the proxy queue.</p>
 <p><strong>Q3. How should clients retry during failover?</strong> Exponential backoff with full jitter, bounded attempts, circuit breaker, and idempotency for writes with unknown outcomes.</p>
 <p><strong>Q4. How do you size pools?</strong> From database capacity divided across instances with headroom, not from per-instance convenience; total connections are a global budget.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Connection storms are arithmetic, not bad luck. If \(I\) application instances each hold a pool of \(P\) connections, the database faces up to \(IP\) connection attempts when the primary moves, and each attempt costs TCP setup, TLS handshake, authentication and backend process or thread creation. If the new primary can complete \(r\) authentications per second without saturating CPU, the storm drains in \(IP/r\) seconds — during which health checks may fail and trigger another failover, resetting the clock. A proxy collapses \(IP\) client connections into \(B\) backend connections, so the database sees \(B\) setups and the queue forms at the proxy, where queueing is cheap and observable. Pool sizing has a second derivation: by Little's law, connections needed equal query rate times query duration, so a tier running 20,000 queries/s at 5 ms needs only about 100 concurrently busy connections; pools of thousands mostly hold idle connections that become storm fuel. Retry behaviour multiplies load: with retry probability and synchronised timers, offered load during recovery can reach several times normal, so jittered exponential backoff is load shedding in time rather than in count.</p>
+<div class="math-display">\[Storm = I \times P, \qquad T_{drain}=\frac{IP}{r}, \qquad Connections_{busy}=\lambda_{query}\times W_{query}\]</div>
+<p>Fencing matters as much as speed: the old primary must be prevented from accepting writes after promotion, by epoch checks, network isolation or storage fencing, or the system gains two primaries and a reconciliation problem worse than the outage.</p>
+<p><strong>Second example (hypothetical).</strong> A fleet of 250 instances with pool 30 presents 7,500 potential connections to a primary that can authenticate 300/s under load, so an unproxied failover needs about 25 s just for connection setup, with CPU spent on handshakes instead of queries. With a proxy holding 400 backend connections, setup is under 2 s and clients see queued latency rather than errors. Sensitivity: if instance count doubles to 500 through autoscaling while pool size stays 30, the unproxied storm doubles to 15,000 and drain time to about 50 s, even though query load may be unchanged — pool size must shrink as fleet size grows to keep \(IP\) constant. If query duration halves through an index fix, busy connections halve, and pools can be cut aggressively with no throughput loss.</p>
+<p>Edge cases beyond synchronised retries and cold caches: DNS-based redirection where clients cache the old primary's address beyond TTL; prepared statements and session state that break when a proxy reassigns backend connections mid-session; failover during a long-running transaction whose outcome is ambiguous, forcing application-level reconciliation; replica promotion choosing the most current replica, which may be the one serving critical reads, so promotion creates a read outage; and connection limits hit not at the database but at NAT gateways or load balancers counting flows. Also, automated failover tuned for speed can promote on a transient network blip, paying storm costs for a non-event — detection thresholds are part of storm prevention.</p>
+<p>Decision rules: if \(IP\) exceeds what the database can authenticate within the failover budget, then insert a proxy or shrink pools because the storm, not promotion, will dominate RTO. If query duration is milliseconds, then size pools from Little's law with modest headroom because large pools buy nothing but storm size. If writes are non-idempotent, then require idempotency keys before enabling automatic retry, because unknown commit outcomes will otherwise duplicate effects. If failover is automated, then require fencing and a minimum time between promotions because flapping multiplies storms. If the standby's caches are cold, then warm it or shed read load during promotion, because a cold primary at full load behaves like a smaller database.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/high-availability.html">PostgreSQL Documentation — High Availability, Load Balancing, and Replication</a></li>
+<li><a href="https://www.pgbouncer.org/config.html">PgBouncer — Configuration</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Storm size = instances × pool size; budget connections globally.</li>
@@ -579,7 +605,7 @@ retry: exponential backoff, base 100 ms, cap ~30 s, full jitter mandatory</code>
 <li>Drill failover at production connection scale, not staging scale.</li>
 </ul></article><nav class='pager'><a href='0211-deployment-strategies-canary-blue-green-feature-flags.html'>&larr; Deployment strategies: canary, blue-green, feature flags</a><a class='next' href='0213-queue-based-load-levelling-for-spikes.html'>Queue-based load levelling for spikes &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

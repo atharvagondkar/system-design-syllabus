@@ -4,6 +4,9 @@
 <title>Encryption in transit and at rest; key management (KMS) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="encryption-in-transit-and-at-rest-key-management-kms">Encryption in transit and at rest; key management (KMS)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>Encryption in transit and at rest; key management (KMS)</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,613 words · ~8 min read</div><article><h1 id="encryption-in-transit-and-at-rest-key-management-kms">Encryption in transit and at rest; key management (KMS)</h1>
 <h2 id="definition">Definition</h2>
 <p>Encryption in transit protects data moving over networks, principally TLS 1.2+ with strong cipher suites and certificate validation; encryption at rest protects stored data on disks, databases, and object storage, typically AES-256 with keys managed by a KMS (key management service). Envelope encryption ties them together: data keys encrypt the data, a key-encryption key in the KMS encrypts the data keys, and the KMS enforces access policy, auditing, and rotation. The cryptography is rarely the weak point — key management, certificate lifecycle, and plaintext copies in logs and backups are.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Encryption answers 'what if someone obtains the bytes?' — a tapped network, a stolen disk, a leaked snapshot. It does not answer 'what if someone obtains valid credentials?', which is why encryption complements access control rather than replacing it. The operational heart is keys: whoever controls the keys controls the data, so keys live in dedicated hardware-backed services with strict policy, while data keys rotate routinely and plaintext keys exist only in memory, briefly.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Client] ==TLS==&gt; [Service] ==TLS==&gt; [DB / storage]
-[Data at rest] --envelope encryption--&gt; [DEK] --wrapped by--&gt; [KMS key]</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Client] ==TLS=</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Service] ==TLS=</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[DB / storage]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="119" text-anchor="middle">[Data at rest] --envelope</text>
+<text class="dg-text" x="134" y="136" text-anchor="middle">encryption</text>
+<line class="dg-arrow" x1="258" y1="123" x2="306" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="128" text-anchor="middle">[DEK] --wrapped by</text>
+<line class="dg-arrow" x1="554" y1="123" x2="602" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="103" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="128" text-anchor="middle">[KMS key]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Client] ==TLS==&gt; [Service] ==TLS==&gt; [DB / storage]
+[Data at rest] --envelope encryption--&gt; [DEK] --wrapped by--&gt; [KMS key]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>TLS terminates at load balancers or services with certificates from automated issuance (ACME/Let's Encrypt externally, internal PKI for service-to-service, mTLS where workload identity matters). TLS 1.3 removes obsolete ciphers and shortens handshakes; HSTS prevents downgrade; certificate expiry monitoring prevents the classic self-inflicted outage. End-to-end questions matter: TLS to the load balancer with plaintext behind it is a trust decision about the internal network, increasingly rejected in favour of re-encryption or mTLS throughout.</p>
 <p>At rest, storage-level encryption (cloud volumes, object storage SSE) is table stakes and protects against media theft, not application compromise. Envelope encryption per tenant or per dataset enables crypto-shredding — deleting a tenant's key renders their data unrecoverable, satisfying erasure duties — and limits blast radius of a single key compromise.</p>
@@ -570,6 +594,18 @@ access: KMS policy + audit log every decrypt; separate duties for key admins</co
 <p><strong>Q2. Why envelope encryption?</strong> Data keys encrypt data, KMS-held keys wrap data keys: scalable rotation, per-tenant granularity, crypto-shredding, and audited decrypt access.</p>
 <p><strong>Q3. Where should TLS terminate?</strong> As close to the workload as feasible; edge termination with plaintext behind it is an explicit trust decision, increasingly replaced by mTLS throughout.</p>
 <p><strong>Q4. How does crypto-shredding help erasure?</strong> Deleting a tenant's key renders all their ciphertext, including backups, unrecoverable without hunting every copy.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Nonce budgets and KMS call arithmetic.</strong> AES-GCM fails catastrophically on nonce reuse under one key: two ciphertexts with the same nonce leak the XOR of plaintexts and enable authentication-key recovery. With random 96-bit nonces, collision probability after \(n\) messages is about \(n^2 / 2^{97}\) by the birthday bound; NIST guidance caps random-nonce use around \(2^{32}\) messages per key, where collision risk is roughly \(2^{-33}\). Envelope encryption makes this manageable by scoping keys narrowly — a per-tenant or per-dataset DEK encrypting far fewer than \(2^{32}\) objects never approaches the bound, while one global key encrypting every field of every row might. The KMS side has its own arithmetic: if every request called the KMS to unwrap a DEK, at \(\lambda = 20{,}000\) requests/second you would need 20,000 decrypt calls/second, hitting quotas and adding milliseconds each. Caching unwrapped DEKs in memory for a TTL \(\tau\) reduces KMS load to roughly \(\frac{\text{distinct DEKs}}{\tau}\):</p>
+<div class="math-display">\[P(\text{nonce collision}) \approx \frac{n^2}{2^{97}}, \qquad \lambda_{\text{KMS}} \approx \frac{D}{\tau}\]</div>
+<p>With \(D = 5{,}000\) tenant DEKs cached for \(\tau = 300\) s, KMS traffic is about 17 calls/second — three orders of magnitude less — at the price that a compromised host holds plaintext DEKs for up to \(\tau\), and key revocation takes up to \(\tau\) to bite. TLS has a parallel budget: a full TLS 1.3 handshake is one round trip, session resumption zero, so connection pooling and resumption usually matter more to latency than cipher choice.</p>
+<p><strong>Second example (hypothetical).</strong> A hypothetical HR platform serves 900 tenants, each with a per-tenant DEK, encrypting about 40 million documents total. The busiest tenant writes 2 million documents yearly, far below nonce limits even with random nonces. DEK caching at 5-minute TTL across 30 application hosts yields worst-case KMS unwrap traffic around \(900 \times 30 / 300 = 90\) calls/second if every host touches every tenant, and far less with tenant-affinity routing. Sensitivity check: doubling tenants to 1,800 doubles KMS calls to about 180/second, still within typical quotas but worth an alert threshold; halving cache TTL to 150 seconds also doubles KMS load while halving the revocation-lag window — the trade is explicit and tunable. If instead one global DEK encrypted all 40 million documents with per-field nonces across, say, 20 fields, \(n\) approaches \(8 \times 10^8\), nearing \(2^{32}\) and forcing a rekey programme; granularity bought safety for free.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Virtual-machine snapshot rollback or forked processes can repeat RNG state and thus nonces, defeating random-nonce assumptions; counter-based nonces with durable state or AES-GCM-SIV mitigate this. KMS key deletion usually has a mandatory waiting period, so crypto-shredding is scheduled, not instant, and the pending-deletion window must appear in erasure SLAs. KMS unavailability becomes application unavailability for cold starts and cache misses, so DEK cache behaviour during a KMS outage is an availability design decision. Certificate transparency logs publish your internal hostnames if you use public CAs for them. Downgrade attacks target protocol negotiation and cipher selection at the edges you forgot — old load balancers, partner integrations, database connections without TLS verification (<code>sslmode=prefer</code> silently falling back to plaintext).</p>
+<p><strong>Decision rules.</strong> If a key encrypts high volumes, then scope keys per tenant or dataset and count messages per key, because nonce-collision risk is a function of volume under one key. If KMS latency or quotas bind, then cache DEKs with a TTL chosen from your revocation-lag tolerance, because that TTL <em>is</em> your revocation lag. If data must be erasable including backups, then use per-subject or per-tenant keys, because deletion by key destruction is the only tractable path. If a connection cannot verify certificates, then treat it as plaintext in your threat model, because unverified TLS stops only passive listeners.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/kms/latest/developerguide/overview.html">AWS KMS developer guide: envelope encryption</a></li>
+<li><a href="https://www.rfc-editor.org/rfc/rfc8446.html">RFC 8446: Transport Layer Security 1.3</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>TLS 1.2+/1.3 in transit, HSTS, automated certs, expiry monitoring.</li>
@@ -579,7 +615,7 @@ access: KMS policy + audit log every decrypt; separate duties for key admins</co
 <li>Encrypt backups, indexes, logs too — plaintext copies void the design.</li>
 </ul></article><nav class='pager'><a href='0223-rate-limiting-and-abuse-prevention-for-auth-endpoints.html'>&larr; Rate limiting and abuse prevention for auth endpoints</a><a class='next' href='0225-secrets-management-and-rotation.html'>Secrets management and rotation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

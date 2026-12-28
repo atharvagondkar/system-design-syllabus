@@ -4,6 +4,9 @@
 <title>API keys, signing and mTLS for service auth · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="api-keys-signing-and-mtls-for-service-auth">API keys, signing and mTLS for service auth</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>API keys, signing and mTLS for service auth</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,589 words · ~8 min read</div><article><h1 id="api-keys-signing-and-mtls-for-service-auth">API keys, signing and mTLS for service auth</h1>
 <h2 id="definition">Definition</h2>
 <p>Service authentication proves a calling workload's identity to another service, distinct from end-user authentication. API keys are shared secrets identifying a client; request signing (HMAC over method, path, timestamp, body hash) proves possession of a secret without sending it and binds the signature to the specific request; mutual TLS (mTLS) authenticates both ends with X.509 certificates at the transport layer, giving strong workload identity that service meshes can automate. Choice depends on threat model, operational maturity, and whether requests pass through intermediaries that terminate TLS.</p>
 <h2 id="intuition">Intuition</h2>
 <p>An API key is a password taped to every request — simple, and anyone who copies it becomes you. Signing is showing you know the password by answering a challenge tied to this exact request, so a captured signature cannot be replayed on a different one. mTLS is both parties showing passports before speaking, with identity baked into the connection. The progression is about what a stolen artefact buys an attacker: everything, one request, or nothing without the private key.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>API key:  [Client] --key in header over TLS--&gt; [API: hash lookup]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">API key: [Client] --key in header over TLS</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[API: hash lookup]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Signing: [Client] --HMAC signature of request</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[API: verify]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">mTLS: [Service] &lt;==certificates both ways=</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Service]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>API key:  [Client] --key in header over TLS--&gt; [API: hash lookup]
 Signing:  [Client] --HMAC signature of request--&gt; [API: verify]
-mTLS:     [Service] &lt;==certificates both ways==&gt; [Service]</code></pre>
+mTLS:     [Service] &lt;==certificates both ways==&gt; [Service]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>API keys suit developer ecosystems: easy issuance, per-key rate limits and quotas, revocation by deletion. They must be high-entropy, stored hashed server-side, transmitted only over TLS in headers (never URLs, which leak into logs), scoped to least privilege, and rotatable with overlap. Keys identify the client application, not the user; user context rides separately.</p>
 <p>Signing schemes (AWS SigV4 is the canonical example) canonicalise the request, hash the body, and HMAC with a secret-derived key including timestamp and nonce; servers verify within a clock-skew window (often 5 minutes) and reject replays. This survives TLS-terminating proxies and proves request integrity, at the cost of canonicalisation complexity that breaks clients subtly.</p>
@@ -571,6 +594,18 @@ key hygiene: hash at rest, scope narrowly, rotate with overlap, alert on anomali
 <p><strong>Q2. What does signing add over a key over TLS?</strong> Request binding and replay protection that survive proxies and log leaks; the secret itself never travels.</p>
 <p><strong>Q3. Why does mTLS need automation?</strong> Short-lived certificates are the security benefit; manual issuance/rotation at scale guarantees expiry outages.</p>
 <p><strong>Q4. Authentication done — what remains?</strong> Authorisation by service identity and scope, network policy, rate limits, and anomaly detection on credential use.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>What a stolen artefact buys.</strong> Compare mechanisms by replay economics. A bearer API key of \(k\) random bits cannot be guessed — \(2^{128}\) for a typical key — but theft is total: one copy authenticates forever until revocation. HMAC signing converts theft of a <em>message</em> into near-nothing: the signature covers method, path, timestamp, and body hash, so a captured request is replayable only inside the skew window \(w\) and only byte-identically. If the server also caches seen nonces for \(w\) seconds, replay success drops to zero even inside the window, at a storage cost of \(\lambda w\) nonces; at \(\lambda = 5{,}000\) requests/second and \(w = 300\) s that is 1.5 million short entries, a few tens of megabytes:</p>
+<div class="math-display">\[\text{nonce cache} = \lambda \cdot w = 5{,}000 \times 300 = 1.5 \times 10^6 \text{ entries}\]</div>
+<p>mTLS changes the theft model again: the private key never traverses the network, so passive capture yields nothing, and short certificate lifetimes (hours in mesh systems) bound even key-extraction damage. Verification cost differs by orders of magnitude but rarely binds: HMAC-SHA256 over a small canonical string is sub-microsecond to a few microseconds, a TLS handshake with client-certificate verification is milliseconds but amortised over a pooled connection, so per-request cost tends to zero with keep-alive. The operational cost curve is the real differentiator — keys need inventory and rotation discipline, signing needs canonicalisation test vectors shared with every partner, mTLS needs automated PKI — and each cost is paid whether or not an attack ever comes.</p>
+<p><strong>Second example (hypothetical).</strong> A hypothetical logistics platform has 800 warehouse partners sending 1.2 million shipment updates daily, about 14 requests/second average, 90/second at peak. API keys alone would suffice for identification, but updates trigger billing, so partners also HMAC-sign with a 5-minute window and nonce caching: peak nonce storage is \(90 \times 300 = 27{,}000\) entries, negligible. Internally, 40 microservices use mesh mTLS with 24-hour certificates, i.e. 40 rotations daily, fully automated. Sensitivity check: doubling partner count to 1,600 doubles key-inventory and support burden but leaves signing cost unchanged; halving the skew window to 150 seconds halves nonce storage yet risks rejecting partners whose clocks drift, turning a security parameter into an availability incident. Doubling certificate lifetime to 48 hours halves rotation operations but doubles the window in which an extracted key remains useful — acceptable internally, where extraction implies host compromise anyway.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Canonicalisation mismatches — Unicode normalisation, query-parameter ordering, trailing slashes, duplicate headers — cause valid signatures to fail, and partners then pressure you to widen acceptance until verification is decorative; publish test vectors and a reference signer. Large or streaming bodies cannot always be hashed before sending, forcing chunked-signing schemes or signed headers only, which reopens body-substitution. Keys embedded in mobile or desktop apps are extractable by definition and identify the app build at best, never the user. Certificate identity must be read from SAN/SPIFFE fields, not a free-text CN an attacker-controlled CA process might mint. A TLS-terminating load balancer silently strips client-certificate identity unless it forwards it in a header that only it can set — and that header must be stripped from external requests.</p>
+<p><strong>Decision rules.</strong> If partners are external and heterogeneous, then use scoped API keys plus HMAC signing, because certificate management across organisations fails operationally before it fails cryptographically. If both ends are your workloads, then use mTLS with automated short-lived certificates, because identity then survives network repositioning. If requests pass through TLS-terminating intermediaries you do not control, then sign requests, because transport identity will not survive the hop. If a credential cannot be rotated with overlap, then treat that as a defect to fix before launch, because the first leak will otherwise force downtime.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv.html">AWS Signature Version 4 signing process</a></li>
+<li><a href="https://spiffe.io/docs/latest/spiffe-about/overview/">SPIFFE overview: workload identity</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>API key = bearer secret: hash at rest, header only, scope, rotate with overlap.</li>
@@ -580,7 +615,7 @@ key hygiene: hash at rest, scope narrowly, rotate with overlap, alert on anomali
 <li>Layer mechanisms; a stolen artefact should buy as little as possible.</li>
 </ul></article><nav class='pager'><a href='0220-rbac-vs-abac-and-permission-modelling.html'>&larr; RBAC vs ABAC and permission modelling</a><a class='next' href='0222-password-storage-hashing-salting-breach-response.html'>Password storage: hashing, salting, breach response &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

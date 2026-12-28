@@ -4,6 +4,9 @@
 <title>Load testing and soak testing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="load-testing-and-soak-testing">Load testing and soak testing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Load testing and soak testing</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,664 words · ~8 min read</div><article><h1 id="load-testing-and-soak-testing">Load testing and soak testing</h1>
 <h2 id="definition">Definition</h2>
 <p>Load testing measures system behaviour under controlled, realistic traffic volumes to find capacity limits, latency knees, and bottlenecks before production does. Soak testing sustains moderate load for hours or days to expose slow leaks — memory, file descriptors, connections, disk, log growth — that short tests miss. Together with stress testing beyond expected peak and spike testing for sudden surges, they convert capacity claims from estimates into measurements, provided the test traffic, data, and environment resemble production closely enough for results to transfer.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A system that handles a thousand requests per second for a minute may still die at that rate in hour six, as a connection leak or heap fragmentation accumulates. Short tests find cliffs; soak tests find rot. The other intuition is about realism: synthetic traffic that hits one cached endpoint with uniform keys measures your cache, not your system. Test design — key distribution, read/write mix, payload sizes, think time — is where validity is won or lost.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Load generator] --ramp--&gt; [System under test] --&gt; [Latency/error knee]
-[Soak: 60-80% for 8-72h] -&gt; watch heap, FDs, connections, disk slope</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Load generator] --ramp</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[System under test]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Latency/error knee]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">[Soak: 60-80% for 8-72h]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">watch heap, FDs, connections, disk slope</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Load generator] --ramp--&gt; [System under test] --&gt; [Latency/error knee]
+[Soak: 60-80% for 8-72h] -&gt; watch heap, FDs, connections, disk slope</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Define the question first: capacity at SLO (max rps with p99 under target), headroom verification (peak × 1.5 or × 2), bottleneck identification, or regression gate for releases. Model traffic from production logs: endpoint mix, parameter distributions, hot keys, authentication, payload sizes. Ramp gradually to find the knee where latency inflects — queueing theory says response time explodes as utilisation approaches 100%, so capacity is quoted at the SLO, not at collapse.</p>
 <pre><code>capacity_at_SLO = max rps with p99 ≤ target and error rate ≤ budget
@@ -570,6 +590,19 @@ soak: 60–80% of capacity for 8–72 h; watch heap, FDs, connections, disk slop
 <p><strong>Q2. What is coordinated omission?</strong> Generators that wait for responses before sending more under-sample slow periods, flattering latency; open-loop fixed-rate generation avoids it.</p>
 <p><strong>Q3. How realistic must the environment be?</strong> Data volume, endpoint mix, key skew, and dependency behaviour must approximate production or results mislead; shadow traffic is the gold standard.</p>
 <p><strong>Q4. What does a soak test pass look like?</strong> Flat slopes for heap, connections, FDs, and disk over the run at sustained load, with latency stable from hour one to the last.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A load test estimates the knee of the latency curve, and Little's law tells you whether the test itself is honest. With concurrency \(C\), throughput \(\lambda\) and mean response time \(W\), \(C=\lambda W\). In a closed-loop test with fixed virtual users, when the system slows, \(W\) rises and \(\lambda=C/W\) falls automatically — the generator politely backs off exactly when production clients would not, which is coordinated omission in algebraic form. An open-loop generator fixes \(\lambda\) and lets concurrency grow, matching how real demand arrives. The same law sizes the generator: to offer 20,000 rps at 250 ms mean latency needs \(20{,}000\times0.25=5{,}000\) concurrent connections, plus headroom for the latency tail; a generator capped at 2,000 connections cannot offer more than 8,000 rps at that latency no matter what the script requests. Soak testing is slope estimation: a resource growing at rate \(s\) per hour exhausts headroom \(H\) in \(H/s\) hours, so the test must run long enough that the slope is distinguishable from noise and from periodic effects like compaction or cache TTL cycles.</p>
+<div class="math-display">\[C = \lambda W, \qquad T_{exhaust} = \frac{H}{s}\]</div>
+<p>Report capacity as the largest \(\lambda\) with p99 and error rate inside SLO sustained over a stated window, because a 60-second burst can be absorbed by queues and caches that a 30-minute plateau cannot.</p>
+<p><strong>Second example (hypothetical).</strong> A payments API is tested open-loop at 4,000 rps; p99 holds at 300 ms to 5,200 rps, then reaches 900 ms at 5,600 rps as a thread pool saturates, so capacity at SLO is about 5,200 rps against a 3,500 rps forecast peak — a 1.49× factor. A 48-hour soak at 3,200 rps shows file descriptors growing 40/hour from unclosed sockets; with 20,000 descriptors of headroom, exhaustion arrives in 500 hours, about three weeks. Sensitivity: if the soak had run only 8 hours, growth of 320 descriptors could hide inside restart noise, so duration, not load level, was the binding choice. If per-request latency doubled, the generator would need twice the concurrency for the same rps, and an unchanged generator would silently cap offered load near 2,600 rps and report a false pass.</p>
+<p>Edge cases beyond skew and harness saturation: tests that warm caches production never warms because key cardinality is far larger live; TLS session resumption making connection cost unrealistically low; test traffic bypassing a WAF or rate limiter that production passes through; clock and timezone effects where a soak misses the nightly batch that contends for the same database; and gradual degradation modes — fragmentation, index bloat, log accumulation — whose slope only appears after several compaction cycles. Also beware the observer effect: verbose logging enabled for the test changes the system being measured, in either direction.</p>
+<p>Decision rules: if clients in production do not back off when slow, then use open-loop generation because closed-loop results will flatter latency under stress. If the question is leak detection, then run soak at moderate load for at least two full daily cycles because slope estimation needs duration more than intensity. If tested capacity is below 1.5× forecast peak, then treat the gap as a launch blocker or an explicit risk acceptance, because forecast error alone can consume a smaller margin. If the knee is set by a shared dependency, then test with that dependency at production contention, because an isolated test measures a system that does not exist. If a release changes per-request cost, then gate it on a short capacity regression test at fixed rps, because comparing p99 at equal offered load catches bloat that unit tests cannot.</p>
+<p>Archive the traffic model, data volumes and generator configuration with the results, because a capacity number without its conditions cannot be compared against next quarter's test, and apparent regressions are often just changed test conditions wearing a disguise.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://grafana.com/docs/k6/latest/testing-guides/test-types/load-testing/">Grafana k6 — Load Testing</a></li>
+<li><a href="https://sre.google/sre-book/testing-reliability/">Google SRE Book — Testing for Reliability</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Capacity quoted at latency SLO knee, never at collapse.</li>
@@ -579,7 +612,7 @@ soak: 60–80% of capacity for 8–72 h; watch heap, FDs, connections, disk slop
 <li>Production-mix traffic: endpoint blend, hot keys, real payload sizes.</li>
 </ul></article><nav class='pager'><a href='0206-autoscaling-signals-lag-predictive-scaling.html'>&larr; Autoscaling: signals, lag, predictive scaling</a><a class='next' href='0208-multi-az-design-and-az-failure-blast-radius.html'>Multi-AZ design and AZ failure blast radius &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

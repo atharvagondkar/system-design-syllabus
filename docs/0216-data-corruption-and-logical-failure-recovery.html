@@ -4,6 +4,9 @@
 <title>Data corruption and logical-failure recovery · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,33 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="data-corruption-and-logical-failure-recovery">Data corruption and logical-failure recovery</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Data corruption and logical-failure recovery</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 974 words · ~5 min read</div><article><h1 id="data-corruption-and-logical-failure-recovery">Data corruption and logical-failure recovery</h1>
 <h2 id="definition">Definition</h2>
 <p>Data corruption is damage to stored data's correctness — bit rot, buggy writes, bad migrations, malicious or accidental deletion — while logical failures are validly-formatted but wrong data produced by software defects, such as double-charging, mispriced orders, or a job overwriting good records with stale ones. Recovery differs fundamentally from crash recovery: replicas faithfully copy corruption, so redundancy does not help; only point-in-time backups, transaction logs, and the ability to identify and surgically repair affected records restore correctness. Detection speed determines blast radius, because corruption spreads through downstream systems the longer it lives.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A crashed server announces itself; corrupted data lies quietly and gets backed up, replicated, and reported on as if true. The nightmare scenario is discovering weeks later that a pricing bug wrote wrong values, by which time backups have rotated, downstream aggregates absorbed the error, and nobody can say exactly which records are tainted. Defence is therefore layered: prevent bad writes with constraints and validation, detect anomalies quickly, and keep immutable history deep enough to rewind past the moment things went wrong.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Bad write / bug] --&gt; [Corrupted data] --&gt; [Reconciliation detects]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Bad write / bug]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Corrupted data]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Reconciliation detects]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">[Immutable backups]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[Restore / repair records]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Bad write / bug] --&gt; [Corrupted data] --&gt; [Reconciliation detects]
                             |                     |
                             v                     v
-                   [Immutable backups] --&gt; [Restore / repair records]</code></pre>
+                   [Immutable backups] --&gt; [Restore / repair records]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Prevention: database constraints, foreign keys, check constraints, and invariants enforced at write time; schema migrations with expand-contract and backfill verification; idempotency keys preventing duplicate effects; soft deletes and audit trails making destructive operations reversible. Detection: reconciliation jobs comparing independent sources (ledger vs payment provider, aggregates vs raw events), invariant monitors (balances never negative, counts monotonic), checksums and scrubbing for bit rot, and anomaly alerts on write patterns — a job suddenly updating 100× its normal rows is corruption in progress.</p>
 <pre><code>recovery options: PITR to timestamp T (pre-corruption) + replay good writes after T
@@ -571,6 +591,18 @@ detection lag × write rate = corrupted record count (blast radius)</code></pre>
 <p><strong>Q2. PITR or surgical repair?</strong> PITR when corruption moment is known and recent; surgical repair when corruption is old or interleaved with good writes and audit data identifies the affected set.</p>
 <p><strong>Q3. How do you detect logical corruption fast?</strong> Reconciliation against independent sources, invariant monitors, and write-pattern anomaly alerts; detection lag sets blast radius.</p>
 <p><strong>Q4. How long should backup retention be?</strong> Longer than plausible detection lag for silent corruption, with immutable/versioned copies and drilled restores.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Logical corruption recovery is governed by detection lag versus retention. If corruption begins at time \(t_0\), is detected at \(t_d\), and backups or audit logs are retained for \(R\), surgical recovery is possible only while \(t_d-t_0&lt;R\) with margin for investigation time; beyond that, the last clean copy has aged out and recovery becomes reconstruction from external records. This inequality sizes retention: retention must exceed worst credible detection lag, which is set by reconciliation frequency, not by backup convenience. Point-in-time recovery cost also has structure: restoring to \(t_0\) and replaying legitimate writes from \(t_0\) to \(t_d\) takes time proportional to write volume in the window, so long detection lags make PITR slower exactly when it is most needed. Audit-log surgical repair inverts this: work is proportional to the number of corrupted records, not total writes, which is why complete before/after audit trails are the cheapest insurance. Checksums and scrubbing address the physical layer with a similar rate argument: if bit rot strikes blocks at rate \(r\) per byte-year and scrubbing reads the dataset every \(T\), expected undetected corrupt blocks grow with \(rT\), so scrub interval is chosen to keep that product far below one per replica set, with redundancy to repair from.</p>
+<div class="math-display">\[t_d-t_0 &lt; R, \qquad Work_{PITR}\propto \lambda_w (t_d-t_0), \qquad Work_{surgical}\propto N_{corrupted}\]</div>
+<p>Invariants are detection accelerators: a reconciliation that runs hourly bounds \(t_d-t_0\) for the quantities it checks, converting an unbounded lag into a designed parameter.</p>
+<p><strong>Second example (hypothetical).</strong> A billing system writes 2 million rows/day, retains 35 days of backups and audit logs, and reconciles invoice totals against the payment provider daily. A bug silently zeroes tax amounts on invoices from one region, about 8,000 rows/day; reconciliation flags it after 2 days, so 16,000 rows need surgical repair from audit before-images, a few hours of work with no downtime. Sensitivity: if reconciliation ran monthly instead of daily, detection lag could reach 30 days, corrupted rows 240,000, and retention of 35 days leaves almost no investigation margin — the same bug becomes an existential recovery. If write volume doubles, PITR replay time doubles while surgical repair cost is unchanged, strengthening the case for audit-based repair as scale grows.</p>
+<p>Edge cases beyond retention and untested restores: corruption in the audit log itself, or audit entries written by the same buggy code path they are meant to incriminate; derived data — caches, search indexes, aggregates, ML features — that remains poisoned after the source is repaired, requiring explicit invalidation; corruption that is semantically valid, passing constraints and checksums because the values are plausible but wrong; backups that restore successfully but to a schema version the current code cannot read; and legal or regulatory duties triggered by the corruption itself, where recovery must preserve evidence rather than overwrite it. Clock skew is another: PITR to a timestamp assumes timestamps order events correctly across services, which fails when writers' clocks disagree.</p>
+<p>Decision rules: if detection depends on customer reports, then add reconciliation before buying more backup retention, because bounding \(t_d-t_0\) helps every recovery method. If audit logs capture before/after values for critical tables, then prefer surgical repair over PITR, because its cost scales with damage rather than total write volume. If retention is shorter than worst credible detection lag plus investigation time, then extend retention or shorten reconciliation intervals, because the inequality, not preference, decides recoverability. If derived stores exist, then include their rebuild or invalidation in the recovery plan, because repairing the source alone leaves poisoned copies serving users. If backups share credentials or accounts with production, then isolate them with separate access control, because the event that corrupts production must not be able to delete the way back.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/continuous-archiving.html">PostgreSQL Documentation — Continuous Archiving and Point-in-Time Recovery</a></li>
+<li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_PIT.html">Amazon RDS — Restoring a DB Instance to a Specified Time</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Corruption replicates; history (PITR, audit log, events) is the cure.</li>
@@ -580,7 +612,7 @@ detection lag × write rate = corrupted record count (blast radius)</code></pre>
 <li>Surgical repair needs audit before/after values for the affected set.</li>
 </ul></article><nav class='pager'><a href='0215-runbooks-and-operability-reviews.html'>&larr; Runbooks and operability reviews</a><a class='next' href='0217-authentication-vs-authorisation.html'>Authentication vs authorisation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

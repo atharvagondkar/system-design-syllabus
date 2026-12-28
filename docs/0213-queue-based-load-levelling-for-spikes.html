@@ -4,6 +4,9 @@
 <title>Queue-based load levelling for spikes · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="queue-based-load-levelling-for-spikes">Queue-based load levelling for spikes</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Queue-based load levelling for spikes</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,621 words · ~8 min read</div><article><h1 id="queue-based-load-levelling-for-spikes">Queue-based load levelling for spikes</h1>
 <h2 id="definition">Definition</h2>
 <p>Queue-based load levelling places a message queue between producers and consumers so traffic spikes are absorbed as backlog rather than overwhelming downstream capacity. Producers enqueue work at whatever rate it arrives; consumers process at their sustainable rate, scaling out if the backlog grows. The pattern trades latency for stability: during a spike, work waits instead of failing, and the system drains the queue after the peak. It suits deferrable work — image processing, emails, report generation, order fulfilment steps — and is dangerous for interactive requests where waiting in line is indistinguishable from being down.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A queue is a shock absorber: it converts a spike in arrival rate into a bump in waiting time, which for background work is a bargain. The honest accounting is that queues do not create capacity; they borrow time from the future, and the loan comes due as drain time. If average arrival exceeds average processing, the queue grows forever and levelling becomes delayed failure with extra storage costs. The design questions are how deep the buffer may grow, how old work may get before it is worthless, and who gets told.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Spike arrivals] --&gt; [Queue: load levelling] --&gt; [Workers at DB-safe rate]
-   backlog drains after spike; latency traded for survival</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Spike arrivals]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Queue: load levelling]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Workers at DB-safe rate]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">backlog drains after spike; latency traded for survival</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Spike arrivals] --&gt; [Queue: load levelling] --&gt; [Workers at DB-safe rate]
+   backlog drains after spike; latency traded for survival</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Sizing follows arrival and service rates. If a spike delivers λ_in for duration T while consumers process μ, backlog grows by (λ_in − μ)T and drains afterwards at (μ − λ_normal). Autoscaling consumers on queue depth or oldest-message age shortens drain time, bounded by downstream capacity — scaling workers into a saturated database merely moves the queue. Visibility timeouts, acknowledgements, and dead-letter queues handle consumer failure and poison messages; idempotent consumers handle redelivery.</p>
 <pre><code>backlog_growth = (λ_spike − μ) × T_spike
@@ -570,6 +587,19 @@ oldest_message_age = the user-visible latency of queued work; alert on it</code>
 <p><strong>Q2. What metric drives consumer scaling?</strong> Oldest-message age and estimated drain time, capped by downstream capacity, rather than raw depth.</p>
 <p><strong>Q3. How do you stop one tenant flooding the queue?</strong> Per-tenant quotas or fair queueing, priority lanes with starvation guards, and producer-side rate limits.</p>
 <p><strong>Q4. What happens to work that waits too long?</strong> TTLs discard stale jobs, dead-letter queues quarantine poison messages, and producers get explicit rejection when the buffer is full.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Load levelling works when the spike is a loan the queue can repay. Backlog after a spike of rate \(\lambda_s\) lasting \(T\) against service rate \(\mu\) is \(B=(\lambda_s-\mu)T\), and drain time afterwards is \(B/(\mu-\lambda_0)\) where \(\lambda_0\) is normal arrivals. The denominator is the whole story: as \(\mu\) approaches \(\lambda_0\), drain time explodes, so a system provisioned to exactly average load never recovers from any spike. Utilisation of the consumer tier, \(\rho=\lambda_0/\mu\), therefore sets recovery speed; at \(\rho=0.5\) spare drain capacity equals normal load, at \(\rho=0.9\) it is one-ninth of normal load. Queueing delay for the last job is approximately \(B/\mu\), which converts directly into a user-visible promise you can check against TTL: if \(B/\mu\) exceeds the value lifetime of the work, shedding or rejecting early beats processing stale jobs. Storage is the third constraint — backlog bytes equal \(B\) times message size, and a queue that cannot hold the spike on disk merely moves the failure to producers. Priority lanes change who waits, not how much waiting exists, unless low-priority work is dropped, in which case total work genuinely falls.</p>
+<div class="math-display">\[B=(\lambda_s-\mu)T, \qquad T_{drain}=\frac{B}{\mu-\lambda_0}, \qquad Delay_{last}\approx\frac{B}{\mu}\]</div>
+<p>Autoscaling consumers raises \(\mu\) during drain, but only to the downstream limit; beyond that, extra consumers convert queue delay into database contention and retries.</p>
+<p><strong>Second example (hypothetical).</strong> An email-sending pipeline normally receives 600 messages/minute and sends at 900/minute with its provider quota. A campaign burst adds 5,000/minute for 6 minutes: backlog grows by \((5{,}000-900)\times6\approx24{,}600\) messages, and drains at \(900-600=300\)/minute, taking about 82 minutes — acceptable for a newsletter, fatal for password resets sharing the lane. Sensitivity: if the provider quota doubles \(\mu\) to 1,800/minute, backlog growth falls to about 19,200 and drain rate rises to 1,200/minute, clearing in roughly 16 minutes — a fivefold improvement from a twofold quota change, because both terms move favourably. If normal load instead doubles to 1,200/minute against the original quota, \(\mu-\lambda_0\) goes negative and the queue never drains; levelling has become permanent backlog, and only shedding or more quota helps.</p>
+<p>Edge cases beyond poison messages and unbounded queues: messages whose processing triggers downstream rate limits, so retries re-enter the queue and inflate apparent demand; ordering requirements that serialise consumers per key, making aggregate \(\mu\) irrelevant for a hot key; visibility timeouts shorter than processing time under load, causing duplicate execution that multiplies work during the spike; and queue metrics that average across shards, hiding one partition whose oldest message is hours old. There is also the fairness edge: one tenant's burst filling a shared queue imposes delay on everyone, which is a noisy-neighbour problem wearing a queue costume, solved by per-tenant limits rather than more consumers.</p>
+<p>Decision rules: if \(\rho\) at normal load exceeds about 0.8, then add consumer or quota capacity before relying on levelling, because drain time will be measured in hours. If work loses value after a deadline, then set TTLs and shed expired jobs because processing stale work steals capacity from fresh work. If urgent and bulk work share infrastructure, then separate lanes with reserved capacity because priority within one queue still lets bulk fill storage and connections. If consumers can outscale the downstream, then cap consumer concurrency at the downstream's safe rate because the queue is the cheapest place to wait. If a single key dominates arrivals, then partition or rate-limit that key specifically, because aggregate capacity cannot fix serialised hot spots.</p>
+<p>Publish the expected drain time to users or downstream teams during a spike, because a queue converts an outage into a wait, and a wait with a credible estimate preserves trust that silent delay destroys.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html">Amazon SQS — Developer Guide</a></li>
+<li><a href="https://www.rabbitmq.com/docs/queues">RabbitMQ — Queues</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>backlog = (λ_spike − μ) × T; drain = backlog / (μ − λ_normal).</li>
@@ -579,7 +609,7 @@ oldest_message_age = the user-visible latency of queued work; alert on it</code>
 <li>Never queue interactive work where waiting equals failure.</li>
 </ul></article><nav class='pager'><a href='0212-database-failover-and-connection-storms.html'>&larr; Database failover and connection storms</a><a class='next' href='0214-cost-of-reliability-nines-vs-spend-curve.html'>Cost of reliability: nines vs spend curve &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

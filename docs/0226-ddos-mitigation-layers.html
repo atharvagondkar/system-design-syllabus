@@ -4,6 +4,9 @@
 <title>DDoS mitigation layers · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="ddos-mitigation-layers">DDoS mitigation layers</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>DDoS mitigation layers</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,617 words · ~8 min read</div><article><h1 id="ddos-mitigation-layers">DDoS mitigation layers</h1>
 <h2 id="definition">Definition</h2>
 <p>Distributed denial-of-service mitigation defends availability against floods of traffic or requests intended to exhaust bandwidth, connection capacity, or application resources. Attacks layer by type: volumetric floods saturate links (UDP amplification, botnets), protocol attacks exhaust connection state (SYN floods), and application-layer attacks mimic legitimate requests against expensive endpoints. Defence is correspondingly layered — anycast absorption and scrubbing at the edge, CDN caching, rate limiting, WAF rules, and origin shielding — because no single control survives every attack shape, and the origin must never be directly reachable around the defences.</p>
 <h2 id="intuition">Intuition</h2>
 <p>DDoS is an economics contest: attackers rent botnet capacity cheaply, defenders must absorb or discard it cheaper still. The winning moves happen far from your servers — traffic scrubbed at a global edge with terabits of capacity never reaches your link — and in making legitimate work cheap to serve from cache while expensive work requires authentication. A defence that only engages at the origin has already lost the bandwidth battle on the way there.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Attack traffic] --&gt; [Anycast edge / scrubbing] --&gt; [CDN cache]
-                          --&gt; [WAF + rate limits] --&gt; [Shielded origin]</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Attack traffic]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Anycast edge / scrubbing]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[CDN cache]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">[WAF + rate limits]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[Shielded origin]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Attack traffic] --&gt; [Anycast edge / scrubbing] --&gt; [CDN cache]
+                          --&gt; [WAF + rate limits] --&gt; [Shielded origin]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Volumetric defence relies on scale: anycast networks spread attack traffic across global points of presence, scrubbing centres filter malicious patterns, and upstream providers null-route or rate-limit attack prefixes. Cloud shield services (AWS Shield, Cloudflare, Akamai, GCP Cloud Armor) productise this. Protocol defences include SYN cookies, connection rate limits, and state-table sizing. Application-layer defence is the subtle layer: requests look legitimate, so controls use behaviour — rate limits per IP/account, bot fingerprinting, CAPTCHA challenges, WAF rules on attack signatures, and caching so repeated requests never reach origin compute.</p>
 <pre><code>attack classes: volumetric (bps) · protocol (pps/state) · application (rps on costly endpoints)
@@ -570,6 +590,18 @@ origin protection: only CDN/edge IPs may connect; origin IP never public</code><
 <p><strong>Q2. What is origin shielding?</strong> Origin accepts connections only from CDN/edge ranges and its address stays unpublished, so attackers cannot bypass edge defences.</p>
 <p><strong>Q3. How do you fight application-layer attacks?</strong> Behavioural controls: caching, rate limits, bot fingerprinting, challenges, WAF rules — requests mimic users, so volume alone does not identify them.</p>
 <p><strong>Q4. Why cap autoscaling during attacks?</strong> Unbounded scaling lets attackers spend your money; caps plus degradation tiers bound cost while protecting core journeys.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Amplification and absorption arithmetic.</strong> Volumetric attacks are leverage: a small spoofed request triggers a large response to the victim. Amplification factor \(A = \frac{\text{response bytes}}{\text{request bytes}}\) for DNS/NTP/memcached-style reflectors ranges from tens to tens of thousands, so attacker bandwidth needed is \(\frac{\text{target flood}}{A}\); a 400 Gbps flood at \(A = 50\) needs only 8 Gbps of attacker traffic. Defence capacity must therefore be compared against the amplified number, which only anycast edges possess. Application-layer defence obeys cache arithmetic: if origin capacity is \(C\) requests/second, attack plus legitimate load is \(L\), and cache hit ratio is \(h\), origin sees \((1-h)L\), so survival requires:</p>
+<div class="math-display">\[(1-h) \cdot L \le C \qquad \Longleftrightarrow \qquad h \ge 1 - \frac{C}{L}\]</div>
+<p>If \(L = 500{,}000\) rps and \(C = 20{,}000\) rps, the required hit ratio is 96% — achievable for static assets, fantasy for personalised search, which is why expensive uncacheable endpoints need authentication, rate limits, or challenge gates to shrink \(L\) itself. Protocol attacks exhaust state instead: a SYN backlog of size \(B\) with half-open timeout \(t\) absorbs at most \(B/t\) SYNs/second before legitimate connections are dropped; SYN cookies remove the state term entirely, converting the bound into CPU per packet, a far larger number. Each layer's equation identifies its own scarce resource — bits, state, or compute — and a defence that protects the wrong resource loses while its dashboards look green.</p>
+<p><strong>Second example (hypothetical).</strong> A hypothetical ticketing platform expects a legitimate on-sale surge of 120,000 rps and simultaneously faces a 90 Gbps UDP flood plus 60,000 rps of bot requests to seat-map endpoints. Its origin handles 25,000 rps; CDN caching of event pages at 92% hit ratio reduces legitimate origin load to about 9,600 rps. Bot traffic targets uncacheable seat maps with randomised query strings, so WAF fingerprint challenges must discard at least \(1 - \frac{25{,}000 - 9{,}600}{60{,}000} \approx 74\%\) of it to keep origin within capacity. Sensitivity check: if cache hit ratio halves in effectiveness terms — say hit ratio falls to 84% — legitimate origin load doubles to about 19,200 rps, leaving room for under 6,000 bot rps and requiring 90% bot discard; small hit-ratio losses consume the entire safety margin. Doubling origin capacity to 50,000 rps, conversely, relaxes the required bot-discard rate to about 33%, showing capacity and filtering substitute for each other at a computable exchange rate.</p>
+<p><strong>Edge cases beyond the usual list.</strong> DNS water-torture attacks flood authoritative servers with random subdomain queries that bypass caches by construction. TLS handshake floods burn asymmetric-crypto CPU before any HTTP-layer defence sees a request, requiring handshake rate limits at the edge. HTTP/2 rapid-reset style attacks exploit stream-cancellation churn to exhaust server work per connection. Cache-busting via random query strings or headers defeats CDN shielding unless cache keys normalise them away. Scrubbing-centre diversion via BGP can add latency or break allowlisted partner traffic if prefixes are announced carelessly. Emergency WAF rules left in place after an attack become silent revenue loss, and attack traffic that mimics a genuine flash crowd forces the hardest call: distinguishing fans from bots when both arrive at once.</p>
+<p><strong>Decision rules.</strong> If attack volume can exceed your link capacity, then buy anycast edge absorption in advance, because no origin configuration survives a saturated link. If an endpoint is expensive and uncacheable, then gate it with authentication, quotas, or challenges, because the cache equation cannot save it. If the origin address is discoverable, then fix shielding before tuning WAF rules, because bypass makes every other layer optional for the attacker. If autoscaling is part of the defence, then cap spend and predefine degradation tiers, because unbounded scaling converts denial of service into denial of wallet.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/waf/latest/developerguide/shield-chapter.html">AWS Shield and WAF developer guide</a></li>
+<li><a href="https://www.cloudflare.com/learning/ddos/what-is-a-ddos-attack/">Cloudflare: what is a DDoS attack</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Layers: anycast/scrubbing → CDN cache → WAF/rate-limit → shielded origin.</li>
@@ -579,7 +611,7 @@ origin protection: only CDN/edge IPs may connect; origin IP never public</code><
 <li>Cap autoscaling spend; pre-plan shedding priorities and escalation.</li>
 </ul></article><nav class='pager'><a href='0225-secrets-management-and-rotation.html'>&larr; Secrets management and rotation</a><a class='next' href='0227-fraud-and-abuse-detection-systems.html'>Fraud and abuse detection systems &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

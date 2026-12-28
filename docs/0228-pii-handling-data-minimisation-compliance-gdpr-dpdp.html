@@ -4,6 +4,9 @@
 <title>PII handling, data minimisation, compliance (GDPR/DPDP) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="pii-handling-data-minimisation-compliance-gdpr-dpdp">PII handling, data minimisation, compliance (GDPR/DPDP)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>PII handling, data minimisation, compliance (GDPR/DPDP)</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,633 words · ~8 min read</div><article><h1 id="pii-handling-data-minimisation-compliance-gdpr-dpdp">PII handling, data minimisation, compliance (GDPR/DPDP)</h1>
 <h2 id="definition">Definition</h2>
 <p>PII handling governs how personally identifiable information — names, contact details, identifiers, location, financial and health data — is collected, stored, used, shared, retained, and deleted under privacy law such as the GDPR in Europe and India's DPDP Act. Data minimisation is the core engineering principle: collect only what a defined purpose requires, keep it only as long as that purpose lasts, and restrict access to those who need it. Compliance is an architecture property — data inventories, purpose binding, consent records, deletion pipelines — not a policy document beside an unchanged system.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Every PII field stored is liability held on behalf of users: breach exposure, regulatory duty, and deletion obligation, compounding across copies in backups, logs, warehouses, and vendor systems. Minimisation is therefore risk reduction with a business case, not bureaucratic restraint. The design question for each field is brutal and simple: what breaks if we never collect this, or delete it after thirty days? Surprisingly often, nothing — and that nothing is the safest data to hold.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Collect minimum PII] --&gt; [Purpose + retention] --&gt; [Delete on schedule]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Collect minimum PII]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Purpose + retention]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Delete on schedule]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">rights: access, correction, erasure (GDPR / DPDP)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">&gt; [Pseudonymise analytics copies]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Collect minimum PII] --&gt; [Purpose + retention] --&gt; [Delete on schedule]
         |  rights: access, correction, erasure (GDPR / DPDP)
-        +--&gt; [Pseudonymise analytics copies]</code></pre>
+        +--&gt; [Pseudonymise analytics copies]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Start with a data inventory: what PII exists, where it flows, which purpose justifies it, retention period, and which processors touch it — records of processing under GDPR Article 30, mirrored in DPDP accountability duties. Lawful basis per purpose (consent, contract, legitimate interests) binds usage: data collected for delivery cannot silently train models or feed marketing without a basis. Consent, where relied on, must be specific, informed, and withdrawable as easily as given, with records proving it.</p>
 <p>Engineering controls implement the principles: pseudonymisation and tokenisation separating identifiers from behavioural data, encryption with per-tenant or per-user keys enabling crypto-shredding, access control with purpose-based permissions and audit logs, and retention automation that deletes or anonymises on schedule rather than by memory. Data subject rights — access, correction, erasure, portability — need pipelines that find a person's data across primary stores, warehouses, search indexes, and backups, within statutory clocks (GDPR: one month; DPDP: prescribed timelines with breach notification duties).</p>
@@ -571,6 +591,18 @@ breach duties: GDPR notify authority ≤72 h; DPDP notify board + affected users
 <p><strong>Q2. How does erasure reach backups?</strong> Crypto-shredding via per-user/tenant key deletion, or documented restore-time suppression lists; pretending backups do not count fails audits.</p>
 <p><strong>Q3. GDPR vs DPDP headline differences?</strong> GDPR: lawful bases, DPIAs, 72-hour breach notice, turnover-based fines. DPDP: consent-centric, data fiduciary duties, board notification, scheduled penalties — architecture largely overlaps.</p>
 <p><strong>Q4. Why tokenise analytics data?</strong> Analysis proceeds on pseudonymous data while direct identifiers stay in a controlled vault, shrinking breach and access scope.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Exposure integrals and re-identification.</strong> Privacy risk accumulates like interest: roughly proportional to records held, fields per record, sensitivity weight, and retention time. A useful mental model is exposure \(E \approx \sum_{\text{fields}} N \cdot s_f \cdot T_f\), where \(N\) is people affected, \(s_f\) a sensitivity weight, and \(T_f\) retention. Minimisation attacks every term — fewer fields, coarser values (lower \(s_f\)), shorter \(T_f\) — and because the terms multiply, halving retention and dropping half the fields quarters exposure, while encryption alone changes none of them if keys and access remain broad. Re-identification risk is combinatorial: quasi-identifiers such as postcode, birth date, and gender partition a population into equivalence classes; \(k\)-anonymity requires each class to hold at least \(k\) people, so re-identification probability for a targeted record is at most \(1/k\):</p>
+<div class="math-display">\[E \approx \sum_f N \cdot s_f \cdot T_f, \qquad P(\text{re-identify}) \le \frac{1}{k}\]</div>
+<p>With \(k = 5\), an attacker matching quasi-identifiers still faces at least 5 candidates; but uniqueness grows fast as fields are added, since each additional attribute subdivides classes, which is why "anonymised" datasets with many columns routinely fail. Erasure completeness has its own product form: if data lives in \(m\) systems each with deletion reliability \(q\), the probability every copy is gone is \(q^m\) — at \(q = 0.99\) and \(m = 20\) systems, only about 82% — so inventories and automated propagation, not effort, determine compliance.</p>
+<p><strong>Second example (hypothetical).</strong> A hypothetical travel app holds 4 million users, storing precise location history indefinitely, passport numbers for bookings, and support attachments. An audit proposes: precise location deleted after 30 days (city-level kept 13 months), passport numbers tokenised with access only at booking time, attachments auto-deleted after 90 days. Location exposure falls by the retention ratio: from, say, 5 years average accumulation to 30 days is a 60-fold reduction in \(T_f\) for the most sensitive field. Erasure requests currently touch 14 systems manually at maybe 95% reliability each, giving \(0.95^{14} \approx 49\%\) complete erasure — a coin flip — versus an automated pipeline at 99.5% per system giving about 93%, with the remainder caught by verification scans. Sensitivity check: doubling user count to 8 million doubles \(N\) and thus breach exposure linearly, but halving retention again quarters nothing — it halves — while removing passport storage entirely (collecting at booking, discarding after) eliminates that field's term completely. Field elimination beats retention tuning because it zeroes a product term.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Inferred data — churn scores, health inferences, embeddings that memorise training text — can be personal data even though the user never supplied it, and erasure must reach feature stores and model artefacts. Legal holds and tax-retention duties conflict with erasure requests, requiring documented restriction rather than deletion, with access narrowed meanwhile. Pseudonymised data remains personal data under GDPR if re-identification is reasonably possible; only robust anonymisation exits scope, a higher bar than most teams assume. Children's data and deceased persons' data follow divergent rules across jurisdictions, complicating a single global pipeline. Screenshots, tickets, and chat transcripts copy PII outside every inventory. Consent withdrawal must propagate to processors and downstream recipients, not just flip a flag in the primary database.</p>
+<p><strong>Decision rules.</strong> If a field has no named purpose and owner, then do not collect it, because unowned fields never get deleted. If analytics needs behaviour but not identity, then tokenise identifiers into a separate vault, because breach impact follows joinability. If erasure must reach backups, then encrypt per user or per tenant and crypto-shred, because row-hunting in snapshots does not scale. If a new purpose touches existing data, then require a fresh lawful-basis and impact assessment before building, because purpose creep is where compliance and trust fail together.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://gdpr-info.eu/art-5-gdpr/">GDPR Article 5: principles relating to processing of personal data</a></li>
+<li><a href="https://www.nist.gov/privacy-framework">NIST Privacy Framework</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Inventory first: what PII, where, purpose, retention, processors.</li>
@@ -580,7 +612,7 @@ breach duties: GDPR notify authority ≤72 h; DPDP notify board + affected users
 <li>GDPR breach notice ≤72 h; DPDP notify board + users; rehearse the runbook.</li>
 </ul></article><nav class='pager'><a href='0227-fraud-and-abuse-detection-systems.html'>&larr; Fraud and abuse detection systems</a><a class='next' href='0229-audit-logging-and-tamper-evident-trails.html'>Audit logging and tamper-evident trails &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

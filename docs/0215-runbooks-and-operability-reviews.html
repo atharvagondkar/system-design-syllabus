@@ -4,6 +4,9 @@
 <title>Runbooks and operability reviews · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="runbooks-and-operability-reviews">Runbooks and operability reviews</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Runbooks and operability reviews</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,621 words · ~8 min read</div><article><h1 id="runbooks-and-operability-reviews">Runbooks and operability reviews</h1>
 <h2 id="definition">Definition</h2>
 <p>Runbooks are documented, tested procedures for responding to known operational situations — alerts, failovers, saturation, certificate expiry — specifying diagnosis steps, mitigation actions, escalation paths, and verification. Operability reviews are design-time assessments that a system can be monitored, deployed, rolled back, scaled, and debugged by the team that will own it at 3 a.m. Together they encode operational knowledge outside individual heads, converting incidents from improvisation into execution and preventing un-operable designs from reaching production in the first place.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A runbook is a checklist written by your calm, rested self for your future, paged, half-awake self. Aviation learned this a century ago: expertise does not survive fatigue and stress, but checklists do. The operability review is the same idea moved earlier — asking before launch whether anyone can tell the system is broken, stop it safely, and undo the last change, because discovering the answer during the first incident is the expensive way to learn.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Alert] --&gt; [Runbook: diagnose -&gt; mitigate -&gt; escalate] --&gt; [Resolved]
-[Design review] --&gt; [Operability gate: dashboards, alerts, rollback]</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="75" y="44" text-anchor="middle">[Alert]</text>
+<line class="dg-arrow" x1="140" y1="39" x2="188" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="192" y="14" width="122" height="50" rx="10"/>
+<text class="dg-text" x="252" y="35" text-anchor="middle">[Runbook:</text>
+<text class="dg-text" x="252" y="52" text-anchor="middle">diagnose</text>
+<line class="dg-arrow" x1="317" y1="39" x2="365" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="369" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">mitigate</text>
+<line class="dg-arrow" x1="495" y1="39" x2="543" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="547" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="608" y="44" text-anchor="middle">escalate]</text>
+<line class="dg-arrow" x1="672" y1="39" x2="720" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="724" y="19" width="122" height="40" rx="10"/>
+<text class="dg-text" x="785" y="44" text-anchor="middle">[Resolved]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="132" text-anchor="middle">[Design review]</text>
+<line class="dg-arrow" x1="406" y1="128" x2="454" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="132" text-anchor="middle">[Operability gate: dashboards, alerts, rollback]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Alert] --&gt; [Runbook: diagnose -&gt; mitigate -&gt; escalate] --&gt; [Resolved]
+[Design review] --&gt; [Operability gate: dashboards, alerts, rollback]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>A useful runbook is linked from the alert itself and structured as: what this alert means in user impact, how to confirm it is real, likely causes ranked, exact mitigation commands or console steps, how to verify recovery, and when and to whom to escalate. Commands are copy-pasteable with placeholders clearly marked; dangerous steps carry warnings and preconditions. Runbooks are versioned with the code they operate, reviewed after every incident that used or should have used them, and tested in game days — an untested runbook is a hypothesis with formatting.</p>
 <pre><code>alert → runbook link → confirm → mitigate → verify → escalate/close
@@ -570,6 +597,18 @@ automation gradient: document → script → self-healing with guardrails</code>
 <p><strong>Q2. How do runbooks stay true?</strong> Tested in game days, updated after every relevant incident, owned by name, and pruned when systems retire.</p>
 <p><strong>Q3. What does an operability review gate?</strong> SLIs/dashboards, alert quality, rollback, capacity limits, dependency fallbacks, restore rehearsal, flags, and staffed on-call — before launch.</p>
 <p><strong>Q4. When should a runbook become automation?</strong> When it recurs and steps are deterministic; add guardrails, audit logs, and a kill switch, keeping humans for judgement.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Runbooks reduce mean time to recovery by attacking its diagnostic component. Decompose MTTR into detection, diagnosis, mitigation and verification; alerts and automation compress detection, but diagnosis is where variance lives, because it depends on who is on call and what they remember. A runbook converts diagnosis from recall into recognition: ranked likely causes with discriminating checks, each check chosen for information gain per minute. Formally, if causes have prior probabilities \(p_i\) and a check costs \(t\) minutes, order checks by expected time saved — test the cause that is both likely and cheap to confirm or refute first, which is why good runbooks start with two or three dashboard glances rather than deep dives. Operability reviews apply the same logic before launch: the cost of adding a dashboard, a kill switch or a rollback path is small during development and large during an incident, so the review is an options purchase. Coverage can be quantified: fraction of pages in the last quarter whose alert linked a runbook that was used and worked, and fraction of runbooks exercised in game days within their review period. A runbook nobody has run is a hypothesis; its steps have an unknown error rate, and under incident stress the responder will follow it literally, including its mistakes.</p>
+<div class="math-display">\[MTTR = T_{detect}+T_{diagnose}+T_{mitigate}+T_{verify}, \qquad Coverage=\frac{\text{pages with working runbook}}{\text{total pages}}\]</div>
+<p>Automation of a runbook step is justified when the step is frequent, deterministic and reversible; automating a rare, ambiguous step removes the human judgement that was the safety mechanism.</p>
+<p><strong>Second example (hypothetical).</strong> A team receives 40 pages a quarter with median MTTR of 55 minutes, of which diagnosis averages 30. After linking runbooks with ranked causes and exact commands, diagnosis falls to 12 minutes and median MTTR to 37, saving about 12 engineer-hours a quarter plus the user impact of 18 fewer degraded minutes per incident. Sensitivity: if page volume halves because alert tuning improves, runbook maintenance cost per page doubles, and the right move is to keep runbooks only for high-severity alerts while automating or deleting the rest. If a new service launches without operability review and doubles page volume, MTTR gains are swamped — review gates protect the runbook investment by controlling page inflow.</p>
+<p>Edge cases beyond stale links and vague steps: runbooks that assume permissions the on-call role does not have, discovered mid-incident; mitigation steps that work but destroy evidence needed for post-incident analysis; escalation paths naming a team that was reorganised away; runbooks for alerts whose underlying system was replaced, still firing from legacy monitors; and game days that rehearse only the happy path, never the branch where the first mitigation fails. A subtle one is runbook-induced tunnel vision: a confident, well-formatted runbook can anchor responders on the listed causes while the real cause is novel, so every runbook needs an explicit exit — if checks do not match, stop and escalate rather than forcing the script.</p>
+<p>Decision rules: if an alert pages a human, then it links a runbook or it is demoted to a ticket, because paging without guidance spends sleep for no recovery benefit. If a mitigation is counterintuitive, then the runbook states what not to do and why, because instinct under stress follows the intuitive path. If a runbook step is dangerous or irreversible, then it carries preconditions and a verification step, because speed without checks converts incidents into data loss. If a service cannot show dashboards, rollback and on-call ownership, then operability review blocks launch, because those gaps are cheapest to fix before users depend on it. If the same runbook is used three times for the same cause, then automate the fix or eliminate the cause, because repeated manual recovery is a defect with a procedure attached.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/workbook/on-call/">Google SRE Workbook — On-Call</a></li>
+<li><a href="https://sre.google/workbook/incident-response/">Google SRE Workbook — Incident Response</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Alert → runbook → confirm → mitigate → verify → escalate.</li>
@@ -579,7 +618,7 @@ automation gradient: document → script → self-healing with guardrails</code>
 <li>Automate recurring deterministic steps with guardrails and audit.</li>
 </ul></article><nav class='pager'><a href='0214-cost-of-reliability-nines-vs-spend-curve.html'>&larr; Cost of reliability: nines vs spend curve</a><a class='next' href='0216-data-corruption-and-logical-failure-recovery.html'>Data corruption and logical-failure recovery &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

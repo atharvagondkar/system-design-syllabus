@@ -4,6 +4,9 @@
 <title>Cell architecture and blast-radius isolation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cell-architecture-and-blast-radius-isolation">Cell architecture and blast-radius isolation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Cell architecture and blast-radius isolation</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,576 words · ~8 min read</div><article><h1 id="cell-architecture-and-blast-radius-isolation">Cell architecture and blast-radius isolation</h1>
 <h2 id="definition">Definition</h2>
 <p>Cell architecture partitions a system into independent cells — self-contained stacks of compute, storage, and queues, each serving a subset of users or tenants — so a failure, bad deploy, or overload inside one cell affects only that subset. A thin routing layer directs each request to its cell. Cells bound blast radius by construction rather than by hope: instead of one global system that must never fail, there are many small systems whose individual failures are routine, survivable events. The pattern underpins large-scale services at cloud providers and is increasingly adopted wherever tenant isolation matters.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A ship's hull is divided into watertight compartments so one breach floods a section, not the vessel. Cells apply the same idea to software: the question shifts from 'how do we prevent failure?' to 'how many users can one failure possibly hurt?' If the answer is capped at, say, 2% of users by architecture, then deploys, experiments, and even AZ losses become proportionally safer, and on-call urgency scales with cell size instead of company size.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Tenant] --&gt; [Router: tenant -&gt; cell] --&gt; [Cell 1: full stack]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">[Tenant]</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">[Router: tenant</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">cell]</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">[Cell 1: full stack]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Cell 2: full stack]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Cell N] blast radius = 1/N</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Tenant] --&gt; [Router: tenant -&gt; cell] --&gt; [Cell 1: full stack]
                                       --&gt; [Cell 2: full stack]
-                                      --&gt; [Cell N]  blast radius = 1/N</code></pre>
+                                      --&gt; [Cell N]  blast radius = 1/N</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Each cell is a full stack slice: application instances, its own database or shard set, caches, queues, and configuration, sized for a fixed user population (for example 50,000–500,000 users) and replicated across AZs internally. A routing layer — often a stateless gateway consulting a cell-assignment table — maps tenant or user ID to cell; assignments are stable so data locality holds, and new users fill the newest cell. Cells are deployed independently, enabling canary-by-cell rollouts: ship to one cell, observe, then proceed cell by cell, so a bad release's blast radius is one cell by default.</p>
 <pre><code>blast_radius = users_per_cell / total_users    (1 of 50 cells ⇒ ≤2%)
@@ -570,6 +593,18 @@ routing: tenant_id → cell_id (cached table, versioned)</code></pre>
 <p><strong>Q2. How do you choose cell size?</strong> Balance blast-radius cap against capacity fragmentation and ops multiplication; fixed-size cells scale by adding cells.</p>
 <p><strong>Q3. What about global features?</strong> Build separate aggregation pipelines (search indexes, analytics) fed asynchronously from cells, never synchronous cross-cell fan-out on user paths.</p>
 <p><strong>Q4. Does cell architecture replace multi-AZ?</strong> No — each cell is itself multi-AZ internally; cells bound software/deploy blast radius, AZs bound facility failure.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Cell sizing is an optimisation between blast radius and fragmentation. With \(C\) equal cells, one cell failure affects fraction \(1/C\) of users, but each cell must carry its own headroom: if per-cell peak demand has coefficient of variation \(c_v\) and cells are sized to a high quantile, total provisioned capacity grows roughly as \(C(\bar{x}+z\sigma_{cell})\) while a pooled fleet needs only \(C\bar{x}+z\sigma_{cell}\sqrt{C}\), because independent fluctuations partially cancel in a pool but not inside isolated cells. The fragmentation penalty therefore scales like \(\sqrt{C}\) in the safety term — doubling cells from 25 to 100 halves blast radius from 4% to 1% but doubles the aggregate safety stock. Fixed per-cell overheads add a second term: each cell runs its own database, queues, monitoring and minimum instance count, so cost has a component linear in \(C\) even at zero traffic. Shuffle sharding changes the exponent for noisy-neighbour isolation: assigning each tenant a random subset of \(k\) shards from \(N\) makes the probability two tenants share all shards tiny, giving probabilistic isolation without full-stack duplication, at the price of weaker guarantees for deploys and data corruption.</p>
+<div class="math-display">\[B=\frac{1}{C}, \qquad Capacity_{cells}\approx C\bar{x}+z\sigma\sqrt{C}\ \text{(pooled)} \ \text{vs}\ C(\bar{x}+z\sigma)\ \text{(isolated)}\]</div>
+<p>The routing layer is the one component that cannot be celled, so its design target is thinness: stateless lookup, cached assignment table, and failure behaviour that keeps existing assignments working when the control plane is down.</p>
+<p><strong>Second example (hypothetical).</strong> A B2B platform with 2 million tenants runs 40 cells of 50,000 tenants, each cell costing $9,000/month all-in, totalling $360,000. A bad deploy reaching one cell affects 2.5% of tenants. Sensitivity: doubling to 80 cells halves blast radius to 1.25% but, because per-cell fixed overhead is about $3,000 of the $9,000, total cost rises to roughly $600,000 rather than staying flat — the marginal price of blast-radius reduction is steep and rising. Conversely, halving to 20 cells saves perhaps $120,000/month but doubles exposure per incident and makes canary-by-cell coarser, since the smallest deploy step becomes 5% of tenants. The right \(C\) is where the expected incident cost avoided, incident rate times blast radius times cost per affected tenant, equals the marginal fragmentation cost.</p>
+<p>Edge cases beyond shared dependencies and router risk: a single mega-tenant larger than a cell, forcing special-case placement that quietly breaks uniform operations; cell assignment imbalance as tenants grow at different rates, so nominal 1/C blast radius hides one cell holding 8% of revenue; deploy pipelines that roll cells sequentially over hours, leaving version skew that complicates debugging and data formats; and global rate limits or third-party quotas consumed per cell until the provider sees \(C\) separate integrations. Migration is the sleeper: without automated tenant movement, rebalancing and residency changes become manual projects, and cells fossilise around their initial assignment.</p>
+<p>Decision rules: if a single incident affecting more than a few percent of users is unacceptable, then adopt cells and size \(C\) from that cap because pooled fleets cannot bound blast radius by construction. If per-cell fixed overhead exceeds roughly a third of cell cost, then stop splitting and use shuffle sharding or bulkheads instead, because fragmentation is eating the benefit. If one tenant exceeds about 10% of a cell, then give it a dedicated cell or shard it internally, because uniform cells assume roughly uniform tenants. If global features are core to the product, then build asynchronous aggregation from cells rather than synchronous fan-out, because fan-out re-couples the failure domains you paid to separate. If deploys cannot halt automatically on per-cell metrics, then fix that before adding cells, because canary-by-cell without automated gates is just slower big-bang.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/wellarchitected/latest/reducing-scope-of-impact-with-cell-based-architecture/what-is-a-cell-based-architecture.html">AWS Well-Architected — What Is a Cell-Based Architecture?</a></li>
+<li><a href="https://aws.amazon.com/builders-library/workload-isolation-using-shuffle-sharding/">Amazon Builders' Library — Workload Isolation Using Shuffle Sharding</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>blast_radius = 1 / number_of_cells; size cells to cap it (e.g. ≤2%).</li>
@@ -579,7 +614,7 @@ routing: tenant_id → cell_id (cached table, versioned)</code></pre>
 <li>Shared global dependencies silently destroy cell isolation — audit them.</li>
 </ul></article><nav class='pager'><a href='0209-multi-region-data-residency-latency-failover.html'>&larr; Multi-region: data residency, latency, failover</a><a class='next' href='0211-deployment-strategies-canary-blue-green-feature-flags.html'>Deployment strategies: canary, blue-green, feature flags &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Distance/ranking trade-offs in local search · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,27 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="distance-ranking-trade-offs-in-local-search">Distance/ranking trade-offs in local search</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Distance/ranking trade-offs in local search</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,590 words · ~8 min read</div><article><h1 id="distance-ranking-trade-offs-in-local-search">Distance/ranking trade-offs in local search</h1>
 <h2 id="definition">Definition</h2>
 <p>Distance/ranking trade-offs in local search concern how a system orders nearby results — restaurants, drivers, stores, listings — when the closest option is rarely the best option. Ranking blends distance or travel time with relevance, quality, price, availability, and personalisation, while retrieval must first find candidates efficiently from a spatial index. The core tension is that pure distance sorting is cheap and explainable but often wrong for users, whereas rich scoring over too many candidates is expensive and can bury genuinely nearby options under promoted or merely popular distant ones.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Nobody wants the nearest coffee shop if it is closed, terrible, or across a river with no bridge; nobody wants the best coffee shop in the city if it is forty minutes away. Local ranking is a negotiation between geography and merit, and the exchange rate depends on intent: 'coffee near me' walking means distance dominates, 'best biryani in the city' for delivery means quality can outbid several extra kilometres. Systems encode that exchange rate explicitly instead of pretending distance alone is neutral.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Candidates in radius] --&gt; [Score: distance, ETA, rating, price]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Candidates in radius]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Score: distance, ETA, rating, price]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Ranked results] (trade distance vs quality)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Candidates in radius] --&gt; [Score: distance, ETA, rating, price]
                                   |
                                   v
-                    [Ranked results]  (trade distance vs quality)</code></pre>
+                    [Ranked results]  (trade distance vs quality)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Retrieval comes first: a spatial index (geohash/S2/H3 cells, R-tree, or a search engine's geo fields) returns candidates within a radius or the k nearest, expanding the radius until enough candidates exist — sparse areas search wider, dense areas narrower. Straight-line distance is a filter, not the truth: road-network travel time, barriers, and one-way systems can make the geographically nearest option the slowest to reach, so top candidates may be re-scored with routing or ETA calls, budgeted because matrix computations cost money and latency.</p>
 <pre><code>score = w_q·quality + w_r·relevance − w_d·distance_decay(d) − w_p·price_penalty
@@ -571,6 +585,20 @@ candidate generation: radius expand until N candidates or max radius hit</code><
 <p><strong>Q2. Distance or ETA for ranking?</strong> Distance for filtering and walking intent; ETA re-scoring for top candidates when fulfilment time is what users experience, budgeted to a shortlist.</p>
 <p><strong>Q3. How do you stop rating noise dominating?</strong> Bayesian shrinkage toward the mean by review count, plus recency weighting so old glory does not mask recent decline.</p>
 <p><strong>Q4. How do you evaluate ranking changes?</strong> Offline relevance judgements plus online A/B tests on orders/conversion and time-to-decision, watching distance distribution of chosen results for sanity.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Local ranking can be read as pricing distance in units of quality. With score \(S = q - \lambda d\), where \(q\) is a normalised quality term and \(d\) is distance or ETA, two candidates swap order when \(\lambda\) crosses \((q_1-q_2)/(d_1-d_2)\). That indifference slope is the product decision made visible: choosing \(\lambda\) states how many quality points one extra kilometre may cost. Exponential decay \(\exp(-d/\lambda)\) behaves differently, penalising the first kilometre heavily and distant differences hardly at all, which suits walking intent where 200 m versus 800 m matters enormously but 8 km versus 9 km does not. Retrieval interacts with scoring through candidate recall: if the spatial index returns only the \(k\) nearest by straight line, a slightly farther but far better option across a cell boundary may never be scored. The probability of such misses rises where density is high and \(k\) is small, precisely where choice matters most.</p>
+<div class="math-display">\[S_i = w_q \hat{q}_i + w_r r_i - w_d\, e^{-d_i/\lambda}, \qquad
+\hat{q} = \frac{n\bar{x} + m\mu}{n+m}, \qquad
+\lambda^* = \frac{q_1-q_2}{d_1-d_2}\]</div>
+<p>Bayesian shrinkage with prior strength \(m\) and global mean \(\mu\) shows why review count belongs inside quality, not beside it: a 5.0 average from \(n=3\) with \(m=50\) and \(\mu=4.2\) shrinks to about 4.25, below a proven 4.6 from thousands of reviews. ETA re-scoring adds a budget equation: shortlist size times matrix cost must fit latency, so cheap signals must be good enough that the true winner usually survives to the shortlist.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a pharmacy search returns candidate A at 0.6 km, shrunk quality 4.1, open until 22:00, and candidate B at 2.2 km, quality 4.8, open all night. With linear pricing \(S=q-\lambda d\) and \(\lambda=0.25\) points/km, scores are \(4.1-0.15=3.95\) and \(4.8-0.55=4.25\), so B wins. Sensitivity: doubling \(\lambda\) to 0.5 gives A \(3.8\) and B \(3.7\), flipping the order; halving \(\lambda\) to 0.125 widens B's lead to \(4.525\) versus \(4.025\). The indifference point is \(\lambda^* = 0.7/1.6 \approx 0.44\). At 23:30 the comparison is moot because A is closed — a hard filter, not a weight, must remove it, illustrating that availability is a constraint while distance is a price. If B's rating came from only four reviews, shrinkage might pull its quality to 4.3 and A would win at the original \(\lambda\).</p>
+<p>More edge cases: identical chain outlets flooding results unless diversity caps per brand; new businesses with no reviews starved by shrinkage, needing exploration slots; user location error of several hundred metres in dense areas, making fine distance distinctions fictional; ranking for a group or a future time, where open-now and traffic signals must be evaluated at arrival, not query time; and accessibility needs, where step-free access is a hard filter for some users but a mild preference for others. Feedback loops also bite: ranking drives orders, orders drive review counts, and review counts drive ranking, entrenching incumbents. Sponsored placement interacts with trust asymmetrically — one irrelevant paid result at the top costs more credibility than its click revenue.</p>
+<p>Decision rules: if intent is walking or urgent, then shrink \(\lambda\) in the decay (steeper distance penalty) because minutes on foot dominate quality differences. If fulfilment is delivery, then rank on ETA plus preparation time rather than distance, because users experience arrival, not kilometres. If candidate density is high, then retrieve by score-aware expansion rather than fixed \(k\) nearest, because recall of quality matters more than recall of proximity. If a signal is a constraint (open, in stock, accessible), then filter before scoring, because no weight reliably encodes impossibility. If training on clicks, then correct position bias or use interleaving, because otherwise the model learns the old ranking, not user preference.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/geo-queries.html">Elasticsearch geo queries</a></li>
+<li><a href="https://postgis.net/documentation/">PostGIS spatial database documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Retrieve with spatial index + expanding radius; score a bounded candidate set.</li>
@@ -580,7 +608,7 @@ candidate generation: radius expand until N candidates or max radius hit</code><
 <li>Correct position bias before learning-to-rank on clicks.</li>
 </ul></article><nav class='pager'><a href='0195-spatial-sharding-and-hot-region-handling.html'>&larr; Spatial sharding and hot-region handling</a><a class='next' href='index.html'>Home &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

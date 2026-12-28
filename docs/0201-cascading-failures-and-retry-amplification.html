@@ -4,6 +4,9 @@
 <title>Cascading failures and retry amplification · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cascading-failures-and-retry-amplification">Cascading failures and retry amplification</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Cascading failures and retry amplification</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,644 words · ~8 min read</div><article><h1 id="cascading-failures-and-retry-amplification">Cascading failures and retry amplification</h1>
 <h2 id="definition">Definition</h2>
 <p>A cascading failure is a fault that propagates and amplifies through a system: one component slows or fails, its callers queue, retry, and time out, consuming their own resources until they fail their callers in turn. Retry amplification is the sharpest mechanism — each layer retrying a failing dependency multiplies request volume geometrically, so a struggling service receives many times its normal load precisely when it can least handle it. Cascades turn a single-instance or single-dependency problem into a system-wide outage, and most large outages are cascades rather than initial faults.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Traffic jams are the everyday model: one stalled car makes drivers brake, brake lights make the next drivers brake harder, and the jam outlives the stall. Retries are drivers honking and swerving into side streets, flooding them too. The system-level lesson is that local recovery behaviour — retry, queue, wait — is globally destructive when everyone does it at once against a shared bottleneck. Stability requires deliberately giving up: fail fast, shed load, and cap total retry work.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Client] -retry-&gt; [Service A] -retry-&gt; [Service B] -retry-&gt; [DB]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">[Client] -retry</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">[Service A] -retry</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">[Service B] -retry</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">[DB]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">attempts multiply: (1+r)^layers; slow dependency</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">queue pile-up</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">defences: timeouts, backoff+jitter, retry budget, circuit breaker</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Client] -retry-&gt; [Service A] -retry-&gt; [Service B] -retry-&gt; [DB]
   attempts multiply: (1+r)^layers; slow dependency -&gt; queue pile-up
-  defences: timeouts, backoff+jitter, retry budget, circuit breaker</code></pre>
+  defences: timeouts, backoff+jitter, retry budget, circuit breaker</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>The arithmetic is unforgiving. If a client retries 3 times, its gateway retries 3 times, and the service retries its database call 3 times, one user request can become 27 backend attempts. With timeouts misaligned — caller waits 2 s, callee needs 5 s under load — every attempt is abandoned yet still consumes server work, so useful throughput collapses while offered load explodes. Queueing makes it worse: by Little's law, as latency rises, in-flight requests accumulate, exhausting thread and connection pools, which raises latency further. This positive feedback is metastable failure: even after the trigger clears, retry and queue load keeps the system down.</p>
 <pre><code>attempts = Π (1 + retries_at_each_layer)     3 layers × 3 retries → up to 64×
@@ -570,6 +596,20 @@ retry budget: retries ≤ 10–20% of original requests in a window</code></pre>
 <p><strong>Q2. Who should own retries?</strong> One layer, ideally the edge client with the deadline; inner layers fail fast so attempts do not multiply across hops.</p>
 <p><strong>Q3. How do retry budgets work?</strong> Cap retries as a fraction (e.g. 10–20%) of recent original requests; when the budget empties, fail fast instead of retrying.</p>
 <p><strong>Q4. Why do health checks worsen cascades?</strong> Removing slow instances concentrates load on fewer survivors, pushing them over the edge in sequence.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Retry amplification is geometric, but the metastable-failure threshold is where the interesting derivation lives. Model offered load as original demand \(D\) plus retry load \(R\), and suppose the system completes work at capacity \(C\) when healthy. A trigger — a slow dependency, a lost AZ — temporarily cuts capacity or inflates latency, causing timeouts; clients retry, so offered load becomes \(D + R\) with \(R\) proportional to failure rate. If \(D + R &gt; C\) even after the trigger clears, queues never drain, timeouts persist, and retries keep regenerating the overload: the system has two stable states, healthy and collapsed, at the same original demand. Recovery requires pushing offered load below the tipping point by shedding or disabling retries, not merely fixing the trigger. Little's law, \(L = \lambda W\), explains the resource side: as latency \(W\) rises tenfold at fixed arrival rate \(\lambda\), in-flight requests \(L\) rise tenfold until thread pools, connection pools, or memory cap them, after which queueing delay itself becomes the latency.</p>
+<div class="math-display">\[attempts = \prod_{layers} (1 + r_i), \qquad
+L = \lambda W, \qquad
+\text{metastable if } D + R(failure) &gt; C \text{ after trigger clears}\]</div>
+<p>Timeout budgets compose similarly: a caller with deadline \(T\) calling three dependencies sequentially, each allowed \(T\), can wait \(3T\); deadlines must be propagated as remaining budget and subdivided. Backoff with full jitter spreads retry instants uniformly over \([0, \min(cap, base \cdot 2^{attempt})]\), which decorrelates clients that failed together — without jitter, synchronised retries recreate the spike that caused the failure, a self-inflicted thundering herd on a timer.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a checkout service normally receives 2,000 requests/s against capacity 3,000/s. A database failover causes 50% timeouts for one minute; clients retry up to twice, gateways retry once. Worst-case attempts multiply by \((1+2)(1+1)=6\), offering up to 12,000 attempts/s to a system whose healthy capacity is 3,000/s. Even after the database recovers, queued retries keep offered load above capacity, so timeouts continue — metastability. Sensitivity: with a retry budget capping retries at 10% of originals, offered load caps near 2,200/s, below capacity, and the system drains. If original demand instead doubles to 4,000/s during a sale, it exceeds capacity with no retries at all, and no retry policy saves it; admission control or scaling must. If capacity headroom halves so \(C=2{,}400\)/s, a retry budget of 20% already threatens the tipping point, showing budgets should scale with headroom, not convention.</p>
+<p>Additional edge cases: retries of non-idempotent operations creating duplicate orders or payments, where amplification is a correctness bug, not just load; health-check traffic itself overwhelming a recovering instance the moment it rejoins; autoscalers adding instances that all hammer a shared database, scaling the wrong tier; cache stampedes after TTL expiry synchronised by the outage; and client SDKs with default retry settings nobody chose, multiplying attempts invisibly. Cascades also travel through shared resources that diagrams omit: DNS resolvers, connection pools to a config service, logging pipelines filling disks, and a single NAT gateway's port table. Slow failure is more dangerous than hard failure because it holds resources while appearing alive to load balancers.</p>
+<p>Decision rules: if multiple layers retry, then remove retries from all but one layer, because attempts multiply across hops. If headroom is thin, then set retry budgets as a small fraction of originals and enforce them client-side, because the metastable threshold is near. If a dependency's latency exceeds caller deadlines, then open a circuit breaker and fail fast, because abandoned work still consumes the dependency. If queues grow while completions fall, then shed load aggressively below the tipping point, because partial shedding inside the metastable region does not recover. If an operation is not idempotent, then never retry it without an idempotency key, because duplication outlives the outage.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/sre-book/addressing-cascading-failures/">Google SRE Book: addressing cascading failures</a></li>
+<li><a href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/">Amazon Builders Library: timeouts, retries and backoff with jitter</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>attempts multiply across retrying layers: 3 retries at 3 layers = (1+3)^3 = up to 64× load.</li>
@@ -579,7 +619,7 @@ retry budget: retries ≤ 10–20% of original requests in a window</code></pre>
 <li>Headroom is a cascade defence; 95% utilisation cannot absorb a peer loss.</li>
 </ul></article><nav class='pager'><a href='0200-graceful-degradation-and-feature-shedding.html'>&larr; Graceful degradation and feature shedding</a><a class='next' href='0202-chaos-engineering-and-game-days.html'>Chaos engineering and game days &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

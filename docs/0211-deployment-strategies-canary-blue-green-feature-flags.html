@@ -4,6 +4,9 @@
 <title>Deployment strategies: canary, blue-green, feature flags · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,43 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="deployment-strategies-canary-blue-green-feature-flags">Deployment strategies: canary, blue-green, feature flags</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Deployment strategies: canary, blue-green, feature flags</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,617 words · ~8 min read</div><article><h1 id="deployment-strategies-canary-blue-green-feature-flags">Deployment strategies: canary, blue-green, feature flags</h1>
 <h2 id="definition">Definition</h2>
 <p>Deployment strategies control how new code reaches production and how quickly it can be withdrawn. Canary releases expose a small fraction of traffic or users to the new version and expand on healthy signals; blue-green keeps two full environments and switches traffic atomically; feature flags decouple deployment from release, toggling behaviour at runtime for chosen cohorts. All three exist because the riskiest moment in a system's life is change itself, and the goal is to make change small, observable, and reversible rather than rare and terrifying.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Deploying to everyone at once is betting the company on your test suite; canarying is placing a small bet, watching the result, then sizing up. The deeper shift is separating three events that older processes fused: code arriving on servers, users seeing new behaviour, and old code being removed. Feature flags and progressive rollout let each happen on its own schedule, so a bad feature is switched off in seconds without a redeploy, and a good deploy can sit dark until product is ready.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Release] --&gt; [Canary 1% -&gt; 5% -&gt; 25% -&gt; 100%] --metric gates--&gt; [Promote]
+<figure class="diagram"><svg viewBox="0 0 860 263" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="28" width="92" height="40" rx="10"/>
+<text class="dg-text" x="60" y="52" text-anchor="middle">[Release]</text>
+<line class="dg-arrow" x1="110" y1="48" x2="158" y2="48" marker-end="url(#ah)"/>
+<rect class="dg-node" x="162" y="28" width="92" height="40" rx="10"/>
+<text class="dg-text" x="208" y="52" text-anchor="middle">[Canary 1%</text>
+<line class="dg-arrow" x1="258" y1="48" x2="306" y2="48" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="28" width="92" height="40" rx="10"/>
+<text class="dg-text" x="356" y="52" text-anchor="middle">5%</text>
+<line class="dg-arrow" x1="406" y1="48" x2="454" y2="48" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="28" width="92" height="40" rx="10"/>
+<text class="dg-text" x="504" y="52" text-anchor="middle">25%</text>
+<line class="dg-arrow" x1="554" y1="48" x2="602" y2="48" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="92" height="67" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">100%]</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">--metric</text>
+<text class="dg-text" x="652" y="69" text-anchor="middle">gates</text>
+<line class="dg-arrow" x1="702" y1="48" x2="750" y2="48" marker-end="url(#ah)"/>
+<rect class="dg-node" x="754" y="28" width="92" height="40" rx="10"/>
+<text class="dg-text" x="800" y="52" text-anchor="middle">[Promote]</text>
+<line class="dg-arrow" x1="430" y1="85" x2="430" y2="119" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="125" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="150" text-anchor="middle">regression [Blue-green: swap]</text>
+<line class="dg-arrow" x1="430" y1="169" x2="430" y2="203" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="209" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="234" text-anchor="middle">&gt; [Auto-rollback] [Flags: runtime dial]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Release] --&gt; [Canary 1% -&gt; 5% -&gt; 25% -&gt; 100%] --metric gates--&gt; [Promote]
                     | regression                    [Blue-green: swap]
-                    +--&gt; [Auto-rollback]            [Flags: runtime dial]</code></pre>
+                    +--&gt; [Auto-rollback]            [Flags: runtime dial]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Canary analysis compares canary vs baseline on error rate, latency percentiles, and business metrics over a bake period, with automated rollback on regression. Traffic fraction steps (1% → 5% → 25% → 100%) balance detection speed against exposure; cell or AZ-based canaries align blast radius with architecture. Blue-green suits stateful or hard-to-canary systems: green is provisioned, smoke-tested, traffic switches via load balancer or DNS, blue remains as instant rollback — at double environment cost and with database schema compatibility as the hard constraint, since both versions may touch shared data.</p>
 <pre><code>canary: 1% → 5% → 25% → 100%, bake + metric gates at each step
@@ -571,6 +602,18 @@ schema rule: expand → migrate → contract (old and new code coexist)</code></
 <p><strong>Q2. Why decouple deploy from release?</strong> Code can ship dark, be validated in production, and be exposed by cohort with a seconds-fast kill switch independent of redeploys.</p>
 <p><strong>Q3. How do database changes stay rollback-safe?</strong> Expand-contract: backward-compatible schema first, backfill, switch, contract later; old and new code must both run at every step.</p>
 <p><strong>Q4. What gates promotion automatically?</strong> Error rate, latency percentiles, saturation, and business KPIs versus baseline, with bake time at each step.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Canary sizing is a statistics problem before it is a deployment problem. To detect an error-rate regression from baseline \(p_0\) to \(p_1\) with reasonable confidence, the canary needs enough requests that the standard error \(\sqrt{p(1-p)/n}\) is small against \(p_1-p_0\). Detecting a doubling from 0.1% to 0.2% errors requires on the order of tens of thousands of canary requests; at 1% of a 2,000 rps service, that is 20 rps and roughly half an hour of bake. Smaller services must choose between longer bakes, larger canary fractions, or accepting that only gross regressions are detectable — there is no fourth option. Exposure cost scales as fraction times duration times severity, while detection power scales with total canary requests, so for a fixed request budget, a larger fraction for a shorter time detects equally fast but exposes more users per minute if the bug is severe; a smaller fraction for longer exposes fewer users but delays the release and risks time-of-day confounding. Feature flags change the geometry: kill-switch latency is config propagation time, seconds rather than redeploy minutes, but each flag doubles the behaviour space, and \(k\) interacting flags imply up to \(2^k\) combinations, almost none of which are tested.</p>
+<div class="math-display">\[n \gtrsim \frac{z^2\,p(1-p)}{(p_1-p_0)^2}, \qquad Exposure \approx f \times T_{bake} \times severity\]</div>
+<p>Blue-green removes partial-exposure statistics by switching all traffic at once, which is why its safety depends entirely on pre-switch verification and instant switch-back, and why database compatibility, not compute, is its binding constraint.</p>
+<p><strong>Second example (hypothetical).</strong> A search service at 10,000 rps canaries at 2%, giving 200 rps; baseline error rate is 0.05%, so expecting about 36 errors in a 30-minute bake, enough to spot a doubling with moderate confidence. Automated analysis halts at a statistically significant regression, and rollback completes in 3 minutes. Sensitivity: if traffic halves overnight to 5,000 rps, the same 2% canary needs twice the bake for equal power, so fixed-duration gates silently weaken at night — gate on request count, not minutes. If the canary fraction doubles to 4%, detection time halves but twice as many users see a severe bug before the halt; for a change touching payments, that trade is usually wrong, while for a cosmetic ranking tweak it is fine.</p>
+<p>Edge cases beyond unrepresentative cohorts and flag debt: canary instances with cold caches showing latency regressions that are artefacts, causing false rollbacks until teams learn to ignore the gate; bugs triggered only by data shapes or tenant configurations absent from the canary slice; migrations where new code writes a format old code misreads, so rollback itself corrupts; flag evaluation defaults that differ between services, splitting behaviour during a config outage; and long-lived mobile clients that keep calling the old API for months, making server-side rollback only half the story. Canaries also miss slow-burn defects — memory leaks, gradual queue growth — whose signal needs hours, longer than any reasonable bake.</p>
+<p>Decision rules: if baseline error rate is low and traffic is modest, then size the canary by required request count because percentage alone guarantees nothing statistically. If a change is behaviour-only and reversible in seconds, then put it behind a flag with a tested kill switch because flag rollback beats redeploy rollback. If schema change is involved, then use expand-contract migrations and verify old code against new schema before rollout, because rollback safety is decided there. If the canary cohort cannot represent production data shapes, then canary by cell or tenant segment rather than random requests, because representativeness beats randomness. If flags accumulate beyond a handful per service, then schedule flag removal as part of the release, because untested combinations grow exponentially.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/workbook/canarying-releases/">Google SRE Workbook — Canarying Releases</a></li>
+<li><a href="https://kubernetes.io/docs/concepts/workloads/controllers/deployment/">Kubernetes — Deployments</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Canary steps 1→5→25→100% with metric gates and auto-rollback.</li>
@@ -580,7 +623,7 @@ schema rule: expand → migrate → contract (old and new code coexist)</code></
 <li>Small frequent changes are safer than rare large ones.</li>
 </ul></article><nav class='pager'><a href='0210-cell-architecture-and-blast-radius-isolation.html'>&larr; Cell architecture and blast-radius isolation</a><a class='next' href='0212-database-failover-and-connection-storms.html'>Database failover and connection storms &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

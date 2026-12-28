@@ -4,6 +4,9 @@
 <title>Capacity planning and headroom policy · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,33 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="capacity-planning-and-headroom-policy">Capacity planning and headroom policy</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Capacity planning and headroom policy</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,606 words · ~8 min read</div><article><h1 id="capacity-planning-and-headroom-policy">Capacity planning and headroom policy</h1>
 <h2 id="definition">Definition</h2>
 <p>Capacity planning forecasts the compute, storage, bandwidth, and dependency quota a system needs for expected demand, including peaks and growth, and provisions it with deliberate headroom. Headroom policy states how much spare capacity to hold above forecast peak — to absorb spikes, instance or AZ loss, deploys, and forecast error — and what utilisation targets trigger scaling or procurement. It balances two failure modes: too little capacity turns success into an outage, while too much quietly burns money that could fund reliability work elsewhere.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Capacity is insurance priced per month, and headroom is the deductible decision. A fleet running at 95% utilisation is efficient right up until one AZ fails or a marketing campaign works, at which point it is a cascade waiting for a trigger. The planning question is never 'what is average load?' but 'what is the worst credible hour, what breaks first, and how long does it take to get more?' Lead time converts forecasting from arithmetic into risk management.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Forecast peak] --&gt; [Instances = peak / per-instance-at-SLO]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Forecast peak]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Instances = peak / per-instance-at-SLO]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">headroom: survive AZ loss (&lt;=67% util)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[Quota + lead-time check]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Provision]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Forecast peak] --&gt; [Instances = peak / per-instance-at-SLO]
                           |  + headroom: survive AZ loss (&lt;=67% util)
                           v
-                    [Quota + lead-time check] --&gt; [Provision]</code></pre>
+                    [Quota + lead-time check] --&gt; [Provision]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Forecast from demand drivers, not just trend lines: users, requests per user, seasonality, launches, marketing events, and growth rate, modelled per resource because bottlenecks differ — CPU, memory, IOPS, network, connection counts, third-party quotas. Load testing establishes per-instance capacity at the latency SLO (the knee of the curve where queueing explodes), giving units to plan in.</p>
 <pre><code>instances_needed = peak_rps / rps_per_instance_at_SLO × (1 + headroom)
@@ -572,6 +592,19 @@ utilisation target often 50–70% at peak for latency-sensitive tiers</code></pr
 <p><strong>Q2. How do you find per-instance capacity?</strong> Load test to the latency SLO knee; plan in rps-per-instance at SLO, not CPU percent.</p>
 <p><strong>Q3. What besides servers counts as capacity?</strong> Database connections and IOPS, network egress, third-party quotas, cloud account limits, IP space, and on-call attention.</p>
 <p><strong>Q4. When do reservations make sense?</strong> For the predictable base load with high forecast confidence; keep headroom and burst capacity flexible.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Headroom is not a percentage chosen by habit; it follows from queueing delay at the utilisation you intend to run. For a single server with arrival rate \(\lambda\), service rate \(\mu\) and utilisation \(\rho=\lambda/\mu\), the M/M/1 mean response time is service time multiplied by \(1/(1-\rho)\). Real fleets are many-server systems, so the curve is softer, but the shape survives: delay is gentle to roughly 60–70% and then bends sharply. If the latency budget allows queueing to at most triple service time, then \(1/(1-\rho)\le 3\) gives \(\rho\le 2/3\), which is where the familiar two-thirds target comes from rather than from folklore. Capacity must simultaneously satisfy the failure case, so provisioned instances are the maximum of the latency case and the AZ-loss case, not their average:</p>
+<div class="math-display">\[N \ge \max\left(\frac{\lambda_{peak}}{\mu \rho_{max}},\ \frac{\lambda_{peak}}{\mu}\cdot\frac{A}{A-1}\right)\]</div>
+<p>where \(A\) is the number of AZs. With \(A=3\) the failure term alone forces \(\rho\le 0.67\) at peak; with \(A=2\) it forces \(\rho\le 0.5\), which is why two-AZ designs look expensive per request even when instances are cheap. Forecast error enters multiplicatively: if peak demand is lognormal with a 90th-percentile error of +30%, planning to the median forecast silently accepts a coin-flip on saturation, so the planning quantile should be set by the cost ratio of idle capacity to an outage hour.</p>
+<p><strong>Second example (hypothetical).</strong> A search tier peaks at 12,000 queries/s and each node serves 400 queries/s at the p99 target, so raw need is 30 nodes. Across three AZs with one lost, 45 nodes keep peak at 67% utilisation; at $0.40/node-hour that is about $13,100/month. Sensitivity: if a ranking change halves per-node throughput to 200 queries/s, need doubles to 90 nodes and the bill to roughly $26,200 — capacity plans must therefore be re-derived after any change to per-request cost, not just after traffic growth. Conversely, if peak doubles but throughput also doubles through caching, node count is unchanged while network egress and cache memory become the binding resources, showing why each resource needs its own \(\lambda/\mu\) line.</p>
+<p>Edge cases beyond the usual list: correlated peaks, where a retry storm multiplies \(\lambda\) precisely when \(\mu\) falls because a dependency is slow; diurnal troughs so deep that minimum fleet size, not peak, sets cost; capacity that exists but is unusable because connection pools, file descriptors or ephemeral ports per node saturate first; and quota that is regional while demand shifts between regions. A subtler one is headroom erosion by gradual per-request bloat — each release adds 2% CPU, no single deploy alarms, and eighteen months later the AZ-loss margin is gone. Track rps-per-instance at SLO as a time series, not a one-off load-test artefact.</p>
+<p>Decision rules: if p99 latency is the binding SLO and service time variance is high, then cap \(\rho_{max}\) near 0.6 because queueing delay, not throughput, fails first. If the workload is batch with a deadline measured in hours, then run at 85–90% and buy headroom as queue slack instead, because delay is nearly free. If forecast error at the planning horizon exceeds 25%, then prefer autoscaling plus reservations on the base over fixed peak provisioning, because flexibility is worth more than unit discount. If losing one AZ must not degrade service, then provision to the \(A/(A-1)\) term even when utilisation dashboards look wasteful, because that spare capacity is the failure budget. If per-request cost is trending up faster than traffic, then fund efficiency work before procurement, because buying nodes compounds the bloat.</p>
+<p>Finally, publish the headroom policy as numbers per tier — target utilisation, failure case, planning quantile — because an unwritten policy is renegotiated downward at every cost review, one quiet percentage point at a time, until the margin exists only in old planning documents.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/workbook/managing-load/">Google SRE Workbook — Managing Load</a></li>
+<li><a href="https://docs.aws.amazon.com/wellarchitected/latest/framework/reliability.html">AWS Well-Architected Framework — Reliability Pillar</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>instances = peak_rps / rps_per_instance_at_SLO × (1 + headroom).</li>
@@ -581,7 +614,7 @@ utilisation target often 50–70% at peak for latency-sensitive tiers</code></pr
 <li>Optimise cost on the base, not on the headroom.</li>
 </ul></article><nav class='pager'><a href='0204-dependency-criticality-and-graceful-third-party-failure.html'>&larr; Dependency criticality and graceful third-party failure</a><a class='next' href='0206-autoscaling-signals-lag-predictive-scaling.html'>Autoscaling: signals, lag, predictive scaling &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

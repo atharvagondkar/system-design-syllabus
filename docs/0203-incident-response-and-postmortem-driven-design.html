@@ -4,6 +4,9 @@
 <title>Incident response and postmortem-driven design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="incident-response-and-postmortem-driven-design">Incident response and postmortem-driven design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Incident response and postmortem-driven design</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,652 words · ~8 min read</div><article><h1 id="incident-response-and-postmortem-driven-design">Incident response and postmortem-driven design</h1>
 <h2 id="definition">Definition</h2>
 <p>Incident response is the organised process for detecting, mitigating, and resolving production failures: declaring severity, assigning roles (incident commander, communications lead, responders), mitigating before root-causing, and communicating status to users and stakeholders. Postmortem-driven design closes the loop: blameless postmortems analyse contributing factors and convert them into engineering changes — guardrails, automation, architecture fixes — with owners and deadlines. Together they treat incidents as tuition: the organisation pays in downtime, and the only way to get value is systematic learning that makes the same failure impossible or harmless.</p>
 <h2 id="intuition">Intuition</h2>
 <p>During an incident, the scarcest resource is coordinated attention, not cleverness. Structure — one commander, one comms channel, a running timeline — stops ten engineers from debugging the same log line while nobody tells users anything. Afterwards, blame is the enemy of information: if people fear punishment, timelines get sanitised and the real contributing factors stay hidden until they cause the next outage. Blameless does not mean accountability-free; it means fixing systems and incentives rather than naming culprits.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Alert] --&gt; [Incident commander + responders] --&gt; [Mitigate first]
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">[Alert]</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">[Incident commander +</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">responders]</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">[Mitigate first]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="132" text-anchor="middle">[Comms/status] [Postmortem</text>
+<line class="dg-arrow" x1="406" y1="128" x2="454" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="132" text-anchor="middle">action items]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Alert] --&gt; [Incident commander + responders] --&gt; [Mitigate first]
                     |                                   |
                     v                                   v
-              [Comms/status]              [Postmortem -&gt; action items]</code></pre>
+              [Comms/status]              [Postmortem -&gt; action items]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Detection comes from SLO burn alerts, synthetic checks, and user reports; declaration thresholds by severity (SEV1: core journey down; SEV2: major degradation) trigger paging and roles. Mitigation precedes diagnosis: roll back the deploy, shed load, fail over, disable the flag — restore service first, understand later, because users do not care which line of code did it. The commander coordinates and decides, responders investigate in parallel threads, comms updates status pages on a cadence (e.g. every 30 minutes) with what is known, impact, and next update time.</p>
 <pre><code>MTTD = detect − start;  MTTM = mitigate − detect;  MTTR = resolve − start
@@ -572,6 +593,20 @@ postmortem actions: owner + deadline + verification method, tracked to closure</
 <p><strong>Q2. What does blameless actually mean?</strong> Assume people acted reasonably given their information and tools; fix the system that made the error possible or harmful, while keeping ownership of follow-up actions.</p>
 <p><strong>Q3. What makes a postmortem action item good?</strong> Systemic, owned, dated, and verifiable — validation, automation, or architecture change rather than reminders to be careful.</p>
 <p><strong>Q4. Which metrics show the system improving?</strong> Repeat-incident rate, action-item closure time, MTTD/MTTM trends, and error-budget consumption by cause.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Incident metrics decompose total user harm into phases, and each phase has a different lever. Harm is roughly the integral of impact over time: affected request rate times error fraction integrated from start to resolution. Detection delay \(MTTD\) is bought down with burn-rate alerts and synthetics; mitigation delay is bought down with rollback automation, feature flags, and pre-authorised actions; full resolution, including data repair and backfill, may lag far behind mitigation and should be tracked separately so a fast mitigation is not mistaken for complete recovery. Severity can be derived rather than debated: score equals fraction of users affected times journey criticality times expected duration, mapped to thresholds agreed in advance. Postmortem action quality has its own hierarchy — eliminating the failure class beats detecting it faster, which beats a runbook, which beats a reminder — because each level relies less on human vigilance. Repeat-incident rate is the honest outcome metric: if the same contributing factor recurs, the loop is not closing regardless of how polished documents look.</p>
+<div class="math-display">\[harm \approx \int \lambda(t)\, e(t)\, dt, \qquad
+MTTR = MTTD + MTTM + repair, \qquad
+severity \propto users \times criticality \times duration\]</div>
+<p>Queueing of attention also matters: with one commander and \(k\) parallel investigation threads, coordination cost grows with thread count, so adding responders past a point slows mitigation. Communication cadence is a control problem too — updates at fixed intervals with next-update promises reduce inbound questions that otherwise consume responder attention. Error-budget accounting closes the loop financially: incidents that burn large budget fractions should trigger reliability investment proportional to the burn, making prioritisation arithmetic rather than advocacy.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a login service handling 1,200 requests/s suffers a bad deploy causing 30% failures. Detection takes 6 minutes, mitigation by rollback a further 9 minutes, so user-facing harm is about \(1200 \times 0.3 \times 900 \approx 324{,}000\) failed logins. Sensitivity: halving detection to 3 minutes through a faster burn alert saves about \(1200 \times 0.3 \times 180 = 64{,}800\) failures; halving mitigation instead, via automated rollback, saves the same arithmetic amount but also helps every future incident whose detection is already fast. If failure fraction were 100% rather than 30%, harm more than triples to about 1.08 million, and severity classification should jump accordingly even though duration is unchanged. If the same incident occurred at 04:00 with traffic at 150/s, harm falls eightfold, which is why event-based severity beats clock-based intuition.</p>
+<p>Additional edge cases: incidents caused by a vendor, where mitigation is limited to fallbacks and communication, and the postmortem must still produce internal actions; security incidents, where evidence preservation conflicts with fast rollback; slow-burn data corruption discovered weeks later, where the timeline starts before detection by design; and incidents during incidents, when a second failure steals the commander. Blamelessness has limits too: repeated disregard of agreed safeguards is a management issue, and treating it as pure system design erodes standards. Action items can also create risk — an automated rollback triggered by a faulty metric becomes its own outage source, so guardrails need their own testing and kill switches.</p>
+<p>Decision rules: if mitigation is known and reversible, then execute it before diagnosis, because harm integrates over every minute of debate. If severity thresholds are met, then declare and assign roles immediately, because coordination overhead is cheaper than duplicated work. If a postmortem action is a reminder or training, then push for a systemic fix instead, because vigilance decays. If the same factor appears in two postmortems, then escalate to roadmap-level investment, because the loop has demonstrably not closed. If an incident burns a large budget share, then freeze risky launches until actions land, because the budget policy must bite to mean anything.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/sre-book/managing-incidents/">Google SRE Book: managing incidents</a></li>
+<li><a href="https://sre.google/sre-book/postmortem-culture/">Google SRE Book: postmortem culture</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Roles: incident commander, comms lead, responders; one timeline, one channel.</li>
@@ -581,7 +616,7 @@ postmortem actions: owner + deadline + verification method, tracked to closure</
 <li>Track repeat incidents and action closure, not MTTR alone.</li>
 </ul></article><nav class='pager'><a href='0202-chaos-engineering-and-game-days.html'>&larr; Chaos engineering and game days</a><a class='next' href='0204-dependency-criticality-and-graceful-third-party-failure.html'>Dependency criticality and graceful third-party failure &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

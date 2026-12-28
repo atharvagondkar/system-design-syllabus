@@ -4,6 +4,9 @@
 <title>Graceful degradation and feature shedding · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="graceful-degradation-and-feature-shedding">Graceful degradation and feature shedding</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Graceful degradation and feature shedding</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,618 words · ~8 min read</div><article><h1 id="graceful-degradation-and-feature-shedding">Graceful degradation and feature shedding</h1>
 <h2 id="definition">Definition</h2>
 <p>Graceful degradation is the deliberate reduction of functionality, freshness, or quality under overload or partial failure so that core user journeys keep working. Feature shedding is its mechanism: pre-planned tiers of features are disabled in priority order — recommendations, personalisation, live counters, rich media — freeing CPU, database, and dependency capacity for the essential path. The alternative is binary failure, where a system that could have served a simpler page serves an error instead. Degradation is therefore a design-time decision about what matters least, made calmly before an incident forces it chaotically.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A restaurant with a failing kitchen does not close; it stops serving the dishes that take longest and keeps the staples moving. Software needs the same menu engineering: know which features are garnish and which are the meal. The trap is that garnish is often wired into the main path — the homepage cannot render until the recommendations service answers — so degradation has to be architected with timeouts, fallbacks, and flags, not improvised by killing services during an outage and hoping.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Load / p99 trigger] --&gt; [Shed tiers in order]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Load / p99 trigger]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Shed tiers in order]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="122" text-anchor="middle">personalisation</text>
+<line class="dg-arrow" x1="184" y1="118" x2="232" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="122" text-anchor="middle">recommendations</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="122" text-anchor="middle">counters</text>
+<line class="dg-arrow" x1="628" y1="118" x2="676" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="122" text-anchor="middle">rich media</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Core path: checkout/auth] stays up on cached/static fallbacks</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Load / p99 trigger] --&gt; [Shed tiers in order]
   personalisation -&gt; recommendations -&gt; counters -&gt; rich media
-[Core path: checkout/auth] stays up on cached/static fallbacks</code></pre>
+[Core path: checkout/auth] stays up on cached/static fallbacks</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Start by classifying features by user value per unit of scarce resource: checkout and login are protected; search suggestions, activity feeds, and 'people also viewed' are sheddable. Each sheddable feature gets a fallback — cached or static content, a simpler algorithm, an omitted module, stale data with a timestamp — and a switch: feature flag, config value, or automatic trigger from load signals such as queue depth, p99 latency, or error-budget burn rate.</p>
 <pre><code>shed order: personalisation → recommendations → live counters → rich media → search facets
@@ -570,6 +596,20 @@ fallback cost must be ~0: static/cached, no dependency call</code></pre>
 <p><strong>Q2. Manual or automatic shedding?</strong> Automatic for speed with tuned triggers and hysteresis, manual override for judgement; both need tested fallbacks and visible state.</p>
 <p><strong>Q3. How does this differ from circuit breakers?</strong> Breakers isolate a failing dependency per call site; shedding is a system-level policy reducing total work to protect core paths. They compose.</p>
 <p><strong>Q4. What must a fallback never do?</strong> Depend on the resource being protected, or present stale correctness-critical data as current.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Shedding decisions become clearer when each feature is priced by the scarce resource it consumes. Let feature \(i\) consume fraction \(c_i\) of the bottleneck resource (database CPU, say) and deliver user value \(v_i\); shedding in ascending order of \(v_i/c_i\) frees the most capacity per unit of value lost, a knapsack-style greedy rule. The trigger threshold matters as much as the order: queueing delay grows nonlinearly with utilisation \(\rho\), roughly as \(1/(1-\rho)\) for simple models, so waiting until 95% utilisation to shed means latency has already multiplied several-fold, while shedding at 70% wastes features during harmless peaks. Admission control has parallel maths: if arrival rate \(\lambda\) exceeds service rate \(\mu\) for a sustained period, queue length grows at \(\lambda-\mu\) and every queued request's latency grows with it, so rejecting early with a fast 503 is kinder than accepting work that will time out anyway. Deadline-aware shedding drops requests whose remaining budget cannot cover expected service time, converting certain failures into immediate ones that free capacity.</p>
+<div class="math-display">\[\text{shed order: ascending } \frac{v_i}{c_i}, \qquad
+latency \propto \frac{1}{1-\rho}, \qquad
+queue\ growth = \lambda - \mu \ \text{when } \lambda &gt; \mu\]</div>
+<p>Fallback quality also has a budget: a cached fallback with hit rate \(h\) still sends \((1-h)\) of traffic to the origin on misses, and if cache TTL expiry synchronises, the miss burst can exceed the load shedding was meant to remove. Stale-while-revalidate and request coalescing flatten that burst. Degradation should also be partial where possible — fewer recommendations, smaller images, lower refresh rates — because graded reduction tracks load more smoothly than binary on/off tiers.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a news homepage at peak uses 90% of database capacity. Personalisation consumes 18% of database load for modest engagement value, live comment counts 9%, related-article ranking 14%, and core article rendering 40%, with the rest overhead. Shedding personalisation and comment counts frees 27 points, dropping utilisation to about 63%, where the \(1/(1-\rho)\) factor falls from 10 to about 2.7 — latency improves far more than the 27% load cut suggests. Sensitivity: if traffic then doubles, utilisation without shedding would attempt 180% and collapse; with the first two tiers shed it reaches roughly 126%, still overloaded, so related articles must go too and admission control must reject low-priority crawlers. If traffic instead rises only 20%, shedding just personalisation suffices, showing why tiered triggers beat a single panic switch.</p>
+<p>Further edge cases: shedding a feature that other features depend on, so the fallback path errors more than the original; degraded responses being cached by CDNs and served long after recovery; A/B test frameworks interpreting shed features as treatment effects and corrupting experiments; accessibility features classified as garnish when they are core for some users; and legal or safety content — consent banners, fraud checks, age gates — that must never be shed regardless of value density. Load signals can lie too: CPU may look calm while a downstream connection pool is the real bottleneck, so triggers should watch the constrained resource and user-facing latency, not a single host metric. Recovery has its own hazard: re-enabling everything at once replays the spike.</p>
+<p>Decision rules: if utilisation crosses the knee where latency multiplies, then shed the lowest value-density tier automatically, because manual response is slower than queue growth. If a fallback calls the bottleneck resource, then treat the feature as unsheddable until the fallback is made static, because shedding would add load. If arrivals exceed service rate sustainably, then reject low-priority classes at the edge with Retry-After, because queued work only ages into timeouts. If data is correctness-critical, then never degrade its freshness silently; show an explicit unavailable state instead. If degradation activates, then alert and dashboard it, because silent degradation masks the failure that caused it.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/whitepapers/latest/aws-fault-isolation-boundaries/static-stability.html">AWS fault isolation: static stability</a></li>
+<li><a href="https://github.com/Netflix/Hystrix/wiki/How-it-Works">Netflix Hystrix how it works</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Pre-rank features by value per scarce resource; shed garnish, protect core journeys.</li>
@@ -579,7 +619,7 @@ fallback cost must be ~0: static/cached, no dependency call</code></pre>
 <li>Degraded mode is a symptom: dashboard it, alert on it, recover gradually.</li>
 </ul></article><nav class='pager'><a href='0199-failover-mechanics-detection-promotion-fencing.html'>&larr; Failover mechanics: detection, promotion, fencing</a><a class='next' href='0201-cascading-failures-and-retry-amplification.html'>Cascading failures and retry amplification &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

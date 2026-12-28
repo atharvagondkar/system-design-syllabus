@@ -4,6 +4,9 @@
 <title>RBAC vs ABAC and permission modelling · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="rbac-vs-abac-and-permission-modelling">RBAC vs ABAC and permission modelling</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 11 · Security &amp; privacy &rsaquo; <span>RBAC vs ABAC and permission modelling</span></nav><div class='page-meta'>11 · Security &amp; privacy · 1,539 words · ~8 min read</div><article><h1 id="rbac-vs-abac-and-permission-modelling">RBAC vs ABAC and permission modelling</h1>
 <h2 id="definition">Definition</h2>
 <p>Permission modelling defines how a system decides who may do what. RBAC (role-based access control) assigns permissions to roles and roles to users — admin, editor, viewer. ABAC (attribute-based) evaluates policies over attributes of user, resource, action, and context — department, ownership, time, device posture, data classification. Relationship-based models (ReBAC, as in Google Zanzibar) derive permission from graph relationships: owner of a document, member of a group that can edit a folder. Real systems layer them: roles for coarse capability, attributes and relationships for the fine grain where data actually lives.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Roles answer 'what kind of person is this?' while most real questions are 'what is this person's relationship to this specific thing, right now?' A manager may approve expenses, but not their own; a doctor may view records, but only their patients'. Pure RBAC forces those distinctions into ever more roles — the role-explosion smell — while pure ABAC can become an unreadable policy soup. Modelling well means matching the mechanism to the shape of each rule instead of forcing one mechanism everywhere.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>RBAC: [User] -&gt; [Roles] -&gt; [Permissions] -&gt; [Allow/deny]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">RBAC: [User]</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">[Roles]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">[Permissions]</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">[Allow/deny]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">ABAC: [Policy(user attrs, resource attrs, context)]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[Allow/deny]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">deny by default; log every decision</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>RBAC: [User] -&gt; [Roles] -&gt; [Permissions] -&gt; [Allow/deny]
 ABAC: [Policy(user attrs, resource attrs, context)] -&gt; [Allow/deny]
-      deny by default; log every decision</code></pre>
+      deny by default; log every decision</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>RBAC design: define permissions as verb-resource pairs (invoice:approve), bundle into roles aligned with job functions, support role hierarchy sparingly, and review assignments regularly. Its strengths are auditability — 'who can approve invoices?' is a role lookup — and administrative simplicity. It breaks when permission depends on the object: ownership, tenancy, sharing, and segregation-of-duties rules all strain role-only models.</p>
 <p>ABAC policies evaluate attributes at decision time, enabling context rules: allow if user.department == resource.department and device is managed and data classification ≤ user clearance. Policy engines (OPA/Rego, Cedar) make policies testable code with decision logs. ReBAC stores relationship tuples (user, relation, object) and checks reachability — viewer via group membership via folder parent — scaling to billions of tuples in Zanzibar-style systems with consistency tokens for read-after-write permission checks.</p>
@@ -572,6 +598,18 @@ deny by default; explicit deny overrides; log every decision</code></pre>
 <p><strong>Q2. What signals role explosion?</strong> Roles multiplying by team/region/threshold permutations; those dimensions belong in attributes or relationships.</p>
 <p><strong>Q3. How fast must revocation propagate?</strong> Seconds for sensitive access; design cache invalidation and token lifetimes around that requirement.</p>
 <p><strong>Q4. Why centralise policy?</strong> Consistent enforcement, testable rules, decision logs, and one place to audit — scattered checks are where gaps hide.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p><strong>Combinatorics of role explosion.</strong> RBAC fails arithmetically before it fails conceptually. If permission depends on \(d\) independent dimensions with \(n_1, n_2, \ldots, n_d\) values — team, region, seniority, product line — encoding them as roles needs up to \(\prod_i n_i\) roles, while encoding them as attributes needs \(\sum_i n_i\) attribute values plus one policy. With 12 teams, 6 regions, and 4 seniority bands, roles multiply to 288 combinations; attributes sum to 22 values. The same arithmetic governs evaluation cost in relationship models: a check traversing group nesting of depth \(h\) with branching factor \(b\) touches up to \(b^h\) tuples in the worst case, which is why Zanzibar-style systems cache, bound rewrite depth, and materialise large group memberships rather than traversing naively. Policy evaluation latency also belongs in the request budget: if authorisation adds \(p\) milliseconds and a request fans out to \(k\) checked objects (a list page of 50 documents), naive per-object checks cost \(50p\) serially, so list endpoints need either batched checks or permission-filtered queries — and the filtering must happen before pagination, or page sizes and counts leak the existence of hidden items:</p>
+<div class="math-display">\[\text{roles}_{\text{encoded}} = \prod_{i=1}^{d} n_i \qquad \text{vs.} \qquad \text{attributes} = \sum_{i=1}^{d} n_i\]</div>
+<p>Freshness has a similar budget: revocation lag equals cache TTL plus token lifetime plus replication delay, and that sum, not any single component, is the number to compare against the requirement.</p>
+<p><strong>Second example (hypothetical).</strong> A hypothetical university system has 60,000 students, 4,000 staff, 900 courses, and rules like "teaching assistants may grade only their section's submissions, never their own coursework, during the marking window." Pure RBAC would need a role per course-section per term: 900 courses averaging 3 sections gives 2,700 roles recreated each term, with assignment churn to match. The layered model keeps 6 coarse roles, attributes for section, term, and marking-window dates, and a relationship check for submission ownership. Sensitivity check: doubling sections per course to 6 doubles RBAC roles to 5,400 and doubles assignment operations, while the attribute model changes one attribute value per assistant. Halving the marking window, conversely, costs the attribute model a date change and costs RBAC a mass role revocation at a fixed hour. Dimensions that change frequently belong in attributes precisely because their churn multiplies under roles.</p>
+<p><strong>Edge cases beyond the usual list.</strong> Cyclic group membership (A in B, B in A) makes naive traversal loop; engines need visited-set or depth bounds. Stale attributes are quieter than stale roles: an HR feed that lags a department transfer keeps ABAC granting the old department's data. Segregation-of-duties violations can arise dynamically — a user who legitimately holds two roles must still not approve their own request — which no static role assignment can express. Break-glass elevation that never expires becomes standing admin. "Who can access X?" reverse queries are easy in RBAC, hard in ABAC, and need index support in ReBAC, so audit requirements should shape the model early. Orphaned tuples after object deletion can resurrect access if IDs are reused.</p>
+<p><strong>Decision rules.</strong> If a rule mentions a specific object, owner, or sharing relationship, then model it as ABAC or ReBAC, because roles cannot name objects. If auditors must enumerate who holds a capability, then keep a role layer, because reverse queries over policies are painful. If revocation must bite in seconds, then bound cache TTL plus token life to seconds and test the sum, because each layer individually "fast" can still compose slowly. If tenant isolation is required, then check tenant before any policy evaluation, because a policy bug must not become a cross-tenant breach.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://research.google/pubs/zanzibar-googles-consistent-global-authorization-system/">Zanzibar: Google's Consistent, Global Authorization System</a></li>
+<li><a href="https://csrc.nist.gov/projects/role-based-access-control">NIST Role Based Access Control project</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>RBAC: user→roles→permissions, coarse and auditable.</li>
@@ -581,7 +619,7 @@ deny by default; explicit deny overrides; log every decision</code></pre>
 <li>Log decisions; revocation propagates in seconds; review access regularly.</li>
 </ul></article><nav class='pager'><a href='0219-oauth-2-0-and-oidc-flows.html'>&larr; OAuth 2.0 and OIDC flows</a><a class='next' href='0221-api-keys-signing-and-mtls-for-service-auth.html'>API keys, signing and mTLS for service auth &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

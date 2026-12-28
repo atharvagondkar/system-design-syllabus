@@ -4,6 +4,9 @@
 <title>Redundancy patterns: active-active vs active-passive · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="redundancy-patterns-active-active-vs-active-passive">Redundancy patterns: active-active vs active-passive</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Redundancy patterns: active-active vs active-passive</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,574 words · ~8 min read</div><article><h1 id="redundancy-patterns-active-active-vs-active-passive">Redundancy patterns: active-active vs active-passive</h1>
 <h2 id="definition">Definition</h2>
 <p>Redundancy patterns describe how duplicate capacity is arranged so a failure does not become an outage. In active-passive, one instance or region serves traffic while a standby waits to take over; in active-active, multiple instances or regions serve traffic simultaneously, each able to absorb the others' load. The choice governs failover time, data-consistency difficulty, cost, and how often the failover path is exercised. Redundancy is not a binary virtue: idle standby capacity is wasted money until the day it is the only thing between users and downtime.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Active-passive is a spare tyre: cheap, simple, and you discover whether it holds air only when you need it at midnight. Active-active is driving on two engines: failure is a non-event because the surviving side already carries real traffic every day, but now both engines must agree on state, and split-brain replaces failover as the nightmare. The deeper truth is that untested redundancy is a hypothesis, and active-active's real advantage is that it tests itself continuously.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Active-passive: [Region A: serving] --replicate--&gt; [Region B: standby]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Active-passive: [Region A: serving] --replicate</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Region B: standby]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Active-active: [Region A: serving] &lt;--sync/async</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[Region B: serving]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">each &lt;=50% peak if one must absorb all traffic</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Active-passive: [Region A: serving] --replicate--&gt; [Region B: standby]
 Active-active:  [Region A: serving] &lt;--sync/async--&gt; [Region B: serving]
-                each &lt;=50% peak if one must absorb all traffic</code></pre>
+                each &lt;=50% peak if one must absorb all traffic</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Active-passive variants differ by standby warmth: cold (provision on failure, minutes to hours), warm (running but not serving, data replicated, minutes), hot (fully synced, seconds). Failover requires detection, promotion, and traffic redirection via DNS, load balancer, or client retry, each adding latency and failure modes. Data replication to the standby is usually asynchronous, so promotion risks losing the last seconds of writes unless synchronous replication's latency cost is paid on every write.</p>
 <p>Active-active requires every site to accept writes or to partition writes by key/region so conflicts are rare, plus conflict resolution (last-writer-wins, CRDTs, or single-writer-per-entity routing) when the same data changes in two places. Capacity planning must hold headroom: if two regions each run at 70% and one dies, the survivor faces 140% load and joins it. N+1 or per-region utilisation caps (for two regions, ≤50% each at peak if full absorption is required) are the honest maths.</p>
@@ -570,6 +590,20 @@ RPO = replication lag at failure (async) or 0 (sync, at latency cost)</code></pr
 <p><strong>Q2. What does active-active really cost?</strong> Headroom to absorb a peer's load, conflict resolution for concurrent writes, and operational maturity to run split-brain-safe coordination.</p>
 <p><strong>Q3. How do you keep a standby honest?</strong> Scheduled failover drills in production or game days, synthetic traffic through the standby path, and config/data parity checks with alerts on drift.</p>
 <p><strong>Q4. Stateless tier: which pattern?</strong> Active-active almost always; without state there is no conflict problem, only load balancing and health checking.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The capacity arithmetic of active-active is unforgiving and worth deriving rather than asserting. With \(N\) regions sharing load evenly and a requirement to survive losing one, each region must run at utilisation at most \((N-1)/N\) of its safe capacity, so provisioned capacity is \(N/(N-1)\) times the load: double for two regions, 1.5 times for three, 1.25 for four. That is why two-region active-active feels expensive and three-region designs appear once traffic justifies them. Availability gains also have diminishing returns: if a region fails independently with probability \(p\) over some interval, all \(N\) failing is \(p^N\), but correlated failures — a bad global deploy, a shared control plane, a DNS fault — add a floor term \(p_{corr}\) that no region count reduces. Expected downtime is therefore dominated by common-mode failures once \(p^N\) falls below \(p_{corr}\), and engineering effort should shift from more regions to decorrelation: staggered deploys, independent config paths, and cell-based isolation.</p>
+<div class="math-display">\[u_{max} = \frac{N-1}{N}, \qquad
+capacity\ factor = \frac{N}{N-1}, \qquad
+P(\text{outage}) \approx p^N + p_{corr}\]</div>
+<p>Active-passive has its own equation: expected annual downtime contribution is failure rate times RTO, plus the probability the standby fails to promote times the much longer manual recovery. A standby with 90% promotion success converts one failure in ten into an extended outage, which can dominate the average. This is the quantitative case for drills: raising promotion success from 0.9 to 0.99 cuts that tail term tenfold, often cheaper than buying active-active.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a media API peaks at 60,000 requests/s. Two-region active-active needs each region able to carry 60,000/s alone, so 120,000/s provisioned and 50% peak utilisation each. Three regions each carry 20,000/s normally and must absorb 30,000/s after losing one, so 90,000/s provisioned at 67% normal utilisation — 25% less capacity than the two-region design for the same survivability. Sensitivity: if peak traffic doubles to 120,000/s, both designs scale linearly, but the three-region saving doubles in absolute terms. If instead the requirement relaxes to surviving a region loss with graceful degradation shedding 30% of traffic, two regions need only 42,000/s each, and the cost argument for active-active weakens considerably. The choice hinges on whether full fidelity during failure is a requirement or a preference.</p>
+<p>Additional edge cases: data-residency rules pinning users to regions, so surviving capacity exists but cannot legally serve the displaced users; write conflicts that are rare per entity but certain in aggregate at scale; clock skew breaking last-writer-wins ordering; a region that is up but degraded, attracting traffic it serves badly because health checks only test liveness; and failback, the forgotten half of failover, where returning traffic to a repaired region replays accumulated divergence. Cost accounting also hides egress fees for cross-region replication, which can exceed compute savings. Finally, active-active across regions with 80 ms round trips makes synchronous anything — locks, quorum writes, cache invalidation — visibly slower for every user, every day, to insure against rare failures.</p>
+<p>Decision rules: if RTO of minutes and single-writer consistency are acceptable, then choose active-passive with drilled promotion, because it is cheaper and simpler. If failure must be a non-event and writes partition cleanly by user or region, then choose active-active, because conflict risk is contained by design. If two-region headroom cost dominates, then evaluate three regions, because the capacity factor falls from 2 to 1.5. If correlated failure probability exceeds \(p^N\), then invest in deploy staggering and isolation before more regions, because extra regions do not reduce the floor. If the standby has not promoted in production recently, then treat its availability contribution as unproven, because untested redundancy is a hypothesis.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html">AWS Well-Architected reliability pillar</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/architecture/framework/resiliency/overview">Microsoft Azure resiliency overview</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Active-passive: one writer, failover = detect + promote + shift; RPO = replication lag.</li>
@@ -579,7 +613,7 @@ RPO = replication lag at failure (async) or 0 (sync, at latency cost)</code></pr
 <li>Untested failover is a hypothesis; drill it or run active-active.</li>
 </ul></article><nav class='pager'><a href='0197-sli-slo-error-budgets.html'>&larr; SLI/SLO/error budgets</a><a class='next' href='0199-failover-mechanics-detection-promotion-fencing.html'>Failover mechanics: detection, promotion, fencing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

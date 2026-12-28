@@ -4,6 +4,9 @@
 <title>Multi-region: data residency, latency, failover · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="multi-region-data-residency-latency-failover">Multi-region: data residency, latency, failover</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 10 · Reliability &amp; SRE &rsaquo; <span>Multi-region: data residency, latency, failover</span></nav><div class='page-meta'>10 · Reliability &amp; SRE · 1,612 words · ~8 min read</div><article><h1 id="multi-region-data-residency-latency-failover">Multi-region: data residency, latency, failover</h1>
 <h2 id="definition">Definition</h2>
 <p>Multi-region design runs a system in geographically separate cloud regions to serve users near them, survive a regional disaster, and satisfy data-residency law. The three goals pull in different directions: latency wants data everywhere, residency wants data pinned to a jurisdiction, and failover wants a warm copy ready to take over. Cross-region physics dominates every decision — tens to over a hundred milliseconds of round-trip latency makes synchronous writes and consensus expensive, so replication is usually asynchronous and consistency becomes a designed compromise rather than a default.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Regions are far enough apart that light itself is the bottleneck: no engineering removes 70 ms between continents. That single fact explains most multi-region architecture — data is copied asynchronously, users are pinned to a home region, conflicts are resolved after the fact, and failover accepts losing the last seconds of writes. Designs that pretend regions are just bigger AZs discover physics during their first cross-region transaction.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Users by region] --&gt; [Region A] &lt;--async replication--&gt; [Region B]
-   data residency pins some data; failover shifts traffic (DNS/anycast)</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Users by region]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Region A] &lt;--async replication</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Region B]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">data residency pins some data; failover shifts traffic (DNS/anycast)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Users by region] --&gt; [Region A] &lt;--async replication--&gt; [Region B]
+   data residency pins some data; failover shifts traffic (DNS/anycast)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Traffic steering uses GeoDNS or anycast to send users to the nearest healthy region, with health checks that withdraw a failed region. Data strategy is the hard core. Active-passive replicates asynchronously to a standby region; failover promotes it with RPO equal to replication lag. Active-active accepts writes in multiple regions and needs conflict handling: partition users or entities to a home region (single writer per entity, others read replicas), last-writer-wins with its data-loss semantics, or CRDTs for data types that merge cleanly.</p>
 <pre><code>RTT: intra-region AZ ~1 ms; cross-region 30–150 ms (speed of light + routing)
@@ -570,6 +587,18 @@ residency: data class → allowed regions; routing must enforce, not assume</cod
 <p><strong>Q2. How does residency change failover?</strong> The failover target must be inside the legal boundary; spare capacity in the wrong jurisdiction is unusable however ready it is.</p>
 <p><strong>Q3. Home-region pinning vs multi-writer?</strong> Pinning keeps single-writer consistency and residency clean at the cost of stale remote reads; multi-writer buys write availability with conflict complexity.</p>
 <p><strong>Q4. What is RPO in async failover?</strong> Replication lag at the moment of failure — seconds to minutes of writes that must be reconciled or accepted as lost.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Distance sets a hard floor under multi-region design. Light in fibre travels roughly 200 km per millisecond round-trip terms aside, so regions 8,000 km apart have a round-trip time near 80 ms before routing and processing; no engineering removes this. A synchronous cross-region commit therefore costs at least one such RTT, and a transaction doing \(k\) sequential cross-region round trips costs \(k\) RTTs, which is why chatty protocols that are fine across AZs collapse across regions. Asynchronous replication trades that latency for a recovery point objective equal to replication lag, and lag itself obeys a queueing relation: if writes arrive at rate \(\lambda_w\) and the replication link drains at \(\mu_r\), lag grows whenever \(\lambda_w&gt;\mu_r\) during bursts, so RPO must be specified at peak write rate, not average. Failover time decomposes additively — detection plus decision plus promotion plus traffic shift — and DNS-based shifting adds the resolver TTL distribution, meaning RTO is a percentile over clients, not a single number. Availability gain also saturates: two regions each at 99.9% give 99.9999% only if failures are independent and failover is perfect; with failover success probability \(p\), effective availability is closer to \(a + (1-a)p\,a\), so a 90%-reliable failover caps the gain well below the naive product.</p>
+<div class="math-display">\[RTT_{min} \approx \frac{2d}{v_{fibre}}, \qquad A_{eff} \approx a + (1-a)\,p\,a\]</div>
+<p>Residency adds a constraint satisfaction layer on top: the set of legal failover targets is the intersection of regions that are technically ready and jurisdictionally permitted, and that intersection can be empty for a given data class.</p>
+<p><strong>Second example (hypothetical).</strong> A health-records platform runs primary in one EU region with asynchronous standby in a second EU region 1,200 km away, RTT about 14 ms, replication lag 3 s at peak, and DNS TTL 60 s. Expected RPO is roughly 3 s of writes; RTO is detection 60 s plus promotion 90 s plus TTL tail, so most clients shift within about 4 minutes. Sensitivity: if write volume doubles during a vaccination campaign and replication bandwidth is fixed, lag can grow from 3 s to minutes, silently degrading RPO while dashboards still show replication as healthy — alert on lag seconds, not link status. If TTL were halved to 30 s, RTO improves modestly but DNS query volume doubles and some resolvers ignore TTL anyway, so the tail is set by client behaviour you do not control.</p>
+<p>Edge cases beyond residency leakage into logs and backups: split-brain during a network partition where both regions accept writes and reconciliation has no correct answer for balances; failover triggered by a monitoring fault rather than a real regional loss, causing an unnecessary promotion with data loss; certificates, secrets and third-party allowlists that exist in the primary but not the standby; and data-residency rules that permit storage abroad but not processing, which invalidates a standby that runs analytics. Failback is its own edge case: after hours in the standby, reverse replication volume may exceed the window in which the primary can catch up without throttling production.</p>
+<p>Decision rules: if write latency budget is below one cross-region RTT, then use asynchronous replication or home-region pinning because synchronous commit is physically excluded. If RPO must be near zero for a data class, then keep that class single-region multi-AZ or pay for synchronous replication to a nearby region, because async lag at peak will violate it. If failover has not been rehearsed end to end, then assume \(p\) is low and invest in rehearsal before a second standby, because untested failover dominates the availability equation. If residency restricts processing, then choose standby regions inside the jurisdiction even at higher latency, because legal unavailability is still unavailability. If users are globally distributed but data is partitionable by tenant, then prefer home-region active-active over global active-active, because single-writer-per-tenant removes conflict resolution from the critical path.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/prescriptive-guidance/latest/security-reference-architecture/multi-region-architecture.html">AWS Prescriptive Guidance — Multi-Region Architecture</a></li>
+<li><a href="https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-failover.html">Amazon Route 53 — DNS Failover</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Cross-region RTT 30–150 ms ⇒ async replication, designed consistency compromises.</li>
@@ -579,7 +608,7 @@ residency: data class → allowed regions; routing must enforce, not assume</cod
 <li>Plan failback as carefully as failover; standby needs quotas/certs pre-provisioned.</li>
 </ul></article><nav class='pager'><a href='0208-multi-az-design-and-az-failure-blast-radius.html'>&larr; Multi-AZ design and AZ failure blast radius</a><a class='next' href='0210-cell-architecture-and-blast-radius-isolation.html'>Cell architecture and blast-radius isolation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
