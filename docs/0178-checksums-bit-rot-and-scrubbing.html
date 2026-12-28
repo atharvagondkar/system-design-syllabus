@@ -4,6 +4,9 @@
 <title>Checksums, bit rot and scrubbing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="checksums-bit-rot-and-scrubbing">Checksums, bit rot and scrubbing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 8 · Storage &amp; files &rsaquo; <span>Checksums, bit rot and scrubbing</span></nav><div class='page-meta'>8 · Storage &amp; files · 1,443 words · ~7 min read</div><article><h1 id="checksums-bit-rot-and-scrubbing">Checksums, bit rot and scrubbing</h1>
 <h2 id="definition">Definition</h2>
 <p>A checksum (CRC32C, MD5, SHA-256) is a short digest computed from data so later recomputation detects corruption. Bit rot is silent data corruption from media decay, firmware bugs, memory errors, or misdirected writes, where stored bytes change without any error being reported. Scrubbing is the periodic background process that reads stored data, verifies checksums, and repairs corrupted copies from redundancy before failures accumulate beyond repair.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Disks lie by omission: a sector can return wrong bytes with a success status, and solid-state cells leak charge over years. Replication alone does not save you if corruption replicates faithfully or if all copies rot independently and nobody checks. Checksums turn silent corruption into a detectable event; scrubbing ensures detection happens while a good copy still exists to repair from.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Data blocks + checksums] --periodic scrub--&gt; [Verify checksum]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Data blocks + checksums] --periodic scrub</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Verify checksum]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">mismatch</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">repair from replica/parity &lt;</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Data blocks + checksums] --periodic scrub--&gt; [Verify checksum]
         ^                                            | mismatch
-        +---------- repair from replica/parity &lt;-----+</code></pre>
+        +---------- repair from replica/parity &lt;-----+</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>End-to-end checksums are computed at write time (ideally by the client or storage service), stored separately from the data, and verified on read and during scrubbing. ZFS/Btrfs checksum every block in a Merkle-like tree; S3 stores checksums and validates on PUT/GET when provided; databases use page checksums (Postgres <code>data_checksums</code>, InnoDB page checksums). Choice of algorithm: CRC32C is hardware-accelerated and catches burst errors; SHA-256 also resists tampering but costs more CPU — for accidental corruption, CRC-class checksums plus length are usually sufficient, while content addressing uses cryptographic hashes.</p>
 <pre><code>undetected corruption risk without scrubbing grows with time since last verify
@@ -571,8 +588,17 @@ repair: detect bad copy -&gt; reconstruct from replicas/parity -&gt; rewrite -&g
 <p><strong>Q2: How often should you scrub?</strong> Often enough that two copies of the same data are very unlikely to corrupt between passes; monthly full passes are typical at scale, adjusted for media and redundancy.</p>
 <p><strong>Q3: CRC32C vs SHA-256 for storage checksums?</strong> CRC32C for accidental corruption at speed; SHA-256 when tamper resistance or content addressing is required.</p>
 <p><strong>Q4: A scrub finds both replicas corrupt differently. Now what?</strong> Escalate: use parity/backup copies, mark data at risk, investigate device/firmware common causes; this is why scrub interval and redundancy depth matter.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Scrubbing frequency follows from a race between corruption accumulation and repair. Suppose each stored copy of a block corrupts silently at rate \(\lambda\) per year, and there are \(r\) copies. Data loss requires all \(r\) copies to corrupt before any scrub detects and repairs the earlier ones. With scrub interval \(T\), the probability a given copy corrupts within one interval is about \(\lambda T\), so the probability that all copies corrupt within the same interval — the dangerous event, since repair needs one good copy — scales as</p>
+<div class="math-display">\[P_{loss} \approx (\lambda T)^{r-1} \cdot \lambda \quad \text{per year, roughly}\]</div>
+<p>The exponent is the point: going from \(r = 2\) to \(r = 3\) changes loss probability by a factor of \(\lambda T\), so redundancy depth and scrub interval trade against each other multiplicatively. Halving \(T\) with \(r = 3\) cuts loss probability about fourfold. Checksum strength enters separately: a \(b\)-bit checksum fails to detect a random corruption with probability about \(2^{-b}\), so CRC32C's \(2^{-32}\) is negligible against accidental corruption, and the dominant risks are instead corruption before checksumming, checksum and data corrupted together, or a bug that writes wrong data with a correctly computed checksum. That is why end-to-end placement matters more than algorithm choice: a checksum computed by the client and verified by the client covers the network, the server's RAM, and the disk; a checksum computed by the storage server covers only the disk.</p>
+<p>Hypothetical second example: an archive holds 3 PB with erasure coding RS(10,4), so any 10 of 14 fragments reconstruct the data, and fragments are scrubbed on a 60-day cycle. Measured silent corruption is 1 fragment per 2 PB per month. Across 4.2 PB of fragments, expect about 2.1 corrupted fragments a month fleet-wide, each repaired from parity long before a second fragment of the same stripe is likely to corrupt: the chance that a specific stripe loses 5 fragments within one 60-day window is vanishingly small, so durability is not the binding constraint. The binding constraint is scrub cost: reading 4.2 PB every 60 days is a sustained \(4.2\ \mathrm{PB} / 60\ \mathrm{days} \approx 810\) MB/s of background read, plus checksum CPU. Sensitivity: shortening the cycle to 14 days for a compliance requirement multiplies background I/O by about 4.3, to roughly 3.5 GB/s, which may exceed the network budget of the archive tier; sampling-based scrubbing — verifying a rotating 25% each cycle with full coverage quarterly — is the usual compromise, accepting that detection latency for any given fragment quadruples.</p>
+<p>Edge cases: scrubbing itself can cause harm if repair trusts the wrong copy, so repair must verify the source copy's checksum before overwriting, and ideally require agreement among multiple copies. Correlated corruption breaks the independence assumption: a firmware bug that corrupts writes on one drive model affects all replicas on that model simultaneously, which argues for hardware diversity across replica placement. Memory bit flips without ECC corrupt data before checksumming at a rate that can exceed disk bit rot, making ECC a prerequisite for the whole scheme. Finally, scrubbing verifies stored bytes against stored checksums; it cannot detect that the application wrote the wrong bytes originally, which is what backups, versioning, and application-level invariants are for.</p>
+<p>Decision rules: set scrub interval so that \(\lambda T\) stays below about \(10^{-3}\) per copy, which for typical media means full passes every 2–6 weeks. Alarm on scrub progress, not just errors: a pass projected to exceed twice its target interval is an incident. Aggregate corruption counts per device and retire devices whose rate exceeds the fleet median by 5×. Verify checksums on every read for data where a redundant copy exists to repair from; skip only where CPU cost is proven prohibitive. Sample-restore and checksum-verify backups at least quarterly, because an unscrubbed backup is where corruption hides longest.</p>
+<h3 id="sources">Sources</h3>
 <ul>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity.html">Amazon S3 object integrity checking</a></li>
+<li><a href="https://www.postgresql.org/docs/current/checksums.html">PostgreSQL data checksums</a>## Cheat sheet</li>
 <li>Checksum at write, store separately, verify on read and by scrubbing.</li>
 <li>Bit rot is silent; detection must be scheduled, not left to user reads.</li>
 <li>Scrub interval ≪ time for a second copy to corrupt; monthly is common.</li>
@@ -581,7 +607,7 @@ repair: detect bad copy -&gt; reconstruct from replicas/parity -&gt; rewrite -&g
 <li>Aggregate corruption signals per device to predict failures.</li>
 </ul></article><nav class='pager'><a href='0177-data-retention-deletion-and-gdpr-erasure-in-storage.html'>&larr; Data retention, deletion and GDPR erasure in storage</a><a class='next' href='0179-content-delivery-for-user-generated-media.html'>Content delivery for user-generated media &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

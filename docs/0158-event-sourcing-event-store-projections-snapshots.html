@@ -4,6 +4,9 @@
 <title>Event sourcing: event store, projections, snapshots · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,41 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="event-sourcing-event-store-projections-snapshots">Event sourcing: event store, projections, snapshots</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Event sourcing: event store, projections, snapshots</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,723 words · ~9 min read</div><article><h1 id="event-sourcing-event-store-projections-snapshots">Event sourcing: event store, projections, snapshots</h1>
 <h2 id="definition">Definition</h2>
 <p>Event sourcing stores state changes as an append-only sequence of immutable domain events (<code>OrderPlaced</code>, <code>PaymentCaptured</code>, <code>OrderShipped</code>) rather than overwriting current state. Current state is derived by replaying an aggregate's events in order. An event store persists streams per aggregate with optimistic-concurrency appends; projections consume the global event log to build read models; snapshots periodically save derived state so replay does not start from event zero.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A bank statement is event-sourced: the balance is a fold over deposits and withdrawals, and the history explains every number. Overwriting a balance column destroys the explanation. Event sourcing keeps the explanation as the primary record and treats every current-state view — including the one the write side uses — as a derived, rebuildable cache of that history.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Commands --&gt; Aggregate --append events--&gt; Event store (source of truth)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Commands</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Aggregate --append events</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Event store (source of truth)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">&gt; Projection A: read table (queries)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">&gt; Projection B: search index</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">&gt; Snapshot: rebuild fast without full replay</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">State = fold(events). Schema evolution via upcasters, forever.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Commands --&gt; Aggregate --append events--&gt; Event store (source of truth)
                           |
                           +--&gt; Projection A: read table (queries)
                           +--&gt; Projection B: search index
                           +--&gt; Snapshot: rebuild fast without full replay
-State = fold(events). Schema evolution via upcasters, forever.</code></pre>
+State = fold(events). Schema evolution via upcasters, forever.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Each aggregate stream has a version; appends specify the expected version, so two concurrent writers cannot both succeed on the same version:</p>
 <pre><code>append(stream="order-123", expected_version=7,
@@ -575,6 +601,18 @@ state = fold(apply, initial_state, events[0..n])</code></pre>
 <p><strong>Q2: How do you fix a bug in a projection?</strong> Fix the handler, reset its position, replay from the start (or a snapshot) into a fresh table, then swap. The event log makes this safe.</p>
 <p><strong>Q3: How do commands enforce invariants with concurrent writers?</strong> Expected-version appends: the loser gets a concurrency error, reloads, revalidates, and retries or rejects.</p>
 <p><strong>Q4: Event schema needs a new field. Old events lack it.</strong> Version the event type or add the field as optional; upcast old events on read with a sensible default. Never rewrite stored events.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Event sourcing replaces a state lookup with a fold, so its costs derive from stream length. Loading an aggregate with \(n\) events costs \(O(n)\) event applications; snapshots every \(S\) events bound replay to at most \(S\) events at the price of storing snapshots and writing one every \(S\) appends. The optimal snapshot interval balances write cost against load cost: if an aggregate is loaded \(L\) times per \(S\) events appended, snapshot overhead per load falls as \(S\) grows while replay cost rises linearly, giving a square-root optimum in the ratio of snapshot write cost to per-event apply cost. Optimistic concurrency has a probabilistic derivation too: if commands arrive for one aggregate at rate \(\lambda\) and each command's load-validate-append cycle takes \(t\) seconds, the chance another command commits during your cycle is roughly \(1 - e^{-\lambda t}\), so contention failures grow with both hot aggregates and slow command handling — and each retry replays the fold again.</p>
+<div class="math-display">\[\text{state}_n = \text{apply}(\text{state}_{n-1}, e_n), \qquad \text{load cost} \le S \cdot c_{\text{apply}} + c_{\text{snapshot read}}, \qquad P(\text{conflict}) \approx 1 - e^{-\lambda t}\]</div>
+<p>Projection cost derives from the global log: a projection processing events at rate \(\mu\) against a log growing at \(\lambda\) keeps up only if \(\mu &gt; \lambda\), and rebuild time for history \(H\) is \(H / (\mu - \lambda)\) if it must also absorb live traffic, or \(H/\mu\) into a fresh store swapped in at the end. Storage is append-only and permanent: total bytes equal events ever written times average event size, with no update-in-place reclamation, so event payload discipline (no embedded documents, no binary blobs) is a capacity decision. Upcasters add a per-read transformation chain whose length grows with event schema versions, making old-event replay progressively more expensive unless events are occasionally copied forward into a new stream format.</p>
+<p><strong>Second worked example (hypothetical).</strong> A hypothetical hotel-booking platform event-sources reservations: 6 million bookings/year, average 14 events each, 450 bytes/event, so the store grows by about 38 GB/year — cheap. The hot aggregate is not a booking but a property's room-night inventory if modelled as one stream per property: a large hotel receiving 300 booking commands/minute with a 40 ms load-append cycle has conflict probability \(1 - e^{-5 \times 0.04} \approx 18\%\) per command, and retries amplify load exactly when the property is busiest. Splitting inventory per room-type per night cuts \(\lambda\) per stream by two orders of magnitude and conflicts become negligible — aggregate boundary choice is a contention calculation. Sensitivity on snapshots: bookings rarely exceed 30 events, so snapshotting bookings at all is waste; a loyalty-points aggregate with 8,000 events loaded 50 times/day benefits from \(S = 100\), capping replay at 100 applies (~2 ms) versus 8,000 (~160 ms). A new projection for revenue by channel must replay 5 years × 84 million events = 420 million events; at 250,000 events/sec that is 28 minutes into a fresh table — fine planned, painful during an incident if the projection is on the critical path.</p>
+<p>Edge cases are about immutability colliding with reality. Personal data in events cannot be deleted without breaking replay, so crypto-shredding (per-subject encryption keys, delete the key) or keeping personal data outside events with only references inside must be designed before the first event is written, not retrofitted. A bug that wrote wrong events cannot be edited away; compensating events fix derived state but projections that already acted on the bad events (sent emails, charged cards) need their own remediation. Event schemas that embed derived values (a total computed by old buggy code) freeze the bug into history. Long-lived aggregates with thousands of events make command latency depend on snapshot freshness, and a snapshot schema change can force mass re-snapshotting. Finally, global ordering across aggregates is only as strong as the store's position assignment; projections assuming causal order across streams (order placed before payment captured) can break if events are published asynchronously per aggregate.</p>
+<p>Decision rules: event-source only aggregates where history has product, audit or debugging value; keep CRUD elsewhere. Draw aggregate boundaries so per-stream command rate × cycle time stays well under 0.01 (conflict probability under ~1%). Snapshot only aggregates whose streams exceed a few hundred events, with \(S\) around 100–500 tuned by load frequency. Budget projection rebuild time \(H/\mu\) and rehearse it; if rebuild exceeds your recovery objective, add projection snapshots or parallelise by stream partition. Version events from day one, keep payloads small and free of personal data where possible, and treat compensating events plus upcasters as normal operations with runbooks.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://martinfowler.com/eaaDev/EventSourcing.html">Martin Fowler on event sourcing</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing">Microsoft Azure Architecture Center: event sourcing pattern</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>State = fold over immutable events; appends use expected-version optimistic concurrency.</li>
@@ -585,7 +623,7 @@ state = fold(apply, initial_state, events[0..n])</code></pre>
 <li>Crypto-shredding addresses erasure of personal data in events.</li>
 </ul></article><nav class='pager'><a href='0157-change-data-capture-cdc-with-debezium.html'>&larr; Change data capture (CDC) with Debezium</a><a class='next' href='0159-cqrs-separating-read-and-write-models.html'>CQRS: separating read and write models &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

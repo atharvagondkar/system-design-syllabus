@@ -4,6 +4,9 @@
 <title>Erasure coding vs replication · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,22 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="erasure-coding-vs-replication">Erasure coding vs replication</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 8 · Storage &amp; files &rsaquo; <span>Erasure coding vs replication</span></nav><div class='page-meta'>8 · Storage &amp; files · 1,606 words · ~8 min read</div><article><h1 id="erasure-coding-vs-replication">Erasure coding vs replication</h1>
 <h2 id="definition">Definition</h2>
 <p>Replication stores N complete copies of data on different nodes; any one copy serves reads and survives N−1 failures. Erasure coding (EC) splits data into k data fragments plus m parity fragments (k+m total, e.g. Reed–Solomon RS(10,4)); any k of the k+m fragments reconstruct the original, tolerating m failures at a storage overhead of (k+m)/k instead of N×.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Replication is photocopying a document three times: simple, fast to read, triple the paper. Erasure coding is tearing a document into strips with mathematical redundancy so any 10 of 14 strips rebuild it: far less paper for the same failure tolerance, but rebuilding requires gathering and computing, and small updates are painful because parity must be recomputed.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Replication x3:  [Copy A] [Copy B] [Copy C]        overhead 3.0x, lose 2
-RS(k=8,m=2):     [d1..d8][p1][p2]  any 8 rebuild  overhead 1.25x, lose 2</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Replication x3: [Copy A] [Copy B] [Copy C] overhead 3.0x, lose 2</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">RS(k=8,m=2): [d1..d8][p1][p2] any 8 rebuild overhead 1.25x, lose 2</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Replication x3:  [Copy A] [Copy B] [Copy C]        overhead 3.0x, lose 2
+RS(k=8,m=2):     [d1..d8][p1][p2]  any 8 rebuild  overhead 1.25x, lose 2</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Reed–Solomon coding over Galois fields generates parity as linear combinations of data fragments; decoding solves the linear system from any k survivors. Durability comparisons must count independent failure domains: fragments on the same rack or availability zone fail together, so placement spreads fragments across racks/zones.</p>
 <pre><code>replication overhead = N                (3x for 3 copies, tolerates 2 failures)
@@ -573,6 +584,23 @@ rebuild traffic: replication copies 1x data size;
 <p><strong>Q2: RS(6,3) vs 3× replication durability?</strong> Both tolerate failures, but RS(6,3) tolerates any 3 fragment losses at 1.5× overhead versus 2 losses at 3× — EC wins on paper if fragments span failure domains and repair is prompt.</p>
 <p><strong>Q3: What is the main EC operational risk?</strong> Repair traffic amplification and time-to-repair; mitigate with LRCs, repair prioritisation, and bandwidth headroom.</p>
 <p><strong>Q4: When would you switch a dataset from replication to EC?</strong> As it cools and becomes immutable: age-based tiering from replicated hot tier to EC cold tier.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="durability-as-a-race-between-failure-and-repair">Durability as a race between failure and repair</h3>
+<p>The durability of an RS\((k,m)\) stripe is governed less by \(m\) alone than by how quickly lost fragments are rebuilt. Model node failures as Poisson with rate \(\lambda\) per node and repair of a lost fragment taking mean time \(T_r\). Data loss needs \(m+1\) failures within one stripe before repair restores redundancy; roughly, the annual loss probability per stripe scales as \(\binom{k+m}{m+1} (\lambda T_r)^{m+1}\)-ish terms, which is why halving repair time can beat adding a parity fragment: \(T_r\) enters raised to the power \(m+1\).</p>
+<div class="math-display">\[P_{\text{loss}} \propto \binom{k+m}{m+1} (\lambda T_r)^{m+1}, \qquad \text{overhead} = \frac{k+m}{k}\]</div>
+<p>Replication obeys the same shape with \(N-1\) in the exponent but repairs by copying one fragment, so its \(T_r\) is smaller for equal bandwidth. This is the quantitative core of the trade-off: EC buys a larger exponent cheaply in capacity, but its repair reads \(k\) fragments per lost fragment, inflating \(T_r\) under bandwidth contention exactly when many stripes need repair after a node or rack loss.</p>
+<p>Placement converts nominal \(m\) into effective \(m\). If fragments share failure domains, the tolerable number of domain failures is what counts: RS\((10,4)\) spread as 7+7 across two zones tolerates one zone loss only if the surviving 7 fragments still number at least \(k=10\) — they do not, so that layout loses data on a single zone failure despite \(m=4\).</p>
+<h3 id="second-worked-example-hypothetical">Second worked example (hypothetical)</h3>
+<p>Hypothetical: an analytics platform stores 600 TB of immutable columnar files, read in large scans, written once. Three-way replication needs 1,800 TB raw. RS\((12,4)\) needs \(600 \times 16/12 = 800\) TB and tolerates any 4 fragment losses; RS\((6,3)\) needs 900 TB and tolerates 3. At a hypothetical $15/TB-month fully loaded, RS\((12,4)\) saves about $15,000/month against replication. Now price repair: losing a node with 40 TB of fragments requires reading \(12 \times 40 = 480\) TB for RS\((12,4)\) versus 40 TB for replication. With 20 GB/s of aggregate repair bandwidth reserved, EC repair takes about 6.7 hours; replication about 33 minutes. Sensitivity: if foreground scans leave only 5 GB/s, EC repair stretches to roughly 27 hours, during which a second node failure is plausible across a large fleet and the stripe margin thins to \(m=2\) for affected stripes. RS\((6,3)\) halves repair reads to 240 TB while costing 100 TB more capacity — about $1,500/month to halve the vulnerability window. Many operators pick exactly that middle point, or add local parity, because the durability equation rewards repair speed exponentially.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Degraded reads are the user-visible failure: with one fragment missing, every read of that stripe fans out to \(k\) nodes and reconstructs, so tail latency becomes the \(k\)-th order statistic of node latencies and a single slow node stalls the stripe; hedged requests and reading data fragments preferentially mitigate this. Small objects break EC economics because minimum fragment sizes and per-fragment metadata dominate; production systems pack small objects into larger blobs before encoding, adding a compaction layer. Partial updates force read-modify-write of parity — updating one data fragment requires recomputing \(m\) parities, reading old data and parity first — so mutable workloads either replicate or use log-structured layouts that only ever write full stripes. Correlated failure through shared firmware, power, or a bad deploy invalidates independence assumptions in every durability formula; the defence is domain-aware placement plus scrubbing that detects silent corruption via checksums before it combines with node loss.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Use EC when objects or packed blobs exceed a few megabytes, are immutable or append-only, and capacity cost dominates. Keep \(k\) moderate — 6 to 12 — unless repair bandwidth is provably abundant, because repair reads scale with \(k\). Guarantee no failure domain holds more than \(m\) fragments of a stripe. Budget repair bandwidth explicitly and alert on time-to-repair, not just fragment counts. Replicate hot, small, or frequently updated data, and tier to EC as data cools and freezes.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.ceph.com/">Ceph documentation</a></li>
+<li><a href="https://hadoop.apache.org/docs/stable/">Apache Hadoop documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>EC overhead (k+m)/k; tolerates m losses; any k fragments rebuild.</li>
@@ -583,7 +611,7 @@ rebuild traffic: replication copies 1x data size;
 <li>LRC adds local parity to cut single-fragment repair cost.</li>
 </ul></article><nav class='pager'><a href='0166-chunking-deduplication-and-content-addressing.html'>&larr; Chunking, deduplication and content addressing</a><a class='next' href='0168-blob-metadata-design-and-hot-cold-tiering.html'>Blob metadata design and hot/cold tiering &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#durability-as-a-race-between-failure-and-repair'>Durability as a race between failure and repair</a><a class='toc-3' href='#second-worked-example-hypothetical'>Second worked example (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Maps tiles: raster/vector tiles, tile CDN caching · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,28 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="maps-tiles-raster-vector-tiles-tile-cdn-caching">Maps tiles: raster/vector tiles, tile CDN caching</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Maps tiles: raster/vector tiles, tile CDN caching</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,727 words · ~9 min read</div><article><h1 id="maps-tiles-raster-vector-tiles-tile-cdn-caching">Maps tiles: raster/vector tiles, tile CDN caching</h1>
 <h2 id="definition">Definition</h2>
 <p>Map tiles are the pre-rendered or vector-encoded square chunks into which a web map is divided at each zoom level, addressed by zoom/x/y coordinates and fetched as the user pans and zooms. Raster tiles are finished images (PNG/JPEG/WebP); vector tiles (commonly Mapbox Vector Tile format over Protocol Buffers) carry geometry and attributes that the client styles and renders. Because tile URLs are deterministic and content changes slowly, tiles are among the most cacheable objects on the internet, and a CDN in front of tile storage is the standard serving architecture.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A map is too large to send whole and too detailed to render per request, so it is cut like a mosaic: the client asks only for the squares currently on screen, at the detail level matching the zoom. Each zoom level quadruples the tile count, which is why the pyramid, not the single map, is the unit of design. Caching works because thousands of users looking at the same city request byte-identical squares; the origin should almost never hear about a popular tile twice.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Map client] --&gt; [CDN: tile cache z/x/y] --miss--&gt; [Tile origin/render]
-                       hit: byte-identical tiles for all viewers</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Map client]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[CDN: tile cache z/x/y] --miss</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Tile origin/render]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">hit: byte-identical tiles for all viewers</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Map client] --&gt; [CDN: tile cache z/x/y] --miss--&gt; [Tile origin/render]
+                       hit: byte-identical tiles for all viewers</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>In the slippy-map scheme, zoom 0 is one 256×256 tile for the world; each increment doubles tiles per axis, so zoom z has 2^z × 2^z tiles. Web Mercator projection makes tiles square and latitude is clipped near ±85.05°. A viewport of 1920×1080 needs roughly 8×5 = 40 tiles at 256 px, fewer with 512 px retina tiles. Tile coordinates derive from longitude/latitude by the standard Mercator formulas, and clients prefetch neighbours around the viewport edge.</p>
 <pre><code>tiles_at_zoom(z) = 4^z          z=10 → ~1M, z=15 → ~1B, z=18 → ~68B
@@ -569,6 +586,18 @@ storage ≈ Σ over zooms of (populated_tiles × avg_tile_bytes)</code></pre>
 <p><strong>Q2. Raster or vector for a new product?</strong> Vector if you need multiple styles, locales, rotation, or smooth zoom and clients are capable; raster for maximum compatibility, print-like fidelity, or very weak devices.</p>
 <p><strong>Q3. How do you roll out updated map data?</strong> Version the tile path or style version and let old tiles age out of caches, rather than purging billions of URLs; pre-warm hot regions if the release is major.</p>
 <p><strong>Q4. How much storage does the pyramid need?</strong> Sum populated tiles per zoom times average bytes; mid zooms dominate count, high zooms dominate if pre-rendered, which is why high zooms are usually on-demand or overzoomed.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Tile economics follow from the pyramid's growth rate and the cache's hit ratio acting together. Zoom \(z\) contains \(4^z\) tiles, so each additional zoom quadruples the addressable set, but requests concentrate on populated places and mid zooms, meaning the working set is far smaller than the pyramid. If requests arrive at rate \(\lambda\) with hit ratio \(h\), origin load is \(\lambda(1-h)\), and the sensitivity is brutal near high hit ratios: improving \(h\) from 0.95 to 0.96 cuts origin load by a fifth, while dropping from 0.95 to 0.90 doubles it. Storage obeys the populated-tile sum: if fraction \(f_z\) of zoom-\(z\) tiles are populated and average tile size is \(b_z\), storage is \(\sum_z f_z 4^z b_z\), dominated by the deepest pre-rendered zoom because \(4^z\) outgrows any plausible decline in \(f_z\):</p>
+<div class="math-display">\[\text{origin load} = \lambda (1-h), \qquad \text{storage} = \sum_z f_z \, 4^z \, b_z, \qquad \text{tiles}(z) = 4^z\]</div>
+<p>Viewport geometry sets per-session demand: a \(W \times H\) viewport with tile size \(t\) pixels needs about \((W/t + 1)(H/t + 1)\) tiles including partial edge tiles, so moving from 256 to 512 pixel tiles roughly quarters tile count while each tile carries about four times the pixels — request count falls, bytes stay similar, and cache granularity coarsens, which can lower hit ratio for panning users who re-fetch large tiles for small movements.</p>
+<p><strong>Second hypothetical example.</strong> Consider a property-search map with 1.8 million sessions per day, each fetching 45 tiles, for 81 million tile requests daily, averaging about 940 per second and peaking near 3,400 per second. At a 94% hit ratio, origin sees roughly 200 requests per second at peak; at 30 KB per vector tile, CDN egress is about 2.4 TB per day. Pre-rendering zooms 0–15 for populated areas at, say, 60 million tiles averaging 25 KB needs about 1.5 TB of object storage. Sensitivity check: if hit ratio halves its miss rate improvement in reverse — falling from 94% to 88% because a client release adds a cache-busting parameter — origin peak load doubles to about 400 requests per second with no change in user traffic, which is why hit ratio is monitored as a capacity metric; if instead sessions double to 3.6 million daily, request rate doubles but origin load grows less than proportionally if the same cities dominate, because the working set saturates and hit ratio rises with popularity.</p>
+<p>Edge cases include label and geometry seams where features crossing tile boundaries are clipped without buffer, producing cut-off road casings and missing labels that only appear at specific zooms. Overzooming a parent tile magnifies raster pixels or vector geometry beyond its designed detail, so roads look thick and labels sparse — acceptable for sparse regions, jarring if applied to a city by a misconfigured maximum zoom. Style changes invalidate raster tiles globally while vector tiles survive, but a vector style referencing a renamed layer breaks rendering just as completely, with errors visible only client-side. Tile coordinates at the antimeridian wrap in \(x\) but not \(y\), and clients that request out-of-range \(y\) near the poles generate origin 404s that pollute cache metrics. Finally, personalised overlays — a user's saved places — must never be baked into shared tiles, or one user's data leaks into another's cached map.</p>
+<p>Decision rules: if origin load spikes without traffic growth, then audit cache keys and hit ratio first, because \(\lambda(1-h)\) doubles on small hit-ratio losses. If multiple styles or locales are required, then choose vector tiles, because raster multiplies storage and render pipelines per variant. If high zooms are requested rarely and sparsely, then render on demand with overzoom fallback, because pre-rendering \(4^z\) tiles for empty land buys storage nobody reads. If map data updates frequently in small areas, then version tile paths by release, because purging individual tiles across all zooms containing a changed feature is error-prone and slow.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://wiki.openstreetmap.org/wiki/Slippy_map_tilenames">OpenStreetMap Wiki: Slippy map tilenames</a></li>
+<li><a href="https://raw.githubusercontent.com/mapbox/vector-tile-spec/master/2.1/README.md">Mapbox Vector Tile specification</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Zoom z has 4^z tiles; each level quadruples count. Web Mercator, 256 or 512 px tiles.</li>
@@ -578,7 +607,7 @@ storage ≈ Σ over zooms of (populated_tiles × avg_tile_bytes)</code></pre>
 <li>Vector tiles: client renders, many styles/locales from one dataset. Raster: server renders, universal compatibility.</li>
 </ul></article><nav class='pager'><a href='0191-location-update-ingestion-at-scale.html'>&larr; Location update ingestion at scale</a><a class='next' href='0193-routing-and-eta-systems-intuition.html'>Routing and ETA systems intuition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

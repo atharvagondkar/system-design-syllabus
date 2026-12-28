@@ -4,6 +4,9 @@
 <title>Object storage internals: metadata, multipart upload · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="object-storage-internals-metadata-multipart-upload">Object storage internals: metadata, multipart upload</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 8 · Storage &amp; files &rsaquo; <span>Object storage internals: metadata, multipart upload</span></nav><div class='page-meta'>8 · Storage &amp; files · 1,618 words · ~8 min read</div><article><h1 id="object-storage-internals-metadata-multipart-upload">Object storage internals: metadata, multipart upload</h1>
 <h2 id="definition">Definition</h2>
 <p>Object storage separates data from metadata: object bytes live on storage nodes (usually erasure-coded), while a metadata service maps each key to its location, size, checksum, version, storage class, and user metadata. Multipart upload splits a large object into parts uploaded independently and in parallel, then assembled by a completion call that atomically makes the whole object visible. S3, GCS (compose/resumable uploads), and Azure Blob (block blobs with Put Block / Put Block List) all implement variants.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Uploading a 4 GB video over a mobile connection as one request means one dropped connection restarts everything. Multipart upload turns it into, say, 400 independent 10 MB parts: failures retry one part, parts upload in parallel to fill bandwidth, and the object appears only when every part is present. Internally, the metadata index is the real database of the system; the bytes are comparatively dumb.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Client] --presigned URLs--&gt; [Object storage: parts 1..N]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Client] --presigned URLs</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Object storage: parts 1..N]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="122" text-anchor="middle">create/complete</text>
+<line class="dg-arrow" x1="184" y1="118" x2="232" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="122" text-anchor="middle">[App + metadata DB]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="122" text-anchor="middle">[Object: key</text>
+<line class="dg-arrow" x1="628" y1="118" x2="676" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="122" text-anchor="middle">parts]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Client] --presigned URLs--&gt; [Object storage: parts 1..N]
    |                               |
-   +-- create/complete --&gt; [App + metadata DB] --&gt; [Object: key-&gt;parts]</code></pre>
+   +-- create/complete --&gt; [App + metadata DB] --&gt; [Object: key-&gt;parts]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>S3 multipart: <code>CreateMultipartUpload</code> returns an upload ID; <code>UploadPart</code> (5 MB minimum part size except the last, up to 10,000 parts, so part size must grow for very large objects) returns an ETag per part; <code>CompleteMultipartUpload</code> lists parts and the service concatenates them logically — often without copying bytes, by recording a part manifest in metadata. <code>AbortMultipartUpload</code> discards parts; lifecycle rules should auto-abort incomplete uploads after N days or orphaned parts bill forever. The object's ETag for multipart uploads is an MD5 of part MD5s with a <code>-N</code> suffix, not a content MD5 — a classic integration bug. Metadata operations are the scaling constraint: the index is partitioned by key hash or prefix range, and request rates per prefix (S3 historically 3,500 PUT / 5,500 GET per second per prefix, now auto-scaling) mean key design with entropy in early characters still helps some systems. Versioning keeps prior object versions under the same key; delete markers hide rather than erase. Strong read-after-write consistency requires the metadata service to linearise writes, which modern S3/GCS do.</p>
 <pre><code>max object = parts(&lt;=10,000) x part_size   -&gt; 5 TB needs &gt;=512 MB parts
@@ -571,6 +594,22 @@ retry cost   = one part, not the whole object</code></pre>
 <p><strong>Q2: Why is the metadata service the hard part?</strong> It must linearise writes, serve list/get at huge request rates, and stay consistent while bytes are spread across nodes; data placement is comparatively easy.</p>
 <p><strong>Q3: Object appears partially uploaded to readers — possible?</strong> No: multipart completion is atomic; readers see the old object or the new one. Single PUT is likewise atomic.</p>
 <p><strong>Q4: How do you verify upload integrity?</strong> Per-part checksums (CRC32C/SHA256) validated by the service, plus whole-object checksum where supported; do not rely on multipart ETag.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="part-sizing-as-an-optimisation-problem">Part sizing as an optimisation problem</h3>
+<p>Multipart upload has two failure costs pulling part size in opposite directions. Request overhead grows as object size divided by part size: for object \(S\) and part \(P\), there are \(S/P\) requests, each with fixed latency and signing cost. Retry cost grows with \(P\): a failed part retransmits \(P\) bytes. If per-connection failure probability over one part's transfer is \(q\), expected retransmitted bytes are roughly \(qS\) regardless of \(P\) in the simplest model, but the variance and the tail are what users feel — one failed 512 MB part on a 10 Mbps link is a 7-minute setback, while a failed 8 MB part is 6 seconds. <span class="math-display">\[P \approx \text{throughput} \times 15\ \text{s}, \qquad P \ge \frac{S}{10{,}000}, \qquad \text{parts} = \frac{S}{P}\]</span></p>
+<p>Parallelism \(n\) should satisfy \(n \times \text{per-stream throughput} \approx \text{link throughput}\) with a small margin; beyond that, extra streams add contention and memory pressure — each in-flight part buffers up to \(P\) bytes unless the client streams from disk — without adding speed.</p>
+<p>Metadata scaling has its own arithmetic. Every part upload, completion, and head request hits the metadata service, so a workload uploading \(10^6\) objects/day in 100 parts each generates \(10^8\) metadata operations daily, about 1,160/sec average and several times that at peak, before reads. Key design determines how that load spreads: metadata partitions keyed by prefix range concentrate sequential keys (timestamps, incrementing IDs) onto one partition, while hash-partitioned indexes spread them but sacrifice efficient prefix listing.</p>
+<h3 id="second-worked-example-hypothetical">Second worked example (hypothetical)</h3>
+<p>Hypothetical: a film-production backup moves 75 GB camera cards to object storage over a location link measured at 300 Mbps with frequent drops. Choosing \(P = 64\) MB gives about 1,200 parts; each part takes roughly 1.7 seconds at full rate single-stream, so 6 parallel streams saturate the link with headroom and a failed part costs under 2 seconds of retransmission. Expected completion is \(75 \times 8 / 0.3 \approx 2{,}000\) seconds, about 33 minutes, versus a single PUT that restarts on every drop — if drops arrive as a Poisson process every 20 minutes, single-PUT success probability per attempt is \(e^{-33/20} \approx 19\%\), and expected time balloons past 2.5 hours. Sensitivity: at 30 Mbps instead of 300, the same 64 MB part takes 17 seconds, still acceptable, but 512 MB parts would take 2.3 minutes each and a drop near a part's end wastes real time; adaptive sizing that re-measures throughput and shrinks parts on slow links wins. The application records the upload ID and completed part ETags in its database, so a laptop reboot resumes by listing parts server-side rather than trusting client state, and a lifecycle rule aborts uploads idle for 48 hours so abandoned cards do not bill as invisible storage.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Completing with a part list that omits a part silently produces a truncated object — the service assembles exactly what you list — so the application must verify total size and, where available, the whole-object checksum before marking the upload ready. Two clients completing the same upload concurrently can race; one wins and the other errors, and idempotency tokens or a state check in the application database should decide which. Presigned part URLs expire independently, so a long upload needs URL refresh logic rather than one batch signed at the start. Versioning plus multipart interact awkwardly: completing over an existing key creates a new version, and aborting an upload never touches prior versions, which surprises cleanup scripts.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Use multipart above roughly 100 MB or whenever resume matters, whichever comes first. Size parts for 5–30 seconds of transfer at measured throughput, respecting \(P \ge S/10{,}000\). Cap parallelism at the point aggregate throughput plateaus, typically 4–16 streams. Always set a lifecycle abort for incomplete uploads, 1–7 days depending on client behaviour. Verify size and checksum server-side before publishing, and never treat the multipart ETag as a content hash.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html">Amazon S3 documentation</a></li>
+<li><a href="https://cloud.google.com/storage/docs">Google Cloud Storage documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Multipart: create → upload parts (≥5 MB, ≤10,000) → complete (atomic) or abort.</li>
@@ -581,7 +620,7 @@ retry cost   = one part, not the whole object</code></pre>
 <li>Metadata index partitioning makes key entropy matter.</li>
 </ul></article><nav class='pager'><a href='0164-object-vs-block-vs-file-storage.html'>&larr; Object vs block vs file storage</a><a class='next' href='0166-chunking-deduplication-and-content-addressing.html'>Chunking, deduplication and content addressing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#part-sizing-as-an-optimisation-problem'>Part sizing as an optimisation problem</a><a class='toc-3' href='#second-worked-example-hypothetical'>Second worked example (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

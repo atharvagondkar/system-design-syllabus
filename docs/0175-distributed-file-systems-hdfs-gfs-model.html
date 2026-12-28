@@ -4,6 +4,9 @@
 <title>Distributed file systems (HDFS/GFS model) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,39 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="distributed-file-systems-hdfs-gfs-model">Distributed file systems (HDFS/GFS model)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 8 · Storage &amp; files &rsaquo; <span>Distributed file systems (HDFS/GFS model)</span></nav><div class='page-meta'>8 · Storage &amp; files · 1,625 words · ~8 min read</div><article><h1 id="distributed-file-systems-hdfs-gfs-model">Distributed file systems (HDFS/GFS model)</h1>
 <h2 id="definition">Definition</h2>
 <p>A distributed file system presents one filesystem namespace over data striped across many machines, with a metadata service tracking file-to-block mappings and data nodes storing replicated blocks. The GFS/HDFS model: a single master (NameNode) holds all metadata in memory, files are split into large blocks (64–256 MB), each block replicated (default 3×) across data nodes, optimised for large sequential reads/writes and append-mostly workloads rather than random small writes.</p>
 <h2 id="intuition">Intuition</h2>
 <p>GFS was designed for Google's reality in 2003: huge files, sequential scans, commodity hardware failing constantly, and applications that could tolerate relaxed consistency. Rather than fight those constraints with POSIX perfection, it embraced them — big blocks to amortise metadata, replication for fault tolerance, a single master for simplicity, and leases to coordinate appends. HDFS copied the model for Hadoop. Object storage has since taken much of this territory, but the model explains a generation of big-data systems.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Client] --&gt; [NameNode: file -&gt; block locations]   (metadata in RAM)
+<figure class="diagram"><svg viewBox="0 0 860 162" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">[Client]</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="44" text-anchor="middle">[NameNode: file</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="35" text-anchor="middle">block locations] (metadata in</text>
+<text class="dg-text" x="726" y="52" text-anchor="middle">RAM)</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="132" text-anchor="middle">pipeline</text>
+<line class="dg-arrow" x1="184" y1="128" x2="232" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="108" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="132" text-anchor="middle">[DataNode1]</text>
+<line class="dg-arrow" x1="406" y1="128" x2="454" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="108" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="132" text-anchor="middle">[DataNode2]</text>
+<line class="dg-arrow" x1="628" y1="128" x2="676" y2="128" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="108" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="132" text-anchor="middle">[DataNode3] (3x)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Client] --&gt; [NameNode: file -&gt; block locations]   (metadata in RAM)
     |                                                   
-    +-- pipeline --&gt; [DataNode1] --&gt; [DataNode2] --&gt; [DataNode3]  (3x)</code></pre>
+    +-- pipeline --&gt; [DataNode1] --&gt; [DataNode2] --&gt; [DataNode3]  (3x)</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Write path: client asks NameNode to create file, receives block locations; data pipelines through replica nodes (client → DN1 → DN2 → DN3) so the client uploads once. Read path: client fetches block locations from NameNode, reads directly from the nearest replica. The NameNode's memory bounds scale: each block/file/inode costs roughly 150–300 bytes of heap, so 100 million blocks need tens of GB of NameNode RAM — the famous small-files problem. High availability pairs an active/standby NameNode with a quorum journal (QJM) sharing edit logs. Consistency: writes are not immediately visible to all readers until close; record append (GFS) guarantees atomic append of a record but may duplicate or pad on retry, pushing dedupe to applications. Rack-aware placement puts replicas across racks to survive rack failure while keeping one replica local for bandwidth.</p>
 <pre><code>metadata memory ≈ (files + blocks) x ~200 bytes
@@ -573,8 +600,17 @@ replication 3x: tolerates 2 node losses per block; re-replication on failure</co
 <p><strong>Q2: How does HDFS survive NameNode failure?</strong> Active/standby with quorum journal edit logs and automatic failover; metadata is checkpointed (fsimage) plus edit replay.</p>
 <p><strong>Q3: HDFS vs S3 for a data lake today?</strong> S3: decoupled compute/storage, no NameNode limit, cheaper ops. HDFS: data locality with on-prem compute, append semantics. Cloud default is object storage.</p>
 <p><strong>Q4: What breaks first at 10× scale?</strong> NameNode memory/ops from file+block count, then re-replication bandwidth.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The GFS/HDFS design follows from three quantitative constraints. First, metadata: if each file and block costs \(m \approx 200\) bytes of NameNode heap, a namespace of \(N\) objects needs \(N \cdot m\) bytes, and since heap beyond roughly 100 GB brings garbage-collection pauses that stall the whole filesystem, the practical ceiling is a few hundred million objects regardless of disk capacity. Block size \(B\) therefore sets the minimum file size for efficiency: a file of size \(s \ll B\) still costs a full block entry, so metadata per stored byte is \(m/s\), exploding as files shrink. Second, write throughput: pipelining replicas means the client uploads each byte once and data nodes forward it, so aggregate write bandwidth scales with node count, but the slowest node in a pipeline throttles the whole block write, making tail latency a property of the worst of three nodes. Third, durability: with replication factor 3 and independent node failure rate \(\lambda\), the probability that all three replicas of a block die within a repair window \(w\) scales, for the second and third failures after the first, as</p>
+<div class="math-display">\[P_{loss} \propto (\lambda w)^2\]</div>
+<p>which is why repair speed, not just replica count, determines data-loss probability. Rack awareness changes the independence assumption: placing replicas in two racks means a rack failure removes at most two copies, converting a correlated event into a survivable one.</p>
+<p>Hypothetical second example: a genomics institute stores 800 TB of sequencing runs on HDFS with 128 MB blocks and replication 3, so raw capacity is 2.4 PB and block count is about 6.25 million — metadata near 1.3 GB, trivial. The problem is the analysis output: each pipeline run emits 200,000 small report files averaging 40 KB, and 500 runs a year add 100 million files holding only 4 TB. Those files add roughly \(100\mathrm{M} \times 2 \times 200\) bytes \(\approx 40\) GB of NameNode heap (file plus block entries), dwarfing the sequencing data's metadata, and NameNode restart replaying the edit log slows accordingly. Sensitivity: raising block size to 256 MB does nothing for the small files; the fix is a compaction step packing reports into sequence files or moving reports to object storage, cutting metadata by over 95% while losing nothing, since reports are read whole. Meanwhile a single data node holding 300 TB raw fails: re-replication must copy 300 TB, and throttled to 2 GB/s aggregate to protect foreground jobs it takes about 42 hours, during which affected blocks sit at two replicas — the window in the durability formula above.</p>
+<p>Edge cases follow from relaxed semantics. A reader opening a file still being written sees only flushed blocks, so consumers must wait for close or use a marker file convention. Renames are cheap in the namespace but a rename-heavy workload serialises on the NameNode's single lock, capping metadata operations around tens of thousands per second. Record append with retries can duplicate records, so exactly-once ingestion needs application-level dedupe keys. Balancing is another trap: adding nodes does not move existing blocks automatically at full speed, so a cluster can report free space while old nodes are full and hot. Erasure coding (RS(6,3), overhead 1.5× instead of 3×) halves raw capacity for cold data but reconstruction reads six fragments, so a degraded read during node failure is far more expensive than with replication.</p>
+<p>Decision rules: keep average file size at or above block size; alert when files under 1 MB exceed 10% of namespace count. Size NameNode heap for object count, not bytes, and keep projected metadata under 50% of heap at 24-month growth. Use replication 3 for hot data, erasure coding only for data read rarely and written once. Throttle re-replication to protect foreground latency but alarm if estimated repair time exceeds 24 hours. For new cloud deployments, default to object storage plus a table format unless append semantics or on-prem data locality is a hard requirement.</p>
+<h3 id="sources">Sources</h3>
 <ul>
+<li><a href="https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html">Apache Hadoop HDFS architecture guide</a></li>
+<li><a href="https://research.google/pubs/the-google-file-system/">The Google File System paper</a>## Cheat sheet</li>
 <li>NameNode holds all metadata in RAM; blocks 64–256 MB, replicated 3×.</li>
 <li>Client reads/writes data nodes directly; master only for metadata.</li>
 <li>Small files are the classic killer: ~200 bytes metadata per file/block.</li>
@@ -583,7 +619,7 @@ replication 3x: tolerates 2 node losses per block; re-replication on failure</co
 <li>Object storage + lakehouse has largely superseded it in cloud.</li>
 </ul></article><nav class='pager'><a href='0174-storage-cost-modelling.html'>&larr; Storage cost modelling</a><a class='next' href='0176-erasure-coded-cold-storage-and-archival-retrieval-latency.html'>Erasure-coded cold storage and archival retrieval latency &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

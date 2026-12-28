@@ -4,6 +4,9 @@
 <title>CQRS: separating read and write models · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,41 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cqrs-separating-read-and-write-models">CQRS: separating read and write models</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>CQRS: separating read and write models</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,698 words · ~8 min read</div><article><h1 id="cqrs-separating-read-and-write-models">CQRS: separating read and write models</h1>
 <h2 id="definition">Definition</h2>
 <p>CQRS (Command Query Responsibility Segregation) splits a system into a write model that handles commands and enforces invariants, and one or more read models shaped for specific queries, kept up to date asynchronously from the write side's changes or events. Commands mutate and return little; queries read denormalised views and never mutate. It is often paired with event sourcing but does not require it — a transactional database plus CDC-fed read stores is also CQRS.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The shape that makes writes safe (normalised, constrained, one row per fact) is rarely the shape that makes reads fast (joined, denormalised, sorted for one screen). Forcing one schema to serve both produces either slow queries with heroic joins or write paths tangled in denormalisation upkeep. CQRS lets each side be shaped for its job, paying with eventual consistency between them.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Write side: commands --&gt; normalised DB (invariants, txns)
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Write side: commands</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">normalised DB (invariants, txns)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">CDC / outbox events</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Read side: projector</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">denormalised read models (per query shape)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Reads scale independently; read models eventually consistent.</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Cost: two models + projector to operate; use only when shapes diverge.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Write side: commands --&gt; normalised DB (invariants, txns)
                  | CDC / outbox events
                  v
 Read side: projector --&gt; denormalised read models (per query shape)
 Reads scale independently; read models eventually consistent.
-Cost: two models + projector to operate; use only when shapes diverge.</code></pre>
+Cost: two models + projector to operate; use only when shapes diverge.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>The write side validates commands against current state and commits. Changes propagate via domain events, an outbox, or CDC to projectors that update read stores: a search index for full-text, a wide table for a feed, a cache for hot lookups, a columnar store for analytics. Read models can be rebuilt by replaying the change stream. The consistency contract changes explicitly:</p>
 <pre><code>write latency:   command -&gt; committed (strong, on write model)
@@ -575,6 +601,18 @@ read-your-writes: needs session token / version check, or read from write side</
 <p><strong>Q2: How do you guarantee read-your-writes?</strong> Return state from the command, use version tokens and wait/poll on the read side, route the user's immediate reads to the write model, or optimistic UI. Pick per surface.</p>
 <p><strong>Q3: A projector falls an hour behind. Impact and recovery?</strong> Reads are stale but writes unaffected; fix the projector, let it catch up (or rebuild into a fresh store and swap), and surface staleness if users act on the data.</p>
 <p><strong>Q4: Where do you validate "username must be unique"?</strong> On the write model with a unique constraint — never against an eventually consistent read model.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>CQRS performance derives from queueing at the projector. Writes commit at rate \(\lambda\); the projector applies changes to read models at rate \(\mu\). Projection lag is not a fixed delay but a queue: as utilisation \(\rho = \lambda/\mu\) approaches 1, mean waiting time grows like \(1/(1-\rho)\) (the M/M/1 intuition), so a projector at 50% utilisation lags by roughly one service time, at 90% by about ten, and at 99% by a hundred — lag percentiles explode long before throughput saturates. This is why projection lag must be engineered with headroom and monitored as a distribution, and why a projector that "keeps up on average" still produces minute-old reads during write bursts. Read-side scaling derives separately: with read:write ratio \(R\), the write model handles \(\lambda\) while read models collectively handle \(R\lambda\), and each read model can be scaled, cached or denormalised independently because none of them is the source of truth.</p>
+<div class="math-display">\[\rho = \frac{\lambda}{\mu}, \qquad E[\text{lag}] \propto \frac{1}{\mu - \lambda}, \qquad \text{read load} = R \cdot \lambda \;\; \text{served independently of write capacity}\]</div>
+<p>Read-your-writes has a token arithmetic: a command returns version \(v\); a subsequent read presenting token \(v\) must wait until the read model reaches version \(\ge v\), so user-visible latency becomes projection lag for that user unless the command response itself carries the new state. Bounding that wait (for example, wait up to 200 ms, then serve stale with a "processing" indicator) converts an unbounded consistency guarantee into a bounded UX decision. Rebuild cost mirrors event sourcing: replaying history \(H\) at projector rate \(\mu\) while absorbing live writes takes \(H/(\mu - \lambda)\), which is why read models that cannot be rebuilt within an incident window need snapshots or parallel projectors partitioned by key.</p>
+<p><strong>Second worked example (hypothetical).</strong> A hypothetical banking app shows account balances and transaction lists: 2,000 writes/sec (transfers, card authorisations) against 120,000 reads/sec (\(R = 60\)). A single normalised database would spend most capacity on read joins; with CQRS, writes hit a small strongly consistent store and a projector maintains per-account documents. The projector applies 6,000 updates/sec at peak capacity, so \(\rho = 0.33\) and lag sits near 50 ms. Sensitivity: month-end salary credits triple writes to 6,000/sec for an hour; \(\rho \to 1\) and lag grows without bound during the burst — after 10 minutes at \(\lambda = \mu\), any jitter accumulates backlog that drains only when writes subside, and balance reads go minutes stale precisely when users check most. Sizing the projector for 12,000/sec (peak \(\rho = 0.5\)) or partitioning it by account hash across 4 workers keeps lag bounded. Read-your-writes: after a transfer, the app shows the balance from the command response (exact), while the transaction list uses a version token with a 300 ms wait budget, falling back to a "pending" row rendered optimistically — staleness is designed per surface, not discovered per bug report.</p>
+<p>Edge cases arise when the read model leaks into write decisions. Validating a command against a read model (checking a denormalised stock counter before accepting an order) reintroduces races the write model existed to prevent; invariants must check write-side state even if that means the command handler reads a less convenient shape. Projectors that apply events out of order per aggregate — parallelising without key partitioning — produce read models that regress (an older update overwriting a newer one) unless updates carry versions and apply only if newer. Multiple read models updated by one projector drift apart when one sink is down: search says the product exists, the detail document does not. And a read model that other teams start writing to, or treating as authoritative for reconciliation, destroys the disposability that makes rebuilds safe.</p>
+<p>Decision rules: adopt CQRS when read:write ratio exceeds roughly 10:1 <em>and</em> read shapes genuinely diverge from write shape, or when read scaling is independently expensive; skip it for balanced CRUD. Size projectors so peak \(\rho \le 0.5\)–\(0.7\), partition projection by aggregate key to preserve per-aggregate order, and make updates version-guarded upserts. Alert on projection lag p99 against a stated freshness SLO (e.g. 1 s) and on lag trend, not just absolute value. Decide read-your-writes per surface with explicit wait budgets, validate all invariants on the write model, and rehearse a full read-model rebuild so its duration \(H/(\mu-\lambda)\) is known before it is needed.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://martinfowler.com/bliki/CQRS.html">Martin Fowler on CQRS</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/architecture/patterns/cqrs">Microsoft Azure Architecture Center: CQRS pattern</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Write model: invariants, normalised, strongly consistent. Read models: denormalised per query, eventually consistent.</li>
@@ -585,7 +623,7 @@ read-your-writes: needs session token / version check, or read from write side</
 <li>Skip CQRS when one schema serves reads and writes comfortably.</li>
 </ul></article><nav class='pager'><a href='0158-event-sourcing-event-store-projections-snapshots.html'>&larr; Event sourcing: event store, projections, snapshots</a><a class='next' href='0160-batch-vs-stream-processing-lambda-kappa.html'>Batch vs stream processing (Lambda/Kappa) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

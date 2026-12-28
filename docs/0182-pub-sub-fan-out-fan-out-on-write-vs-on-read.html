@@ -4,6 +4,9 @@
 <title>Pub/sub fan-out: fan-out on write vs on read · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="pub-sub-fan-out-fan-out-on-write-vs-on-read">Pub/sub fan-out: fan-out on write vs on read</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Pub/sub fan-out: fan-out on write vs on read</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,628 words · ~8 min read</div><article><h1 id="pub-sub-fan-out-fan-out-on-write-vs-on-read">Pub/sub fan-out: fan-out on write vs on read</h1>
 <h2 id="definition">Definition</h2>
 <p>Fan-out is delivering one publisher's content to many followers/subscribers. Fan-out on write (push) copies the content (or a reference) into each follower's inbox/feed at publish time, making reads cheap. Fan-out on read (pull) stores content once and assembles each follower's feed at read time by querying followed accounts, making writes cheap. Hybrid systems push for normal accounts and pull for celebrities with huge follower counts.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The trade is where to pay the multiplication. A post by someone with 100 followers: writing 100 inbox entries is trivial and reads are instant. A post by someone with 50 million followers: 50 million writes for one post, most never read, is absurd — better to fetch that account's posts at read time and merge. Every large social system converges on the hybrid because follower counts span orders of magnitude.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Fan-out on write: [Post] --&gt; [Followers' inboxes] --&gt; [Read: merge inbox]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Fan-out on write: [Post]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Followers' inboxes]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Read: merge inbox]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">Fan-out on read: [Post]</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Author outbox]</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">&gt; [Read: merge follows]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Hybrid: push for normal authors, pull for celebrities.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Fan-out on write: [Post] --&gt; [Followers' inboxes] --&gt; [Read: merge inbox]
 Fan-out on read:  [Post] --&gt; [Author outbox] -------&gt; [Read: merge follows]
-Hybrid: push for normal authors, pull for celebrities.</code></pre>
+Hybrid: push for normal authors, pull for celebrities.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Write path (push): post → fan-out service iterates followers → inserts (post_id, timestamp) into each follower's feed list (Redis sorted set / Cassandra partition) → reads are a single list fetch, precomputed and ranked later. Read path (pull): post stored once → feed read queries recent posts from all followed accounts (hundreds of lookups) → merge, rank, paginate. Costs:</p>
 <pre><code>push write cost  = followers(post)          read cost = O(feed page)
@@ -573,6 +599,18 @@ hybrid threshold: push if followers &lt; T (e.g. 10k-100k), pull above T</code><
 <p><strong>Q2: How do you choose the threshold?</strong> Where marginal push cost (followers × write cost × unread fraction) exceeds pull cost added to reads; tune with real follower distribution and read/write ratios.</p>
 <p><strong>Q3: A normal user suddenly goes viral. Transition?</strong> Detect follower growth crossing threshold, stop pushing new posts, serve via pull; old pushed entries remain valid.</p>
 <p><strong>Q4: Fan-out for a chat channel with 100k members online?</strong> Real-time pub/sub through gateways, no per-member inbox writes; persist once, deliver to connected subscribers, catch up offline members from history.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The hybrid threshold should be derived from costs, not copied from another company's blog. Let an author have \(F\) followers, post at rate \(p\), and let a fraction \(a\) of followers be active enough to read before the entry is trimmed. Fan-out on write costs roughly \(c_w F\) per post, of which only \(aF\) entries are ever read. Fan-out on read moves the cost to readers: each feed read that merges this author costs \(c_r\), and if each active follower reads \(r\) times per post interval, pull costs \(c_r a F r\) per post. Push wins while \(c_w F &lt; c_r a F r\), and the follower count cancels — what actually decides is activity and read frequency, which is why a dormant account with a million followers can be cheaper to pull than an engaged account with fifty thousand. In practice the cancellation breaks because write cost is bursty and read cost is smoothed, so peak provisioning reintroduces \(F\):</p>
+<div class="math-display">\[C_{\text{push}} = c_w F, \qquad C_{\text{pull}} = c_r \, a F r, \qquad \text{push if } c_w &lt; c_r a r\]</div>
+<p>A second term is freshness lag under queueing. If fan-out workers process \(W\) inbox writes per second and a post creates \(F\) writes, the last follower receives it after about \(F/W\) seconds, so a single celebrity post can delay ordinary posts queued behind it unless lanes are separated by author class. Storage likewise: \(N\) users retaining \(L\) entries of \(b\) bytes need \(NLb\) bytes before replication.</p>
+<p><strong>Second hypothetical example.</strong> Consider a professional network with 40 million daily readers, 6 million posts per day, mean 90 followers per author, and only 25% of pushed entries ever read. Pure push generates \(6\text{M} \times 90 = 540\) million inbox writes daily, about 6,250 per second average, of which roughly 405 million are wasted on unread entries. Skipping followers inactive for 30 days removes, say, 40% of writes, cutting load to about 324 million per day. Sensitivity check: if mean followers double to 180 because the network densifies, push writes double to about 1.08 billion per day and inbox storage for 800 retained entries at 16 bytes grows from about 512 GB to the same per-user footprint but with faster churn, shortening the time window those 800 entries cover; if instead the read fraction halves to 12.5% while followers stay at 90, total writes are unchanged but wasted work rises to about 472 million entries daily, which argues for lowering the push threshold even though raw write volume looks identical. The two sensitivities push in opposite directions, so threshold tuning must track read fraction, not just follower counts.</p>
+<p>Further failure modes hide in ordering and deletion. Ranking that re-scores pushed candidates can surface a post hours later after its author deleted it, unless candidate resolution checks a tombstone at read time rather than trusting the inbox entry. Follower-graph changes create asymmetry: unfollowing must stop future pushes but rarely purges existing entries, so feeds can contain posts from accounts no longer followed until trimming evicts them. A post that goes viral through reshares breaks the author-centric model, because each reshare is a new fan-out event whose audience overlaps the original, producing duplicates that deduplication at read must collapse by post ID. Replaying queued fan-out after an outage should drop entries older than the trim window, since ranking will bury them anyway.</p>
+<p>Decision rules: if an author's active-follower read rate \(ar\) is low, then pull even at modest \(F\), because most pushed entries are never read. If feed reads vastly outnumber posts for a cohort, then push aggressively for that cohort, because one write amortises across many cheap reads. If a post's fan-out would occupy workers for longer than the freshness budget, then route it to a celebrity lane or pull, because head-of-line blocking taxes unrelated authors. If ranking needs signals unavailable at write time, then keep inboxes as candidate references only, because baking scores into pushed entries freezes yesterday's ranking into storage.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/#design">Apache Kafka documentation — design</a></li>
+<li><a href="https://redis.io/docs/latest/develop/data-types/sorted-sets/">Redis sorted sets documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Push: write O(followers), read O(page). Pull: write O(1), read O(follows).</li>
@@ -583,7 +621,7 @@ hybrid threshold: push if followers &lt; T (e.g. 10k-100k), pull above T</code><
 <li>Real-time channel fan-out is pub/sub delivery, not inbox writes.</li>
 </ul></article><nav class='pager'><a href='0181-presence-systems-online-status-last-seen-typing-indicators.html'>&larr; Presence systems: online status, last-seen, typing indicators</a><a class='next' href='0183-push-notifications-apns-fcm-token-management-collapse-keys.html'>Push notifications: APNs/FCM, token management, collapse keys &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

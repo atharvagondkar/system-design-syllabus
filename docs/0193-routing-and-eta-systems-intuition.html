@@ -4,6 +4,9 @@
 <title>Routing and ETA systems intuition · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="routing-and-eta-systems-intuition">Routing and ETA systems intuition</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Routing and ETA systems intuition</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,735 words · ~9 min read</div><article><h1 id="routing-and-eta-systems-intuition">Routing and ETA systems intuition</h1>
 <h2 id="definition">Definition</h2>
 <p>Routing finds a path through a road-network graph minimising travel time or distance; ETA estimation predicts how long traversing that path will take given current and forecast conditions. The graph's nodes are intersections and its edges are road segments with length, speed limits, turn restrictions, and time-dependent speeds from historical profiles and live probe data. Production systems separate the mostly static graph problem, solved with contraction hierarchies or similar speedups, from the dynamic traffic problem, solved by continuously updating edge weights and re-running or adjusting route computation.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A road map as a graph has millions of nodes, so naive shortest-path search per request is far too slow; the trick is to precompute shortcuts offline so online queries touch a tiny fraction of the network. ETA is then less about geometry than about speeds: the same 8 km route is twelve minutes at dawn and thirty-five in the evening peak. Routing answers which roads; traffic data answers how fast they are moving right now, and the second answer decays within minutes.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Road graph: edges + live speeds] --&gt; [Routing: contraction hierarchies]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Road graph: edges + live speeds]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Routing: contraction hierarchies]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">[Probe traffic]</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Edge-weight updates]</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">&gt; [Route + ETA]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Road graph: edges + live speeds] --&gt; [Routing: contraction hierarchies]
                                               |
-[Probe traffic] --&gt; [Edge-weight updates] ----+--&gt; [Route + ETA]</code></pre>
+[Probe traffic] --&gt; [Edge-weight updates] ----+--&gt; [Route + ETA]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Dijkstra's algorithm settles nodes in order of distance and is correct but explores much of the graph; A* adds a heuristic (straight-line distance at max speed) to focus search toward the target. Contraction hierarchies (CH) preprocess the graph by ordering nodes by importance and adding shortcut edges that bypass contracted nodes, so queries run a bidirectional Dijkstra over a sparse upward graph and answer continental routes in milliseconds. Customisable CH separates topology preprocessing from metric customisation, letting traffic weights change without redoing the full hierarchy. Alternatives include hub labels, transit-node routing, and multi-level Dijkstra partitioning the graph into cells with boundary shortcuts.</p>
 <pre><code>route_time = Σ_edges length_e / speed_e(departure_time_at_e)
@@ -570,6 +590,20 @@ probe coverage needed: enough traversals per segment per time bucket</code></pre
 <p><strong>Q2. How is ETA different from routing?</strong> Routing picks the path minimising predicted time; ETA is that prediction, driven mainly by time-dependent edge speeds from historical profiles blended with live probes.</p>
 <p><strong>Q3. How do you handle a road closure mid-trip?</strong> Mark edges impassable in the traffic layer, invalidate affected routes, and re-route active trips whose remaining path uses the closure, with hysteresis to avoid flapping.</p>
 <p><strong>Q4. What data quality issue hurts most?</strong> Sparse or mis-matched probe data on minor roads; mitigate with historical priors, sample-count weighting, and smoothing across adjacent segments and time buckets.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A useful way to size a routing fleet is to separate query cost from traffic-update cost, because they scale with different variables. Let query rate be \(\lambda_q\), mean CPU per query \(c_q\), and target utilisation \(\rho\); the cores needed are roughly \(\lambda_q c_q / \rho\), before redundancy. Contraction hierarchies shrink \(c_q\) by replacing a search over much of the graph with bidirectional search over upward edges, but they move work offline into preprocessing and into metric customisation whenever edge weights change. Traffic ingestion scales instead with probe rate and segment count: if \(P\) probes report every \(\Delta\) seconds, map matching and aggregation must absorb \(P/\Delta\) points per second regardless of how few route queries arrive. ETA quality is governed by a third quantity, effective sample size per segment and time bucket. If segment \(e\) has \(n_e\) recent traversals with speed variance \(\sigma_e^2\), the standard error of its mean speed falls only as \(\sigma_e/\sqrt{n_e}\), so doubling confidence needs four times the probes. Blending live speed \(v_{live}\) with historical prior \(v_{hist}\) using weight \(w=n_e/(n_e+k)\) makes that explicit: sparse segments stay near history, busy arterials follow live conditions.</p>
+<div class="math-display">\[T = \sum_{e \in path} \frac{\ell_e}{v_e(t_e)}, \qquad
+\hat{v}_e = \frac{n_e}{n_e+k} v_{live,e} + \frac{k}{n_e+k} v_{hist,e}, \qquad
+cores \approx \frac{\lambda_q c_q}{\rho}\]</div>
+<p>Time dependence adds a subtlety: \(t_e\) is the predicted entry time to each edge, not departure time, so a long trip crosses several traffic buckets. Under the FIFO property, departing later never arrives earlier, which preserves label-setting search; models with waiting allowed at nodes, signal platoons, or ferry-like schedules can violate naive versions and need explicit waiting edges. Turn costs similarly turn nodes into expanded states, because arriving from the north and turning left may cost far more than going straight.</p>
+<p><strong>Second hypothetical example.</strong> Hypothetical: a delivery platform issues 350 route queries per second at lunch peak, each CH query costing 4 ms of CPU, with target utilisation 0.6. Required cores are \(350 \times 0.004 / 0.6 \approx 2.3\), so four cores across two hosts give headroom and failure tolerance. Its ETA for a 14 km trip uses six segments; one 3 km arterial has only \(n_e=2\) probes showing 18 km/h against a 36 km/h prior, with \(k=8\), giving \(\hat{v}=0.2(18)+0.8(36)=32.4\) km/h rather than a panicky 18. Sensitivity: if query rate doubles to 700/s, cores rise linearly to about 4.7, so the four-core fleet saturates; if probe count on that arterial rises to \(n_e=32\), weight becomes 0.8 and estimated speed drops to 21.6 km/h, adding roughly 2.8 minutes on that segment alone. Query capacity is linear, but ETA belief is nonlinear in evidence.</p>
+<p>Edge cases beyond the usual list include: origin or destination inside a pedestrianised area, where snapping to the nearest drivable edge creates a phantom access leg; routes crossing time zones or daylight-saving boundaries, where bucket lookup must use absolute time; electric vehicles, where fastest path may be infeasible without charging and energy becomes a second resource constraint; and closures reported by users with wrong directionality, closing both carriageways when only one is blocked. Probe fleets also bias speeds: taxis and couriers drive differently from commuters, and a segment covered only by buses inherits dwell time at stops. Finally, identical ETAs recomputed every few seconds can oscillate between two near-equal routes, making navigation instructions flip even though both paths are fine.</p>
+<p>Decision rules: if queries exceed a few hundred per second on a city graph, then choose CH or multi-level Dijkstra because per-query CPU dominates fleet cost. If traffic weights change every minute, then choose customisable CH or MLD because topology preprocessing can be reused while metrics update cheaply. If \(n_e\) is below roughly \(k\), then trust the historical prior and widen the displayed ETA range, because live data is anecdote rather than measurement. If two routes differ by under about 3% in predicted time, then prefer the one with lower variance or fewer turns, because the point estimate cannot justify the riskier path. If the vehicle has hard constraints, then filter edges before search rather than penalising them, because a soft penalty can still route a truck under a low bridge when alternatives are slow.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://github.com/Project-OSRM/osrm-backend">OSRM routing engine</a></li>
+<li><a href="https://wiki.openstreetmap.org/wiki/Routing">OpenStreetMap routing wiki</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Graph: intersections = nodes, segments = directed edges with time-dependent speeds.</li>
@@ -579,7 +613,7 @@ probe coverage needed: enough traversals per segment per time bucket</code></pre
 <li>Map matching quality bounds both probe speeds and navigation correctness.</li>
 </ul></article><nav class='pager'><a href='0192-maps-tiles-raster-vector-tiles-tile-cdn-caching.html'>&larr; Maps tiles: raster/vector tiles, tile CDN caching</a><a class='next' href='0194-geofencing-and-region-subscriptions.html'>Geofencing and region subscriptions &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

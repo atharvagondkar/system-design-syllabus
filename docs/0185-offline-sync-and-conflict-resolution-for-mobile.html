@@ -4,6 +4,9 @@
 <title>Offline sync and conflict resolution for mobile · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="offline-sync-and-conflict-resolution-for-mobile">Offline sync and conflict resolution for mobile</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Offline sync and conflict resolution for mobile</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,613 words · ~8 min read</div><article><h1 id="offline-sync-and-conflict-resolution-for-mobile">Offline sync and conflict resolution for mobile</h1>
 <h2 id="definition">Definition</h2>
 <p>Offline sync lets a mobile app read and write local data without connectivity, then reconcile with the server when connection returns: uploading local changes, downloading remote changes, and resolving conflicts where both sides modified the same data. Mechanisms include change logs with versions/vector clocks, last-writer-wins (LWW), operational transformation, CRDTs, and server-authoritative merge rules per data type.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Mobile connectivity is intermittent by default: tunnels, flights, dead zones. An app that blocks on the network feels broken; an app that works offline must answer "what if the server version changed while I edited?" The honest answer depends on data type: a note's text can merge, a bank balance cannot be merged by timestamp, and a shopping cart can union. Sync design is choosing, per entity, who wins and what the user sees.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Mobile app: local DB + outbox] --push ops (client IDs)--&gt; [Server]
+<figure class="diagram"><svg viewBox="0 0 860 246" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="208" y="35" text-anchor="middle">[Mobile app: local DB + outbox] --push ops (client</text>
+<text class="dg-text" x="208" y="52" text-anchor="middle">IDs)</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="44" text-anchor="middle">[Server]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">pull changes since version &lt;</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="216" text-anchor="middle">conflict: base-version check</text>
+<line class="dg-arrow" x1="406" y1="212" x2="454" y2="212" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="192" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="216" text-anchor="middle">merge / copy / CRDT</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Mobile app: local DB + outbox] --push ops (client IDs)--&gt; [Server]
         ^                                                    |
         +--------- pull changes since version &lt;--------------+
-        conflict: base-version check -&gt; merge / copy / CRDT</code></pre>
+        conflict: base-version check -&gt; merge / copy / CRDT</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>A robust pattern: local database as source of truth for UI; every mutation writes data plus an outbox entry in one local transaction; a sync engine pushes outbox changes with client-generated IDs and base versions, pulls server changes since a sync token/cursor, and applies them. Server assigns monotonic versions per entity (or a global sequence per user) so clients can request deltas:</p>
 <pre><code>push: POST /sync {changes: [{id, entity, base_version, patch}]}
@@ -576,6 +597,18 @@ pull: GET /sync?since=cursor -&gt; changes + new cursor (paginated)</code></pre>
 <p><strong>Q2: Two devices edit the same document offline. Resolution?</strong> Detect via base version; merge if disjoint, else conflict copy or CRDT/OT for text; never silent loss for user content.</p>
 <p><strong>Q3: How do you sync efficiently after long offline periods?</strong> Cursor-based deltas with pagination; if cursor too old (tombstones expired), full snapshot resync.</p>
 <p><strong>Q4: What must be idempotent in sync?</strong> Push operations (client IDs), pull application (versions), and attachment uploads; retries are guaranteed.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Conflict probability, not sync bandwidth, is usually the quantity that decides how much merge machinery a product needs. Suppose two devices edit the same entity independently at rates \(\lambda_1\) and \(\lambda_2\), and one goes offline for duration \(\tau\). The chance the online side edits during that window is roughly \(1 - e^{-\lambda_2 \tau}\), so conflicts are rare when either edit rate or offline duration is small, and near-certain for a shared document edited daily during a week-long trip. Delta sync cost has a similar closed form: if a user has \(E\) entities each changing at rate \(\mu\), expected changes over an offline gap \(\tau\) are \(E\mu\tau\), and sync payload scales with that product rather than with library size — until the cursor ages past tombstone retention, when cost jumps discontinuously to a full snapshot of size \(E\):</p>
+<div class="math-display">\[P(\text{conflict}) \approx 1 - e^{-\lambda_2 \tau}, \qquad \text{delta size} \approx E \mu \tau \times \text{patch bytes}\]</div>
+<p>Vector clocks make the same point formally: two versions conflict exactly when neither dominates the other component-wise, which is why a single server version number suffices when the server serialises writes, but peer-to-peer sync without a server needs per-replica counters whose size grows with the number of devices that have ever edited. Hybrid logical clocks bound that growth by combining physical time with a counter, preserving causality while staying close to wall-clock order for last-writer-wins tie-breaking.</p>
+<p><strong>Second hypothetical example.</strong> Imagine a field-inspection app where each inspector carries 4,000 asset records, edits 60 per day, and works offline for two-day stretches. Expected delta on reconnect is about 120 changed records; at 2 KB per patch that is roughly 240 KB up, plus a similar pull of office-side changes — trivial even on poor links. Conflict exposure is the real number: if office staff edit any given asset with probability 0.5% per day, then across 120 offline edits the chance at least one collides is about \(1 - (0.995)^{240} \approx 70\%\) over the two days, so conflict handling will be exercised constantly even though each individual record is rarely contested. Sensitivity check: if offline duration doubles to four days, delta size doubles to about 480 KB and collision probability climbs toward 91%, while if record count doubles to 8,000 with the same edit rate, delta size barely changes because edits, not inventory, drive payload — but a forced full resync after tombstone expiry would double, which is why retention windows should be sized against the longest realistic offline stretch, not the average.</p>
+<p>Edge cases go beyond two editors. A schema migration while devices are offline means old clients push patches in a format the server no longer accepts; versioned patch formats with server-side upconversion beat rejecting sync outright. Partial sync failure — push succeeds, pull crashes mid-apply — must leave the cursor unadvanced, or the client believes it has changes it never stored. Deleting an entity that another device is actively editing offline produces a delete-versus-edit conflict where resurrection may actually be the safer product choice. Attachment-heavy records invert the usual economics: metadata deltas are tiny but a single re-uploaded photo dwarfs a month of patches, so content-addressed blob deduplication matters more than patch compression. Account switching on a shared device must partition local databases per user, or one user's offline outbox syncs into another's account.</p>
+<p>Decision rules: if \(P(\text{conflict})\) is tiny and data is low-value, then last-writer-wins with server timestamps is enough, because merge machinery would cost more than the losses it prevents. If conflicts are frequent but fields are independent, then use field-level merge, because most collisions dissolve without user involvement. If users edit the same text concurrently, then adopt a CRDT or OT library, because hand-rolled text merge loses data in interleavings tests rarely cover. If offline stretches can exceed tombstone retention, then budget for snapshot resync and make it resumable, because the cost discontinuity will otherwise strand exactly the users who need sync most.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.couchdb.org/en/stable/replication/protocol.html">Apache CouchDB replication protocol</a></li>
+<li><a href="https://docs.couchdb.org/en/stable/replication/conflicts.html">Apache CouchDB replication and conflict model</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Local DB + transactional outbox; sync engine pushes/pulls deltas by cursor.</li>
@@ -586,7 +619,7 @@ pull: GET /sync?since=cursor -&gt; changes + new cursor (paginated)</code></pre>
 <li>Idempotent push/pull; cursor advances only after durable apply.</li>
 </ul></article><nav class='pager'><a href='0184-message-delivery-semantics-in-chat-sent-delivered-read.html'>&larr; Message delivery semantics in chat: sent/delivered/read</a><a class='next' href='0186-live-counters-and-approximate-counting.html'>Live counters and approximate counting &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

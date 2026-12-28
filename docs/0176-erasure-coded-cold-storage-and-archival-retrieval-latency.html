@@ -4,6 +4,9 @@
 <title>Erasure-coded cold storage and archival retrieval latency · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,33 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="erasure-coded-cold-storage-and-archival-retrieval-latency">Erasure-coded cold storage and archival retrieval latency</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 8 · Storage &amp; files &rsaquo; <span>Erasure-coded cold storage and archival retrieval latency</span></nav><div class='page-meta'>8 · Storage &amp; files · 1,579 words · ~8 min read</div><article><h1 id="erasure-coded-cold-storage-and-archival-retrieval-latency">Erasure-coded cold storage and archival retrieval latency</h1>
 <h2 id="definition">Definition</h2>
 <p>Cold/archival storage tiers (S3 Glacier Flexible Retrieval and Deep Archive, Azure Archive, GCS Archive) store data at a fraction of hot-tier price using high-ratio erasure coding, dense media, and sometimes offline/nearline systems, in exchange for retrieval latency of minutes to 48 hours, per-GB retrieval fees, and minimum storage durations of 90–180 days. Data must be restored to a hot tier (or a temporary copy) before it can be read.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Archive pricing is possible because the provider assumes you will almost never read the data: it can pack fragments densely, power down media, and schedule retrieval work in batches. You are trading time for money at an extreme ratio. The design question is therefore not technical but contractual: which data can wait hours to return, and what event would make you pay retrieval fees on petabytes at once?</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Hot tier] --lifecycle--&gt; [Archive: erasure-coded, dense media]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Hot tier] --lifecycle</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Archive: erasure-coded, dense media]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">restore request (minutes-hours)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[Temporary hot copy]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Reader]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Hot tier] --lifecycle--&gt; [Archive: erasure-coded, dense media]
                                |  restore request (minutes-hours)
                                v
-                         [Temporary hot copy] --&gt; [Reader]</code></pre>
+                         [Temporary hot copy] --&gt; [Reader]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Under the hood these tiers use erasure coding with wide stripes (high k, modest m) across many devices/facilities to reach overheads near 1.1–1.3× while keeping durability at 11 nines; some providers historically used tape or optical libraries for the coldest tier. Retrieval is a job, not a read: you issue a restore request specifying tier (expedited: minutes, standard: hours, bulk: up to 48 hours for Deep Archive) and retention days for the temporary restored copy, then read it like a normal object while it lasts. Costs stack:</p>
 <pre><code>archive_total = capacity x archive_price
@@ -575,8 +595,17 @@ break-even: months_saved x (hot_price - archive_price) &gt; retrieval_cost</code
 <p><strong>Q2: How do you estimate worst-case retrieval cost/time?</strong> Volume × per-GB retrieval price for the chosen speed tier; time from provider SLA for that tier; validate with a partial restore drill.</p>
 <p><strong>Q3: Glacier Instant vs Flexible?</strong> Instant keeps millisecond access at archive-ish prices with retrieval fees; Flexible is cheaper per GB but hours of latency. Choose by access deadline, not price alone.</p>
 <p><strong>Q4: Why pack small files before archiving?</strong> Minimum billable size and per-request fees dominate for tiny objects; archives of many files amortise both.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Archive economics are a break-even calculation between a small monthly saving and a large contingent retrieval bill. Let \(p_h\) and \(p_a\) be hot and archive prices per GB-month, \(V\) the volume, \(q\) the probability-weighted fraction retrieved per month, and \(p_r\) the per-GB retrieval price. Archiving wins in expectation when</p>
+<div class="math-display">\[V(p_h - p_a) &gt; q V p_r + C_{requests} + C_{early}\]</div>
+<p>so the critical retrieval fraction is \(q^* \approx (p_h - p_a)/p_r\). With \(p_h = 0.023\), \(p_a = 0.001\), and \(p_r = 0.02\) dollars, \(q^* \approx 1.1\): you could retrieve the entire archive every month and still roughly break even on fees, which shows retrieval fees alone rarely kill the case. The real constraints are latency and the tail event: retrieval time is a queueing problem, since the provider batches restore work and your effective restore bandwidth is whatever share of that batch capacity you are granted, so restoring \(V\) bytes takes at least \(V / B_{restore}\) where \(B_{restore}\) must be measured by drill, not assumed from network speed. Erasure coding underneath sets the floor price: overhead near 1.1–1.3× with wide stripes means the provider stores barely more than your bytes, but reconstruction of a lost fragment reads \(k\) fragments, so the provider's internal repair cost is exactly what your retrieval latency subsidises. Minimum-duration charges add an option-like term: archiving data you might delete is selling flexibility, priced at the remaining months.</p>
+<p>Hypothetical second example: a media company archives 900 TB of raw camera footage, retained 10 years, with editors retrieving about 2 TB in a typical month for re-cuts. Hot storage at $0.023/GB-month is about $20,700/month; Deep Archive at a hypothetical $0.00099 is about $890/month, saving roughly $238,000 a year. Monthly retrieval of 2 TB at $0.02/GB costs $40 — noise. The sensitivity that matters is the anniversary documentary scenario: restoring 300 TB within 48 hours costs $6,000 in retrieval fees, still small, but requires sustained restore throughput of \(300\ \mathrm{TB} / 48\ \mathrm{h} \approx 1.7\) GB/s into temporary hot storage that itself costs about $6,900 for the month it exists. If a drill shows effective restore bandwidth of only 400 MB/s, the same restore takes 8.7 days and the deadline fails regardless of budget. The mitigation is a two-tier archive: keep the 5% of footage most likely to be re-cut in Glacier Instant Retrieval at roughly four times the Deep Archive price — about $155/month extra — buying millisecond access for the plausible case while the bulk stays deep.</p>
+<p>Edge cases: lifecycle transitions are asynchronous and can take days to complete for billions of objects, during which objects bill at the source tier. Restored copies expire on the schedule you set at restore time; an investigation that outlives its restore window pays retrieval again. Objects under legal hold cannot be deleted but can still be transitioned, and some compliance modes forbid tier changes entirely. Retrieval request quotas and per-request fees punish restoring many small objects individually, which is why packing into large archives before tiering is also a retrieval optimisation, not just a storage one. Finally, archive tiers in one region do not protect against region loss unless replicated, and replication of archived objects has its own transition rules.</p>
+<p>Decision rules: archive only data whose retrieval deadline exceeds the tier's worst-case restore time by at least 2×, verified by a partial restore drill measuring real bandwidth. Keep expected monthly retrieval fraction under 5% for Deep Archive; above that, Instant Retrieval usually wins once temporary-copy costs are counted. Pack objects to at least several MB before archiving. Never archive data with deletion probability above about 20% inside the minimum duration. Pre-agree the worst-case full-restore cost and duration with stakeholders in writing before the first lifecycle policy ships.</p>
+<h3 id="sources">Sources</h3>
 <ul>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html">Amazon S3 storage classes overview</a></li>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects.html">Restoring archived objects in Amazon S3</a>## Cheat sheet</li>
 <li>Archive = high-ratio EC + dense/offline media; price ~4–17% of hot.</li>
 <li>Retrieval is a restore job: minutes to 48 h, billed per GB.</li>
 <li>Minimum durations 90–180 days; early deletion still billed.</li>
@@ -585,7 +614,7 @@ break-even: months_saved x (hot_price - archive_price) &gt; retrieval_cost</code
 <li>Drill restores; pre-agree worst-case cost and time with stakeholders.</li>
 </ul></article><nav class='pager'><a href='0175-distributed-file-systems-hdfs-gfs-model.html'>&larr; Distributed file systems (HDFS/GFS model)</a><a class='next' href='0177-data-retention-deletion-and-gdpr-erasure-in-storage.html'>Data retention, deletion and GDPR erasure in storage &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

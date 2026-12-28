@@ -4,6 +4,9 @@
 <title>Presence systems: online status, last-seen, typing indicators · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="presence-systems-online-status-last-seen-typing-indicators">Presence systems: online status, last-seen, typing indicators</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Presence systems: online status, last-seen, typing indicators</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,598 words · ~8 min read</div><article><h1 id="presence-systems-online-status-last-seen-typing-indicators">Presence systems: online status, last-seen, typing indicators</h1>
 <h2 id="definition">Definition</h2>
 <p>A presence system tracks whether users are online, away, or offline, when they were last seen, and ephemeral signals like typing indicators, and distributes those updates to interested parties (friends, chat participants) in near real time. Presence is soft state: derived from connection heartbeats, tolerant of brief inaccuracy, and expensive if implemented naively because every status change fans out to every watcher.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Presence feels trivial — a green dot — until scale arrives: a user with 1,000 friends toggling online creates 1,000 updates, and mobile networks flap connections constantly, generating storms of online/offline churn that mean nothing. Good presence design dampens flapping, batches updates, and accepts that "online" really means "a device was connected recently".</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Device heartbeat] --&gt; [Presence service: TTL state] --&gt; [Watchers]
-[Typing event] ------&gt; [Ephemeral pub/sub, 3-5s TTL] --&gt; [Chat members]</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Device heartbeat]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Presence service: TTL state]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Watchers]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">[Typing event]</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">&gt; [Ephemeral pub/sub, 3-5s TTL]</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">[Chat members]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Device heartbeat] --&gt; [Presence service: TTL state] --&gt; [Watchers]
+[Typing event] ------&gt; [Ephemeral pub/sub, 3-5s TTL] --&gt; [Chat members]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Clients hold a WebSocket/long-poll connection to a gateway; gateways write presence to a fast store (Redis) keyed by user with a TTL refreshed by heartbeats:</p>
 <pre><code>SET presence:user123 {status: online, device: phone, ts} EX 60
@@ -570,6 +593,18 @@ heartbeat every 20-30s refreshes TTL; expiry =&gt; offline, last_seen = expiry -
 <p><strong>Q2: A celebrity with 50M followers comes online. Fan-out?</strong> Do not broadcast; presence for high-follower accounts is pull-based or omitted, and watchers fetch on view.</p>
 <p><strong>Q3: Typing indicator design?</strong> Ephemeral pub/sub to conversation members, client throttles to one event per few seconds, receivers expire after ~5 seconds, nothing persisted.</p>
 <p><strong>Q4: Presence accuracy vs cost trade-off?</strong> Debounce offline, subscribe on demand, batch; accept seconds of staleness for orders-of-magnitude less fan-out.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Presence cost is governed less by how many users exist than by the product of change rate and audience, so model the two separately. Let \(N\) be concurrently connected users, \(\lambda\) the mean status transitions per user per second after debouncing, and \(\bar{w}\) the mean number of <em>active</em> watchers who actually receive each transition. Delivered updates per second are then \(U = N\lambda\bar{w}\), while heartbeat write load is \(H = N/h\) for heartbeat interval \(h\), independent of watchers. The asymmetry matters: heartbeats scale with connections, fan-out scales with the social graph. If transitions arrive as a Poisson process and offline is declared after a debounce window \(d\), a reconnect gap shorter than \(d\) produces no visible transition at all, so the effective \(\lambda\) is the raw flap rate multiplied by the probability a gap exceeds \(d\):</p>
+<div class="math-display">\[U = N \lambda_{\text{raw}} \, P(\text{gap} &gt; d) \, \bar{w}, \qquad H = \frac{N}{h}\]</div>
+<p>Choosing \(h\) also sets worst-case detection latency: with TTL \(T = kh\) for integer \(k \geq 2\), a crashed client is declared offline between \((k-1)h\) and \(kh\) after its last heartbeat, so freshness is bought directly with write load and radio wake-ups. Typing indicators obey a different budget: with \(C\) conversations, \(t\) typers each, and throttle interval \(s\), rate is \(Ct/s\) and gateway egress, not storage, binds.</p>
+<p><strong>Second hypothetical example.</strong> Suppose a workplace chat product has 2.4 million concurrent users, each generating 9 visible transitions per day after a 15-second debounce, with a mean of 22 active watchers because team channels keep many rosters open. Daily fan-out is \(2.4\text{M} \times 9 \times 22 \approx 475\) million updates, about 5,500 per second on average and perhaps 16,000 per second in the morning peak. Heartbeats every 45 seconds add \(2.4\text{M}/45 \approx 53{,}000\) writes per second to the presence store — nearly ten times the fan-out rate, which reverses the usual intuition and argues for aggregating heartbeats at the gateway, refreshing many users' TTLs in pipelined batches. Sensitivity check: if the debounce window halves to about 7 seconds and flap-driven transitions double to 18 per day, fan-out doubles to roughly 950 million updates daily while heartbeat load is unchanged; if instead the heartbeat interval doubles to 90 seconds, store writes halve to about 27,000 per second but worst-case offline detection stretches from roughly two minutes to four, which users notice as colleagues appearing online after leaving.</p>
+<p>Edge cases beyond simple flapping deserve explicit handling. A user whose phone is online but whose app is backgrounded and throttled by the OS may miss heartbeats while still receiving pushes, so "offline" would be wrong in a way that matters for delivery decisions; a distinct "reachable by push" state avoids conflating the two. Clock disagreement between gateways can make last-seen move backwards when a user reconnects through a gateway whose clock lags; stamp transitions with a monotonic per-user version and let watchers discard older versions. Finally, presence itself is a side channel: an attacker who can watch a victim's dot can infer sleep and work patterns even if message content is encrypted, so watcher eligibility is a privacy control, not merely a load control.</p>
+<p>Decision rules follow from the equations. If \(\bar{w}\) is large because rosters stay open, then invest in subscription scoping and update coalescing before adding store capacity, because fan-out, not heartbeats, will dominate egress. If heartbeat writes exceed fan-out, as in the example above, then lengthen \(h\) or batch TTL refreshes at gateways, because detection latency degrades linearly while write load falls proportionally. If a surface only needs "active recently", then publish coarse buckets (now, last hour, today) rather than exact transitions, because bucketing collapses \(\lambda\) almost to zero. If an account's watcher count exceeds a threshold where one transition costs more than a profile fetch, then switch that account to pull-based presence, because broadcast cost grows with audience while pull cost grows only with actual views.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc6121.html">RFC 6121: Extensible Messaging and Presence Protocol — Instant Messaging and Presence</a></li>
+<li><a href="https://redis.io/docs/latest/develop/interact/pubsub/">Redis Pub/Sub documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Presence = heartbeat + TTL soft state; expiry means offline.</li>
@@ -580,7 +615,7 @@ heartbeat every 20-30s refreshes TTL; expiry =&gt; offline, last_seen = expiry -
 <li>High-follower accounts: pull-based presence, never broadcast.</li>
 </ul></article><nav class='pager'><a href='0180-websocket-connection-scaling-and-gateway-tier.html'>&larr; WebSocket connection scaling and gateway tier</a><a class='next' href='0182-pub-sub-fan-out-fan-out-on-write-vs-on-read.html'>Pub/sub fan-out: fan-out on write vs on read &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

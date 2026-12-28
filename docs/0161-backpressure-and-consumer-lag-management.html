@@ -4,6 +4,9 @@
 <title>Backpressure and consumer lag management · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,36 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="backpressure-and-consumer-lag-management">Backpressure and consumer lag management</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Backpressure and consumer lag management</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,594 words · ~8 min read</div><article><h1 id="backpressure-and-consumer-lag-management">Backpressure and consumer lag management</h1>
 <h2 id="definition">Definition</h2>
 <p>Backpressure is a mechanism by which a slow downstream stage signals upstream to slow down, buffer, or shed load instead of being overwhelmed. In Kafka-style systems the visible symptom is consumer lag: the distance between the latest offset in a partition and the consumer group's committed offset, expressed in messages or, more usefully, in time. Lag management means detecting, bounding, and draining lag while deciding what to drop, defer, or scale when consumers cannot keep up.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A queue does not remove overload; it moves it in time. If producers write 10,000 messages/sec and consumers process 8,000/sec, the backlog grows 2,000/sec forever, and every message's delay grows with it. Backpressure makes that imbalance explicit and forces a choice — add capacity, slow producers, prioritise, or discard — rather than letting memory, disk, or latency discover it for you.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Producers] --&gt; [Broker partitions: log] --&gt; [Consumer group]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Producers]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Broker partitions: log]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Consumer group]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">lag = end - committed</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[Lag-time alert]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">scale consumers / shed / limit producers</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Producers] --&gt; [Broker partitions: log] --&gt; [Consumer group]
                        |  lag = end - committed
                        v
-                 [Lag-time alert] --&gt; scale consumers / shed / limit producers</code></pre>
+                 [Lag-time alert] --&gt; scale consumers / shed / limit producers</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Reactive Streams formalises demand signalling: a subscriber requests N items, the publisher sends at most N. TCP flow control, HTTP/2 stream windows, and credit-based protocols do the same at transport level. Kafka consumers pull, so backpressure is implicit: a slow consumer simply fetches less, and lag accumulates in the broker's log (bounded by retention). The key quantities:</p>
 <pre><code>lag_messages = log_end_offset - committed_offset
@@ -572,6 +595,23 @@ drain_time = lag_messages / (max_consumption_rate - produce_rate)</code></pre>
 <p><strong>Q2: How do you decide drop vs buffer?</strong> By data value and freshness: stale metrics or superseded updates can drop; financial events cannot. Make the policy explicit, counted, and alerted.</p>
 <p><strong>Q3: Consumers at partition limit and still behind. Options?</strong> Optimise processing, batch downstream calls, increase partitions (accepting remapping), split traffic by priority, or shed load at producers.</p>
 <p><strong>Q4: Why is lag time better than lag count for SLOs?</strong> It maps directly to user-visible staleness and stays meaningful across rate changes.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="demand-signalling-as-a-control-loop">Demand signalling as a control loop</h3>
+<p>Backpressure is best modelled not as a queue size but as a feedback controller. Let \(\lambda(t)\) be the admitted produce rate, \(\mu(t)\) the completion rate, and \(Q(t)\) the backlog. Then \(\frac{dQ}{dt} = \lambda(t) - \mu(t)\) whenever \(Q(t) &gt; 0\), and stability over any long window requires \(\bar{\lambda} \le \bar{\mu}\); no buffer, however large, changes that inequality, it only changes how long a violation takes to become visible.</p>
+<div class="math-display">\[\frac{dQ}{dt} = \lambda(t) - \mu(t), \qquad L = \lambda W_q, \qquad \text{throughput} \le \frac{W}{RTT}\]</div>
+<p>Credit-based protocols make the controller explicit: a subscriber grants \(c\) credits, the publisher may send at most \(c\) items, and each completion returns credit, so in-flight work is bounded by \(c\) and the publisher's rate is throttled to the subscriber's completion rate automatically. The sizing question is how much credit to grant. If round-trip signalling delay is \(d\) seconds and the consumer completes \(\mu\) items per second, then credits below \(\mu d\) starve the consumer while it waits for replenishment, while credits far above \(\mu d\) merely relocate the queue to the consumer's memory.</p>
+<p>Little's Law ties the observable together: mean backlog \(L = \lambda W_q\), where \(W_q\) is mean waiting time, so lag time is not a derived nicety but the quantity users feel. Scale on lag time and its derivative: if \(\frac{d}{dt}(\text{lag time}) &gt; 0\) sustained over several minutes, capacity is below arrival rate and adding buffer only postpones the decision.</p>
+<h3 id="second-worked-example-hypothetical">Second worked example (hypothetical)</h3>
+<p>Hypothetical: a fleet-telemetry pipeline ingests 60,000 messages/sec across 60 partitions, and each consumer instance sustains 2,500/sec, so 24 instances balance load exactly and 30 give 25% headroom. A firmware rollout makes 5% of messages carry a diagnostic payload that takes 40× longer to parse. Effective per-instance throughput falls: mean service time rises by a factor \(0.95 + 0.05 \times 40 = 2.95\), so capacity per instance drops to roughly 850/sec and the fleet of 30 manages only about 25,400/sec. Backlog grows at about 34,600/sec; after 15 minutes lag is roughly 31 million messages, and lag time at the degraded completion rate exceeds 20 minutes and climbing. The corrective move is not more consumers — the 60-partition ceiling caps useful instances at 60, and even that only reaches about 51,000/sec while hammering the downstream time-series store. Splitting diagnostic payloads onto a separate topic at ingest restores the main path to near 2,500/sec per instance, and the diagnostic topic can lag safely because nobody alerts on it in real time.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Rebalances create phantom lag: during a consumer-group rebalance, consumption pauses while production continues, so lag spikes that drain on their own; alerting without a rebalance grace period trains operators to ignore alerts. Partition skew is subtler — aggregate lag can look healthy while one hot partition holds 90% of the backlog, and adding consumers does nothing because that partition already has an owner. Per-partition lag time, and especially its maximum, is the honest signal. Committed-offset lag also understates true staleness when consumers fetch eagerly into local buffers: the broker thinks messages are consumed, but they sit in heap, and a crash replays them, so end-to-end event-time age should be sampled from message timestamps, not offsets alone.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Alert when lag time exceeds half the freshness SLO for 5 minutes, and page when its derivative stays positive after one scale-out step. Keep utilisation \(\rho = \lambda / \mu_{\max}\) below about 0.7 in steady state, because queueing delay grows roughly as \(\rho/(1-\rho)\) and a system at 0.95 has no room to drain after an incident. Size retention to at least the worst credible consumer outage plus drain time, not to average lag. Grant credits or fetch batches near \(\mu d\) plus a small margin, and cap in-memory buffering at a few seconds of throughput. If capacity at the partition ceiling still cannot exceed produce rate by 20%, shed or defer the lowest-value traffic class rather than letting lag choose victims arbitrarily.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://datatracker.ietf.org/doc/html/rfc9113">RFC 9113: HTTP/2</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Lag time = lag messages / consumption rate; alert on time.</li>
@@ -582,7 +622,7 @@ drain_time = lag_messages / (max_consumption_rate - produce_rate)</code></pre>
 <li>Shed low-priority traffic to protect critical flows.</li>
 </ul></article><nav class='pager'><a href='0160-batch-vs-stream-processing-lambda-kappa.html'>&larr; Batch vs stream processing (Lambda/Kappa)</a><a class='next' href='0162-stream-table-joins-and-materialised-views.html'>Stream–table joins and materialised views &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#demand-signalling-as-a-control-loop'>Demand signalling as a control loop</a><a class='toc-3' href='#second-worked-example-hypothetical'>Second worked example (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

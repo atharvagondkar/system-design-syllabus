@@ -4,6 +4,9 @@
 <title>Message delivery semantics in chat: sent/delivered/read · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="message-delivery-semantics-in-chat-sent-delivered-read">Message delivery semantics in chat: sent/delivered/read</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Message delivery semantics in chat: sent/delivered/read</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,570 words · ~8 min read</div><article><h1 id="message-delivery-semantics-in-chat-sent-delivered-read">Message delivery semantics in chat: sent/delivered/read</h1>
 <h2 id="definition">Definition</h2>
 <p>Chat delivery semantics define the states a message passes through and what each tick means: sent (server accepted and persisted the message), delivered (recipient's device received it), read (recipient viewed it, generating a read receipt). Each state is an acknowledgement flowing back to the sender, and the system must handle offline recipients, multiple devices, out-of-order acknowledgements, and privacy settings for read receipts.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Ticks are promises. One tick says "the server has it, you can close the app". Two ticks say "their phone has it". Blue ticks say "they saw it" — socially loaded enough that products let users disable them. Each promise requires an acknowledgement path, and the engineering is making those acks reliable and cheap without a write storm per message per recipient.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Sender] --&gt; [Server: seq per conversation] --&gt; [Recipient devices]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Sender]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Server: seq per conversation]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Recipient devices]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">sent ^ | delivered ack (watermark)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">read ack</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Sender] --&gt; [Server: seq per conversation] --&gt; [Recipient devices]
    sent ^            | delivered ack (watermark)      |
-        +------------+--------- read ack -------------+</code></pre>
+        +------------+--------- read ack -------------+</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Send path: client generates a client message ID (UUID) for idempotency, sends to server; server persists with a server sequence number per conversation, acks <code>sent</code> with that sequence. Delivery: server pushes via WebSocket if recipient online, else queues and sends push notification; recipient client acks receipt (possibly batched, and only after persisting locally) → <code>delivered</code>. Read: client sends read receipt with the highest sequence read in the conversation (a watermark, not per-message) → all messages ≤ that sequence are read. Watermark acks are the key efficiency: one number summarises thousands of messages.</p>
 <pre><code>message states: sending -&gt; sent(seq) -&gt; delivered -&gt; read
@@ -573,6 +593,18 @@ group chat: delivered/read = per-member watermarks; UI shows aggregate
 <p><strong>Q2: Message shows sent but recipient never receives it. Causes?</strong> Delivery queue/push failure, recipient device ack lost, sequence gap blocking sync; debug via message ID tracing across send/store/deliver/ack stages.</p>
 <p><strong>Q3: How does offline sync work efficiently?</strong> Client presents last sequence per conversation; server streams gaps; large gaps fall back to recent-history fetch with pagination.</p>
 <p><strong>Q4: E2E encryption impact on delivery semantics?</strong> Server routes ciphertext and metadata acks; delivered/read receipts remain, content-based features (search, moderation) move to clients.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Watermark receipts work because read state in a conversation is almost always a prefix property: users read up to some point, rarely skipping. Formally, if messages carry per-conversation sequence numbers and a reader's read set is \(\{1, \dots, m\}\), one integer \(m\) encodes the whole set, so ack traffic per reader is \(O(1)\) per batching interval instead of \(O(\text{messages})\). The cost model flips for groups: a message to a group of size \(G\) creates one stored record but up to \(G\) delivered watermarks and \(G\) read watermarks, so ack state grows as \(O(G)\) per conversation while message storage grows as \(O(1)\) per message. Aggregates such as "read by all" are the minimum watermark across members, and "read by \(k\)" is a count of watermarks at or beyond the message's sequence:</p>
+<div class="math-display">\[\text{read-by-all}(s) \iff \min_{i \in \text{members}} m_i \geq s, \qquad \text{read count}(s) = \left|\{i : m_i \geq s\}\right|\]</div>
+<p>Batching interval \(b\) trades tick latency for write load directly: with \(A\) active readers acking at most once per interval, ack writes are bounded by \(A/b\) per second regardless of message rate, which is why a busy group does not produce proportionally more ack writes than a quiet one once batching is in place. The subtlety is that watermarks must be monotonic per member; merging multi-device receipts takes the maximum, never the latest arrival, because a phone reconnecting with an older watermark must not drag ticks backwards.</p>
+<p><strong>Second hypothetical example.</strong> Consider a support-chat platform with 900,000 messages per day across 60,000 conversations, averaging 4 participants, and read receipts batched every 5 seconds while a conversation is open. Per-message read acks would generate up to \(900{,}000 \times 3 = 2.7\) million ack writes daily; watermark batching caps acks by open-conversation time instead — if the average conversation is actively read for 12 minutes, that is at most \(60{,}000 \times 3 \times 144 \approx 25.9\) million potential batches, but only batches where the watermark advanced are sent, so realistic ack writes fall to perhaps 1.1 million, and each is a tiny monotonic update. Sensitivity check: if group size doubles to 8 participants, per-message acking doubles to 5.4 million writes while watermark state per conversation merely doubles in width, not in write rate; if the batching interval halves to 2.5 seconds, worst-case ack writes double but tick latency improves by at most 2.5 seconds, a poor trade once users cannot perceive the difference. The design therefore scales with participants and patience, not with message volume.</p>
+<p>Edge cases arise where the prefix assumption breaks. A user who jumps to a quoted message via search may "read" sequence 500 without reading 300–499, and a naive watermark marks the gap read, which matters in compliance contexts; products either accept the approximation or track sparse exceptions. Reactions and edits reference messages by ID, not sequence, so deleting a message must leave a tombstone occupying its sequence slot or watermarks stall. Read receipts in end-to-end encrypted chats are themselves sensitive metadata: the server learns reading patterns even without content, which some designs mitigate by delaying or coarsening receipts. Finally, a recipient who blocks the sender creates a semantic fork — messages may be accepted by the server yet never delivered — and the sender's ticks must not leak the block through a distinguishable state.</p>
+<p>Decision rules: if conversations are large, then show aggregate read counts rather than per-member ticks, because \(O(G)\) detail is both expensive and socially noisy. If tick latency under a few seconds is imperceptible, then batch aggressively, because ack writes fall as \(1/b\) while perceived quality barely moves. If reads can be non-contiguous for legal or support reasons, then store explicit per-message receipts for that surface, because watermarks silently overstate what was read. If privacy settings disable read receipts, then suppress the watermark entirely rather than delaying it, because timing of a delayed receipt still leaks reading behaviour.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.rfc-editor.org/rfc/rfc6455.html">RFC 6455: The WebSocket Protocol</a></li>
+<li><a href="https://spec.matrix.org/latest/client-server-api/">Matrix Client-Server API specification</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Sent = server persisted; delivered = device acked; read = read watermark passed it.</li>
@@ -583,7 +615,7 @@ group chat: delivered/read = per-member watermarks; UI shows aggregate
 <li>Push sent ≠ delivered; only device ack counts.</li>
 </ul></article><nav class='pager'><a href='0183-push-notifications-apns-fcm-token-management-collapse-keys.html'>&larr; Push notifications: APNs/FCM, token management, collapse keys</a><a class='next' href='0185-offline-sync-and-conflict-resolution-for-mobile.html'>Offline sync and conflict resolution for mobile &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

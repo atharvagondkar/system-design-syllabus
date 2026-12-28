@@ -4,6 +4,9 @@
 <title>Disaster recovery: RPO/RTO and pilot-light/warm-standby · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,42 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="disaster-recovery-rpo-rto-and-pilot-light-warm-standby">Disaster recovery: RPO/RTO and pilot-light/warm-standby</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 8 · Storage &amp; files &rsaquo; <span>Disaster recovery: RPO/RTO and pilot-light/warm-standby</span></nav><div class='page-meta'>8 · Storage &amp; files · 1,578 words · ~8 min read</div><article><h1 id="disaster-recovery-rpo-rto-and-pilot-light-warm-standby">Disaster recovery: RPO/RTO and pilot-light/warm-standby</h1>
 <h2 id="definition">Definition</h2>
 <p>Disaster recovery (DR) is the plan and infrastructure to restore service after loss of a region, data centre, or provider account. RPO (recovery point objective) is the maximum acceptable data loss measured in time; RTO (recovery time objective) is the maximum acceptable downtime. Standard postures, cheapest to fastest: backup &amp; restore, pilot light (core data replicated, minimal compute running), warm standby (scaled-down full stack running), and multi-site active/active.</p>
 <h2 id="intuition">Intuition</h2>
 <p>DR is insurance with a deductible paid in engineering and idle capacity. The question is never "can we survive a region loss" in the abstract; it is "how many minutes of data and downtime can the business absorb, and what is that worth per month". Each posture buys a better RTO/RPO at a higher standing cost, and the right answer differs per system — payments and a marketing site should not share a posture.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Primary region ----async replication----&gt; Standby region
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Primary region</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">async replication</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">&gt; Standby region</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[App + DB] [Pilot light / warm standby]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">region loss: detect</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">promote</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">shift DNS (RTO, RPO=lag)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">&gt; [Traffic]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Primary region ----async replication----&gt; Standby region
 [App + DB]                                [Pilot light / warm standby]
       |  region loss: detect -&gt; promote -&gt; shift DNS (RTO, RPO=lag)
-      +----------------------------------&gt; [Traffic]</code></pre>
+      +----------------------------------&gt; [Traffic]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Data replication determines RPO: asynchronous replication gives RPO of seconds to minutes (replication lag at failure); synchronous gives near-zero RPO at latency cost and usually only within metro distance. Compute posture determines RTO: backup &amp; restore (hours–days: provision, restore, replay), pilot light (tens of minutes: data layer live, app tier scaled from minimal), warm standby (minutes: full stack at reduced capacity, scale up and shift traffic), active/active (seconds: traffic shifts, both sites already serving). Failover mechanics: health checks and DNS/traffic steering (Route 53 health checks, global load balancers), runbooks or automation to promote replicas, fencing the old primary to prevent split-brain writes, and failback planning. The uncomfortable truths: untested DR fails (stale runbooks, missing secrets, quotas in the DR region, DNS TTLs), and dependencies (identity, third-party APIs, certificate issuance) often have their own regional assumptions.</p>
 <pre><code>standing cost:  backup/restore &lt; pilot light &lt; warm standby &lt; active/active
@@ -571,8 +600,17 @@ RPO:            backup interval replication lag (async)     ~0 only if synchrono
 <p><strong>Q2: How do you achieve near-zero RPO across regions?</strong> Synchronous replication is latency-bound (speed of light: ~1 ms per 100 km round trip minimum); beyond metro distance, accept async lag or use consensus with quorum across regions and pay write latency.</p>
 <p><strong>Q3: What does a DR drill include?</strong> Actual failover of traffic (or game-day simulation), replica promotion, dependency checks, timing against RTO, and failback. Tabletop-only drills miss quota/secret failures.</p>
 <p><strong>Q4: Active/active data conflicts — how handled?</strong> Partition data by home region, use conflict-free designs (CRDTs, last-writer-wins where acceptable), or single-writer per shard with regional failover.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The four DR postures are points on a cost curve, and the choice can be derived rather than guessed. Let \(C_{stand}\) be monthly standing cost, \(p\) the annual probability of a region-loss event, \(D\) the downtime cost per hour, and \(T\) the posture's RTO in hours. Expected annual cost is approximately</p>
+<div class="math-display">\[E = 12\,C_{stand} + p \cdot D \cdot T + p \cdot L_{data}\]</div>
+<p>where \(L_{data}\) is the loss from data discarded inside the RPO window. A posture upgrade is justified when the standing-cost increase is smaller than the expected-loss decrease. Because \(p\) is small (a major region impairment perhaps once in 5–20 years for a given provider region, so \(p \approx 0.05\)–\(0.2\)), the arithmetic often favours pilot light over warm standby unless \(D\) is large or contracts impose RTO penalties independent of expectation — regulators and enterprise contracts price the worst case, not the mean. RPO has a physical floor set by replication: with asynchronous replication, lag \(\ell\) at failure equals bytes in flight divided by apply rate, and lag spikes precisely when the primary is distressed, so the honest RPO is the p99.9 lag under load, not the median on a quiet Tuesday. Synchronous commit across distance \(d\) adds at least the round-trip light time, roughly \(d / 100\ \mathrm{km}\) milliseconds plus queuing, to every write; at 800 km that is 8 ms minimum added to commit latency, which caps single-threaded write throughput per connection near 125 commits per second.</p>
+<p>Hypothetical second example: an internal analytics platform with $D = $2{,}000$ per hour, $p = 0.1$, and no contractual RTO. Backup-and-restore costs $400/month standing with \(T = 12\) hours: $E = 4{,}800 + 0.1 \times 2{,}000 \times 12 = $7{,}200$ per year. Pilot light at $3,000/month with \(T = 1\) hour gives $E = 36{,}000 + 200 = $36{,}200$ — five times worse in expectation, so backup-and-restore is correct despite feeling less serious. Now flip one variable: the same platform becomes customer-facing reporting with $D = $60{,}000$ per hour. Backup-and-restore expected cost becomes $4{,}800 + 72{,}000 = $76{,}800$; warm standby at $9,000/month with \(T = 0.25\) hours gives $108{,}000 + 1{,}500 = $109{,}500$, still worse in expectation, while pilot light at $3,000/month, \(T = 1\) hour, gives $42,000 and wins. Sensitivity to \(p\) is brutal: at \(p = 0.5\) the warm standby wins. The lesson is to state \(p\) and \(D\) explicitly in the design doc, because the posture argument is really an argument about those two numbers.</p>
+<p>Edge cases: failover during a deployment, when the standby runs older schema than the replicated data expects; DNS-based steering with clients that cache resolutions beyond TTL, notably some JVMs and connection pools, so traffic shift is gradual and partial; and the "region" that fails being the control plane while data plane keeps running, tempting a failover that creates two primaries. Fencing must therefore be verifiable — revoke the old primary's credentials or security-group access before promotion — rather than assumed from health-check failure, since a network partition looks identical to a region loss from one vantage point. Failback is a second migration with its own RPO, because writes accepted in the DR region must replicate home before traffic returns.</p>
+<p>Decision rules: choose the cheapest posture whose drilled (not designed) RTO meets the contractual bound with 2× margin. Set DNS TTL to 60 seconds or less for failover records, accepting query cost. Require replication lag alarms at 50% of RPO, not at RPO itself. Drill at least twice a year, once unannounced to the on-call. If synchronous replication would add more than 5 ms to p99 commit latency, stay asynchronous and buy RPO down with faster apply instead. Pre-provision quotas and certificates in the DR region; treat any drill finding of missing quota as a severity-two defect.</p>
+<h3 id="sources">Sources</h3>
 <ul>
+<li><a href="https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html">AWS disaster recovery options whitepaper</a></li>
+<li><a href="https://cloud.google.com/architecture/disaster-recovery">Google Cloud disaster recovery planning guide</a>## Cheat sheet</li>
 <li>RPO = acceptable data loss (time); RTO = acceptable downtime.</li>
 <li>Postures: backup/restore → pilot light → warm standby → active/active; cost rises as RTO falls.</li>
 <li>Async replication lag is your real RPO; sync replication is distance-limited.</li>
@@ -581,7 +619,7 @@ RPO:            backup interval replication lag (async)     ~0 only if synchrono
 <li>Match posture to business cost of downtime per system.</li>
 </ul></article><nav class='pager'><a href='0171-backup-strategies-full-incremental-pitr.html'>&larr; Backup strategies: full/incremental, PITR</a><a class='next' href='0173-data-lakes-warehouses-and-lakehouse-formats.html'>Data lakes, warehouses and lakehouse formats &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

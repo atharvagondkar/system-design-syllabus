@@ -4,6 +4,9 @@
 <title>Stream–table joins and materialised views · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="stream-table-joins-and-materialised-views">Stream–table joins and materialised views</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Stream–table joins and materialised views</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,660 words · ~8 min read</div><article><h1 id="stream-table-joins-and-materialised-views">Stream–table joins and materialised views</h1>
 <h2 id="definition">Definition</h2>
 <p>A stream–table join enriches each event in a stream with reference data from a table (for example, joining an order event with the customer's current tier), where the table is itself a changelog stream materialised into a local store. A materialised view is the persisted result of a continuous query — a table maintained incrementally as inputs change, rather than recomputed per read. Kafka Streams' KStream/KTable duality and systems like Materialize and RisingWave are built on this idea: a table is the latest value per key of a stream, and a stream is the changelog of a table.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Every event usually needs context that lives elsewhere: who is this user, what is this product's category, is this card blocked. Querying a remote database per event adds latency and a failure dependency at stream rate. Instead, replicate the reference data into the stream processor as a materialised table, kept current by its own changelog, and join locally at memory speed. The database lookup becomes a local hash lookup; the cost is storing and updating the replica.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Event stream] ----&gt; [Stream task] ----&gt; [Enriched events]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Event stream]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">&gt; [Stream task]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">&gt; [Enriched events]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">local lookup</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">[Changelog topic]</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">[Materialised table store]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Event stream] ----&gt; [Stream task] ----&gt; [Enriched events]
                           ^  local lookup
-[Changelog topic] --&gt; [Materialised table store]</code></pre>
+[Changelog topic] --&gt; [Materialised table store]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>In Kafka Streams, a KTable is materialised from a compacted topic into a local state store (RocksDB), partitioned and co-located with the stream partitions it joins against — co-partitioning requires the stream and table to have the same partition count and key. A stream–table join is a left join evaluated at event arrival using the table's current value; later table updates do not re-emit past stream events (that is what stream–stream windowed joins or table–table joins do). GlobalKTables replicate the whole table to every instance, removing co-partitioning requirements at the cost of full replication per node.</p>
 <pre><code>join cost per event: O(1) local lookup (vs network RTT + DB load)
@@ -570,6 +593,23 @@ freshness: table lag = changelog consumer lag</code></pre>
 <p><strong>Q2: Reference table is 500 GB. Still materialise?</strong> Probably not per task; consider a remote cache tier, filtering to hot keys, or joining in a batch/stream hybrid. Local materialisation suits tables that fit comfortably sharded across the job.</p>
 <p><strong>Q3: How do you handle a table update that must apply retroactively?</strong> Reprocess: replay the stream from before the change with the corrected table, or emit correction events. Stream–table joins alone cannot rewrite history.</p>
 <p><strong>Q4: What is a materialised view's advantage over a cache?</strong> It is maintained by the dataflow, not by TTL luck; it supports arbitrary query shapes and is rebuildable from inputs.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="incremental-maintenance-and-retraction-algebra">Incremental maintenance and retraction algebra</h3>
+<p>A materialised view is a function \(V = f(R_1, R_2, \ldots)\) maintained under change. The naive maintenance recomputes \(f\) over all inputs; incremental maintenance applies only the delta. For a join \(V = R \bowtie S\), the delta rule is \(\Delta V = (\Delta R \bowtie S) \cup (R \bowtie \Delta S) \cup (\Delta R \bowtie \Delta S)\), where deltas carry signed multiplicities: an update is a retraction of the old row (\(-1\)) plus an insertion of the new row (\(+1\)).</p>
+<div class="math-display">\[\Delta V = (\Delta R \bowtie S) \cup (R \bowtie \Delta S) \cup (\Delta R \bowtie \Delta S)\]</div>
+<p>The cost model follows directly: maintaining the view costs \(O(|\Delta R| \cdot \text{fanout}_S + |\Delta S| \cdot \text{fanout}_R)\) per batch, which is why a stream–table join is cheap when the table changes rarely, and why a table–table join between two high-churn tables can be more expensive than the query it replaces.</p>
+<p>Freshness has its own derivation. If the changelog consumer lags by \(L\) seconds and table updates arrive as a Poisson process at rate \(r\) per key, the probability that a given lookup reads a stale value is approximately \(1 - e^{-rL}\) for that key.</p>
+<h3 id="second-worked-example-hypothetical">Second worked example (hypothetical)</h3>
+<p>Hypothetical: an ad-serving stream of 120,000 impressions/sec must attach campaign budget status from a table of 800,000 campaigns, updated whenever spend crosses thresholds — about 5,000 updates/sec at peak, far churnier than a typical dimension. Materialising locally costs \(800{,}000 \times 200\) bytes \(\approx 160\) MB logical, sharded over 40 tasks at 4 MB each: trivial. The join itself is not the problem; the changelog is. At 5,000 updates/sec the table topics add modest bandwidth, but each update must be applied by the owning task, and if budget status flips a campaign from active to exhausted, impressions already enriched in the last second were served against stale state. With table lag \(L = 2\) s and a campaign receiving 500 impressions/sec, roughly 1,000 impressions are enriched with the pre-exhaustion status — at a hypothetical $0.02 per impression, $20 of overspend per exhaustion event, and with hundreds of campaigns exhausting daily, $4,000–$10,000/day. Sensitivity: cutting lag to 200 ms cuts overspend tenfold, while moving the check to a synchronous remote lookup at 120,000 queries/sec removes staleness but adds a hard dependency and tail latency to every impression. The usual resolution is hybrid: local materialised table for the common case, plus a fast-path invalidation channel for exhaustion events, accepting bounded overspend as a priced cost rather than pretending the join is exact.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Restoration is the dangerous window: after a restart or rebalance, a task must rebuild its table from the changelog or a snapshot before its joins are trustworthy, and processing stream events during restoration silently produces null or stale enrichment that looks like valid output. Tombstones matter too — a deleted key must propagate as a tombstone, or compacted topics resurrect it. Clock semantics bite when event time and processing time diverge: a late event joined against today's table answers a different question than the one auditors ask, which is why temporal joins keep versioned table history and pay state proportional to versions retained. Skew concentrates both state and join load on the task owning a hot key, and no amount of task parallelism fixes a single key.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Materialise locally when the sharded table fits comfortably in local disk with 3× headroom and changelog rate is below roughly 10% of stream rate. Prefer a global table only when the full table is under a few hundred megabytes per instance. Require a temporal join when correctness is defined as-of event time and lateness exceeds table-update intervals. Gate stream processing on restoration completion whenever null enrichment is worse than delayed enrichment. Monitor changelog lag as a first-class SLO with an alert tied to the staleness probability your use case tolerates, and price bounded staleness explicitly when the table is churny.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://materialize.com/docs/">Materialize documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Table = latest value per key of a changelog; stream = changelog of a table.</li>
@@ -580,7 +620,7 @@ freshness: table lag = changelog consumer lag</code></pre>
 <li>Materialised views maintain query results incrementally, including retractions.</li>
 </ul></article><nav class='pager'><a href='0161-backpressure-and-consumer-lag-management.html'>&larr; Backpressure and consumer lag management</a><a class='next' href='0163-ordering-and-deduplication-in-event-pipelines.html'>Ordering and deduplication in event pipelines &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#incremental-maintenance-and-retraction-algebra'>Incremental maintenance and retraction algebra</a><a class='toc-3' href='#second-worked-example-hypothetical'>Second worked example (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

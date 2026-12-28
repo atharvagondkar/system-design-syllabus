@@ -4,6 +4,9 @@
 <title>Real-time leaderboards and ranking · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,33 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="real-time-leaderboards-and-ranking">Real-time leaderboards and ranking</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Real-time leaderboards and ranking</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,552 words · ~8 min read</div><article><h1 id="real-time-leaderboards-and-ranking">Real-time leaderboards and ranking</h1>
 <h2 id="definition">Definition</h2>
 <p>A real-time leaderboard maintains players'/items' scores and serves top-N lists and individual rank queries with low latency as scores update continuously. The canonical structure is a sorted set (Redis ZSET: skiplist + hash) supporting score update and rank lookup in O(log N), with sharding, time-windowed boards, and approximate ranking as scale or scope grows.</p>
 <h2 id="intuition">Intuition</h2>
 <p>"Where do I rank?" is the hard query: top 100 is easy to cache, but rank of an arbitrary user among 100 million, updated every second, needs an order-statistics structure. Sorted sets answer both from one structure. The design tension is scope — global vs friends vs regional vs weekly boards multiply the number of sets — and write rate when every game event updates scores.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Score updates] --&gt; [Redis sorted set: ZADD] --&gt; [ZREVRANK / top-K]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Score updates]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Redis sorted set: ZADD]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[ZREVRANK / top-K]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">shard by board/region when hot</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Durable scores DB: rebuild source]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Score updates] --&gt; [Redis sorted set: ZADD] --&gt; [ZREVRANK / top-K]
                           |  shard by board/region when hot
                           v
-                    [Durable scores DB: rebuild source]</code></pre>
+                    [Durable scores DB: rebuild source]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Redis ZADD updates a member's score O(log N); ZREVRANGE gets top N; ZREVRANK gets a member's rank O(log N); ZCOUNT counts members in a score range. Memory is roughly 100+ bytes per member in Redis, so 100M members is 10+ GB — shard by board (region/league) or accept a dedicated cluster. Score design encodes tie-breaking: composite scores pack primary score and tie-breaker (earlier achievement time ranks higher) into one float/integer carefully, since float64 has 53 bits of integer precision.</p>
 <pre><code>rank query: ZREVRANK board user        O(log N)
@@ -577,6 +597,18 @@ percentile: 1 - rank / ZCARD board</code></pre>
 <ul>
 <li>Board keys include window and scope (global/weekly/region) to avoid collisions.</li>
 </ul>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>A sorted set's appeal is that rank becomes a tree descent rather than a count: a skiplist with promotion probability \(p\) has expected height about \(\log_{1/p} N\), and span counters on each forward pointer let rank accumulate during the descent, giving \(O(\log N)\) rank without visiting every higher-scored member. The capacity question is therefore memory and write throughput, not query complexity. If each member costs \(b\) bytes including skiplist nodes and hash entry, a board of \(N\) members needs \(Nb\) bytes, and maintaining \(B\) boards (windows, regions, leagues) multiplies both memory and write cost, because every score update must touch each active board:</p>
+<div class="math-display">\[\text{memory} \approx N \cdot b \cdot B, \qquad \text{write cost per update} = B \cdot O(\log N)\]</div>
+<p>Score packing deserves the same arithmetic care. A float64 exactly represents integers up to \(2^{53} \approx 9 \times 10^{15}\); packing points \(P\) with a tie-breaker of \(T\) digits requires \(P \times 10^{T}\) to stay below that bound, so a game allowing \(10^9\) points leaves only about six decimal digits of tie-breaker — enough for seconds in a week (\(604{,}800\)) but not milliseconds. Exceeding the bound does not throw an error; adjacent scores silently collapse to the same float and tie-breaking becomes lexicographic by member name, a failure that surfaces as inexplicable rank swaps among top players.</p>
+<p><strong>Second hypothetical example.</strong> Consider a fitness app running daily, weekly, monthly, and all-time step leaderboards for 8 million users, so \(B = 4\) boards. At roughly 120 bytes per member, one board is about 960 MB and four boards approach 3.8 GB before replication — feasible on one large node, but every step-sync event writes four sorted sets. If 8 million users sync steps 20 times daily, that is 160 million board updates daily, about 1,850 per second average and perhaps 9,000 per second in the evening peak, still comfortable. Sensitivity check: if boards multiply to \(B = 12\) by adding regional variants, memory triples to about 11.5 GB and peak update load triples to roughly 27,000 writes per second, at which point sharding by region stops being optional; if instead membership doubles to 16 million with \(B = 4\), memory doubles to about 7.7 GB while per-update cost grows only logarithmically, showing that board count, not player count, is the sharper scaling lever.</p>
+<p>Edge cases lurk in lifecycle and fairness. A weekly board that expires by key TTL deletes its data at the moment prizes are computed unless standings are snapshotted first; rotation must snapshot, then expire. Players who change region or league mid-season leave scores in two boards, and naive aggregation double-counts them. Score decreases — penalties, revoked cheated points — are legal in a sorted set but break append-only assumptions in downstream analytics that assumed monotonic scores. Exact rank for a player tied with ten thousand others is arguably meaningless, yet the structure returns a precise-looking integer; percentile or shared-rank display is more honest. Finally, rebuilding a board from the scores database after cache loss takes time proportional to \(N \log N\) inserts, during which rank queries need a degraded answer rather than errors.</p>
+<p>Decision rules: if \(B\) grows beyond a handful, then shard or derive secondary boards from primary ones, because write amplification scales linearly with board count. If only percentile matters to the UI, then use score histograms, because \(O(1)\) bucket updates beat maintaining exact order for millions. If tie-breakers must be exact at high scores, then verify the packing bound against maximum attainable points, because float collapse is silent. If prizes depend on final standings, then snapshot from durable storage rather than the cache, because the sorted set is an index, not the record of truth.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/develop/data-types/sorted-sets/">Redis sorted sets documentation</a></li>
+<li><a href="https://redis.io/docs/latest/develop/use-cases/leaderboard/redis-py/">Redis leaderboard with redis-py</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Redis ZSET: ZADD/ZREVRANK/ZREVRANGE all O(log N).</li>
@@ -587,7 +619,7 @@ percentile: 1 - rank / ZCARD board</code></pre>
 <li>Persist scores in DB; sorted set is a rebuildable index.</li>
 </ul></article><nav class='pager'><a href='0186-live-counters-and-approximate-counting.html'>&larr; Live counters and approximate counting</a><a class='next' href='0188-collaborative-editing-ot-vs-crdt.html'>Collaborative editing: OT vs CRDT &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

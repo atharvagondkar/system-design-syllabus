@@ -4,6 +4,9 @@
 <title>Data retention, deletion and GDPR erasure in storage · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,32 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="data-retention-deletion-and-gdpr-erasure-in-storage">Data retention, deletion and GDPR erasure in storage</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 8 · Storage &amp; files &rsaquo; <span>Data retention, deletion and GDPR erasure in storage</span></nav><div class='page-meta'>8 · Storage &amp; files · 1,588 words · ~8 min read</div><article><h1 id="data-retention-deletion-and-gdpr-erasure-in-storage">Data retention, deletion and GDPR erasure in storage</h1>
 <h2 id="definition">Definition</h2>
 <p>Retention policy defines how long each data category is kept and when it is deleted or anonymised; GDPR erasure (Article 17, right to be forgotten) requires deleting a person's personal data on request, subject to legal exceptions, across production systems, replicas, backups, caches, logs, and derived datasets within a reasonable period (one month, extendable). Storage design must make deletion findable, executable, and provable.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Systems are built to remember; deletion asks them to forget selectively, everywhere, including places copies leaked to: search indexes, analytics tables, event logs, backups, ML training sets. If you cannot enumerate where a user's data lives, you cannot erase it. Retention limits are the preventive version: data deleted on schedule cannot leak, breach, or require erasure later.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Erasure request] --&gt; [Erasure service] --&gt; [DB] [Search] [Warehouse]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Erasure request]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Erasure service]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[DB] [Search] [Warehouse]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Events] [Backups: crypto-shred]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">&gt; [Ack tracking + audit record]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Erasure request] --&gt; [Erasure service] --&gt; [DB] [Search] [Warehouse]
                              |              [Events] [Backups: crypto-shred]
-                             +--&gt; [Ack tracking + audit record]</code></pre>
+                             +--&gt; [Ack tracking + audit record]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Foundations: a data inventory mapping categories to systems and lawful basis; retention schedules per category (e.g. logs 90 days, invoices 7 years for tax, inactive accounts deleted after 2 years); automated lifecycle expiry (S3 lifecycle, TTLs in databases, partition dropping in warehouses). Erasure execution typically: verify identity and exceptions (legal hold, financial records), delete/anonymise in primary stores, propagate via deletion events (tombstones) to indexes, caches, warehouses, and processors, and handle backups by expiry (backups age out within a defined window; erasure applies on any restore) or crypto-shredding. Crypto-shredding encrypts each subject's data with a per-subject key; destroying the key renders all copies — including backups and event logs — unrecoverable, solving immutable-store erasure. Pseudonymisation (replacing identifiers with tokens) reduces exposure but is not erasure if re-identification is possible. Deletion must also cover derived data: aggregates that can single out a person, embeddings, and training data where feasible.</p>
 <pre><code>erasure SLA: request -&gt; verified -&gt; primary deletion -&gt; propagation -&gt; confirmation
@@ -571,8 +591,17 @@ evidence: deletion log (who/when/what systems) without retaining the erased data
 <p><strong>Q2: Design erasure across 20 microservices.</strong> Central erasure orchestrator, per-service handlers consuming deletion events, acknowledgement tracking, retries, escalation, and an audit record.</p>
 <p><strong>Q3: Retention vs analytics value conflict?</strong> Aggregate/anonymise after the retention window so trends survive without personal data; justify any longer retention with a lawful basis.</p>
 <p><strong>Q4: What do you do about backups?</strong> Define a backup expiry window, apply deletions on restore, or crypto-shred; state the approach in the privacy notice.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Erasure completeness can be modelled as a coverage problem. If personal data for one subject lives in \(n\) systems and each system's handler succeeds independently with probability \(p\), the probability of complete erasure is \(p^n\); with \(n = 20\) systems and \(p = 0.98\) per handler, completeness is only \(0.67\), so a third of requests silently leave residue somewhere. That arithmetic is why acknowledgement tracking and retries are not bureaucracy: raising per-handler success to \(0.999\) through retry-until-ack lifts completeness to \(0.98\), and the residual is then dominated by systems missing from the inventory entirely — the unknown \(n\). Crypto-shredding changes the structure: if every copy is encrypted under a per-subject key \(K_u\) wrapped by a master key, destroying \(K_u\) erases all copies in one operation, including backups and immutable logs, with completeness depending on a single key-management action. The cost is key count: one wrapped key per subject means millions of small key records, and decryption on every read path must fetch and unwrap \(K_u\), adding latency and a hard dependency on the key service's availability. A middle design encrypts per subject only the fields that are personal data, leaving behavioural facts readable for analytics after erasure.</p>
+<div class="math-display">\[P(\text{complete}) = \prod_{i=1}^{n} p_i \qquad \text{vs.} \qquad P(\text{shredded}) = P(K_u \text{ destroyed}) \cdot P(\text{no plaintext copies})\]</div>
+<p>The second factor is the catch: crypto-shredding only works if plaintext never leaked into logs, search indexes, or exports, so it must be designed in from the first write, not retrofitted.</p>
+<p>Hypothetical second example: a health-adjacent fitness app with 8 million users receives 600 erasure requests a month. Data lives in 14 systems. The team measures handler success at 97% per system per attempt, mostly failing on a warehouse merge job and a support-tool export. Completeness per request is \(0.97^{14} \approx 0.65\). Adding acknowledgement tracking with automatic retry for 14 days lifts effective per-system success to 99.9%, giving completeness near 0.986, and the remaining failures are escalated to a human queue averaging 8 cases a month. Sensitivity: adding a new analytics vendor as a fifteenth system without registering its handler drops completeness back down not through \(p\) but through inventory — that system's \(p\) is effectively zero, making the product zero. The control that matters most is therefore a launch checklist gate: no new store of personal data ships without an erasure handler and inventory entry, verified in code review.</p>
+<p>Edge cases are legal as much as technical. Erasure rights yield to legal obligations — tax records, fraud-prevention logs, and litigation holds — so the correct action is often partial: anonymise the identity fields, retain the transaction amounts, and document the basis. Aggregates are safe only if they cannot single out a person; a cohort of three users with a rare attribute is still personal data. Machine-learning models trained on erased data sit in a grey zone: regulators have generally accepted that retraining on every erasure is disproportionate, but memorisation-prone models and per-user embeddings should be deleted, and training-set exclusion lists must prevent re-ingestion. Backups restored for disaster recovery must re-apply the erasure log before serving traffic, which means the erasure log itself — a list of erased subject IDs — must be retained and protected, a deliberate, minimal exception to forgetting.</p>
+<p>Decision rules: respond within one month, with handler acknowledgements due in 7 days and escalation at 14. Treat any system without an automated handler as a launch blocker once erasure volume exceeds about 50 requests a month. Adopt per-subject crypto-shredding when immutable stores (event logs, WORM backups) hold personal data and cannot be rewritten. Set retention defaults per category — for example raw logs 90 days, inactive accounts 24 months — and review them annually. Audit by sampling erased IDs quarterly and searching every inventoried system; a single hit is a process defect, not bad luck.</p>
+<h3 id="sources">Sources</h3>
 <ul>
+<li><a href="https://gdpr-info.eu/art-17-gdpr/">GDPR Article 17, right to erasure</a></li>
+<li><a href="https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/individual-rights/individual-rights/right-to-erasure/">ICO guidance on the right to erasure</a>## Cheat sheet</li>
 <li>Inventory first: you cannot erase what you cannot find.</li>
 <li>Retention schedules + automated expiry prevent accumulation.</li>
 <li>Erasure = primary delete + propagation events + acknowledgements + audit.</li>
@@ -581,7 +610,7 @@ evidence: deletion log (who/when/what systems) without retaining the erased data
 <li>Restore runbooks must re-apply deletions.</li>
 </ul></article><nav class='pager'><a href='0176-erasure-coded-cold-storage-and-archival-retrieval-latency.html'>&larr; Erasure-coded cold storage and archival retrieval latency</a><a class='next' href='0178-checksums-bit-rot-and-scrubbing.html'>Checksums, bit rot and scrubbing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Live counters and approximate counting · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,14 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="live-counters-and-approximate-counting">Live counters and approximate counting</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Live counters and approximate counting</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,548 words · ~8 min read</div><article><h1 id="live-counters-and-approximate-counting">Live counters and approximate counting</h1>
 <h2 id="definition">Definition</h2>
 <p>Live counters track rapidly changing counts — views, likes, concurrent viewers, votes — displayed in near real time. Exact counting increments a durable counter per event; approximate counting uses probabilistic structures (HyperLogLog for distinct counts, Count-Min Sketch for frequencies, sampling, or batched aggregation) to trade small, bounded error for large savings in memory, write load, and cost.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A video view counter does not need to be exact to the unit while millions watch; "1.2M watching" with 1% error is fine, but a bank balance or inventory count must be exact. The design question is what the number is for: display, ranking, billing, or enforcement. Each use has an error budget, and spending exactness where approximation suffices wastes write capacity on the hottest rows in the system.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Events] --&gt; [Sharded counters] --&gt; [Rollup] --&gt; [Displayed count]
-         \-&gt; [HyperLogLog sketch] ------------&gt; [Approx distinct count]</code></pre>
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">[Events]</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">[Sharded counters]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">[Rollup]</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">[Displayed count]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">\</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[HyperLogLog sketch]</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">&gt; [Approx distinct count]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Events] --&gt; [Sharded counters] --&gt; [Rollup] --&gt; [Displayed count]
+         \-&gt; [HyperLogLog sketch] ------------&gt; [Approx distinct count]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Exact counters at scale avoid a single hot row by sharding: split the counter into N shards, increment a random shard, sum on read (or periodically roll up). Write load spreads; reads pay N-way aggregation, cached. Approximate distinct counting uses HyperLogLog: hash each ID, track leading-zero maxima in m registers; estimate cardinality with relative error about 1.04/√m — with m=16,384 registers (Redis PFADD/PFCOUNT, ~12 KB) error is ~0.81%. Count-Min Sketch estimates item frequencies in fixed memory with one-sided (over) estimates. Sampling counts 1-in-k events and multiplies, with variance growing for small counts. Batched aggregation buffers increments in memory/queue and flushes periodically, accepting staleness and loss-on-crash bounds.</p>
 <pre><code>HLL error ≈ 1.04 / sqrt(m)      m=16384 -&gt; ~0.81%, memory ~12 KB
@@ -572,6 +598,18 @@ sampling estimate = sampled_count x k, relative std ≈ sqrt(k / true_count)</co
 <p><strong>Q2: Like button at 100k clicks/sec on one post.</strong> Sharded/batched counters, display rollup cached, persist asynchronously; dedupe per user in a separate structure if one-like-per-user matters.</p>
 <p><strong>Q3: When must counting be exact?</strong> Money, inventory, quotas, votes with legal weight — use transactional counters/event logs and reconcile.</p>
 <p><strong>Q4: Concurrent viewers vs total views — different mechanisms?</strong> Concurrency needs join/leave or heartbeat windows with expiry; totals are cumulative counters/HLL.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>HyperLogLog's error formula hides a design lever: registers \(m\) buy accuracy only as \(1/\sqrt{m}\), so halving error quadruples memory. With relative standard error \(\sigma \approx 1.04/\sqrt{m}\), moving from \(m = 2^{12}\) to \(m = 2^{14}\) cuts \(\sigma\) from about 1.6% to 0.81% while memory grows from roughly 3 KB to 12 KB per counter — cheap for one livestream, decisive when there are ten million counters, where the same choice is 30 GB versus 120 GB. Count-Min Sketch has the dual profile: with width \(w\) and depth \(d\), overestimate is bounded by \(\varepsilon N\) with probability \(1-\delta\) where \(w \approx e/\varepsilon\) and \(d \approx \ln(1/\delta)\), so error scales with total stream volume \(N\), meaning rare items are estimated worst exactly when heavy-hitter detection cares about relative accuracy:</p>
+<div class="math-display">\[\sigma_{\text{HLL}} \approx \frac{1.04}{\sqrt{m}}, \qquad \hat{f}(x) \leq f(x) + \varepsilon N \ \text{with prob. } 1-\delta\]</div>
+<p>Sharded exact counters obey a different law: splitting into \(S\) shards divides per-shard write contention by \(S\) but makes each exact read cost \(O(S)\) unless a rollup caches the sum, so the optimal \(S\) is the smallest value that brings per-shard write rate under the store's comfortable limit. Sampling error is the most treacherous because relative standard deviation \(\sqrt{k/n}\) for sampling factor \(k\) and true count \(n\) explodes for small \(n\) — a counter reading 40 from a 1-in-100 sample may represent anything from a handful to a few hundred events.</p>
+<p><strong>Second hypothetical example.</strong> Suppose a podcast platform tracks unique listeners per episode for 2 million episodes, most with under 5,000 listeners. A full 12 KB HyperLogLog per episode costs about 24 GB, absurd for episodes whose entire audience could be stored as an exact set of hashed IDs in less space; a sparse representation that stores exact hashes until cardinality crosses a threshold, then converts to dense registers, keeps the long tail near-exact and small. If only 20,000 episodes exceed 100,000 listeners, dense sketches for those cost about 240 MB. Sensitivity check: if episode count doubles to 4 million while audiences stay small, sparse storage roughly doubles but stays manageable, whereas naive dense allocation doubles to 48 GB; if instead the accuracy target tightens from 0.81% to about 0.4%, registers must quadruple to \(m = 2^{16}\), taking each dense sketch to roughly 48 KB and the hot-episode total to about 960 MB — still fine, because the threshold design confines the expensive representation to where it earns its keep.</p>
+<p>Edge cases include adversarial and compositional ones. HyperLogLog assumes hash uniformity; if IDs are sequential and the hash is weak, register maxima skew and estimates bias systematically rather than randomly. Merging sketches with different register counts is invalid, so a fleet-wide change of \(m\) silently breaks historical merges unless sketches are versioned. Approximate counters that feed ranking create feedback loops: an overestimated count promotes content, generating real views that validate the error. Decrementing sketches is generally impossible — HyperLogLog cannot remove a viewer who leaves — so concurrency must come from windowed structures, not from subtracting joins. Finally, privacy regulation may require deleting a user's contribution, which exact event logs support and sketches structurally cannot.</p>
+<p>Decision rules: if the number of counters is huge and most cardinalities are small, then use sparse-to-dense sketches, because fixed-size sketches waste memory exactly where counts are trivial. If error would change money, ranking prizes, or enforcement, then count exactly with sharded counters and reconcile, because bounded error is still error when someone can dispute it. If reads vastly outnumber writes, then maintain a cached rollup, because \(O(S)\) summation per read wastes the sharding win. If items can leave as well as arrive, then choose windowed or exact structures, because sketches that only grow cannot represent departure.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/develop/data-types/probabilistic/hyperloglogs/">Redis HyperLogLog documentation</a></li>
+<li><a href="https://redis.io/docs/latest/develop/data-types/probabilistic/count-min-sketch/">Redis Count-Min Sketch documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Match accuracy to purpose: display approximates, billing exacts.</li>
@@ -582,7 +620,7 @@ sampling estimate = sampled_count x k, relative std ≈ sqrt(k / true_count)</co
 <li>Presence counters need TTL cleanup or they drift.</li>
 </ul></article><nav class='pager'><a href='0185-offline-sync-and-conflict-resolution-for-mobile.html'>&larr; Offline sync and conflict resolution for mobile</a><a class='next' href='0187-real-time-leaderboards-and-ranking.html'>Real-time leaderboards and ranking &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

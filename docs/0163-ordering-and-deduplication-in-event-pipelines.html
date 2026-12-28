@@ -4,6 +4,9 @@
 <title>Ordering and deduplication in event pipelines · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,19 +534,33 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="ordering-and-deduplication-in-event-pipelines">Ordering and deduplication in event pipelines</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Ordering and deduplication in event pipelines</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,598 words · ~8 min read</div><article><h1 id="ordering-and-deduplication-in-event-pipelines">Ordering and deduplication in event pipelines</h1>
 <h2 id="definition">Definition</h2>
 <p>Ordering guarantees define the sequence in which a consumer observes events — none, per-key, causal, or total — while deduplication ensures that an event delivered more than once (the normal consequence of retries and at-least-once delivery) affects downstream state only once. Together they answer the two questions every event pipeline must settle: in what order may I apply these, and have I already applied this one?</p>
 <h2 id="intuition">Intuition</h2>
 <p>Networks retry, producers resend after timeouts unsure whether the first attempt landed, and consumers crash after processing but before committing offsets. Duplicates are therefore not an anomaly to prevent but a certainty to absorb. Similarly, global order across independent producers is physically meaningless; what matters is that related events — an order's lifecycle, an account's debits — apply in an order consistent with causality.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Producer: key+seq+event_id] --&gt; [Partition (per-key order)]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Producer: key+seq+event_id]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Partition (per-key order)]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[Consumer: dedupe store + seq check]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Idempotent sink]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Producer: key+seq+event_id] --&gt; [Partition (per-key order)]
                                       |
                                       v
                           [Consumer: dedupe store + seq check]
                                       |
                                       v
-                              [Idempotent sink]</code></pre>
+                              [Idempotent sink]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Ordering is bought with partitioning: same key, same partition, single-threaded consumption per partition gives per-key order. Sequence numbers per key let consumers detect gaps and duplicates and buffer out-of-order arrivals:</p>
 <pre><code>if seq == expected: apply, expected++
@@ -574,6 +591,22 @@ if seq &gt; expected: gap -&gt; buffer (bounded) or fetch missing</code></pre>
 <p><strong>Q2: How long should dedupe retention be?</strong> Longer than the worst realistic redelivery: consumer downtime plus replay, producer retry horizon, and DLQ reprocessing delay. Size state as rate × window and tier it to disk.</p>
 <p><strong>Q3: Per-key order but one key is hot. Trade-off?</strong> Parallelism is capped by that key's rate; either accept it, or relax to sequence-number resequencing with salting and buffering.</p>
 <p><strong>Q4: Is exactly-once delivery possible?</strong> Not across independent systems in the general case; you compose at-least-once delivery with idempotent processing and call the effect exactly-once.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="why-ordering-and-dedupe-are-one-problem">Why ordering and dedupe are one problem</h3>
+<p>Ordering and deduplication look separate but share a mechanism: a per-key sequence number converts both into comparisons against a single integer, the next expected sequence \(e\). An arrival with sequence \(s = e\) applies and increments \(e\); \(s &lt; e\) is a duplicate or hopelessly late; \(s &gt; e\) reveals a gap of \(s - e\) missing events. The state cost is \(O(1)\) per key rather than \(O(\text{rate} \times \text{window})\) for an event-ID store, which is why sequencing is so attractive where producers can be trusted to assign it. The catch is that \(e\) must be updated atomically with applying the event; if the apply succeeds and the \(e\) update is lost, redelivery re-applies, and if \(e\) advances without the apply, the event is lost forever. That atomicity requirement pushes the design toward a transactional sink or a single database transaction covering state change plus sequence advance.</p>
+<div class="math-display">\[\text{state}_{\text{ID store}} = \alpha n b, \qquad \text{state}_{\text{sequence}} = O(1) \text{ per key}\]</div>
+<p>Where sequence numbers are unavailable, dedupe state sizing is a multiplication problem with sharp edges. Storing \(n\) event IDs of \(b\) bytes each with index overhead factor \(\alpha\) costs \(\alpha n b\); a Bloom filter alternative costs about \(1.44 \log_2(1/p)\) bits per element for false-positive rate \(p\), so \(p = 10^{-6}\) needs roughly 29 bits per ID — attractive, until you price a false positive as a silently dropped financial event.</p>
+<h3 id="second-worked-example-hypothetical">Second worked example (hypothetical)</h3>
+<p>Hypothetical: a ride-hailing pipeline emits trip-state events — requested, accepted, arrived, started, completed — keyed by trip_id, at 8,000 events/sec peak, and downstream billing must apply each transition once and in order. Each trip averages five events over 25 minutes, so live keys number about \(8{,}000 \times 1{,}500 / 5 = 2.4\) million trips in flight. Per-key sequence state at 64 bytes per trip is roughly 154 MB, easily held in a partitioned store. Contrast an event-ID dedupe store with a 48-hour window: \(8{,}000 \times 172{,}800 \approx 1.38\) billion IDs; at 100 bytes per entry with overhead that is about 138 GB and a write load equal to the full event rate. Sensitivity: shortening the window to 2 hours cuts state to about 5.8 GB but fails the Monday-morning replay scenario if consumers were down over a weekend — the window must exceed worst redelivery delay, not average delay. The design that survives review uses per-trip sequence numbers with atomic apply in the billing database, plus a 2-hour event-ID store as belt-and-braces for producer resends that mint new sequence numbers. Gap policy: buffer an out-of-order transition for up to 30 seconds, then park the trip to a repair queue rather than applying completed before started, because billing on a partial lifecycle creates refunds that cost more than delay.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Sequence numbers break when a producer restarts and resets its counter, when two producer instances share a key without coordination, or when a key is reused after deletion and old buffered events meet a new incarnation — include an epoch or incarnation ID in the key. Reordering also hides inside the consumer: fetching in order but processing on a thread pool completes out of order, and committing offsets for completed work while an earlier message is still in flight loses it on crash. Dead-letter reprocessing is a self-inflicted duplicate source: replaying a DLQ days later re-enters events whose dedupe entries expired, so DLQ replay needs its own idempotency check at the sink.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Demand per-key order only where a state machine actually requires it; total order caps throughput at one partition and should need written justification. Size dedupe retention to worst credible redelivery — consumer outage plus replay plus DLQ delay — and tier state to disk rather than shrinking the window. Buffer gaps with a bounded time and count, then escalate; never buffer unboundedly. Make the sink idempotent whenever the sink supports it, because it is the only layer that survives every upstream failure. Treat any exactly-once claim as a request to see the atomicity boundary: where exactly do offset commit and state change become atomic?</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a></li>
+<li><a href="https://www.postgresql.org/docs/current/sql-insert.html">PostgreSQL INSERT documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Duplicates are certain under retries; absorb them, do not hope to prevent them.</li>
@@ -584,7 +617,7 @@ if seq &gt; expected: gap -&gt; buffer (bounded) or fetch missing</code></pre>
 <li>Parallel processing within a partition destroys completion order.</li>
 </ul></article><nav class='pager'><a href='0162-stream-table-joins-and-materialised-views.html'>&larr; Stream–table joins and materialised views</a><a class='next' href='0164-object-vs-block-vs-file-storage.html'>Object vs block vs file storage &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#why-ordering-and-dedupe-are-one-problem'>Why ordering and dedupe are one problem</a><a class='toc-3' href='#second-worked-example-hypothetical'>Second worked example (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

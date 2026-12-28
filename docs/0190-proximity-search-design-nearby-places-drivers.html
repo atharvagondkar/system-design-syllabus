@@ -4,6 +4,9 @@
 <title>Proximity search design (nearby places/drivers) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="proximity-search-design-nearby-places-drivers">Proximity search design (nearby places/drivers)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Proximity search design (nearby places/drivers)</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,575 words · ~8 min read</div><article><h1 id="proximity-search-design-nearby-places-drivers">Proximity search design (nearby places/drivers)</h1>
 <h2 id="definition">Definition</h2>
 <p>Proximity search finds nearby entities — restaurants, drivers, stores, other users — within a radius or the nearest K, ranked by distance and other signals, under latency budgets of tens of milliseconds. Static places (restaurants) are indexed once and queried many times; dynamic entities (drivers) update location every few seconds, so the index must absorb constant writes while serving queries.</p>
 <h2 id="intuition">Intuition</h2>
 <p>"Nearby" is a filter, not the product: users want the best nearby option that is open, available, and reachable, not merely the geometrically closest. The system therefore has two stages — geospatial candidate generation (fast, approximate) and ranking/filtering (exact distance, availability, rating, ETA) — and the interesting scaling problems differ for static versus moving inventories.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Query point + radius] --&gt; [Geo index: candidate cells]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Query point + radius]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Geo index: candidate cells]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">[Exact distance filter]</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">[Rank: dist/ETA/rating]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Query point + radius] --&gt; [Geo index: candidate cells]
                                   |
                                   v
-                    [Exact distance filter] --&gt; [Rank: dist/ETA/rating]</code></pre>
+                    [Exact distance filter] --&gt; [Rank: dist/ETA/rating]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Static places: store in PostGIS/Elasticsearch with geo index, or precompute H3/geohash cell membership; query expands rings until enough candidates found. Dynamic drivers: partition by geography (city/region shards), each shard holds driver locations in memory (Redis GEO or custom cell map: cell_id → set of driver IDs, plus driver → location/status). Location updates arrive every 3–5 seconds per driver, throttled and sent only on meaningful movement; updates write to the cell structure and expire via TTL if a driver goes silent.</p>
 <pre><code>query: cells = ring(center_cell, radius)  # expand until &gt;= K candidates or max radius
@@ -578,6 +595,18 @@ write load = active_drivers / update_interval</code></pre>
 <li>Bounding-box map queries cluster results at low zoom; radius queries serve lists.</li>
 </ul>
 <p>Capacity planning follows the write path for dynamic search: location updates per second, cell-map memory per shard, and query fan-out across rings determine node count, while static search scales on query volume and cache hit ratio. Both should be load-tested at peak density in the densest city, not at average density nationally.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Expanding-ring search has a cost profile driven by density \(\rho\) of available entities. To find \(K\) candidates, the search must cover area about \(K/\rho\), so the required radius scales as \(\sqrt{K/(\pi\rho)}\): halving density does not double the radius, it multiplies it by \(\sqrt{2}\), but the number of cells inspected grows in proportion to area and therefore doubles. This is why sparse-area queries are the expensive tail — each ring adds cells while yielding few candidates — and why a maximum radius or cell budget must terminate expansion even when \(K\) is unmet. Ranking then applies a second filter: if ETA computation costs \(c\) per candidate and \(M\) candidates survive distance filtering, ranking cost is \(Mc\), so capping \(M\) by straight-line distance before ETA calls is what keeps the expensive stage bounded:</p>
+<div class="math-display">\[R_K \approx \sqrt{\frac{K}{\pi \rho}}, \qquad \text{cells inspected} \propto \frac{K}{\rho \cdot A_{\text{cell}}}, \qquad \text{ETA cost} = M \cdot c\]</div>
+<p>Freshness adds a probabilistic term for dynamic entities: a driver whose last update is \(\tau\) seconds old at speed \(v\) may be up to \(v\tau\) from the indexed position, so effective position uncertainty grows linearly with staleness, and at 40 km/h a 15-second-old position is uncertain by roughly 167 metres — enough to misrank drivers near the pickup point. TTL expiry should therefore be set from speed and ranking sensitivity, not from storage convenience.</p>
+<p><strong>Second hypothetical example.</strong> Imagine a courier marketplace in a city with 6,000 online couriers spread over 400 square kilometres, but with density varying from 90 per square kilometre downtown to 2 per square kilometre at the fringe. Downtown, finding 20 candidates needs area \(20/90 \approx 0.22\ \text{km}^2\), a radius near 270 metres, covered by a single ring of resolution-9 cells. At the fringe, the same 20 candidates need \(10\ \text{km}^2\), radius about 1.8 km, and roughly 95 resolution-9 cells inspected — most empty. If queries split evenly between zones, fringe queries dominate cell-lookup cost despite identical candidate counts. Sensitivity check: if courier supply halves at the fringe to 1 per square kilometre, required area doubles to \(20\ \text{km}^2\) and cells inspected roughly double, while downtown barely notices; if instead \(K\) doubles to 40 candidates for better matching, area doubles everywhere, so matching quality is bought with search area, and the bill lands disproportionately on sparse zones.</p>
+<p>Edge cases extend past density. Availability is not binary: a driver finishing a trip in two minutes near the pickup may beat an idle driver eight minutes away, so candidate generation that filters strictly on current availability discards the best option. Surge or incentive zones create feedback where proximity results change driver behaviour, invalidating the density assumptions the search was tuned under. Repeated queries from slightly shifted points can triangulate a fuzzed location, so privacy jitter must be consistent per entity rather than resampled per query. Map-viewport queries at low zoom return clusters whose counts must stay stable while panning, or pins flicker between cluster and individual rendering. Finally, entities near shard boundaries need cross-shard ring expansion; a search that stops at a city shard edge manufactures artificial scarcity at exactly the places two service areas meet.</p>
+<p>Decision rules: if density varies by orders of magnitude across the service area, then expand rings adaptively with a cell budget, because fixed radius either starves sparse zones or floods dense ones. If ETA calls are the expensive stage, then pre-filter by straight-line distance and cap \(M\), because ranking cost is linear in survivors. If positions go stale faster than ranking tolerates, then shorten TTL and update intervals for entities near demand, because uncertainty grows as \(v\tau\). If results must be stable while panning, then order deterministically and cluster by cell, because jitter in ordering reads as product brokenness.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://postgis.net/docs/ST_DWithin.html">PostGIS ST_DWithin documentation</a></li>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/geo-queries.html">Elasticsearch geo queries documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Two stages: geo candidate generation, then exact filter + ranking.</li>
@@ -588,7 +617,7 @@ write load = active_drivers / update_interval</code></pre>
 <li>Fuzz precise locations where privacy requires.</li>
 </ul></article><nav class='pager'><a href='0189-geospatial-indexes-geohash-quadtree-s2-h3.html'>&larr; Geospatial indexes: geohash, quadtree, S2, H3</a><a class='next' href='0191-location-update-ingestion-at-scale.html'>Location update ingestion at scale &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

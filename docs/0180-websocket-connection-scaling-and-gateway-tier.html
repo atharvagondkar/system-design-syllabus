@@ -4,6 +4,9 @@
 <title>WebSocket connection scaling and gateway tier · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="websocket-connection-scaling-and-gateway-tier">WebSocket connection scaling and gateway tier</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>WebSocket connection scaling and gateway tier</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,594 words · ~8 min read</div><article><h1 id="websocket-connection-scaling-and-gateway-tier">WebSocket connection scaling and gateway tier</h1>
 <h2 id="definition">Definition</h2>
 <p>WebSocket scaling maintains millions of long-lived, bidirectional connections between clients and a gateway tier that terminates sockets, authenticates, tracks which user/device is connected where, and routes messages between application services and the right connection. The gateway tier is stateful by necessity — a connection lives on one machine — so scaling means many gateway nodes plus a routing/presence layer that knows where each connection lives.</p>
 <h2 id="intuition">Intuition</h2>
 <p>HTTP scaling assumes stateless requests any server can handle. A WebSocket is a held-open phone line: the server that accepted it must be the one to speak on it. That inverts the design: gateways hold connection state and do minimal logic, application services stay stateless and ask the gateway tier to deliver to a user, and the system needs a directory mapping users to gateway nodes that updates as connections come and go.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Clients: WebSockets] --&gt; [Gateway tier: conn registry] --&gt; [Services]
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">[Clients: WebSockets]</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[Gateway tier: conn registry]</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">[Services]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">pub/sub routing by user/channel</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Clients: WebSockets] --&gt; [Gateway tier: conn registry] --&gt; [Services]
                                 ^   pub/sub routing by user/channel
-                                +----------------------------------+</code></pre>
+                                +----------------------------------+</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Each connection costs file descriptors, kernel buffers, and application memory: budget roughly 10–100 KB per idle connection depending on buffers and runtime. A well-tuned node (epoll/kqueue event loop, raised fd limits, tuned TCP buffers) holds 100k–1M connections; practical fleets plan 50k–200k per node with headroom. Heartbeats (ping/pong every 20–60s) detect dead connections and keep NAT/firewall mappings alive; idle timeouts must exceed heartbeat intervals. Routing: services publish messages to a pub/sub or queue keyed by user/channel; gateways subscribe to topics for their connected users, or a connection registry (Redis, etcd) maps user → gateway and services send directly. Fan-out to channels happens at gateways holding subscribers.</p>
 <pre><code>nodes_needed = peak_connections / connections_per_node (with headroom + AZ redundancy)
@@ -572,8 +589,16 @@ heartbeat traffic = connections / heartbeat_interval messages/sec</code></pre>
 <p><strong>Q2: How does a service send a message to a specific user?</strong> Look up user → gateway(s) in the registry or publish to the user's topic; gateways deliver to local sockets. Handle multiple devices per user.</p>
 <p><strong>Q3: Deploying gateways without dropping everyone?</strong> Drain: stop new connections, signal clients to reconnect with jitter over minutes, then terminate.</p>
 <p><strong>Q4: A client stops reading. What happens?</strong> Outbound queue fills; cap it, then drop messages or disconnect the slow consumer to protect the node.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Gateway capacity is bounded by whichever resource exhausts first, and each bound has its own derivation. Memory: with per-connection overhead \(m\) (socket buffers, TLS state, application objects, outbound queue cap), a node with usable RAM \(M\) holds at most \(M/m\) connections, and \(m\) is dominated by buffer choices — a 64 KB send buffer plus 64 KB receive buffer per socket already commits 128 KB before application state, so buffer autotuning limits matter more than language runtime. File descriptors and ephemeral ports bound differently: inbound connections consume one fd each, so <code>ulimit</code> and kernel <code>fs.file-max</code> must exceed target connections with margin, while outbound connections from a gateway to backend services are bounded by source ports per destination, about 64k per source IP. CPU: heartbeat processing costs \(N/\tau\) messages per second for \(N\) connections and interval \(\tau\), and TLS handshakes on reconnect cost roughly 0.5–2 ms of CPU each with session resumption, ten times that for full handshakes. The reconnect storm is therefore a CPU problem before it is a bandwidth problem: \(N\) clients reconnecting over window \(W\) need \(N \cdot c_{hs} / W\) cores just for handshakes, where \(c_{hs}\) is per-handshake CPU seconds. Presence churn has a similar bound: each connect/disconnect writes to the registry, so registry write rate equals connection churn, and a fleet of \(N\) connections with mean session length \(L\) generates \(2N/L\) registry operations per second at steady state.</p>
+<div class="math-display">\[N_{node} \le \min\left(\frac{M}{m},\ \mathrm{fds},\ \frac{\mathrm{cores} \cdot \tau}{c_{hb}}\right) \qquad \text{cores}_{reconnect} = \frac{N \cdot c_{hs}}{W}\]</div>
+<p>Hypothetical second example: a live-sports app peaks at 12 million concurrent connections during finals, with mean session length 45 minutes. At 150k connections per node and capacity to lose one of three AZs, provision \(12\mathrm{M}/150\mathrm{k} \times 1.5 = 120\) nodes. Per-connection overhead measured at 24 KB gives 3.6 GB per node for connection state. Churn at steady state is \(2 \times 12\mathrm{M} / 2700\ \mathrm{s} \approx 8{,}900\) registry writes per second — a Redis cluster handles this, but a single-node registry would not, and presence fan-out to friends multiplies it further. The dangerous moment is a gateway AZ failure dropping 4 million connections: if clients reconnect with jitter over 10 minutes, handshake load is \(4\mathrm{M}/600 \approx 6{,}700\) per second, about 7–13 cores fleet-wide with resumption. Without jitter, if most retry within 5 seconds, the rate is 800,000 per second and the surviving gateways melt under handshake CPU, dropping existing connections and cascading. Sensitivity: halving heartbeat interval from 30 s to 15 s doubles heartbeat messages to 800k per second fleet-wide, still small bandwidth but doubling timer-wheel and NAT-refresh work; the real cost of short heartbeats is mobile battery, which is a product decision.</p>
+<p>Edge cases: load balancers with idle timeouts shorter than heartbeat intervals silently kill connections that look healthy to both ends, so heartbeat must be under half the smallest timeout in the path. Half-open connections after client network loss linger until heartbeat failure, inflating connection counts and presence accuracy. Message ordering across reconnects needs per-channel sequence numbers, because a client that reconnects to a different gateway may receive newer messages before replayed missed ones. Backpressure interacts with fan-out: one slow consumer in a 10,000-member channel must not stall delivery to the other 9,999, so per-connection queues with drop-or-disconnect policy are mandatory. Compression (permessage-deflate) saves bandwidth on text but costs CPU per message and has historically leaked secrets through compression side channels when attacker-controlled and secret data share a context.</p>
+<p>Decision rules: plan 100k–200k connections per node with per-connection memory measured, not assumed, and provision for AZ loss plus 30% headroom. Set heartbeat to 25–30 seconds, below half the minimum NAT/LB idle timeout. Require clients to reconnect with full-jitter exponential backoff, base 1 second, cap 60 seconds, and enforce server-side connection rate limits per account and IP. Cap per-connection outbound queues at a fixed byte budget (for example 256 KB) and disconnect slow consumers past it. Drain gateways over at least 5 minutes during deploys. Alarm on registry write latency and handshake CPU separately from message throughput, since those saturate first in incidents.</p>
+<h3 id="sources">Sources</h3>
 <ul>
+<li><a href="https://datatracker.ietf.org/doc/html/rfc6455">The WebSocket protocol, RFC 6455</a></li>
+<li><a href="https://redis.io/docs/latest/develop/interact/pubsub/">Redis Pub/Sub documentation</a>## Cheat sheet</li>
 <li>Gateways hold sockets; app services stay stateless; registry/pub-sub routes.</li>
 <li>Budget per-connection memory/fds; 50k–200k connections/node is a sane plan.</li>
 <li>Heartbeats 20–60s, below NAT/LB idle timeouts.</li>
@@ -582,7 +607,7 @@ heartbeat traffic = connections / heartbeat_interval messages/sec</code></pre>
 <li>Provision for AZ loss, not just peak.</li>
 </ul></article><nav class='pager'><a href='0179-content-delivery-for-user-generated-media.html'>&larr; Content delivery for user-generated media</a><a class='next' href='0181-presence-systems-online-status-last-seen-typing-indicators.html'>Presence systems: online status, last-seen, typing indicators &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

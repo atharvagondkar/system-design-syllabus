@@ -4,6 +4,9 @@
 <title>Data lakes, warehouses and lakehouse formats · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,23 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="data-lakes-warehouses-and-lakehouse-formats">Data lakes, warehouses and lakehouse formats</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 8 · Storage &amp; files &rsaquo; <span>Data lakes, warehouses and lakehouse formats</span></nav><div class='page-meta'>8 · Storage &amp; files · 1,574 words · ~8 min read</div><article><h1 id="data-lakes-warehouses-and-lakehouse-formats">Data lakes, warehouses and lakehouse formats</h1>
 <h2 id="definition">Definition</h2>
 <p>A data lake stores raw data in open formats (Parquet, ORC, JSON, CSV) on cheap object storage, schema applied on read. A data warehouse stores modelled, structured data in proprietary columnar storage optimised for SQL analytics (Snowflake, BigQuery, Redshift). A lakehouse combines them: open table formats (Apache Iceberg, Delta Lake, Apache Hudi) add transactions, schema evolution, and time travel on top of lake files, so multiple engines (Spark, Trino, Flink, DuckDB) query the same tables with warehouse-like guarantees.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The lake's promise was "store everything cheaply, figure out structure later"; its failure mode was the data swamp — uncatalogued files nobody trusts. The warehouse's promise was governed, fast SQL; its cost was proprietary storage and loading pipelines. Lakehouse formats move the warehouse's table management (ACID, snapshots, partition pruning) into an open metadata layer over files you own, so storage stays cheap and engines become interchangeable.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Sources] --&gt; [Lake: raw files on object storage]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[Sources]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Lake: raw files on object storage]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Iceberg/Delta/Hudi table format</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Lakehouse tables] &lt;--SQL-- [Warehouse / query engines]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Sources] --&gt; [Lake: raw files on object storage]
                     |  Iceberg/Delta/Hudi table format
                     v
-              [Lakehouse tables] &lt;--SQL-- [Warehouse / query engines]</code></pre>
+              [Lakehouse tables] &lt;--SQL-- [Warehouse / query engines]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Parquet is the workhorse file format: columnar layout, dictionary/RLE encoding, predicate pushdown via min/max statistics per row group, so a query filtering on date reads only relevant column chunks. Iceberg adds a metadata tree: table metadata → snapshot → manifest list → manifests → data files, enabling atomic commits (swap the metadata pointer), partition evolution without rewriting data, hidden partitioning (partition by <code>day(ts)</code> while querying on <code>ts</code>), and time travel to prior snapshots. Delta Lake uses a transaction log (<code>_delta_log</code>) of JSON/Parquet actions with similar guarantees and <code>OPTIMIZE</code>/<code>VACUUM</code> maintenance. Hudi emphasises upserts and incremental processing with copy-on-write or merge-on-read. Small files are the universal performance killer: streaming writes create thousands of tiny Parquet files; compaction jobs merge them to target sizes (128–512 MB). Z-ordering/clustering co-locates rows by commonly filtered columns to improve data skipping.</p>
 <pre><code>scan cost ≈ files_touched x columns_read x bytes_per_column_after_pruning
 partition pruning + column pruning + statistics skipping multiply together</code></pre>
 <p>Catalogs (Hive Metastore, AWS Glue, Unity Catalog, Polaris) register tables and govern access; without a catalog and ownership, a lake decays into a swamp regardless of format.</p>
 <h2 id="worked-example">Worked example</h2>
-<p>Hypothetical: clickstream lands 2 TB/day as JSON. Stored raw for 90 days: 180 TB. Converted to Parquet with compression, roughly 8:1, about 22 TB — at a hypothetical $0.023/GB-month, $520/month versus $4,140. An Iceberg table partitioned by day and clustered by user_id: a query for one user's last 7 days prunes to 7 partitions, skips files via user_id statistics, reads 3 of 40 columns, and scans perhaps 200 MB instead of 1.7 TB. Streaming ingestion writes 1-minute micro-batches creating 1,440 small files/day; an hourly compaction merges them into ~500 MB files, keeping query planning fast. A bad pipeline writes corrupt rows at 03:00; time travel queries the 02:00 snapshot while the table is rolled back, something a plain file lake cannot do atomically.</p>
+<p>Hypothetical: clickstream lands 2 TB/day as JSON. Stored raw for 90 days: 180 TB. Converted to Parquet with compression, roughly 8:1, about 22 TB — at a hypothetical \(0.023/GB-month,\)520/month versus $4,140. An Iceberg table partitioned by day and clustered by user_id: a query for one user's last 7 days prunes to 7 partitions, skips files via user_id statistics, reads 3 of 40 columns, and scans perhaps 200 MB instead of 1.7 TB. Streaming ingestion writes 1-minute micro-batches creating 1,440 small files/day; an hourly compaction merges them into ~500 MB files, keeping query planning fast. A bad pipeline writes corrupt rows at 03:00; time travel queries the 02:00 snapshot while the table is rolled back, something a plain file lake cannot do atomically.</p>
 <p>Governance is where lakehouses earn or lose trust: table-level access control, row/column masking, audit logs of who queried what, and lineage from raw ingestion to dashboard. Open formats make it possible for several engines to bypass a single vendor's governance, so the catalog must be the enforcement point every engine respects; otherwise openness becomes an access-control hole.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Aspect</th><th>Data lake (files)</th><th>Warehouse</th><th>Lakehouse (Iceberg/Delta)</th></tr></thead><tbody>
@@ -572,8 +589,17 @@ partition pruning + column pruning + statistics skipping multiply together</code
 <p><strong>Q2: How does Iceberg make commits atomic on object storage?</strong> Writers create new data/manifest files, then atomically swap the table metadata pointer (compare-and-swap in the catalog); readers see old or new snapshot, never a mix.</p>
 <p><strong>Q3: Queries got slow as data grew. First checks?</strong> File sizes/counts, partition pruning actually happening, clustering on filter columns, statistics freshness.</p>
 <p><strong>Q4: Medallion (bronze/silver/gold) — what problem does it solve?</strong> Separates raw ingestion, cleaned/conformed data, and business aggregates so quality gates and reprocessing have clear boundaries.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Lakehouse performance is governed by how much data a query can avoid reading, and the three pruning layers multiply. If partition pruning keeps a fraction \(f_p\) of files, column pruning keeps \(f_c\) of bytes within files, and row-group statistics skip a fraction \(1 - f_s\) of the remainder, scanned bytes for table size \(S\) are</p>
+<div class="math-display">\[\text{scanned} = S \cdot f_p f_c f_s\]</div>
+<p>Each factor is engineered separately: partitioning by day gives \(f_p = 1/365\) for a one-day query on a year of data; selecting 4 of 60 columns gives \(f_c \approx 0.07\); clustering by the filter column makes min/max statistics tight so \(f_s\) can fall below 0.1. Combined, a query can touch \(10^{-5}\) of the table, which is why lakehouse SQL rivals warehouses on selective queries and why unselective full scans remain scan-bound on raw object-storage bandwidth. The metadata side has its own cost model: planning time grows with manifest entries, roughly \(O(F)\) in file count \(F\), so a table of 2 million small files spends minutes listing and opening manifests before reading a byte. Compaction targets file sizes where per-file overhead (a GET request, footer parse, task scheduling) is under about 1% of read time; with 100 MB/s per-stream reads and ~50 ms overhead, that means files above roughly 128 MB, hence the familiar 128–512 MB target.</p>
+<p>Hypothetical second example: a fraud-events table holds 40 TB of Parquet across 3 years, partitioned by day, clustered by account_id within each day. An investigator queries one account over 90 days, selecting 6 of 80 columns. Partition pruning keeps \(90/1095 \approx 8.2\%\) of files; column pruning keeps about 7.5% of bytes; account clustering means statistics skip most row groups, say \(f_s = 0.05\). Scanned data \(\approx 40\ \mathrm{TB} \times 0.082 \times 0.075 \times 0.05 \approx 12\) GB, a few seconds of scan. Remove clustering and \(f_s\) rises toward 1: the same query scans about 246 GB. Remove day partitioning too and it scans 3 TB. Sensitivity runs the other way for writes: streaming ingestion committing every minute creates 1,440 snapshots and small files per day, so manifest size and snapshot expiry become the operational cost, and an hourly compaction rewriting 60 files into one is not optional polish but the thing keeping planning time flat. If compaction falls a day behind, file count grows by ~1,400 and every query pays for it.</p>
+<p>Edge cases are mostly about correctness under concurrency and evolution. Two writers committing simultaneously to Iceberg resolve by optimistic concurrency: one retries against the new snapshot, and retry storms appear when many streaming writers share one table — partition writers by key or use separate tables with a union view. Schema evolution that renames a column is safe in Iceberg because fields carry IDs, but the same rename in a plain Parquet lake silently breaks readers matching by name. Time travel is bounded by snapshot retention: expiring snapshots to save storage also deletes the rollback window, and vacuum must not remove files still referenced by a snapshot a long-running query is reading. Row-level deletes via merge-on-read accumulate delete files; a table with heavy GDPR deletes can end up scanning delete files comparable in size to data files until compaction rewrites them.</p>
+<p>Decision rules: partition only on columns with cardinality in the hundreds-to-thousands range (day, region), never on user or account IDs. Compact when average file size falls below 64 MB or file count per partition exceeds a few thousand. Cluster or Z-order on the one or two columns appearing in selective filters. Keep snapshot retention at least as long as your bad-pipeline detection time, typically 7 days. Choose a warehouse instead when concurrent interactive SQL with strict latency SLAs dominates and multi-engine access is hypothetical; choose lakehouse when ML training, streaming ingestion, or storage cost at petabyte scale is real.</p>
+<h3 id="sources">Sources</h3>
 <ul>
+<li><a href="https://iceberg.apache.org/docs/latest/">Apache Iceberg documentation</a></li>
+<li><a href="https://parquet.apache.org/docs/">Apache Parquet documentation</a>## Cheat sheet</li>
 <li>Parquet columnar + statistics = column and predicate pruning.</li>
 <li>Iceberg/Delta/Hudi add ACID, snapshots, time travel over lake files.</li>
 <li>Compact small files to 128–512 MB; partition by low-cardinality time/region.</li>
@@ -582,7 +608,7 @@ partition pruning + column pruning + statistics skipping multiply together</code
 <li>Lakehouse is analytics, not OLTP point updates.</li>
 </ul></article><nav class='pager'><a href='0172-disaster-recovery-rpo-rto-and-pilot-light-warm-standby.html'>&larr; Disaster recovery: RPO/RTO and pilot-light/warm-standby</a><a class='next' href='0174-storage-cost-modelling.html'>Storage cost modelling &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

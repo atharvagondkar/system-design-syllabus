@@ -4,6 +4,9 @@
 <title>Collaborative editing: OT vs CRDT · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,15 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="collaborative-editing-ot-vs-crdt">Collaborative editing: OT vs CRDT</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 9 · Real-time &amp; geo &rsaquo; <span>Collaborative editing: OT vs CRDT</span></nav><div class='page-meta'>9 · Real-time &amp; geo · 1,614 words · ~8 min read</div><article><h1 id="collaborative-editing-ot-vs-crdt">Collaborative editing: OT vs CRDT</h1>
 <h2 id="definition">Definition</h2>
 <p>Collaborative editing lets multiple users edit one document concurrently with convergence: all replicas end with identical content regardless of operation arrival order. Operational Transformation (OT) transforms concurrent operations against each other so they apply correctly at each replica, typically coordinated by a central server. Conflict-free Replicated Data Types (CRDTs) design data structures whose operations commute by construction, converging without coordination, at the cost of metadata per element.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Two users insert text at the same position simultaneously. Naively applying both inserts in different orders on different screens gives different documents. OT fixes operations in flight: "insert at position 5" becomes "insert at position 6" after accounting for the other insert. CRDTs avoid positions entirely: every character gets a unique, orderable identity, and the document is the sorted set of characters — order of arrival cannot change the final sort.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[User A edits] --ops--&gt; [Server / peers] &lt;--ops-- [User B edits]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">[User A edits] --ops</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">[Server / peers] &lt;--ops-- [User B edits]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">OT: transform ops against concurrent ops</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">CRDT: merge states/ops, converge without central order</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[User A edits] --ops--&gt; [Server / peers] &lt;--ops-- [User B edits]
         OT: transform ops against concurrent ops
-        CRDT: merge states/ops, converge without central order</code></pre>
+        CRDT: merge states/ops, converge without central order</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>OT: each operation is defined against a document version; when concurrent operations meet, a transform function adjusts indices (insert/insert, insert/delete, delete/delete cases) satisfying convergence properties (TP1/TP2). Central-server OT (Google Docs model) serialises operations through the server, simplifying transforms to client-vs-server history. CRDT text types (RGA, Yjs's YATA, Automerge) assign each element a unique ID (site ID + counter) and a reference to its predecessor; the sequence is reconstructed by a deterministic traversal. Tombstones mark deletions until garbage collection is safe (all replicas have seen them).</p>
 <pre><code>OT:   op' = transform(op, concurrent_op)   # adjust positions
@@ -574,6 +591,18 @@ metadata: OT ~ operation history; CRDT ~ per-character IDs + tombstones</code></
 <p><strong>Q2: How does offline editing merge in each?</strong> CRDT: exchange operations/state, deterministic merge. OT: client transforms its queued operations against server operations since its base version.</p>
 <p><strong>Q3: Document metadata growth concerns?</strong> Tombstones and per-character IDs; compaction/GC when all replicas acknowledge, snapshots for loading.</p>
 <p><strong>Q4: How do cursors/presence work?</strong> Ephemeral awareness channel keyed by user, not part of document state; positions anchored to element IDs so they move correctly with edits.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Convergence guarantees differ in where the proof burden sits. OT requires transform functions satisfying TP1 — transforming two concurrent operations in either order yields the same document — and, in peer-to-peer settings, TP2 for transforming against already-transformed operations; violating either produces divergence that may appear only under specific interleavings. CRDTs shift the burden to the data type: if merge is commutative, associative, and idempotent, replicas converge regardless of delivery order or duplication, which is why state-based CRDTs can merge whole states while operation-based ones require causal delivery. The metadata cost for a document of \(n\) characters is quantifiable: a sequence CRDT storing an ID and predecessor reference per character might spend 16–32 bytes per character before compaction, so a 200,000-character document carries roughly 3–6 MB of structure for 200 KB of text, and run-length encoding of consecutive inserts from one site is what makes this practical rather than theoretical:</p>
+<div class="math-display">\[\text{metadata} \approx n_{\text{chars}} \times (\text{id} + \text{predecessor} + \text{tombstone flag}), \qquad \text{merge} = \text{commutative} \wedge \text{associative} \wedge \text{idempotent}\]</div>
+<p>Tombstone growth follows edit history, not document size: a document rewritten ten times retains references to every deleted character until garbage collection confirms all replicas have passed the deletion, so storage scales with total characters ever typed. OT's history has the symmetric problem — transforming a long-offline client's operations against server history costs work proportional to operations missed, so a client returning after a month of heavy editing faces a transform backlog that snapshots and version vectors exist to bound.</p>
+<p><strong>Second hypothetical example.</strong> Suppose a collaborative wiki has documents averaging 30,000 characters, 40 editors per document over its life, and 5,000 active documents. Naive per-character metadata at 24 bytes gives about 720 KB of CRDT structure per document, or 3.6 GB across the corpus before text and indexes; with run-length compaction bringing effective metadata to about 4 bytes per character for typed prose, that falls to roughly 120 KB per document and 600 MB total. Sensitivity check: if average document length doubles to 60,000 characters, uncompacted metadata doubles to 7.2 GB while compacted metadata also doubles but stays near 1.2 GB, so compaction quality, not document size, decides feasibility; if instead editor count per document doubles while length stays fixed, metadata grows less than linearly because inserts still run-length encode, but tombstone retention lengthens because garbage collection must wait for more replicas to acknowledge deletions, trading storage duration rather than peak size.</p>
+<p>Edge cases separate convergence from correctness. Two users concurrently moving the same paragraph in a tree-structured document can create cycles in naive CRDT tree implementations, a known hard problem that text algorithms do not solve. Formatting marks anchored to character ranges behave differently when text is inserted at mark boundaries — whether new text inherits bold is a product decision the algorithm must encode explicitly. Undo in a shared document must invert only the undoing user's operations, and redo after remote edits requires transforming the inverse operation, which libraries handle unevenly. Access revocation mid-session raises a fork problem: a revoked editor's offline operations, made while authorised, arrive after revocation and must be rejected without breaking convergence for everyone else. Finally, intention preservation can fail even when convergence holds, as when concurrent inserts interleave character-by-character into gibberish that every replica agrees on.</p>
+<p>Decision rules: if offline and peer-to-peer editing are core requirements, then choose a CRDT library, because convergence without a coordinator is its defining property. If a central server already authorises every operation and rich-text fidelity dominates, then OT or server-serialised operations are defensible, because the server collapses the transform problem to one history. If documents are long-lived with heavy deletion, then verify tombstone garbage collection and snapshot loading before committing, because storage grows with history, not content. If the data is structured records rather than prose, then evaluate map and set CRDTs per field, because text algorithms are the wrong tool for form-like data.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.yjs.dev/">Yjs documentation</a></li>
+<li><a href="https://automerge.org/docs/hello/">Automerge documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>OT transforms concurrent ops; central server simplifies; Google Docs model.</li>
@@ -584,7 +613,7 @@ metadata: OT ~ operation history; CRDT ~ per-character IDs + tombstones</code></
 <li>Convergence ≠ intention preservation; test merge semantics.</li>
 </ul></article><nav class='pager'><a href='0187-real-time-leaderboards-and-ranking.html'>&larr; Real-time leaderboards and ranking</a><a class='next' href='0189-geospatial-indexes-geohash-quadtree-s2-h3.html'>Geospatial indexes: geohash, quadtree, S2, H3 &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

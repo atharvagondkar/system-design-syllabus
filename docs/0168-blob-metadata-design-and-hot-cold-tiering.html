@@ -4,6 +4,9 @@
 <title>Blob metadata design and hot/cold tiering · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="blob-metadata-design-and-hot-cold-tiering">Blob metadata design and hot/cold tiering</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 8 · Storage &amp; files &rsaquo; <span>Blob metadata design and hot/cold tiering</span></nav><div class='page-meta'>8 · Storage &amp; files · 1,627 words · ~8 min read</div><article><h1 id="blob-metadata-design-and-hot-cold-tiering">Blob metadata design and hot/cold tiering</h1>
 <h2 id="definition">Definition</h2>
 <p>Blob systems split each large binary object (photo, video, backup) from its metadata record: owner, size, content type, checksum, storage location/tier, access timestamps, and state. Bytes live in object storage; metadata lives in a database designed for lookup by ID and queries by owner. Hot/cold tiering moves bytes between storage classes — hot (frequent access, higher $/GB), infrequent-access, archive (cheapest, retrieval in minutes to hours) — based on age and access patterns, via lifecycle policies.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The metadata row is the product: it answers "whose file, may they read it, where is it, is it ready" in milliseconds, while bytes are fetched only after those checks. Tiering exploits the empirical rule that access probability decays sharply with age: most photos are viewed in the first days, then almost never. Paying hot prices forever for bytes nobody reads is pure waste; paying archive retrieval latency for a viral video is a user-facing failure.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[Upload] --&gt; [Blob bytes: object storage]   [Metadata DB: owner/tier/state]
+<figure class="diagram"><svg viewBox="0 0 860 256" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">[Upload]</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">[Blob bytes: object storage] [Metadata DB:</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">owner/tier/state]</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">age + access policy</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="197" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="222" text-anchor="middle">[Hot</text>
+<line class="dg-arrow" x1="258" y1="217" x2="306" y2="217" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="197" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="222" text-anchor="middle">IA</text>
+<line class="dg-arrow" x1="554" y1="217" x2="602" y2="217" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="192" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="213" text-anchor="middle">Archive] [Lookup / lifecycle</text>
+<text class="dg-text" x="726" y="230" text-anchor="middle">rules]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[Upload] --&gt; [Blob bytes: object storage]   [Metadata DB: owner/tier/state]
                     |  age + access policy          |
                     v                               v
-             [Hot -&gt; IA -&gt; Archive]          [Lookup / lifecycle rules]</code></pre>
+             [Hot -&gt; IA -&gt; Archive]          [Lookup / lifecycle rules]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>A typical metadata schema: <code>blob_id</code> (primary key, random or snowflake), <code>owner_id</code> (indexed), <code>bucket/key</code>, <code>size_bytes</code>, <code>sha256</code>, <code>content_type</code>, <code>storage_class</code>, <code>state</code> (uploading/ready/deleted), <code>created_at</code>, <code>last_accessed_at</code>, <code>version</code>. Writes follow a state machine: create metadata in <code>uploading</code>, client uploads bytes to a staging key, server verifies size/checksum, flips to <code>ready</code> — readers only see <code>ready</code> blobs, so partial uploads are invisible. Deletion is two-phase: mark deleted (metadata), asynchronously delete bytes, so a crash cannot leave a visible record pointing at missing bytes. Tiering policies combine age and access:</p>
 <pre><code>if age &gt; 90d and accesses_30d == 0: -&gt; infrequent access
@@ -548,7 +573,7 @@ if age &gt; 365d and accesses_90d == 0: -&gt; archive (retrieval minutes-hours)
 minimum storage duration charges (e.g. 30/90/180 days) punish early moves/deletes</code></pre>
 <p>Access tracking must be sampled or aggregated — updating <code>last_accessed_at</code> on every read turns reads into writes and creates hot rows. S3 Intelligent-Tiering automates movement based on observed access for a small per-object monitoring fee, with archive tiers optional. Retrieval from archive (Glacier Flexible/Deep Archive) takes minutes to 12+ hours depending on tier and costs per GB retrieved, so tiering decisions need a break-even: savings per GB-month versus expected retrieval cost and latency penalty.</p>
 <h2 id="worked-example">Worked example</h2>
-<p>Hypothetical: 2 PB of user media. Access analysis: 85% of reads hit objects younger than 30 days; objects older than a year get 0.1% of reads but are 60% of bytes. Keeping everything hot at a hypothetical $0.023/GB-month costs about $47,000/month. Tiering objects in the 90-day–1-year band with no recent access (50% of bytes) to infrequent-access at $0.0125 and &gt;1 year untouched (35%) to archive at $0.004 gives roughly: 15% hot $7,050 + 50% IA $12,800 + 35% archive $2,870 ≈ $22,700/month, saving about half. A restore event touching 10 TB from archive at a hypothetical $0.02/GB retrieval costs $200 plus hours of latency — acceptable for the rare legal/compliance fetch, unacceptable if a product feature suddenly resurfaces old media, which is why resurfacing features should pre-warm tiers.</p>
+<p>Hypothetical: 2 PB of user media. Access analysis: 85% of reads hit objects younger than 30 days; objects older than a year get 0.1% of reads but are 60% of bytes. Keeping everything hot at a hypothetical $0.023/GB-month costs about $47,000/month. Tiering objects in the 90-day–1-year band with no recent access (50% of bytes) to infrequent-access at $0.0125 and &gt;1 year untouched (35%) to archive at $0.004 gives roughly: 15% hot \(7,050 + 50% IA\)12,800 + 35% archive \(2,870 ≈\)22,700/month, saving about half. A restore event touching 10 TB from archive at a hypothetical \(0.02/GB retrieval costs\)200 plus hours of latency — acceptable for the rare legal/compliance fetch, unacceptable if a product feature suddenly resurfaces old media, which is why resurfacing features should pre-warm tiers.</p>
 <p>Versioning and soft-delete windows interact with tiering: retained old versions and recently deleted blobs also occupy tiers and incur minimum-duration charges. Lifecycle rules should therefore cover current versions, non-current versions, and delete markers explicitly, expiring each on its own schedule, or the savings from tiering live data leak away through forgotten versions nobody can see in the product.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Tier</th><th>$/GB-month shape</th><th>Retrieval</th><th>Min duration</th><th>Fits</th></tr></thead><tbody>
@@ -572,6 +597,23 @@ minimum storage duration charges (e.g. 30/90/180 days) punish early moves/delete
 <p><strong>Q2: Design tiering for a photo service.</strong> Age + access-based lifecycle, pre-warm on resurfacing features (memories), sample access tracking, respect minimum durations.</p>
 <p><strong>Q3: Metadata DB is the bottleneck at 100k reads/sec. Levers?</strong> Cache hot metadata, shard by blob_id/owner, keep metadata rows small, serve bytes via CDN so metadata reads happen once per session.</p>
 <p><strong>Q4: How do you find orphaned bytes?</strong> Periodic reconciliation listing bucket keys against metadata, with grace periods for in-flight uploads.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="the-tiering-break-even-derived">The tiering break-even, derived</h3>
+<p>Tiering is an expected-value calculation per object. Keeping an object of size \(S\) GB in hot storage costs \(S \cdot p_h\) per month; moving it to a colder tier costs \(S \cdot p_c\) plus expected retrieval cost \(q \cdot S \cdot p_r\), where \(q\) is the probability of retrieval in a month and \(p_r\) the per-GB retrieval fee, plus any minimum-duration penalty if the object is deleted or moved again early.</p>
+<div class="math-display">\[\text{cold wins when} \quad q &lt; q^* = \frac{p_h - p_c}{p_r}\]</div>
+<p>Cold wins when \(q &lt; (p_h - p_c)/p_r\). With hypothetical \(p_h = 0.023\), \(p_c = 0.004\), and \(p_r = 0.02\) dollars, the threshold is \(q &lt; 0.95\) — archive wins unless retrieval is almost certain monthly, which is why aggressive tiering usually pays. But latency is not in that equation: if retrieval delay breaches a product SLO, the effective \(p_r\) includes churn or support cost and can exceed the storage saving by orders of magnitude.</p>
+<p>Metadata design has parallel arithmetic. A metadata row of 500 bytes for \(10^9\) blobs is 500 GB before indexes; secondary indexes by owner and by state can double or triple that. Lookup load concentrates on hot blobs, so caching metadata with short TTLs absorbs most reads, but the cache must respect state transitions — serving a cached ready state after deletion, or a stale tier after archival, produces errors users see.</p>
+<h3 id="second-worked-example-hypothetical">Second worked example (hypothetical)</h3>
+<p>Hypothetical: a legal-document platform holds 300 TB across 60 million documents averaging 5 MB, with strict retention and rare but urgent retrieval when litigation starts. Everything hot at $0.023/GB-month costs about $6,900/month. Analysis shows 70% of bytes untouched for over a year. Moving that 210 TB to archive at $0.004 and 20% to infrequent-access at $0.0125 leaves 10% hot: monthly cost becomes roughly $30{,}000 \times 0.023 + 60{,}000 \times 0.0125 + 210{,}000 \times 0.004 = 690 + 750 + 840 = $2{,}280$, saving about $4,600/month. The catch is a litigation hold event retrieving 5 TB from archive: retrieval fees near $100 are trivial, but a 12-hour restore against a 4-hour court deadline is not, so documents under active matters are pinned hot by a legal-hold flag in metadata that lifecycle rules must respect — tiering policy reads metadata, not just age. Sensitivity: if retrieval probability for year-old documents rises from 0.1% to 5% monthly because of a regulatory audit, expected retrieval fees stay small but restore-queue contention and deadline risk dominate, and the correct response is pre-warming the audited subset to infrequent-access, whose millisecond retrieval removes the deadline risk for a modest premium.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Lifecycle rules act asynchronously and eventually; an object marked for archival may still be hot when a user reads it, and billing follows actual tier, so cost forecasts lag policy changes by days. Minimum billable sizes punish archiving tiny objects: a 10 KB object billed as 128 KB in archive can cost more than hot storage of its true size. Versioning multiplies everything — non-current versions tier and bill independently, and a bucket with versioning and no non-current expiration quietly accumulates the entire history at whatever tier rules dictate. Metadata/object divergence is the systemic risk: bytes deleted but metadata ready yields user-facing errors, metadata deleted but bytes present yields silent billing, and only periodic reconciliation listing keys against metadata, with grace periods for in-flight uploads, bounds both. Finally, tiering by age alone archives the one old object a product feature is about to resurface, so launches that resurface old content must pre-warm.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Tier by measured retrieval probability against the break-even \(q^* = (p_h - p_c)/p_r\), adjusted upward for latency-sensitive classes. Never archive objects below the minimum billable size individually; pack or keep them in infrequent-access. Pin legally held or deadline-bound objects out of lifecycle rules via metadata flags. Sample access tracking at 1% or aggregate counters rather than writing per read. Reconcile metadata against bucket listings weekly, and expire non-current versions and restored copies explicitly.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html">Amazon S3 documentation</a></li>
+<li><a href="https://cloud.google.com/storage/docs">Google Cloud Storage documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Metadata row = identity, ownership, state, location, tier; bytes in object storage.</li>
@@ -582,7 +624,7 @@ minimum storage duration charges (e.g. 30/90/180 days) punish early moves/delete
 <li>Reconcile bucket vs metadata to catch orphans.</li>
 </ul></article><nav class='pager'><a href='0167-erasure-coding-vs-replication.html'>&larr; Erasure coding vs replication</a><a class='next' href='0169-large-file-upload-download-design.html'>Large file upload/download design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#the-tiering-break-even-derived'>The tiering break-even, derived</a><a class='toc-3' href='#second-worked-example-hypothetical'>Second worked example (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

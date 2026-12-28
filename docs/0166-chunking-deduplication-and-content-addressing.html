@@ -4,6 +4,9 @@
 <title>Chunking, deduplication and content addressing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,39 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="chunking-deduplication-and-content-addressing">Chunking, deduplication and content addressing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 8 · Storage &amp; files &rsaquo; <span>Chunking, deduplication and content addressing</span></nav><div class='page-meta'>8 · Storage &amp; files · 1,659 words · ~8 min read</div><article><h1 id="chunking-deduplication-and-content-addressing">Chunking, deduplication and content addressing</h1>
 <h2 id="definition">Definition</h2>
 <p>Chunking splits data into pieces; content addressing names each piece by a hash of its content (for example SHA-256), so identical chunks have identical names wherever they occur. Deduplication stores each unique chunk once and represents files as lists of chunk hashes. Content-defined chunking (CDC) chooses boundaries based on the data itself (rolling hash), so inserting bytes shifts only nearby chunks instead of every subsequent fixed-size chunk.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Syncing a 1 GB virtual-machine image after a 1 MB change should not re-upload 1 GB. If the file is a list of hashed chunks, the client asks which chunk hashes the server lacks and sends only those. Content addressing gives this for free: the name proves the content, duplicates are detected by name equality, and integrity verification is recomputing the hash.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>[File] --&gt; [CDC chunker] --&gt; [chunk hashes] --&gt; [Index: hash -&gt; stored?]
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="75" y="38" text-anchor="middle">[File]</text>
+<line class="dg-arrow" x1="140" y1="34" x2="188" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="192" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="252" y="38" text-anchor="middle">[CDC chunker]</text>
+<line class="dg-arrow" x1="317" y1="34" x2="365" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="369" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">[chunk hashes]</text>
+<line class="dg-arrow" x1="495" y1="34" x2="543" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="547" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="608" y="38" text-anchor="middle">[Index: hash</text>
+<line class="dg-arrow" x1="672" y1="34" x2="720" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="724" y="14" width="122" height="40" rx="10"/>
+<text class="dg-text" x="785" y="38" text-anchor="middle">stored?]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">missing only</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">[Chunk store (deduped)]</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>[File] --&gt; [CDC chunker] --&gt; [chunk hashes] --&gt; [Index: hash -&gt; stored?]
                                                       | missing only
                                                       v
-                                              [Chunk store (deduped)]</code></pre>
+                                              [Chunk store (deduped)]</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Fixed-size chunking (say 4 MB blocks) is simple but fragile: inserting 1 byte at the front shifts every boundary, changing every hash. Content-defined chunking uses a rolling hash (Rabin fingerprint) over a sliding window; a boundary is declared when the hash matches a pattern, e.g. low 20 bits zero, giving average chunk size ~1 MB with min/max clamps:</p>
 <pre><code>boundary if (rolling_hash &amp; mask) == 0    # mask bits -&gt; avg chunk 2^bits bytes
@@ -571,6 +597,23 @@ file = [chunk_id_1, chunk_id_2, ...] + metadata</code></pre>
 <p><strong>Q2: Why content-defined over fixed chunking for backups?</strong> Insertions/deletions shift fixed boundaries and destroy dedupe; CDC boundaries resynchronise within a chunk or two.</p>
 <p><strong>Q3: How do you pick average chunk size?</strong> Balance dedupe ratio against index size and request count; ~256 KB–1 MB suits backups, larger for VM images, smaller for source code.</p>
 <p><strong>Q4: Dedupe with end-to-end encryption?</strong> Per-user keys kill cross-user dedupe (privacy win). Convergent encryption restores it but leaks file equality and enables confirmation attacks.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="chunk-size-distribution-and-the-dedupe-metadata-frontier">Chunk-size distribution and the dedupe/metadata frontier</h3>
+<p>Content-defined chunking declares a boundary when a rolling hash over a window of \(w\) bytes matches a mask of \(b\) bits, so chunk sizes follow a geometric distribution with mean near \(2^b\) bytes — but the distribution is wide: about 37% of chunks exceed the mean, and without min/max clamps the tail produces both tiny chunks that waste index entries and huge chunks that dedupe poorly. Clamping to \([2^{b-2}, 2^{b+2}]\) is typical.</p>
+<div class="math-display">\[\text{index bytes} = \frac{eD}{\bar{C}}, \qquad \text{overhead fraction} = \frac{e}{\bar{C}}\]</div>
+<p>The index cost derivation is unforgiving: for data \(D\) and mean chunk \(\bar{C}\), entries number \(D/\bar{C}\), and at \(e\) bytes per entry the index is \(eD/\bar{C}\), i.e. an overhead fraction \(e/\bar{C}\). With \(e \approx 100\) bytes, 64 KB chunks cost 0.15% overhead in index bytes but \(16\) million lookups per terabyte during backup, while 4 MB chunks cost almost nothing in index yet miss dedupe whenever edits are smaller than the chunk. The optimum sits where marginal dedupe saving equals marginal index and request cost, which empirically lands at 256 KB–1 MB for documents and backups, larger for VM images whose internal alignment already repeats at block granularity.</p>
+<p>Shift resilience can be quantified: after a 1-byte insertion, CDC boundaries resynchronise once the rolling window contains only post-insertion bytes and a boundary pattern recurs, expected within about one mean chunk. Fixed chunking never resynchronises.</p>
+<h3 id="second-worked-example-hypothetical">Second worked example (hypothetical)</h3>
+<p>Hypothetical: a game studio versions 2 TB of build artifacts weekly, where each build changes about 3% of bytes, mostly in large texture files with small edits scattered inside. Whole-file storage of 52 weekly builds is 104 TB. With CDC at 1 MB mean chunks, the first build stores 2 TB; each subsequent build adds roughly the changed chunks — if edits touch 3% of bytes but invalidate about 5% of chunks, each build adds about 100 GB, so a year totals near \(2 + 51 \times 0.1 \approx 7.1\) TB, a 15× saving. Sensitivity to chunk size: at 256 KB mean, changed-chunk fraction falls toward 3.5%, annual total near 5.6 TB, but chunk count quadruples to about 8 million per build manifest set and index lookups during ingest quadruple; at 4 MB mean, invalidation rises toward 9% and the year costs about 11 TB. If the studio instead stored builds as fixed 4 MB blocks, a single inserted byte early in a 10 GB texture archive would invalidate every following block and that week's increment could exceed 500 GB. The chosen design uses 512 KB CDC, packs chunks into 256 MB pack files, and compacts packs whose dead fraction exceeds 50%, accepting rewrite cost only where reclamation is large.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Hash choice is a security decision: SHA-1 collisions are practical, so content addressing for adversarial inputs needs SHA-256 or BLAKE3, and systems that truncated hashes for index size must handle the birthday bound — \(2^{64}\) chunks is unreachable, but a 64-bit truncated hash collides near \(2^{32}\) chunks, which large backup systems genuinely approach. Garbage collection races are the classic data-loss path: a chunk uploaded but not yet referenced by a committed manifest looks dead to a mark-and-sweep collector, so grace periods longer than maximum upload duration, or refcounts updated transactionally with manifest commit, are mandatory. Dedupe across tenants leaks existence: instant upload completion reveals that someone else stores the same file, a confirmation attack that per-tenant encryption or dedupe domains mitigate. Manifests are the single point of catastrophic loss — chunks without manifests are noise — so manifests get stronger durability and versioning than chunk data.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<p>Pick mean chunk size so index overhead stays under about 1% of stored bytes while edits of interest span at least a few chunks. Use CDC whenever insertions or deletions occur inside files; fixed chunking only for naturally aligned block data. Cap delta-chain depth (Git-style, around 50) to bound reconstruction. Set GC grace periods above worst-case upload-plus-commit time. Never dedupe across trust boundaries without pricing the existence leak, and store manifests with replication or versioning beyond chunk durability.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://git-scm.com/book/en/v2/Git-Internals-Git-Objects">Git internals: Git objects</a></li>
+<li><a href="https://docs.ipfs.tech/">IPFS documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Chunk ID = hash of content; identical chunks deduplicate by name.</li>
@@ -581,7 +624,7 @@ file = [chunk_id_1, chunk_id_2, ...] + metadata</code></pre>
 <li>Encryption per user prevents cross-user dedupe; convergent encryption leaks equality.</li>
 </ul></article><nav class='pager'><a href='0165-object-storage-internals-metadata-multipart-upload.html'>&larr; Object storage internals: metadata, multipart upload</a><a class='next' href='0167-erasure-coding-vs-replication.html'>Erasure coding vs replication &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#chunk-size-distribution-and-the-dedupe-metadata-frontier'>Chunk-size distribution and the dedupe/metadata frontier</a><a class='toc-3' href='#second-worked-example-hypothetical'>Second worked example (hypothetical)</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

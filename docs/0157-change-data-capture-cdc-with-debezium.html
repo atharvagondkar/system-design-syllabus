@@ -4,6 +4,9 @@
 <title>Change data capture (CDC) with Debezium · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,36 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="change-data-capture-cdc-with-debezium">Change data capture (CDC) with Debezium</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 7 · Async &amp; streaming &rsaquo; <span>Change data capture (CDC) with Debezium</span></nav><div class='page-meta'>7 · Async &amp; streaming · 1,738 words · ~9 min read</div><article><h1 id="change-data-capture-cdc-with-debezium">Change data capture (CDC) with Debezium</h1>
 <h2 id="definition">Definition</h2>
 <p>Change data capture streams row-level inserts, updates, and deletes from a database's transaction log into an event system, so downstream consumers learn about changes without polling or dual-writing from application code. Debezium is the common open-source implementation: connectors read PostgreSQL's logical replication slot (WAL), MySQL's binlog, or MongoDB change streams, and publish change events, usually to Kafka, each carrying before/after row images, operation type, and source position (LSN or binlog offset).</p>
 <h2 id="intuition">Intuition</h2>
 <p>The database already writes an ordered journal of every change for its own recovery. CDC taps that journal instead of asking applications to announce changes twice — once to the database, once to Kafka — where a crash between the two writes leaves them disagreeing. The log is the single source of truth, so the event stream inherits the database's commit order and atomicity.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>DB WAL/binlog --&gt; Debezium connector --&gt; Kafka topic (change events)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">DB WAL/binlog</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Debezium connector</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Kafka topic (change events)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">snapshot first, then stream from LSN; op: c/u/d/r per row change</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Consumers: search index, cache invalidation, warehouse, outbox relay</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Watch: replication slot retains WAL if connector stalls (disk fills).</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>DB WAL/binlog --&gt; Debezium connector --&gt; Kafka topic (change events)
   snapshot first, then stream from LSN; op: c/u/d/r per row change
 Consumers: search index, cache invalidation, warehouse, outbox relay
-Watch: replication slot retains WAL if connector stalls (disk fills).</code></pre>
+Watch: replication slot retains WAL if connector stalls (disk fills).</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>For PostgreSQL, Debezium uses logical decoding (<code>wal_level=logical</code>) with a replication slot that retains WAL until the connector acknowledges it. An initial snapshot copies existing tables (with a consistent snapshot isolation level), then streaming takes over from the snapshot's LSN so no change is missed or duplicated beyond at-least-once redelivery. Each event looks like:</p>
 <pre><code>{ "op": "u", "before": {...}, "after": {...},
@@ -571,6 +594,18 @@ Watch: replication slot retains WAL if connector stalls (disk fills).</code></pr
 <p><strong>Q2: How do you bootstrap a new consumer needing full state plus changes?</strong> Snapshot-then-stream: Debezium's initial snapshot reads existing rows, then continues from the snapshot LSN; or the consumer reads a compacted topic / table dump and then applies the change stream from a known position.</p>
 <p><strong>Q3: What is the biggest operational risk?</strong> Slot WAL retention during connector downtime. Monitor lag bytes, alert early, and decide in advance when to drop the slot and re-snapshot.</p>
 <p><strong>Q4: CDC events vs domain events — which to publish?</strong> CDC for internal replication, indexing, and cache invalidation; curated domain events (often via outbox) for cross-team contracts.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>CDC correctness derives from the transaction log's position arithmetic. Every committed change has a log sequence number (LSN in PostgreSQL, binlog position in MySQL); the connector's acknowledged position \(A\) and the database's current write position \(W\) define slot lag in bytes, \(W - A\), which is exactly the WAL the primary must retain. Retained WAL is therefore an integral: if the connector stalls while the database writes WAL at rate \(r(t)\), retained bytes grow as \(\int r\,dt\) with no bound except disk. This is the quantitative form of the classic CDC outage — it is not that lag is "high", it is that retention converts connector downtime into primary-disk consumption at the full database write rate, including writes to tables nobody is capturing.</p>
+<div class="math-display">\[\text{retained WAL} = W - A = \int_{t_{\text{stall}}}^{t} r(\tau)\,d\tau, \qquad T_{\text{disk full}} = \frac{\text{free disk}}{r_{\text{WAL}}}, \qquad \text{event rate} = \text{row changes/sec} \times \text{avg event bytes}\]</div>
+<p>Snapshot-then-stream has its own derivation. The snapshot must correspond to a single log position \(L_0\): rows read reflect all transactions committed before \(L_0\), and streaming then applies every change after \(L_0\). If the snapshot reads tables at different effective positions (a naive <code>SELECT</code> per table without a shared snapshot), a row updated mid-snapshot can be missed or double-applied, and the downstream copy diverges in ways no later event repairs. Debezium's incremental snapshot mechanism exists precisely to make re-snapshotting a single table safe against the live stream by interleaving snapshot chunks with stream events and deduplicating by primary key and position. Large transactions add burst arithmetic: a transaction touching \(N\) rows emits nothing until commit, then \(N\) events at once, so downstream must absorb bursts sized by the largest transaction, not the average rate.</p>
+<p><strong>Second worked example (hypothetical).</strong> A hypothetical inventory database on PostgreSQL writes WAL at 25 MB/sec at peak; free disk on the primary is 600 GB. If the Debezium connector dies unnoticed on a Friday evening, retained WAL grows by 90 GB/hour and the disk fills in under 7 hours — the alert threshold must therefore be in bytes and time-to-full, not "connector down" alone: paging at retained WAL above 50 GB (about 33 minutes of stall) leaves time to restart or drop the slot. Sensitivity: capturing only 3 of 200 tables does not reduce retained WAL at all, because the slot pins the whole log; but it does reduce Kafka load — if captured tables change 4,000 rows/sec at 800 bytes per event, the topic carries 3.2 MB/sec, while a nightly batch job updating 2 million inventory rows in one transaction produces a 1.6 GB burst at commit that a search indexer consuming 20,000 events/sec needs 100 seconds to absorb, during which its lag spikes but no data is lost. If the slot is dropped to save the disk, recovery requires a fresh snapshot: at a throttled 50,000 rows/sec, a 300-million-row table takes 100 minutes to re-snapshot, which is the real cost being weighed against disk exhaustion.</p>
+<p>Edge cases concentrate on deletes, DDL and identity. With default <code>REPLICA IDENTITY</code>, update and delete events carry only the primary key in the before image, so a consumer maintaining a secondary index keyed by, say, email cannot remove the old entry; <code>REPLICA IDENTITY FULL</code> fixes this at the cost of larger WAL for every update. DDL during streaming — adding a column, changing a type — changes event shape mid-topic, so consumers need schema evolution handling identical to any event stream. Sequences and generated columns can produce values the application never saw, surprising consumers that treat CDC as domain events. Multi-table transactions preserve atomicity in the log but not across Kafka topics: a consumer reading two topics can observe half a transaction, so cross-table invariants need either a single topic, transactional consumption, or tolerance for transient inconsistency. Finally, heartbeat events matter on quiet databases: without periodic position advancement, an idle slot still pins WAL generated by other activity.</p>
+<p>Decision rules: alert on slot lag bytes with thresholds derived from time-to-disk-full (page when projected full is under 4 hours; warn under 24), and pre-authorise dropping the slot at a hard byte cap rather than debating during an incident. Throttle initial snapshots (rows/sec and I/O) and schedule them off-peak; verify snapshot consistency mode rather than assuming it. Set <code>REPLICA IDENTITY FULL</code> only on tables whose consumers need before-images, since it inflates WAL everywhere it is set. Make every sink idempotent by primary key with delete handling, size consumers for largest-transaction bursts (at least 10× average rate headroom or explicit lag tolerance), and publish curated outbox events — not raw table CDC — at team boundaries.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://debezium.io/documentation/">Debezium documentation</a></li>
+<li><a href="https://www.postgresql.org/docs/current/logical-replication.html">PostgreSQL logical replication documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Debezium reads WAL/binlog/change streams; events carry op (c/u/d/r), before/after, LSN.</li>
@@ -581,7 +616,7 @@ Watch: replication slot retains WAL if connector stalls (disk fills).</code></pr
 <li>Outbox + CDC = atomic domain-event publishing without 2PC.</li>
 </ul></article><nav class='pager'><a href='0156-stateful-stream-processing-and-exactly-once-state.html'>&larr; Stateful stream processing and exactly-once state</a><a class='next' href='0158-event-sourcing-event-store-projections-snapshots.html'>Event sourcing: event store, projections, snapshots &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
