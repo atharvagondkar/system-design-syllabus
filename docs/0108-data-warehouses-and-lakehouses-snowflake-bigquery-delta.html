@@ -4,6 +4,9 @@
 <title>Data warehouses and lakehouses (Snowflake/BigQuery/Delta) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="data-warehouses-and-lakehouses-snowflake-bigquery-delta">Data warehouses and lakehouses (Snowflake/BigQuery/Delta)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Data warehouses and lakehouses (Snowflake/BigQuery/Delta)</span></nav><div class='page-meta'>5 · Databases · 1,694 words · ~8 min read</div><article><h1 id="data-warehouses-and-lakehouses-snowflake-bigquery-delta">Data warehouses and lakehouses (Snowflake/BigQuery/Delta)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A data warehouse is a central analytical database — Snowflake, BigQuery, Redshift — storing structured data from many sources in columnar form, optimised for large SQL analytics with separated storage and compute. A lakehouse combines warehouse capabilities (ACID transactions, schema enforcement, time travel) with data-lake economics (open formats like Delta Lake, Apache Iceberg, Hudi on object storage), so the same data serves SQL analytics, ML, and streaming without copies. Both exist because analytical workloads need scale, concurrency, and governance that transactional databases and raw file dumps cannot provide.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A data lake without table formats is a warehouse yard of unlabelled pallets: cheap to dump files, miserable to query reliably — no transactions, schema drift, partial writes visible to readers. A traditional warehouse is a managed building: organised, transactional, queryable, but proprietary storage and compute pricing. The lakehouse puts warehouse discipline on lake storage: a transaction log over Parquet files in object storage records exactly which files constitute the table at each version, giving ACID commits, schema evolution, and time travel, while any engine (Spark, Trino, DuckDB, warehouse external tables) can read the same open format.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Sources --ETL/CDC--&gt; Object storage (columnar files)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Sources --ETL/CDC</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Object storage (columnar files)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">table format (Delta/Iceberg: ACID, schema)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Compute (Snowflake WH / BigQuery slots) scales separately from storage</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Warehouse: managed SQL analytics. Lakehouse: open files + table layer.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Sources --ETL/CDC--&gt; Object storage (columnar files)
                        + table format (Delta/Iceberg: ACID, schema)
 Compute (Snowflake WH / BigQuery slots) scales separately from storage
-Warehouse: managed SQL analytics. Lakehouse: open files + table layer.</code></pre>
+Warehouse: managed SQL analytics. Lakehouse: open files + table layer.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Separation of storage and compute.</strong> Data lives in object storage (S3/GCS) as columnar files; compute clusters spin up per query/workload and scale independently. Snowflake virtual warehouses, BigQuery slots: concurrency and cost are managed by allocating compute, not by buying bigger storage nodes. Caching layers (local SSD, result cache) hide object-storage latency for hot data.</p>
 <p><strong>Table formats.</strong> Delta Lake/Iceberg/Hudi add a metadata/transaction log over Parquet/ORC files: atomic commits (append log entry pointing to new files), snapshot isolation for readers, schema enforcement/evolution, partition evolution (Iceberg), time travel to prior versions, and maintenance operations (compaction of small files, vacuum of old versions). This is the layer that makes object storage behave like a database table.</p>
@@ -578,6 +598,21 @@ time travel: read log as of version/timestamp T</code></pre>
 <p><strong>Q: Why partition and cluster?</strong> A: Pruning: queries skip files/row groups outside filter ranges, cutting scanned bytes and compute cost by orders of magnitude.</p>
 <p><strong>Q: Separation of storage/compute benefits?</strong> A: Scale each independently, isolate workloads on separate compute, suspend idle compute, share one storage copy across teams.</p>
 <p><strong>Q: Ingestion freshness options?</strong> A: Batch ELT (hours), micro-batch/streaming (seconds–minutes) at higher cost/complexity; choose per table's decision latency need.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-pruning-file-size-and-the-commit-log">Mechanism: pruning, file size, and the commit log</h3>
+<p>Query cost in a lakehouse/warehouse is dominated by bytes scanned after pruning, which factorises as total bytes \(\times\) partition-pruning fraction \(\times\) column-pruning fraction \(\times\) row-group skip fraction. Each factor is earned by layout: date partitioning might keep \(1/365\) of files for a one-day query, projecting 3 of 40 columns keeps under \(1/10\) of the rest, and clustering lets min/max statistics skip most remaining row groups. File size mediates the other side: object-storage requests and metadata parsing cost roughly constant per file, so scanning 100,000 tiny files spends more time listing and opening than reading; files of roughly 100 MB–1 GB amortise that overhead while still allowing parallelism. ACID comes from the transaction log: writers create new immutable Parquet files, then atomically append a log entry (Delta) or swap a metadata pointer (Iceberg) naming the new file set, so readers see either the old snapshot or the new one, never a mixture — optimistic concurrency means conflicting writers retry against the newer snapshot.</p>
+<div class="math-display">\[\text{bytes scanned}\approx B_{\text{total}}\times f_{\text{partition}}\times f_{\text{columns}}\times f_{\text{row-groups}},\qquad \text{overhead}\propto \frac{\text{bytes}}{\text{file size}}\]</div>
+<h3 id="second-worked-example-hypothetical-streaming-ingest-cost-sensitivity">Second worked example (hypothetical): streaming-ingest cost sensitivity</h3>
+<p>Hypothetical: an ad-tech platform streams 2 TB/day of click events into an Iceberg table partitioned by day, queried by dashboards over rolling 28 days. With daily batch compaction into ~256 MB files, a day holds about 8,000 files and a 28-day query opens a pruned subset after column/row-group skipping. If instead streaming writes land every minute uncompacted, each day accumulates \(1{,}440\) write batches producing perhaps 50,000 small files averaging 40 MB down to a few MB; metadata grows, planning time stretches from seconds to minutes, and every dashboard pays it. Sensitivity to partition granularity: partitioning by hour instead of day multiplies partition count \(24\times\) and helps only queries filtering sub-day ranges, while hurting the common 28-day scan with more files to enumerate; partitioning by day plus clustering on campaign_id serves both. Cost sensitivity is equally sharp under per-byte-scanned pricing: a dashboard refreshing every 5 minutes that scans 500 GB unpruned costs \(288\times\) its single-run price daily, whereas pruning to 5 GB makes refresh cadence nearly irrelevant. The economic lever is layout and caching, not compute size.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Concurrent writers to the same partition cause optimistic-concurrency retries; high-frequency small upserts (CDC merges every few seconds) can livelock against compaction jobs unless write patterns are separated by partition or queued. Time travel retains superseded files, so storage grows with update churn until vacuum/expire-snapshots runs — a table updated 10% daily can carry multiples of its live size. Schema evolution is safe for adding nullable columns but renaming/retyping breaks readers that bind by name versus position differently across engines. Partitioning by a high-cardinality key (user_id) creates millions of tiny partitions and destroys both pruning and metadata performance. Finally, engines differ in statistics quality: a layout pruned well by one engine's zone maps may scan fully in another that ignores file-level stats.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Partition by day (or month for small tables) as the default; add a second partition dimension only if it is filtered in most queries and keeps files above ~100 MB. Compact streaming tables so median file size sits in the 100 MB–1 GB band, and expire snapshots on a stated retention (for example 7–30 days) balancing rollback needs against storage. If a repeated dashboard scans more than roughly 100 GB per refresh, materialise an aggregate table instead of buying compute. Use merge/upsert frequency matched to decision latency: minute-level CDC only where dashboards or models act on it. Keep raw/bronze immutable and rebuildable so silver/gold logic bugs are replayable.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.snowflake.com/">Snowflake documentation</a></li>
+<li><a href="https://iceberg.apache.org/">Apache Iceberg</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Warehouse = governed columnar analytics, storage/compute separated.</li>
@@ -586,7 +621,7 @@ time travel: read log as of version/timestamp T</code></pre>
 <li>Medallion layers, compaction, vacuum, and governance are the operating discipline.</li>
 </ul></article><nav class='pager'><a href='0107-oltp-vs-olap-and-columnar-storage.html'>&larr; OLTP vs OLAP and columnar storage</a><a class='next' href='0109-in-memory-databases-and-durability-trade-offs.html'>In-memory databases and durability trade-offs &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-pruning-file-size-and-the-commit-log'>Mechanism: pruning, file size, and the commit log</a><a class='toc-3' href='#second-worked-example-hypothetical-streaming-ingest-cost-sensitivity'>Second worked example (hypothetical): streaming-ingest cost sensitivity</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

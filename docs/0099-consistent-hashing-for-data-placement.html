@@ -4,6 +4,9 @@
 <title>Consistent hashing for data placement · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="consistent-hashing-for-data-placement">Consistent hashing for data placement</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Consistent hashing for data placement</span></nav><div class='page-meta'>5 · Databases · 1,945 words · ~10 min read</div><article><h1 id="consistent-hashing-for-data-placement">Consistent hashing for data placement</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Consistent hashing maps both nodes and keys onto a hash ring (a circular keyspace, e.g. 0 to 2^128), assigning each key to the first node encountered clockwise from the key's position. Its defining property: when a node joins or leaves, only keys in the affected arcs move — roughly 1/N of the keyspace — instead of nearly all keys remapping as with hash-modulo-N. With virtual nodes (each physical node owning many ring positions) and replication to the next distinct nodes clockwise, it is the data-placement backbone of Dynamo-style stores (Cassandra, Riak, DynamoDB's original design) and of distributed caches.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Modulo hashing is numbering seats and reassigning everyone when a chair is added: almost every key's <code>hash mod N</code> changes, so caches empty and data stampedes to new homes. Consistent hashing is a round table where each person owns the arc of table in front of them; when someone sits down, only neighbours shuffle their plates to make room, and when someone leaves, their arc passes to the next person. Everyone else's place is untouched. Virtual nodes fix the unfairness of one big arc per person: each person sits in many small spots around the table, so arcs average out and a departure spreads its load across many successors instead of dumping it on one neighbour.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Hash ring: nodes + keys on circle; key -&gt; next node clockwise
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Hash ring: nodes + keys on circle; key</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">next node clockwise</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Add node: takes arcs from neighbours only (~1/N keys move)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Vnodes: many tokens per node smooth load (Cassandra default now 16,</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">legacy 256); replicas = next distinct nodes clockwise</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Hash ring: nodes + keys on circle; key -&gt; next node clockwise
   Add node: takes arcs from neighbours only (~1/N keys move)
   Vnodes: many tokens per node smooth load (Cassandra default now 16,
-  legacy 256); replicas = next distinct nodes clockwise</code></pre>
+  legacy 256); replicas = next distinct nodes clockwise</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Ring mechanics.</strong> Hash node identifiers and keys with the same function (MD5/SHA/murmur in various systems) into the ring space. Key ownership: walk clockwise from hash(key) to the first node token; that node is primary. Replication factor RF: the next RF−1 distinct physical nodes clockwise hold replicas, giving a preference list per key. Reads/writes contact quorums of that list. Because ownership is determined by position, any node/client with the ring membership can route a key without a central directory.</p>
 <p><strong>Virtual nodes (vnodes).</strong> Each physical node claims many tokens (legacy Cassandra used 256 tokens/node; current Cassandra defaults to <code>num_tokens: 16</code> plus token allocation — <a href="https://cassandra.apache.org/doc/4.0/cassandra/configuration/cass_yaml_file.html">Cassandra configuration docs</a>). Benefits: load balance by law of large numbers (arc sizes average out), heterogeneous node capacities via token counts, and failure load spreading — a dead node's arcs pass to many different successors. Costs: more metadata, and repair/streaming complexity when nodes join (data streams from many sources).</p>
@@ -578,6 +598,17 @@ vs hash mod N: ~ (N-1)/N of keys remap on any membership change</code></pre>
 <p><strong>Q: How does replication work on the ring?</strong> A: A key's preference list is the next RF distinct physical nodes clockwise; quorums of that list serve reads/writes.</p>
 <p><strong>Q: Does consistent hashing fix hot keys?</strong> A: No — it balances keyspace ownership, not per-key traffic; hot keys need caching, salting, or bounded-load spillover.</p>
 <p><strong>Q: Consistent hashing vs virtual buckets?</strong> A: Both bound movement; buckets use a fixed partition count with an explicit assignment map, the ring derives ownership from token positions and membership.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Consistent hashing's guarantees come from order statistics on the ring. Place \(N\) nodes with one token each uniformly on a unit circle; the arc lengths follow a Dirichlet distribution, each arc having mean \(1/N\) and standard deviation about \(1/N\) — that is, a coefficient of variation near 1, so the largest arc is typically several times the mean and load is badly unbalanced with single tokens. Virtual nodes fix this by averaging: with \(v\) tokens per node, a node's total share is the sum of \(v\) arcs, its relative standard deviation falls roughly as \(1/\sqrt{v}\), so \(v = 100\) brings imbalance to about 10% and \(v = 256\) to about 6%, at the cost of more ring metadata and more streaming sources on join. Movement on membership change is equally derivable: a joining node claims arcs totalling expected fraction \(1/(N+1)\) of the ring, taken from many existing nodes when vnodes are used, versus modulo hashing where a key keeps its node only if \(\text{hash} \bmod N = \text{hash} \bmod (N+1)\), which happens for roughly \(1/(N+1)\) of keys — so about \(N/(N+1)\) move. With replication factor \(RF\) each node stores about \(RF/N\) of the dataset; failure shifts arcs to successors already holding replicas, concentrating write load until streaming completes.</p>
+<div class="math-display">\[\text{share CV} \approx \frac{1}{\sqrt{v}}, \qquad \text{keys moved on join} \approx \frac{1}{N+1}, \qquad \text{storage per node} \approx \frac{RF}{N} \times D\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Consider a distributed rate-limiter store, unlike the session cache above: 12 nodes, \(RF = 3\), 600 GB of counter data, each node holding about \(3/12 \times 600 = 150\) GB. The cluster must grow to 16 nodes before a traffic event. Each joining node ultimately holds \(3/16 \times 600 = 112.5\) GB, and total data streamed cluster-wide is roughly the new nodes' holdings, about 450 GB. At a throttled streaming rate of 200 MB/s aggregate per joining node, one node needs \(112{,}500/200 \approx 560\) s, under 10 minutes, if donors are not saturated; but donors also serve production traffic, so throttling to 50 MB/s stretches bootstrap to about 37 minutes — plan the growth window accordingly. With \(v = 16\), share CV is about 25% and capacity planning on the fullest node wastes roughly a quarter of the cluster; \(v = 128\) wastes under a tenth. The counter workload adds a twist: rate-limit keys are hot by design (one API key can be 5% of traffic), and consistent hashing places that key's replicas on specific nodes regardless of vnodes, so per-key salting or local aggregation is still required — ring balance does not imply traffic balance.</p>
+<p><strong>Edge cases and failure analysis.</strong> Ring membership disagreement during churn routes the same key to different preference lists from different coordinators, producing writes that anti-entropy must later reconcile; versioned membership and gossip convergence time bound the window but never eliminate it. Token allocation that ignores failure domains can place all \(RF\) replicas of an arc in one rack or availability zone, so a single rack loss makes that arc unavailable despite \(RF = 3\) — placement must be topology-aware, skipping tokens in already-used domains. Heterogeneous hardware breaks the equal-share assumption: a node with half the disk should claim about half the tokens, and forgetting this when adding larger nodes leaves old nodes full while new ones idle. A weak hash of sequential keys clusters them on the ring; verify key distribution empirically.</p>
+<p><strong>Decision rules.</strong> Use at least roughly 100 vnodes per node (or a token-allocation algorithm achieving equivalent balance) when data per node is large, accepting \(v = 16\)–\(32\) only with deterministic token allocation that evens ownership explicitly. Plan capacity on the fullest node's projected share, keeping it under about 70% of disk so re-replication after a failure fits without emergency expansion. Always place replicas across at least \(RF\) failure domains, and verify with a placement audit rather than assuming the ring did it. Throttle bootstrap streaming so donor nodes stay under roughly 70% I/O utilisation, and estimate join time as bytes-to-stream divided by throttled rate before promising an elasticity timeline. Choose consistent hashing over virtual buckets when membership churn is frequent and no central directory is desired; choose buckets when you want explicit, auditable placement control and a fixed partition count. In both cases, handle hot keys separately — salting, caching, or bounded-load spill with \(\epsilon\) around 0.25 — because placement balance never solves popularity skew.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html">Apache Cassandra documentation: Dynamo architecture</a></li>
+<li><a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.html">Amazon DynamoDB Developer Guide: How It Works</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Ring ownership: first token clockwise; replicas are next distinct nodes.</li>
@@ -586,7 +617,7 @@ vs hash mod N: ~ (N-1)/N of keys remap on any membership change</code></pre>
 <li>Balances keyspace, not hot-key traffic; pair with caching/salting.</li>
 </ul></article><nav class='pager'><a href='0098-partitioning-vs-sharding-vs-federation-vocabulary.html'>&larr; Partitioning vs sharding vs federation vocabulary</a><a class='next' href='0100-document-stores-mongodb-model.html'>Document stores (MongoDB model) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

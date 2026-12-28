@@ -4,6 +4,9 @@
 <title>NewSQL / distributed SQL (Spanner, CockroachDB, Vitess) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="newsql-distributed-sql-spanner-cockroachdb-vitess">NewSQL / distributed SQL (Spanner, CockroachDB, Vitess)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>NewSQL / distributed SQL (Spanner, CockroachDB, Vitess)</span></nav><div class='page-meta'>5 · Databases · 1,715 words · ~9 min read</div><article><h1 id="newsql-distributed-sql-spanner-cockroachdb-vitess">NewSQL / distributed SQL (Spanner, CockroachDB, Vitess)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>NewSQL / distributed SQL databases provide relational SQL and ACID transactions across a cluster of nodes, scaling writes horizontally while preserving strong consistency — the combination classic NoSQL traded away. Google Spanner, CockroachDB, YugabyteDB, and TiDB implement this via sharded ranges/tablets, each replicated with consensus (Raft/Paxos); Vitess takes a different route, sharding MySQL behind a proxy layer with a SQL interface. The category answers "SQL at scale" at the cost of distributed-transaction latency, operational complexity, and careful data-placement design.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Single-node SQL is one ledger book: consistent, transactional, but one book has finite pages and one writer's speed. Classic sharding tears the book into volumes by customer, losing cross-volume transactions. Distributed SQL keeps many volumes but adds a coordination protocol so a transaction spanning volumes still commits atomically and reads see a consistent snapshot — like librarians who must agree, by majority vote, before any entry is final. The voting is the cost: every write waits for consensus across replicas, and cross-region votes travel at light speed, which physics refuses to negotiate.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>SQL layer --&gt; ranges/tablets by PK, each Raft/Paxos-replicated
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">SQL layer</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">ranges/tablets by PK, each Raft/Paxos-replicated</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Spanner: Paxos groups + TrueTime commit-wait, strict serializability</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">CockroachDB: Raft ranges (512 MiB default max), HLC, serializable</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Vitess: sharded MySQL + VTGate routing (not consensus per shard)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>SQL layer --&gt; ranges/tablets by PK, each Raft/Paxos-replicated
   Spanner: Paxos groups + TrueTime commit-wait, strict serializability
   CockroachDB: Raft ranges (512 MiB default max), HLC, serializable
-  Vitess: sharded MySQL + VTGate routing (not consensus per shard)</code></pre>
+  Vitess: sharded MySQL + VTGate routing (not consensus per shard)</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Architecture.</strong> Data is split into ranges/tablets by primary key (Spanner splits, CockroachDB ranges, default <code>range_max_bytes</code> 512 MiB — <a href="https://docs.cockroachlabs.com/docs/v26.3/configure-replication-zones">CockroachDB replication-zone docs</a>, TiKV regions), each range replicated (typically 3–5 replicas) via Raft/Paxos with a leaseholder/leader serving reads/writes. A SQL layer parses, plans, and distributes queries: single-range queries execute locally; multi-range queries scatter with distributed execution (CockroachDB DistSQL, TiDB coprocessor pushdown). Range splits/merges rebalance automatically as data grows or hot spots form.</p>
 <p><strong>Distributed transactions.</strong> Two-phase commit over ranges, with timestamps for snapshot isolation/serializability: Spanner uses TrueTime (GPS/atomic-clock bounded uncertainty) to assign commit timestamps guaranteeing external consistency (linearizability) globally; CockroachDB uses hybrid logical clocks and serializable isolation with transaction retries; TiDB uses Percolator-style timestamps from a timestamp oracle. Write latency includes consensus RTT to replica quorum — same-region ~ms, cross-region tens to hundreds of ms — so data placement (which ranges live near which users) is a first-order design decision.</p>
@@ -577,6 +597,21 @@ cross-region quorum: latency floor = inter-region RTT (physics)</code></pre>
 <p><strong>Q: Spanner vs CockroachDB vs Vitess?</strong> A: Spanner: TrueTime external consistency, managed global. CockroachDB: HLC serializable, geo-partitioning, self-hostable. Vitess: sharded MySQL, compatibility-first, weaker cross-shard transactions.</p>
 <p><strong>Q: Primary key design rules?</strong> A: Avoid monotonic hotspots (UUID/hash), co-locate related rows (interleaving), partition by region for locality/residency.</p>
 <p><strong>Q: When is distributed SQL overkill?</strong> A: When one primary plus replicas meets write volume and residency needs — consensus latency and ops complexity buy nothing then.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-consensus-latency-and-transaction-coordination-costs">Mechanism: consensus latency and transaction coordination costs</h3>
+<p>Every replicated write must reach a quorum: with \(2f+1\) replicas tolerating \(f\) failures, commit latency is at least the RTT to the \(f\)-th fastest follower plus fsync, so a 3-replica range in one region commits in a few milliseconds while a quorum spanning continents pays the inter-region RTT (often 80–200 ms) on every write — no tuning repeals propagation delay. Multi-range transactions add two-phase commit: prepare on each participant range (each a consensus round), then commit, so latency grows with participant count and the slowest range, and throughput on contended rows is bounded by lock/lease hold time across those rounds. Serializable isolation via timestamps (TrueTime intervals in Spanner, hybrid logical clocks in CockroachDB) orders transactions without a central sequencer; Spanner's commit-wait deliberately waits out clock uncertainty \(\epsilon\) (typically a few milliseconds) so commit timestamps respect real-time order. Range splits bound metadata and rebalance load, but each split/rebalance moves data and consensus state, so clusters need headroom rather than running at full disk/CPU.</p>
+<div class="math-display">\[t_{\text{commit}}\ge \text{RTT}_{\text{quorum}}+\text{fsync}\;(+\,2\text{PC rounds if multi-range}),\qquad \text{replicas}=2f+1\]</div>
+<h3 id="second-worked-example-hypothetical-inventory-system-sensitivity">Second worked example (hypothetical): inventory-system sensitivity</h3>
+<p>Hypothetical: a retailer runs inventory for 5,000 stores, 2 million SKUs, reserving stock at 3,000 transactions/sec, each touching one store-SKU row plus an order row. If tables are keyed by <code>(store_id, sku)</code> and orders co-located by store, most transactions are single-range and commit in roughly 3–8 ms within a region. Sensitivity to key design: keying inventory by SKU alone scatters each store's rows across ranges and makes store-level stock checks scatter-gather over thousands of ranges. Sensitivity to contention: a flash-sale SKU with 10,000 units and 5,000 concurrent reservation attempts serialises on one row/range; serializable retries multiply work, so effective throughput for that SKU may fall to hundreds/sec regardless of cluster size — the fix is application-level (queue reservations, shard the counter into buckets, or pre-allocate per-store quotas), not more nodes. Sensitivity to topology: placing replicas 2-in-region plus 1 remote keeps quorum local (fast commits, survives zone loss) but not region loss; 1+1+1 across three regions survives region loss while making every commit pay cross-region RTT. That single placement choice trades roughly \(10\times\) write latency for a stronger survival guarantee, and should be made per table, not cluster-wide by default.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Clock health is a correctness input: hybrid logical clocks tolerate skew by pushing timestamps forward, but severe skew inflates uncertainty, stalls reads waiting for safe timestamps, or forces restarts. Hot ranges from monotonic keys or a viral tenant concentrate CPU on one leaseholder while the cluster looks idle in aggregate — per-range metrics, not cluster averages, reveal it. Long-running transactions hold intents/locks that block or abort others, and analytical scans on the same cluster compete for the same ranges as OLTP writes. Schema changes are online but propagate through ranges over time, so mixed-version behaviour during rollouts must be tested. Finally, backup/restore and point-in-time recovery across thousands of ranges are operationally heavier than single-node dumps; untested restores are a common way distributed SQL still loses data.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Adopt distributed SQL when write throughput, data size, or residency genuinely exceeds one primary — as a rule of thumb, sustained writes beyond what a large single node handles (order \(10^4\)–\(10^5\) simple TPS) or multi-region active-active requirements. Keep hot transactions single-range by co-locating related rows; if most transactions span regions, redesign placement before scaling nodes. Choose replica topology per survival requirement: zone-survival for latency, region-survival only where the business pays 80+ ms commits. Design keys to spread writes (UUID/hash) and monitor per-range QPS for hotspots. Implement bounded retries with backoff for serialization aborts from day one, and export analytics to a warehouse rather than scanning the transactional cluster.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.cockroachlabs.com/docs/stable/">CockroachDB documentation</a></li>
+<li><a href="https://cloud.google.com/spanner/docs">Cloud Spanner documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Sharded ranges + consensus replication + 2PC = SQL with horizontal writes.</li>
@@ -585,7 +620,7 @@ cross-region quorum: latency floor = inter-region RTT (physics)</code></pre>
 <li>Pay the complexity only when single-node SQL genuinely cannot serve.</li>
 </ul></article><nav class='pager'><a href='0109-in-memory-databases-and-durability-trade-offs.html'>&larr; In-memory databases and durability trade-offs</a><a class='next' href='0111-embedded-databases-sqlite-in-system-design.html'>Embedded databases (SQLite) in system design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-consensus-latency-and-transaction-coordination-costs'>Mechanism: consensus latency and transaction coordination costs</a><a class='toc-3' href='#second-worked-example-hypothetical-inventory-system-sensitivity'>Second worked example (hypothetical): inventory-system sensitivity</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

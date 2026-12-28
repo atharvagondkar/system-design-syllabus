@@ -4,6 +4,9 @@
 <title>Cross-shard queries, joins and scatter–gather · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cross-shard-queries-joins-and-scatter-gather">Cross-shard queries, joins and scatter–gather</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Cross-shard queries, joins and scatter–gather</span></nav><div class='page-meta'>5 · Databases · 1,748 words · ~9 min read</div><article><h1 id="cross-shard-queries-joins-and-scatter-gather">Cross-shard queries, joins and scatter–gather</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A cross-shard query is any query whose data lives on more than one shard: joins between entities sharded by different keys, aggregations over all tenants, or lookups by a non-shard-key attribute. Scatter–gather is the execution pattern: fan the query out to all (or many) shards in parallel, then merge partial results at a coordinator. It works, but its cost, latency, and failure behaviour differ fundamentally from single-shard queries, so mature sharded designs minimise cross-shard operations by key choice, denormalisation, and pushing global queries to purpose-built systems.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Asking one branch office a question is a phone call. Asking every branch and combining answers is a conference call where the slowest branch sets the pace, one branch being closed means an incomplete answer, and sorting the combined results means collecting everyone's list first. Scatter–gather is exactly that conference call, repeated per query. Occasionally necessary — a global leaderboard, an admin search — but if every user request convenes all shards, you have paid distributed-systems costs to build something slower than the single database you started with.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Query (no shard key) --&gt; Coordinator --scatter--&gt; Shard 1..N
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Query (no shard key)</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Coordinator --scatter</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Shard 1..N</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">&lt;--gather-- partial results</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Coordinator merges/sorts/limits; slowest shard sets latency (tail).</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Cross-shard join: denormalise, replicate small table, or join in app.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Query (no shard key) --&gt; Coordinator --scatter--&gt; Shard 1..N
                                             &lt;--gather-- partial results
 Coordinator merges/sorts/limits; slowest shard sets latency (tail).
-Cross-shard join: denormalise, replicate small table, or join in app.</code></pre>
+Cross-shard join: denormalise, replicate small table, or join in app.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Latency maths.</strong> Scatter–gather latency is the maximum over shards, so tail latency compounds: if each shard has p99 = 50 ms and you query 32 shards, the probability at least one exceeds 50 ms is 1 − 0.99^32 ≈ 27%. The p99 of the fan-out is far worse than per-shard p99, and grows with shard count. Mitigations: hedged requests, partial results with deadlines, caching, and keeping fan-out off the user-facing hot path.</p>
 <pre><code>P(at least one shard slow) = 1 - (1 - p)^k    k = shards queried
@@ -577,6 +600,17 @@ k=100, p=1% -&gt; 63.4%</code></pre>
 <p><strong>Q: Cross-shard join options?</strong> A: Co-locate by key design, denormalise attributes, broadcast small dimension tables, or move the query to a read model/warehouse; large-large online joins are the thing to avoid.</p>
 <p><strong>Q: Partial results when a shard is down?</strong> A: Decide explicitly per query — fail, degrade with labelled incompleteness, or serve cached/replica data; never silently pretend completeness.</p>
 <p><strong>Q: Global top-10 across shards?</strong> A: Each shard returns its top 10, coordinator merges; correct because any global top-10 row is in its shard's top 10, at k*10 rows transferred.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Scatter–gather cost has three multiplicative terms: fan-out load, tail latency, and merge volume. Load is simplest: a query fanning out to \(k\) shards at rate \(Q\) generates \(kQ\) shard queries, so a seemingly trivial 100 QPS admin endpoint over 128 shards is 12,800 shard QPS — comparable to the entire user-facing workload it was supposed to be negligible beside. Tail latency follows from order statistics: if per-shard latency has CDF \(F(t)\), the maximum of \(k\) independent shards has CDF \(F(t)^k\), so the median fan-out latency sits at the per-shard percentile \(0.5^{1/k}\); for \(k = 64\) that is the 98.9th percentile of a single shard. In other words, the <em>typical</em> scatter–gather query experiences what a single-shard query experiences only 1% of the time, and the fan-out p99 corresponds to per-shard percentile \(0.99^{1/64} \approx 99.98\%\), deep into territory dominated by GC pauses, compaction, and noisy neighbours. Global <code>ORDER BY ... LIMIT n</code> transfers \(kn\) rows; exact distinct counts/percentiles need sketches (HyperLogLog: about 0.8% error at \(m = 16{,}384\) registers).</p>
+<div class="math-display">\[F_{max}(t) = F(t)^k, \qquad \text{median fan-out} = F^{-1}\!\left(0.5^{1/k}\right), \qquad \text{load} = kQ\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Consider a ride-hailing platform sharded by city across 48 shards, unlike the e-commerce seller dashboard above. Operations wants a live global count of active drivers and the top 20 cities by surge multiplier, refreshed every 5 seconds for a wall display — only 0.2 QPS, so fan-out load is \(48 \times 0.2 \approx 10\) shard QPS, negligible. Latency is the issue: per-shard p50 is 8 ms, p99 is 60 ms, p99.9 is 400 ms. The median refresh waits for the slowest of 48, around the per-shard 98.6th percentile, roughly 45 ms — fine. But about 1% of refreshes exceed the per-shard 99.98th percentile, plausibly over a second, and with a 2 s deadline roughly a few refreshes per hour return partial data missing several cities. City shard sizes vary 100x, so the largest shard systematically dominates the max; pre-aggregating per-city counters every few seconds removes fan-out entirely, bounding staleness at the aggregation interval. If instead the query were a per-request user feature at 5,000 QPS, fan-out would be 240,000 shard QPS and no deadline tuning would save it; only a read model would.</p>
+<p><strong>Edge cases and failure analysis.</strong> Partial results are semantically treacherous for aggregates: a <code>SUM</code> missing 3 of 48 shards is not "approximately right" if the missing shards are the largest cities — bias correlates with shard size and load, because the shards most likely to time out are the busiest. Retries amplify fan-out: retrying a timed-out scatter–gather query re-queries all \(k\) shards, including the 47 that answered, doubling load precisely during distress; retry only the missing shards, with jitter. Large merges threaten coordinator memory: \(k=128\), \(n=1000\), 2 KB rows is 256 MB per query. Global secondary indexes maintained by CDC have a read-your-writes hole: a just-created record may not be findable by its alternate key for the sync lag duration, so lookup paths need a fallback (check the primary shard if the user context supplies it) or the product must tolerate "not found yet". Cross-shard joins via broadcast fail when the "small" dimension table grows: a broadcast join shipping a 500 MB dimension to 64 shards per query is a self-inflicted denial of service.</p>
+<p><strong>Decision rules.</strong> Budget scatter–gather explicitly: allow it on user-facing paths only if \(kQ\) stays under roughly 5–10% of total shard query capacity and \(k\) is at most a few dozen; beyond that, build a CDC-fed read model or global index. Set a deadline at about the fan-out p95 you can tolerate, return labelled partial results only where the product semantics allow incompleteness, and never for money, inventory, or permission checks. Cap merge volume: require \(kn\) rows under a fixed budget (for example 10,000 rows) by pushing limits and filters into shards, and use sketches when relative error of about 1% is acceptable for counts/percentiles. Build a global secondary index when alternate-key lookups exceed roughly 1% of query volume or need single-shard latency, accepting and monitoring its sync lag with an alert threshold (for example 10 s). Revisit the shard key itself if more than about 10% of production queries lack it — at that point the key, not the query layer, is the defect.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html">Elasticsearch Reference</a></li>
+<li><a href="https://vitess.io/docs/">Vitess documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Cross-shard = conference call: latency is max-of-k, failures are partial.</li>
@@ -585,7 +619,7 @@ k=100, p=1% -&gt; 63.4%</code></pre>
 <li>Aggregates merge with sketches for percentiles/distinct counts.</li>
 </ul></article><nav class='pager'><a href='0096-resharding-and-online-data-migration.html'>&larr; Resharding and online data migration</a><a class='next' href='0098-partitioning-vs-sharding-vs-federation-vocabulary.html'>Partitioning vs sharding vs federation vocabulary &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Document stores (MongoDB model) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="document-stores-mongodb-model">Document stores (MongoDB model)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Document stores (MongoDB model)</span></nav><div class='page-meta'>5 · Databases · 1,807 words · ~9 min read</div><article><h1 id="document-stores-mongodb-model">Document stores (MongoDB model)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A document store persists self-describing, semi-structured documents — typically JSON/BSON objects with nested fields and arrays — as the unit of storage and retrieval, indexed by fields within documents. MongoDB is the archetype: collections of documents, each up to 16 MB, with secondary indexes, an aggregation pipeline for analytics-style queries, replica sets for high availability, and sharding for horizontal scale. The model suits data that is naturally aggregate-shaped: an entity and its closely-owned sub-entities fetched and updated together, with shape varying somewhat between records.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Relational modelling shreds an order into rows across orders, items, addresses, and payments tables, then reassembles it with joins on every read. A document store keeps the order as one nested object, the way the application already thinks about it: fetch one document, get the whole aggregate, no joins. The trade is the mirror image: questions that cut across aggregates — all items sold last week grouped by product — were natural joins and become aggregation pipelines or application work. Document modelling is therefore aggregate design: deciding what lives together in one document, knowing that whatever you embed is cheap to read together and awkward to query separately.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Document: { _id, name, attrs: {...}, tags: [...] }  (nested, varied)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Document: { _id, name, attrs: {...}, tags: [...] } (nested, varied)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Index fields inside documents; shard by key for scale</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Embed: read together, bounded growth. Reference: shared/unbounded.</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">MongoDB model: flexible schema, aggregation pipeline, multi-doc txns exist</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Document: { _id, name, attrs: {...}, tags: [...] }  (nested, varied)
   Index fields inside documents; shard by key for scale
   Embed: read together, bounded growth. Reference: shared/unbounded.
-MongoDB model: flexible schema, aggregation pipeline, multi-doc txns exist</code></pre>
+MongoDB model: flexible schema, aggregation pipeline, multi-doc txns exist</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Embed vs reference.</strong> The central modelling decision. Embed sub-entities when they are owned by the parent, bounded in count, and read together (order items inside an order, addresses inside a user). Reference by ID when the sub-entity is shared, unbounded, or queried independently (products referenced by orders; comments on a viral post, which would blow past document size and create a hot document). Unbounded arrays inside documents are the classic anti-pattern: document growth causes rewrites/moves, updates contend on one document, and the 16 MB limit arrives as a production incident.</p>
 <pre><code>{ _id: ObjectId("..."), customer_id: 42, status: "paid",
@@ -577,6 +594,17 @@ MongoDB model: flexible schema, aggregation pipeline, multi-doc txns exist</code
 <p><strong>Q: How does atomicity work?</strong> A: Single-document updates are atomic; multi-document transactions exist but cost more — design aggregates so common updates stay within one document.</p>
 <p><strong>Q: Shard key pitfalls in MongoDB?</strong> A: Monotonic keys hotspot inserts under range sharding; low-cardinality keys unbalance shards; queries without the shard key scatter-gather.</p>
 <p><strong>Q: Schema flexibility — how governed?</strong> A: Validators, application contracts, and versioned document shapes with migration-on-read or background backfills.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Document modelling is an optimisation over access patterns, and its costs are quantifiable. Embedding a sub-entity of size \(s\) occurring \(m\) times per parent makes the parent document size \(D = D_0 + ms\); every update to any embedded element potentially rewrites or relocates a document of size \(D\) in the storage engine, so write amplification for small updates grows with \(m\), while reads of the whole aggregate cost one index lookup plus fetching \(D\) bytes instead of \(m+1\) lookups and a join. The crossover is governed by read/write ratio and co-access probability: embedding wins when sub-entities are read with the parent in, say, over 80% of accesses and updated rarely; referencing wins when sub-entities are updated independently at rate comparable to parent reads, because each such update then pays \(O(D)\) instead of \(O(s)\). Index cost has a similar derivation: a multikey index on an array field creates one index entry per array element, so a document with a 1,000-element tag array costs 1,000 index entries, and index size scales with total elements across the collection, not document count — an unbounded array therefore inflates both document size and every multikey index on it. Aggregation follows SQL selectivity: an indexed <code>$match</code> before <code>$group</code> avoids an \(O(N)\) collection scan. Shard-key cardinality bounds balance exactly as in general sharding: with \(k\) distinct shard-key values, at most \(k\) chunks can exist meaningfully, so a key with 10 distinct values can never balance across 32 shards.</p>
+<div class="math-display">\[D = D_0 + m s, \qquad \text{multikey entries} = \sum_{\text{docs}} |\text{array}|, \qquad \text{embed if } P(\text{co-read}) \text{ high and } m \text{ bounded}\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Take a fitness app's workout log, distinct from the product catalogue above: 3 million users, each workout document embedding its sets — a session has about 24 sets of roughly 120 bytes each, so documents are near 3–4 KB, bounded, always read whole to render the session screen, and written once when the workout completes. Embedding is clearly right: one lookup renders history, and single-document atomicity means a session never appears half-saved. Now contrast the social feed attached to the same app: a popular athlete's post accumulates comments at 2,000/hour during an event. Embedding comments would grow that document by about 240 KB/hour, hit contention on every comment insert, and approach the 16 MB limit within days; comments must be a separate collection indexed by <code>(post_id, created_at)</code>, with the post document storing only <code>comment_count</code>. The decision flips on the tail (p99.9 comments per post), not the mean: bounded personal-record summaries embed fine, unbounded attempt history does not.</p>
+<p><strong>Edge cases and failure analysis.</strong> Document growth causes relocation in some storage engines and always causes cache churn: a 2 MB document read to flip one boolean evicts roughly 500 small documents' worth of cache. Schema flexibility without validators produces field-name drift (<code>createdAt</code> vs <code>created_at</code> vs <code>ts</code>) that queries silently miss, returning incomplete results rather than errors — the most dangerous failure shape. <code>$lookup</code> joins are unindexed on the foreign side in older patterns and scatter across shards, so a design that needs <code>$lookup</code> in the hot path has usually chosen the wrong aggregate boundary. Multi-document transactions carry retry and performance costs and interact badly with sharding; pervasive use signals the model, not the database, is wrong.</p>
+<p><strong>Decision rules.</strong> Embed when the sub-entity count is bounded (p99 under roughly 100 elements and total document comfortably under about 1 MB, well below the 16 MB hard limit), co-read probability is high, and updates are parent-driven. Reference when growth is unbounded, the sub-entity is shared across parents, queried independently, or updated at high frequency relative to parent reads. Keep hot, frequently-updated scalar fields (counters, status) in small documents or separate collections when the parent document exceeds roughly 100 KB. Add JSON Schema validators for required fields and types from day one, and version documents with a schema-version field to allow migration-on-read. Verify with explain plans that pipelines start with an indexed <code>$match</code>. Choose shard keys with cardinality at least about 100x the shard count, present in dominant queries, and non-monotonic under range sharding; treat any design needing routine multi-document transactions or hot-path <code>$lookup</code> as a prompt to redraw aggregates or reconsider a relational store.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.mongodb.com/docs/manual/core/document/">MongoDB Manual: Documents</a></li>
+<li><a href="https://www.mongodb.com/docs/manual/indexes/">MongoDB Manual: Indexes</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Document = aggregate; embed bounded owned data, reference the rest.</li>
@@ -585,7 +613,7 @@ MongoDB model: flexible schema, aggregation pipeline, multi-doc txns exist</code
 <li>Watch document growth, 16 MB limit, and shard-key hot spots.</li>
 </ul></article><nav class='pager'><a href='0099-consistent-hashing-for-data-placement.html'>&larr; Consistent hashing for data placement</a><a class='next' href='0101-wide-column-stores-cassandra-dynamodb-model.html'>Wide-column stores (Cassandra/DynamoDB model) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

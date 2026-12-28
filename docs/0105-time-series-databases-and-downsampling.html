@@ -4,6 +4,9 @@
 <title>Time-series databases and downsampling · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,40 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="time-series-databases-and-downsampling">Time-series databases and downsampling</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Time-series databases and downsampling</span></nav><div class='page-meta'>5 · Databases · 1,670 words · ~8 min read</div><article><h1 id="time-series-databases-and-downsampling">Time-series databases and downsampling</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A time-series database is optimised for timestamped measurements: append-heavy writes, queries over time ranges, aggregations over windows, and retention policies that expire or downsample old data. InfluxDB, TimescaleDB, Prometheus (metrics), and ClickHouse-style columnar stores occupy this space. Downsampling (rollups) pre-aggregates raw points into coarser resolutions — 1-second data into 1-minute averages, then hourly — so long-range queries scan far fewer points and storage stays bounded while recent data retains full fidelity.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Metrics data is a river: it flows in one direction (time), nobody edits last Tuesday's temperature, and questions are always about stretches of the river — average level last hour, peak flow this week. Storing it like general-purpose rows wastes space repeating series names and timestamps that increase predictably, and querying it like OLTP scans oceans of points to compute one average. Time-series engines exploit the shape: compress timestamps and values aggressively (delta-of-delta, XOR encoding), partition by time so old data drops wholesale, and precompute rollups so dashboards read summaries instead of raw floods.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Sensors/events --append--&gt; Time-series store (time-partitioned)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Sensors/events --append</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Time-series store (time-partitioned)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">raw (days)</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">downsample 1m/1h aggregates</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">long retention</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Queries: range + aggregation over time; compression exploits regularity.</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Cardinality (unique label sets) is the scaling trap.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Sensors/events --append--&gt; Time-series store (time-partitioned)
   raw (days) --&gt; downsample 1m/1h aggregates --&gt; long retention
 Queries: range + aggregation over time; compression exploits regularity.
-Cardinality (unique label sets) is the scaling trap.</code></pre>
+Cardinality (unique label sets) is the scaling trap.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Data model.</strong> A series is identified by metric name plus tags/labels (host, region, service); points are (timestamp, value) pairs. Cardinality — the number of distinct series — is the scaling axis that bites: tagging by user_id or request_id explodes series count, bloating indexes and memory. This cardinality explosion is the canonical time-series failure, analogous to hot partitions elsewhere. Keep tags low-cardinality; put high-cardinality identifiers in logs/traces, not metrics.</p>
 <p><strong>Storage and compression.</strong> Points are stored columnar per series in time-partitioned chunks/blocks. Timestamps compress via delta-of-delta encoding (regular intervals → near-zero deltas); float values via XOR-based Gorilla compression from Facebook's paper, often achieving ~1–2 bytes/point. Time partitioning enables retention by dropping whole chunks and efficient range pruning. LSM or append-only chunk designs make ingest sequential.</p>
@@ -579,6 +605,21 @@ storage ratio ≈ (8640 raw/day) vs (1440 1m) vs (24 1h) per series</code></pre>
 <p><strong>Q: How does downsampling work correctly?</strong> A: Roll raw points into windowed sum/count/min/max (and histograms for percentiles) at coarser resolutions with longer retention; never average averages.</p>
 <p><strong>Q: Retention design?</strong> A: Tier by resolution: raw briefly for debugging/alerts, minute rollups for dashboards, hourly for long-term trends, dropping whole time partitions.</p>
 <p><strong>Q: Metrics vs logs vs traces storage?</strong> A: Metrics are numeric series for alerting/aggregation; high-cardinality detail belongs in logs/traces with different stores and sampling.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-compression-arithmetic-and-rollup-algebra">Mechanism: compression arithmetic and rollup algebra</h3>
+<p>Gorilla-style encoding exploits two regularities. Timestamps at a fixed scrape interval have constant first differences, so delta-of-delta is zero and encodes in a single control bit; jitter of a few seconds costs a handful of bits instead. Float values are XORed with the previous value: slowly changing gauges share exponent and high mantissa bits, so the XOR has long leading/trailing zero runs and only the meaningful middle bits are stored, often 10–20 bits per point. Rollups are only sound for aggregates forming a commutative monoid: sum, count, min and max combine associatively, so hourly rollups built from minute rollups equal rollups built from raw points. Averages do not combine without counts, and percentiles do not combine at all — hence histograms with fixed buckets, where bucket counts add exactly and quantile error is bounded by bucket width. Storage scales as \(\text{series}\times\text{points/sec}\times\text{retention}\times\text{bytes/point}\), and every factor is a design lever.</p>
+<div class="math-display">\[\bar{x}=\frac{\sum x_i}{n}\ \text{(store }\textstyle\sum x_i, n\text{)},\qquad S \approx C \cdot \frac{T}{\Delta}\cdot b,\quad b\approx 1\text{–}2\ \text{bytes/point}\]</div>
+<h3 id="second-worked-example-hypothetical-smart-meter-sensitivity">Second worked example (hypothetical): smart-meter sensitivity</h3>
+<p>Hypothetical: 5 million smart meters report power draw every minute — 5 million series if meter ID is a tag, about \(83{,}000\) points/sec. Raw retention of 90 days is \(5\text{M}\times1{,}440\times90 \approx 648\) billion points; at 1.5 bytes/point that is roughly 970 GB compressed, feasible but the 5-million-series index is the real burden, and per-meter queries are rare (billing disputes). A tiered design keeps raw 14 days (\(\approx 150\) GB), 15-minute rollups (sum/count/min/max) for 13 months, and hourly rollups for 5 years: rollup volume per series falls from 1,440 to 96 to 24 points/day, so the 13-month tier is about \(5\text{M}\times96\times395\times1.5\text{B}\approx 284\) GB. Sensitivity: if meters move to 10-second reporting for grid balancing, ingest jumps \(6\times\) to \(500{,}000\) points/sec and raw 14 days alone approaches 900 GB, while the rollup tiers barely change — the correct response is shortening raw retention to 48 hours, not shrinking rollups, because billing and capacity questions never need 10-second data older than days. Conversely, tagging by tariff-plan-plus-region instead of meter ID for grid dashboards collapses series from 5 million to a few hundred, at the cost of losing per-meter drill-down in the metrics store (kept in the billing system instead).</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Late and out-of-order points arriving after a rollup window closes force either recomputation of that bucket or permanently wrong aggregates; define a lateness grace (for example 10 minutes) and route later data to a correction path. Counter resets and wrapping (32-bit counters overflow at 4.29 billion) corrupt naive rate calculations unless reset-aware functions are used. Cardinality spikes are often accidental: a deploy that adds <code>pod_name</code> or a version string with a build hash as a label can multiply series overnight and OOM the ingester before dashboards notice. Downsampling destroys spike visibility — a 30-second saturation event averaged into a 5-minute bucket may vanish — so alerting must run on raw or max-preserving rollups, not averages. Clock skew across sources makes cross-series alignment (ratio of two metrics) quietly wrong even when each series looks fine.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Budget cardinality explicitly: if projected series exceed roughly 1–10 million per node (engine-dependent), remove tags before adding hardware. Keep raw retention only as long as debugging/alerting needs — days, not months — and let rollups carry history; if raw storage exceeds about half the total, tiers are misbalanced. Store sum+count+min+max in every rollup and fixed-bucket histograms wherever p95/p99 will be asked later; never store bare averages or precomputed percentiles. Alert on raw or max rollups, dashboard on averages. Enforce a label allowlist in CI/review so new high-cardinality tags cannot ship silently.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://prometheus.io/docs/introduction/overview/">Prometheus documentation</a></li>
+<li><a href="https://docs.influxdata.com/influxdb/">InfluxDB documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Append-heavy, time-partitioned, columnar; ~1–2 bytes/point compressed.</li>
@@ -587,7 +628,7 @@ storage ratio ≈ (8640 raw/day) vs (1440 1m) vs (24 1h) per series</code></pre>
 <li>Rate() over counters, windows over gauges; guard dashboard query ranges.</li>
 </ul></article><nav class='pager'><a href='0104-vector-databases-and-ann-indexes-hnsw-ivf.html'>&larr; Vector databases and ANN indexes (HNSW, IVF)</a><a class='next' href='0106-graph-databases-and-traversal-queries.html'>Graph databases and traversal queries &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-compression-arithmetic-and-rollup-algebra'>Mechanism: compression arithmetic and rollup algebra</a><a class='toc-3' href='#second-worked-example-hypothetical-smart-meter-sensitivity'>Second worked example (hypothetical): smart-meter sensitivity</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Query planning, indexes and N+1 in app code · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="query-planning-indexes-and-n-1-in-app-code">Query planning, indexes and N+1 in app code</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Query planning, indexes and N+1 in app code</span></nav><div class='page-meta'>5 · Databases · 2,055 words · ~10 min read</div><article><h1 id="query-planning-indexes-and-n-1-in-app-code">Query planning, indexes and N+1 in app code</h1>
 <blockquote>5.1 Relational internals · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Query planning is the database choosing how to execute a SQL statement — which indexes to use, join order and algorithm (nested loop, hash, merge), scan types, and sort strategies — based on cost estimates derived from table statistics. Index selectivity (the fraction of rows a predicate matches) drives those choices. The N+1 problem is the application-side counterpart: an ORM or naive loop issues one query to fetch a list, then one extra query per item for related data, turning a single join or batched fetch into hundreds of round trips. Both topics are about the same skill: predicting how many rows and round trips a data access pattern really costs.</p>
 <h2 id="intuition">Intuition</h2>
 <p>The planner is a route planner with imperfect traffic data. It estimates each route's cost from statistics — row counts, distinct values, histograms — and picks the cheapest-looking plan. When statistics are stale or predicates are correlated in ways it cannot see, it confidently picks a terrible route: a sequential scan where an index was needed, or nested loops over a million rows. N+1 is the application equivalent of driving to the shop separately for every item on the list: each trip is fast, the total is absurd, and the fix is one trip with a list — a join, an <code>IN</code> query, or eager loading.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Query --&gt; Planner (stats: selectivity, histograms) --&gt; Plan
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="44" text-anchor="middle">Query</text>
+<line class="dg-arrow" x1="258" y1="39" x2="306" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="50" rx="10"/>
+<text class="dg-text" x="430" y="35" text-anchor="middle">Planner (stats: selectivity,</text>
+<text class="dg-text" x="430" y="52" text-anchor="middle">histograms)</text>
+<line class="dg-arrow" x1="554" y1="39" x2="602" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="19" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="44" text-anchor="middle">Plan</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="108" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="132" text-anchor="middle">index scan vs seq scan, join order/method, sort</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="216" text-anchor="middle">N+1 trap: 1 query for 100 orders + 100 lazy customer queries</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">Fix: join / batch fetch (IN list) / eager loading; check EXPLAIN.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Query --&gt; Planner (stats: selectivity, histograms) --&gt; Plan
              index scan vs seq scan, join order/method, sort
 N+1 trap: 1 query for 100 orders + 100 lazy customer queries
-Fix: join / batch fetch (IN list) / eager loading; check EXPLAIN.</code></pre>
+Fix: join / batch fetch (IN list) / eager loading; check EXPLAIN.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Reading EXPLAIN.</strong> <code>EXPLAIN</code> shows the planned tree with estimated rows and cost; <code>EXPLAIN ANALYZE</code> executes and shows actual rows and time per node. The diagnostic gold is estimate-vs-actual divergence: estimated 10 rows, actual 500,000 means statistics or selectivity assumptions are wrong, and every decision above that node is suspect. Watch for sequential scans on large tables in OLTP paths, nested loops with huge inner-loop counts, sorts spilling to disk, and index scans returning a large fraction of the table (random heap fetches usually lose to a sequential scan beyond roughly 5–20% of rows, depending on caching and correlation).</p>
 <p><strong>Selectivity and statistics.</strong> Selectivity of <code>col = value</code> ≈ 1 / distinct values, refined by histograms and most-common-value lists. Composite-index usefulness follows column order and predicate shape. Correlated columns (city and postcode) fool the planner's independence assumption, underestimating combined selectivity; extended statistics (Postgres) or index redesign fix it. <code>ANALYZE</code> refreshes statistics; after bulk loads, stale stats are a top cause of sudden plan regressions. Parameterised queries add another wrinkle: generic plans chosen without seeing parameter values can be wrong for skewed distributions.</p>
@@ -582,6 +606,18 @@ SELECT * FROM customers WHERE id IN (/* 100 ids */);</code></pre>
 <p><strong>Q: When does the planner choose a sequential scan over an index?</strong> A: When the predicate matches a large fraction of the table, making random heap fetches more expensive than one sequential pass — often the correct choice.</p>
 <p><strong>Q: Nested loop vs hash join?</strong> A: Nested loop for small outer side with indexed inner; hash join for large equi-joins where building a hash table beats repeated probes.</p>
 <p><strong>Q: Why is deep OFFSET slow and what replaces it?</strong> A: The database must generate and discard offset rows; keyset/cursor pagination seeks by last-seen key values instead.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The planner's index-versus-scan decision is a cost inequality. A sequential scan costs about \(N_{\text{pages}}\) sequential page reads. An index scan returning fraction \(s\) of \(N\) rows costs the tree descent plus \(sN\) index entries plus heap fetches; with correlation \(c\) between index order and heap order, distinct heap pages touched range from \(sN_{\text{pages}}\) (perfectly correlated, fetches coalesce) toward \(\min(N_{\text{pages}}, sN)\) (uncorrelated, nearly one page per row). Postgres models this with per-page random and sequential cost constants (<code>random_page_cost</code> default 4.0, <code>seq_page_cost</code> 1.0, historically calibrated for spinning disk; on SSD/NVMe random cost nearer 1.1–2.0 is often appropriate). The crossover selectivity \(s^{*}\) where index and scan costs equal therefore depends on cache residency and those constants: with everything cached, CPU per tuple dominates and index scans win to higher \(s\); with cold cache and uncorrelated order, \(s^{*}\) can be under 1%. This is why copying cost settings between hardware generations silently changes plans.</p>
+<p>Selectivity estimation multiplies predicate selectivities under an independence assumption: for predicates with selectivities \(s_1\) and \(s_2\), estimated combined selectivity is \(s_1 s_2\). If the columns are positively correlated (city and postcode, status and closed-at), true selectivity may be \(10\)–\(100\times\) the estimate, and the planner picks nested loops expecting 10 rows and getting 10,000 — the estimate-versus-actual divergence in <code>EXPLAIN ANALYZE</code> is exactly this error made visible. Join cost formulas follow the same pattern: nested loop costs about \(N_{\text{outer}} \times \text{probe cost}\), hash join about \(N_{\text{build}} + N_{\text{probe}}\) plus hash-table memory, merge join about sorting both sides unless indexes supply order; every one is evaluated with estimated cardinalities, so one bad estimate cascades into join order, algorithm, and memory decisions above it.</p>
+<div class="math-display">\[C_{\text{seq}} \approx N_{\text{pages}}\,c_{\text{seq}}, \qquad C_{\text{idx}} \approx \text{descent} + sN\,c_{\text{tuple}} + \text{heap pages}(s,c)\,c_{\text{rand}}, \qquad \hat{s}_{12} = s_1 s_2 \ \text{(independence)}\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Take a hypothetical support-ticket dashboard: 80 million tickets, query "open tickets for team \(X\) created in the last 7 days, newest first, limit 50", run 200 times/sec. Team \(X\) owns 2% of tickets and the 7-day window is 1% of history, so independence estimates \(80\text{M}\times 0.02\times 0.01 = 16{,}000\) rows before the limit — but if team \(X\) is the team handling a current outage, its tickets skew recent and the true count is 400,000. With a composite index \((\text{team\_id}, \text{status}, \text{created\_at DESC})\), the query descends once and reads 50 entries in order: \(\approx 0.1\) ms regardless of the skew, because <code>LIMIT</code> plus ordered index makes cost independent of total matches. Without the status column in the index, it must scan team \(X\)'s recent entries filtering status in the heap; if only 1 in 500 is open, fetching 50 open tickets means \(\approx 25{,}000\) heap fetches — three orders of magnitude worse, same query text. Sensitivity on the N+1 side: rendering each ticket's assignee and customer via lazy loading adds \(2\times 50=100\) queries per dashboard load; at 200 loads/sec that is 20,000 extra queries/sec, and at 0.5 ms each it consumes 10 CPU-seconds/sec of database time — batching into two <code>IN</code> queries cuts it to 400 queries/sec. The dashboard's real budget is round trips and heap fetches, both countable before writing code.</p>
+<p>Edge cases: prepared-statement generic plans are chosen without parameter values, so a plan optimal for the average team can be catastrophic for the outage team; skewed distributions may need custom plans or query rewrites. Statistics targets that are too low blur histograms for skewed columns. Index-only scans silently degrade to heap fetches when the visibility map is stale after bulk updates — vacuum state becomes query performance. ORM eager loading of multiple collections multiplies rows (joining 50 tickets \(\times\) 20 comments \(\times\) 5 tags returns 5,000 rows to deduplicate in memory), so batching beats joining once collections multiply. Connection-pool queueing masquerades as slow queries: measured latency includes waiting for a connection, which no index fixes.</p>
+<p>Decision rules: diagnose with <code>EXPLAIN ANALYZE</code> and treat any node where actual rows differ from estimated by more than \(\approx 10\times\) as the root cause to fix first (statistics, extended statistics for correlated columns, or predicate rewrite). Set <code>random_page_cost</code> to match storage (about 1.1–2.0 for SSD/NVMe with good caching) and re-check plans after changing it. Budget queries per request — for example alert above 20 — and enforce it in tests, because N+1 regressions arrive via innocent serializer changes. Prefer composite indexes ordered equality-columns-then-range/order for <code>LIMIT</code> queries so cost is independent of match count. Use keyset pagination once offset exceeds a few thousand rows; page cost should not grow with page number.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/using-explain.html">PostgreSQL using EXPLAIN</a></li>
+<li><a href="https://www.postgresql.org/docs/current/planner-stats.html">PostgreSQL planner statistics</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>EXPLAIN ANALYZE: hunt estimate-vs-actual row divergence first.</li>
@@ -590,7 +626,7 @@ SELECT * FROM customers WHERE id IN (/* 100 ids */);</code></pre>
 <li>Keyset pagination over OFFSET for deep pages.</li>
 </ul></article><nav class='pager'><a href='0088-locking-row-page-table-locks-deadlocks-optimistic-vs-pessimistic.html'>&larr; Locking: row/page/table locks, deadlocks, optimistic vs pessimistic</a><a class='next' href='0090-normalisation-vs-denormalisation.html'>Normalisation vs denormalisation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

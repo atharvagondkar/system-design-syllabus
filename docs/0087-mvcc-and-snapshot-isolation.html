@@ -4,6 +4,9 @@
 <title>MVCC and snapshot isolation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mvcc-and-snapshot-isolation">MVCC and snapshot isolation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>MVCC and snapshot isolation</span></nav><div class='page-meta'>5 · Databases · 1,869 words · ~9 min read</div><article><h1 id="mvcc-and-snapshot-isolation">MVCC and snapshot isolation</h1>
 <blockquote>5.1 Relational internals · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Multi-version concurrency control (MVCC) keeps multiple versions of each row so that readers can see a consistent snapshot as of a point in time without blocking writers, and writers do not block readers. Snapshot isolation is the transaction semantics MVCC commonly implements: each transaction reads from the snapshot of data committed before it started (or before its first statement), and write-write conflicts are detected at write/commit time. Postgres, MySQL InnoDB, and Oracle all use MVCC variants, differing in where old versions live and how they are cleaned up.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Instead of editing the one copy of a document while others are reading it, MVCC photocopies: a writer creates a new version, readers keep reading the version that was current when they started, and old photocopies are shredded once nobody needs them. That is why a long analytical query and a stream of updates coexist without locking each other out — they are literally looking at different versions. The costs move elsewhere: storage for version chains, bookkeeping to decide which version each transaction may see, and garbage collection of versions no snapshot can still need.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Row versions: v1 (xmin=10) -&gt; v2 (xmin=25) -&gt; v3 (xmin=40)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Row versions: v1 (xmin=10)</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">v2 (xmin=25)</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">v3 (xmin=40)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Reader snapshot at txn 30 sees v2; writer creates v3, no read lock.</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Old versions reclaimed by vacuum/GC once no snapshot needs them.</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Long-running txn pins old versions: bloat grows.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Row versions: v1 (xmin=10) -&gt; v2 (xmin=25) -&gt; v3 (xmin=40)
 Reader snapshot at txn 30 sees v2; writer creates v3, no read lock.
 Old versions reclaimed by vacuum/GC once no snapshot needs them.
-Long-running txn pins old versions: bloat grows.</code></pre>
+Long-running txn pins old versions: bloat grows.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Version chains and visibility.</strong> Each row version carries transaction IDs: Postgres stores <code>xmin</code> (creating transaction) and <code>xmax</code> (deleting/updating transaction) in the tuple header; InnoDB stores a roll pointer to undo-log records reconstructing older versions. A transaction with snapshot timestamp/ID S sees the newest version whose creator committed before S and whose deleter had not committed before S. Visibility checks consult the commit-status log (Postgres <code>pg_xact</code> / clog, in-memory transaction status) to decide whether a given transaction ID committed, aborted, or is still running.</p>
 <pre><code>version chain for row 42:
@@ -579,6 +602,18 @@ snapshot at tx880 sees v2; snapshot at tx950 sees v3</code></pre>
 <p><strong>Q: What is vacuum/purge for, and what blocks it?</strong> A: Reclaiming versions no snapshot can see; the oldest active transaction sets the horizon, so long transactions block reclamation and cause bloat.</p>
 <p><strong>Q: Two transactions update the same row — what happens?</strong> A: One wins; the other waits and re-evaluates (read committed) or aborts (repeatable read/snapshot), never silently overwriting.</p>
 <p><strong>Q: MVCC vs locking — when prefer locking?</strong> A: When invariants span rows and must be enforced by serialising access (or use SSI); MVCC alone gives snapshot reads, not serializability.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Visibility is a predicate over transaction IDs. Let a version \(v\) have creator \(x_{\min}(v)\) and deleter/updater \(x_{\max}(v)\), and let reader \(R\) have snapshot consisting of a horizon \(H_R\) (the next transaction ID at snapshot time) and a set \(A_R\) of transactions active at that moment. Version \(v\) is visible to \(R\) iff \(x_{\min}(v)\) committed, \(x_{\min}(v) &lt; H_R\), \(x_{\min}(v) \notin A_R\), and either \(x_{\max}(v)\) is unset/aborted or \(x_{\max}(v)\) committed after the snapshot (or is in \(A_R\)). Every MVCC read is this predicate evaluated along a version chain, which is why commit-status lookups and hint bits exist: without caching "transaction \(x\) committed" in the tuple header, each visibility check would consult the commit log. The garbage-collection horizon is the minimum over active snapshots, \(H_{\min}=\min_R H_R\); any version superseded by a transaction older than \(H_{\min}\) and invisible to all active snapshots is reclaimable, and nothing newer is. Bloat growth is therefore an integral: dead versions accumulate at the update rate \(u\) (versions/sec) for as long as the oldest snapshot pins them, giving pinned dead versions \(\approx u \times \text{age of oldest snapshot}\).</p>
+<div class="math-display">\[\text{visible}_R(v) \iff x_{\min}(v)\ \text{committed before snapshot}_R \ \wedge\ x_{\max}(v)\ \text{not committed before snapshot}_R, \qquad \text{pinned} \approx u \cdot t_{\text{oldest}}\]</div>
+<p>Update mechanics set the constant factor. A Postgres non-HOT update writes a new heap tuple plus new entries in every index, so a table with \(k\) indexes pays roughly \(k+1\) insertions per update; a HOT update (indexed columns unchanged, space on the same page) pays one heap tuple and no index work, which is why fill factor below 100 on update-heavy tables is a performance feature, not wasted space. InnoDB instead updates in place and writes the before-image to undo, so its version chain lives in undo segments and read cost grows with chain length for old snapshots.</p>
+<p><strong>Second worked example (hypothetical).</strong> Imagine a hypothetical feature-flag and pricing service: a <code>prices</code> table of 2 million SKUs receives 5,000 price updates/sec during a sale event, while a pricing-audit transaction runs a 10-minute consistency scan. Pinned dead versions \(\approx 5{,}000 \times 600 = 3\) million superseded tuples that vacuum cannot reclaim until the audit ends — 1.5\(\times\) the live table size in dead weight, and index scans must skip dead entries pointing at them. If each tuple is \(\approx 120\) bytes, that is \(\approx 360\) MB of bloat from one audit run; harmless once, but if audits run back-to-back continuously, the horizon never advances and bloat becomes steady-state, roughly doubling table size and halving effective cache. Sensitivity: shortening the audit to 60 seconds by scanning a replica instead cuts pinned versions to 300,000 (\(\approx 36\) MB), a 10\(\times\) improvement from moving the reader, not from tuning vacuum. Conversely, if update rate rises to 50,000/sec, even a 60-second snapshot pins 3 million versions — at that point the design answer is partitioning hot SKUs, batching price updates, or accepting replica lag for audits. The arithmetic \(u \cdot t_{\text{oldest}}\) tells you which lever matters before you touch any knob.</p>
+<p>Edge cases: idle-in-transaction sessions are the classic horizon pinners — a connection that ran one <code>SELECT</code> and sat idle holds a snapshot indefinitely, and prepared transactions pin the horizon even with no session attached. Replication slots and hot-standby feedback trade primary bloat against replica query cancellations. Transaction-ID wraparound is the extreme form of horizon failure: with 32-bit IDs and aggressive update rates, vacuum must freeze old tuples before IDs wrap, and anti-wraparound vacuum ignores throttling, causing I/O storms. Snapshot-too-old settings can deliberately error long queries to protect the horizon. Finally, MVCC does not make reads free: a snapshot far behind the present follows long version chains (InnoDB) or skips many dead tuples (Postgres), so "readers never block" is true while "old readers are fast" is not.</p>
+<p>Decision rules: monitor oldest-snapshot age and dead-tuple ratio per table; alert when \(u \cdot t_{\text{oldest}}\) projects bloat beyond roughly 20–30% of live size. Set statement and idle-in-transaction timeouts on OLTP paths (seconds to a few minutes) so horizons cannot pin silently. Run long analytics on replicas or snapshots/exports, not the primary. Tune autovacuum per hot table (lower scale factor) rather than globally, and keep fill factor around 70–90 where HOT updates matter. Treat wraparound headroom (<code>age(datfrozenxid)</code>) as an availability metric with alerts well before forced vacuum, not as trivia.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/mvcc-intro.html">PostgreSQL MVCC introduction</a></li>
+<li><a href="https://www.postgresql.org/docs/current/routine-vacuuming.html">PostgreSQL routine vacuuming</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Versions + snapshots: readers see as-of state, writers create new versions.</li>
@@ -587,7 +622,7 @@ snapshot at tx880 sees v2; snapshot at tx950 sees v3</code></pre>
 <li>Snapshot isolation ≠ serializable: write skew remains.</li>
 </ul></article><nav class='pager'><a href='0086-transaction-isolation-levels-and-anomalies.html'>&larr; Transaction isolation levels and anomalies</a><a class='next' href='0088-locking-row-page-table-locks-deadlocks-optimistic-vs-pessimistic.html'>Locking: row/page/table locks, deadlocks, optimistic vs pessimistic &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

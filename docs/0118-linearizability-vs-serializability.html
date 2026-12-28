@@ -4,6 +4,9 @@
 <title>Linearizability vs serializability · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,38 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="linearizability-vs-serializability">Linearizability vs serializability</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>Linearizability vs serializability</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,790 words · ~9 min read</div><article><h1 id="linearizability-vs-serializability">Linearizability vs serializability</h1>
 <blockquote>6.1 Consistency &amp; CAP · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Linearizability</strong> is a property of operations on replicated objects: each operation appears to take effect atomically at some instant between invocation and response, equivalent to a sequential execution respecting real-time order. <strong>Serializability</strong> is a database transaction-isolation property: concurrent transactions execute equivalently to some serial order of those transactions, with no requirement that the order respect real time. One is about recency of individual operations, the other about atomicity of transaction groups. <strong>Strict serializability</strong> is both together.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Linearizability is the single-shared-notebook illusion: if my write finished before your read began, you see it. Serializability is the transactions-don't-interleave illusion: debit-A-credit-B appears atomic relative to other transactions, but a transaction committed a minute ago may be serialised after one that started later, so the database can present an internally consistent yet old state. Hence a serializable database with async replicas can serve stale reads: isolation intact, recency absent.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Linearizability: single-object ops appear in real-time order
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Linearizability: single-object ops appear in real-time order</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">write x=2 completes</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">later read must see 2 (or newer)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Serializability: multi-object txn equivalent to some serial order</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">(order may differ from real time: not strict/externally consistent)</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Strict serializability = both. Spanner claims it; many DBs do not.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Linearizability: single-object ops appear in real-time order
   write x=2 completes -&gt; later read must see 2 (or newer)
 Serializability: multi-object txn equivalent to some serial order
   (order may differ from real time: not strict/externally consistent)
-Strict serializability = both. Spanner claims it; many DBs do not.</code></pre>
+Strict serializability = both. Spanner claims it; many DBs do not.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Linearizability (Herlihy–Wing, 1990) is a local property — per-object histories compose for free. Serializability is global: an execution is conflict-serializable iff its precedence graph is acyclic. Neither implies the other:</p>
 <pre><code>Linearizable, not serializable (write skew):
@@ -579,7 +602,18 @@ Serializable, not linearizable:
 <p><strong>Q: How does Spanner claim external consistency?</strong> A: TrueTime bounds clock uncertainty; commit-wait makes commit timestamps respect real-time order across Paxos groups.</p>
 <p><strong>Q: Why does linearizability compose but serializability not localise?</strong> A: Linearizability is defined per object; serializability is a property of the whole transaction history.</p>
 <p>A quick diagnostic when a bug report arrives: if a single value was stale, suspect linearizability or session guarantees; if two values were individually fresh but jointly impossible, suspect serializability. That split directs debugging toward replication lag and read routing in the first case, and toward isolation level and transaction boundaries in the second. Many production incidents waste hours because the team strengthens the wrong property — adding quorum reads to fix write skew, or raising isolation to fix stale replica reads — neither of which addresses the actual anomaly.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The two properties constrain different orderings, and stating them as order constraints makes their independence obvious. Linearizability requires a total order of operations extending real-time order: if operation \(a\) completes before \(b\) begins, \(a\) precedes \(b\) in the order, and each operation's effect is visible to all later operations in that order. Serializability requires a total order of <em>transactions</em> such that the execution is equivalent to running them serially, with no constraint relating that order to wall-clock time. Strict serializability imposes both: the serial order must extend the real-time order of non-overlapping transactions. The cost derivations differ accordingly. Linearizability forces information flow before responding: a read that must reflect a just-completed write elsewhere either waits for propagation or queries a quorum, paying at least a fraction of the inter-replica delay \(d\) on the read or write path. Serializability forces conflict detection: under optimistic concurrency, if transactions touch \(k\) rows drawn from a hot set of size \(H\) and \(m\) transactions run concurrently, the probability a given transaction conflicts with another is roughly</p>
+<div class="math-display">\[P_{conflict} \approx 1 - \exp\left(-\frac{m k^2}{2H}\right), \qquad T_{read} + T_{write} \ge d \ \text{(linearizable, across distance } d\text{)}\]</div>
+<p>so abort rates grow quadratically in transaction footprint and linearly in concurrency — serializability is cheap for small transactions over cold data and punishing for large transactions over hot rows, entirely independent of replication distance.</p>
+<p><strong>Second worked example (hypothetical).</strong> Consider a hypothetical ticket-booking platform, distinct from the on-call doctors case above: 40,000 seats for one event, on-sale spike of 3,000 booking transactions/s, each transaction reading seat availability and writing 2 seat rows plus a payment row. Serializability over seat rows prevents double-selling the same seat, but the conflict arithmetic is unfavourable if transactions scan a category: with \(k = 50\) rows read from a hot category of \(H = 2{,}000\) premium seats and \(m = 300\) concurrent transactions, \(P_{conflict} \approx 1 - e^{-300 \times 2500 / 4000}\), effectively certain abort under optimistic schemes; pessimistic row locking instead serialises on the category, capping throughput near \(1/T_{txn}\). Restructuring so each transaction touches only its 2 chosen seats (\(k = 2\)) drops conflict probability to about \(1 - e^{-300 \times 4 / 80000} \approx 1.5\%\), which retries absorb easily. Sensitivity: linearizability is a separate question — a buyer who just paid must see their booking (read-your-writes suffices), and a seat map may lag by a second (eventual is fine), but the <em>allocation</em> decision needs serializable or constraint-enforced uniqueness. Paying for strict serializability across regions would add a cross-region commit RTT of, say, 80 ms to every booking, cutting per-connection throughput and adding failure modes, while buying only the guarantee that a transaction starting after another commits sees it — which the seat-map already tolerates violating. The correct spend is serializability (or unique constraints) on allocation, session guarantees on the buyer's view, and eventual consistency on browsing.</p>
+<p>Edge cases follow from confusing the properties in either direction. A linearizable key-value store used for multi-key invariants permits write skew, because each key is individually atomic while the invariant spans keys. A serializable database with asynchronous read replicas serves stale reads that are internally consistent — every answer could have been true at some past instant — which passes consistency checks in testing and fails users in production. Snapshot isolation, the default in several databases, permits write skew and phantom-adjacent anomalies while marketing language implies safety. Read-only serializable transactions may still read stale snapshots unless freshness is forced. Clock-based strict serializability depends on bounded clock uncertainty; if the bound is violated (a misbehaving time source), external consistency can break silently rather than noisily.</p>
+<p>Decision rules: ask three separate questions for every workload — must single operations be linearizable, must multi-operation transactions be serializable, must the serial order respect real time — and pay only for the yeses. Require linearizability (or read-your-writes as a cheaper substitute) when a stale single-value read causes harm: locks, leader election, password and permission checks, balance display after a transfer. Require serializability or equivalent constraints when an invariant spans rows and write skew would violate it, and first try shrinking transaction footprint \(k\), since abort probability scales with \(k^2\); if predicted \(P_{conflict}\) exceeds roughly 5–10% at peak concurrency, restructure data (per-seat rows, counters with atomic increments, partitioning hot keys) rather than accepting retry storms. Reserve strict serializability for cases where cross-region real-time ordering is itself the product requirement, and verify the clock-uncertainty bound the vendor assumes. In code review, ban the unqualified phrase "strong consistency"; require the specific property named, because the fix for staleness and the fix for write skew share almost no machinery.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cs.brown.edu/~mph/HerlihyW90/p463-herlihy.pdf">Herlihy and Wing, Linearizability: A Correctness Condition for Concurrent Objects</a></li>
+<li><a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL transaction isolation documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Linearizability = recency of operations, real-time order.</li>
 <li>Serializability = some serial transaction order, no recency promise.</li>
@@ -587,7 +621,7 @@ Serializable, not linearizable:
 <li>Locks need linearizability; multi-row invariants need serializability.</li>
 </ul></article><nav class='pager'><a href='0117-consistency-models-strong-eventual-causal-read-your-writes-monotonic-reads.html'>&larr; Consistency models: strong, eventual, causal, read-your-writes, monotonic reads</a><a class='next' href='0119-quorum-reads-writes-r-w-n.html'>Quorum reads/writes: R + W &gt; N &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Multi-leader and leaderless replication · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,41 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="multi-leader-and-leaderless-replication">Multi-leader and leaderless replication</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Multi-leader and leaderless replication</span></nav><div class='page-meta'>5 · Databases · 1,829 words · ~9 min read</div><article><h1 id="multi-leader-and-leaderless-replication">Multi-leader and leaderless replication</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Multi-leader replication allows writes on more than one node, each streaming its changes to the others; leaderless replication (Dynamo-style) lets any node accept writes for a key, coordinating through quorums of replicas. Both remove the single-writer bottleneck and tolerate datacentre/node loss gracefully, at the price of write conflicts: the same data can be modified concurrently in different places, and the system must detect and resolve divergent versions. Cassandra, DynamoDB, and Riak exemplify leaderless design; multi-leader appears in geo-distributed deployments of otherwise leader-based systems.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Single-leader is one author; multi-leader is several authors editing copies of the manuscript in different cities and mailing each other their changes — eventually everyone has all edits, but two authors may rewrite the same paragraph differently, and someone must decide the merged text. Leaderless goes further: there is no author at all, any copy can be edited, and correctness comes from asking enough copies. If you write to a majority and read from a majority, the majorities overlap, so a read always sees at least one copy of the latest write. That quorum overlap is the entire trick — and its limits define the consistency you actually get.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Multi-leader:  Region A leader &lt;==async==&gt; Region B leader
+<figure class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Multi-leader: Region A leader &lt;==async=</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Region B leader</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">concurrent writes conflict; resolve LWW/merge/CRDT</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="212" text-anchor="middle">Leaderless: Client</text>
+<line class="dg-arrow" x1="258" y1="207" x2="306" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="187" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="212" text-anchor="middle">any node</text>
+<line class="dg-arrow" x1="554" y1="207" x2="602" y2="207" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="50" rx="10"/>
+<text class="dg-text" x="726" y="203" text-anchor="middle">quorum of replicas (Dynamo-</text>
+<text class="dg-text" x="726" y="220" text-anchor="middle">style)</text>
+<line class="dg-arrow" x1="430" y1="236" x2="430" y2="270" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="276" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="300" text-anchor="middle">availability up, conflict resolution on read/write</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Multi-leader:  Region A leader &lt;==async==&gt; Region B leader
                concurrent writes conflict; resolve LWW/merge/CRDT
 Leaderless:    Client --&gt; any node --&gt; quorum of replicas (Dynamo-style)
-               availability up, conflict resolution on read/write</code></pre>
+               availability up, conflict resolution on read/write</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Quorums.</strong> With N replicas, write quorum W and read quorum R: if R + W &gt; N, read and write sets intersect, guaranteeing a read sees the newest completed write (under idealised assumptions). Common settings: N=3, W=2, R=2 (balanced), or W=1, R=1 for maximum availability/latency with eventual consistency, or W=N for fast reads and fragile writes. Latency is set by the slowest of the quorum members you wait for, so quorums also bound tail latency better than waiting for all replicas.</p>
 <pre><code>N=3, W=2, R=2: R+W=4 &gt; 3  =&gt; overlap, read sees latest write
@@ -577,6 +604,17 @@ availability: writes proceed while &gt;= W replicas reachable</code></pre>
 <p><strong>Q: When is multi-leader worth it?</strong> A: Geo-distributed writes needing local latency and region-loss tolerance, where data can be partitioned by ownership or conflicts are mergeable.</p>
 <p><strong>Q: What are hinted handoff and read repair?</strong> A: Availability/repair mechanisms: store writes for down replicas elsewhere for later delivery, and fix stale replicas opportunistically during quorum reads.</p>
 <p><strong>Q: Why can't leaderless stores enforce global uniqueness?</strong> A: No node sees all writes synchronously; enforcing uniqueness needs consensus/coordination, contradicting the availability model.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Quorum arithmetic is a statement about set intersection, and its availability side deserves the same rigour as its consistency side. With \(N\) replicas, a write quorum \(W\) and read quorum \(R\) intersect in at least \(R + W - N\) replicas, so \(R + W &gt; N\) guarantees at least one replica in every read set saw the last completed write — provided writes actually reached \(W\) replicas of the <em>same</em> replica set and reads contact \(R\) of that set. Availability is a binomial calculation: if each replica is independently up with probability \(p\), a write succeeds with probability \(\sum_{i=W}^{N} \binom{N}{i} p^i (1-p)^{N-i}\). For \(N=3\), \(W=2\), \(p=0.99\), that is \(3(0.99)^2(0.01) + (0.99)^3 \approx 0.9997\), better than a single node, while \(W=3\) gives \(0.99^3 \approx 0.970\), worse than one node. Waiting for the \(W\)-th fastest of \(N\) replicas also trims tail latency: \(W=2\) of \(N=3\) ignores the slowest replica entirely. Conflict probability has its own derivation: if a key receives writes as a Poisson process at rate \(\lambda_k\) and replication propagation takes \(\Delta\) seconds, the chance a second write lands within the propagation window of the first is roughly \(1 - e^{-\lambda_k \Delta} \approx \lambda_k \Delta\) for small values, so conflicts are negligible for cold keys and near-certain for a key written 100 times per second with 50 ms propagation.</p>
+<div class="math-display">\[P(\text{write available}) = \sum_{i=W}^{N} \binom{N}{i} p^i (1-p)^{N-i}, \qquad P(\text{conflict}) \approx 1 - e^{-\lambda_k \Delta}\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Take a device-telemetry registry, not a shopping cart: \(N=5\) replicas across three regions, each device reporting state every minute, 2 million devices, so about 33,000 writes/s spread over 2 million keys. Per-key \(\lambda_k = 1/60\) s\(^{-1}\) and cross-region \(\Delta \approx 0.2\) s give conflict probability per write near \(0.0033\), and since each write carries a device sequence number, even those resolve deterministically. Now compare quorum choices at \(p = 0.995\) per replica. \(W=3, R=3\): write availability is about \(1 - 10(0.005)^3 \approx 0.9999988\) ignoring higher terms — effectively five nines from the quorum alone. \(W=5, R=1\): writes succeed only \(0.995^5 \approx 0.975\) of the time, so one replica's routine restart blocks all writes. \(W=1, R=1\): availability is maximal but a read has only a \(1/5\) chance of hitting the replica that took the last write before anti-entropy runs, so dashboards show stale device states for seconds to minutes. Correlated failure dominates: replicas sharing a region invalidate the independence assumption, so placement across failure domains matters more than exact \(W\).</p>
+<p><strong>Edge cases and failure analysis.</strong> Last-write-wins with wall clocks is silently lossy under skew: if node A's clock runs 500 ms fast, its writes win every conflict for half a second of real time, and a later, correct write from node B is discarded as "older" — no error is raised anywhere. Sloppy quorums break the intersection proof precisely when you lean on them: during a partition, writes accepted by substitute nodes outside the replica set may not intersect a subsequent read quorum, so \(R + W &gt; N\) no longer implies freshness. Read repair can amplify load after an outage: if 20% of reads find a stale replica and each repair writes the full value, repair traffic adds a write load proportional to read rate exactly when the recovering node is weakest.</p>
+<p><strong>Decision rules.</strong> Choose \(W\) and \(R\) per operation, not per database: \(W = R = \lfloor N/2 \rfloor + 1\) as the default for correctness-sensitive keys, \(W=1\) only where losing or reordering writes is provably harmless (telemetry, presence), and never \(W=N\) unless writes are rare and reads dominate overwhelmingly. Require \(\lambda_k \Delta \ll 1\) — say under 0.01 — for any key using LWW; above that, use sequence numbers, CRDTs, or single-writer ownership per key. Keep tombstone grace periods longer than your longest plausible replica outage plus repair time (days, not hours, if nodes can be down over a weekend). Cap read-repair rate when a node rejoins. If a uniqueness or balance invariant must hold globally, do not approximate it with quorums: route that check through consensus or a single-leader partition and accept the latency.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html">Apache Cassandra documentation: Dynamo architecture</a></li>
+<li><a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.html">Amazon DynamoDB Developer Guide: How It Works</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Quorum overlap R+W&gt;N is the consistency mechanism; tune R/W per operation.</li>
@@ -585,7 +623,7 @@ availability: writes proceed while &gt;= W replicas reachable</code></pre>
 <li>Give up global order, cross-partition transactions, cheap uniqueness.</li>
 </ul></article><nav class='pager'><a href='0091-leader-follower-replication-and-replication-lag.html'>&larr; Leader–follower replication and replication lag</a><a class='next' href='0093-read-replicas-and-read-scaling.html'>Read replicas and read scaling &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

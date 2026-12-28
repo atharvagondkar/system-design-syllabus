@@ -4,6 +4,9 @@
 <title>Resharding and online data migration · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,40 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="resharding-and-online-data-migration">Resharding and online data migration</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Resharding and online data migration</span></nav><div class='page-meta'>5 · Databases · 1,909 words · ~10 min read</div><article><h1 id="resharding-and-online-data-migration">Resharding and online data migration</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Resharding is changing how data maps to shards — adding shards, splitting hot ones, or moving tenants — while the system stays online. Online data migration is the general discipline: copying data from old layout to new, keeping both in sync during the transition, verifying correctness, and cutting traffic over without downtime or data loss. It is where sharding decisions come home to roost: systems that pre-partitioned into virtual buckets or used consistent hashing move a fraction of data; systems that hashed modulo N face moving almost everything.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Renovating a shop while it stays open: you build the new shelving, copy stock across aisle by aisle while customers keep shopping, track every sale made from the old shelves so the new shelves stay accurate, then redirect customers and only then demolish the old layout. The hard parts are never the copying — they are the changes happening during the copy, proving the copy is complete, and switching over in a way that can be reversed when something looks wrong at 2 a.m.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Old shards [A][B] --backfill copy--&gt; New shards [A][B][C][D]
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Old shards [A][B] --backfill copy</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">New shards [A][B][C][D]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Dual-write / CDC stream keeps new shards current during copy</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="206" text-anchor="middle">Verify counts/checksums</text>
+<line class="dg-arrow" x1="258" y1="202" x2="306" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">cut reads over</text>
+<line class="dg-arrow" x1="554" y1="202" x2="602" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="182" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="206" text-anchor="middle">retire old</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Online migration: no downtime, rollback path until cutover.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Old shards [A][B] --backfill copy--&gt; New shards [A][B][C][D]
 Dual-write / CDC stream keeps new shards current during copy
 Verify counts/checksums --&gt; cut reads over --&gt; retire old
-Online migration: no downtime, rollback path until cutover.</code></pre>
+Online migration: no downtime, rollback path until cutover.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Why movement amount depends on scheme.</strong> Hash-modulo-N: going from 10 to 11 shards remaps roughly 10/11 of keys. Consistent hashing: adding a node moves about 1/(N+1) of keys. Virtual buckets (fixed 1,024 buckets assigned to shards): adding shards reassigns whole buckets, moving only the data in reassigned buckets, in controllable units. Range splitting: only the split range moves. This is the concrete payoff of designing for movement before you need it.</p>
 <p><strong>The standard online migration sequence:</strong></p>
@@ -585,6 +611,17 @@ dual-write hazard: write succeeds on old, fails on new (or vice versa)
 <p><strong>Q: Dual writes vs CDC for catch-up?</strong> A: CDC captures all writers from the source log and avoids partial dual-write divergence; dual writes are simpler to start but need reconciliation to be trustworthy.</p>
 <p><strong>Q: How do you verify a migration?</strong> A: Per-bucket counts plus checksums, sampled record diffs, invariant checks, and shadow-read comparison before serving traffic from the new layout.</p>
 <p><strong>Q: What is the rollback plan?</strong> A: Routing flip back to the old layout, kept current until a bake period passes; never delete the source before rollback is no longer needed.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Migration feasibility reduces to two rates: how fast you can copy, and how fast the source changes underneath you. If the dataset is \(D\) bytes, copy bandwidth is \(B\) bytes/s, and writes generate changes at rate \(w\) bytes/s that must also be applied to the target, then a naive copy-then-catch-up converges only if the target's apply rate exceeds \(w\); total elapsed time is approximately \(D/(B - w)\) when copy and change-apply share the same bottleneck, which diverges as \(w \to B\). This is the same queue-stability condition as replication lag, and it dictates throttling: copy rate must leave headroom for production traffic on source I/O, target compaction, and CDC apply, or the migration itself becomes the outage. Movement volume depends on scheme: modulo hashing from \(N\) to \(N+1\) shards remaps a fraction near \(N/(N+1)\) of keys; consistent hashing moves about \(1/(N+1)\); virtual buckets move exactly the data in reassigned buckets, so growing from 8 to 24 shards with balanced buckets moves roughly \(1 - 8/24 = 67\%\) of data — a large but <em>controllable</em> amount, divisible into independent per-bucket units that can pause, resume, and roll back separately.</p>
+<div class="math-display">\[T_{migrate} \approx \frac{D}{B - w}, \qquad \text{fraction moved (buckets)} \approx 1 - \frac{N_{old}}{N_{new}}\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Take a fleet-telematics store, distinct from the SaaS case above, moving one hot tenant of 3 TB from a shared shard to a dedicated shard while it writes 8,000 rows/s of about 1 KB each, i.e. \(w \approx 8\) MB/s of change traffic. Copy bandwidth allocated is 300 MB/s, limited to protect source p99 latency. Elapsed backfill is \(3 \times 10^6\ \text{MB} / (300 - 8) \approx 10{,}300\) s, about 2.9 hours, during which CDC accumulates and applies roughly \(8 \times 10{,}300 \approx 82\) GB of changes — the target must apply CDC at well above 8 MB/s concurrently or catch-up becomes a second phase of similar length. Sensitivity: throttling copy bandwidth to 50 MB/s stretches this to about 19.8 hours, and a 5x write spike (\(w = 40\) MB/s) then gives \(3\times10^6/(50-40) = 83\) hours — near the divergence cliff. The operational conclusion is to measure \(w\) at peak, not average, keep \(B \ge 5w\) as a planning floor, and schedule cutover for the tenant's daily trough.</p>
+<p><strong>Edge cases and failure analysis.</strong> Deletes are the classic silent divergence: backfill copies live rows, but a row deleted on the source during backfill may be copied before the delete is streamed, resurrecting it on the target unless CDC ordering or tombstone checks handle it — idempotent upserts keyed by primary key with version/timestamp comparison are the defence. Sequences and auto-increment IDs collide when two layouts generate IDs independently during transition; pre-allocate ID ranges or switch to UUIDs before migrating. Secondary indexes, materialised views, caches, and search indexes keyed to the old layout are routinely forgotten and then serve stale routing after cutover. Schema drift mid-copy breaks naive jobs; expand-contract discipline is a prerequisite. Clock-based "changed since" catch-up misses updates whose timestamps are set by application clocks running behind; log-position-based CDC (LSN/offset) is the reliable cursor. Finally, rollback has an expiry: once the new layout accepts writes the old layout does not have, flipping routing back loses those writes unless reverse CDC was running, so the bake period needs an explicit decision point after which rollback becomes restore-from-backup.</p>
+<p><strong>Decision rules.</strong> Plan copy bandwidth so \(B \ge 5 \times w_{peak}\) and source utilisation stays under roughly 70% during backfill, with automatic pause if source p99 latency or replication lag breaches preset thresholds (for example lag over 30 s). Migrate in units — buckets, tenants, ranges — each small enough to copy in under about an hour, so failure and rollback blast radius stays bounded; never big-bang a whole dataset. Require per-unit verification before cutover: row counts equal, checksum match, and shadow-read diff rate under a stated threshold such as 0.01% over at least one peak-traffic window. Keep the old copy synchronised (reverse CDC or dual-apply) through a bake period covering at least one full business cycle — a week for weekly-pattern workloads — before decommissioning. Prefer CDC over dual-writes whenever more than one writer exists. If \(w_{peak}\) approaches achievable \(B\), do not start: reduce write amplification, add bandwidth, or split the migration into smaller units first.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/logical-replication.html">PostgreSQL documentation: Logical Replication</a></li>
+<li><a href="https://www.mongodb.com/docs/manual/sharding/">MongoDB Manual: Sharding</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Design for movement early: virtual buckets / consistent hashing / directory.</li>
@@ -593,7 +630,7 @@ dual-write hazard: write succeeds on old, fails on new (or vice versa)
 <li>Rollback is a routing flip, kept possible until confidence is earned.</li>
 </ul></article><nav class='pager'><a href='0095-hot-partitions-and-shard-key-pitfalls.html'>&larr; Hot partitions and shard-key pitfalls</a><a class='next' href='0097-cross-shard-queries-joins-and-scatter-gather.html'>Cross-shard queries, joins and scatter–gather &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

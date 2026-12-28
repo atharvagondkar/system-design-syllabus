@@ -4,6 +4,9 @@
 <title>Schema migrations at scale (expand–contract) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="schema-migrations-at-scale-expand-contract">Schema migrations at scale (expand–contract)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Schema migrations at scale (expand–contract)</span></nav><div class='page-meta'>5 · Databases · 1,917 words · ~10 min read</div><article><h1 id="schema-migrations-at-scale-expand-contract">Schema migrations at scale (expand–contract)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Schema migration at scale is evolving a live database's structure — adding columns, renaming, changing types, splitting tables — without downtime, while old and new application versions run simultaneously. The expand–contract pattern (parallel change) sequences this safely: expand the schema to support both old and new shapes, migrate data and code gradually, then contract by removing the old shape once nothing uses it. It replaces the single breaking DDL statement with a multi-deploy choreography designed around lock behaviour, backfill load, and rollback at every step.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Renovating a bridge while traffic flows: you do not close the bridge, demolish, and rebuild; you add a temporary lane (expand), shift traffic gradually, verify the new structure carries load, then remove the old lane (contract). A naive <code>ALTER TABLE ... RENAME COLUMN</code> is closing the bridge: every running application instance referencing the old name breaks instantly, and on a huge table the DDL may lock writes for minutes. Expand–contract accepts more steps and temporary duplication in exchange for never breaking running code and always having a way back.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Expand: add nullable column / new table (metadata-only, fast)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Expand: add nullable column / new table (metadata-only, fast)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Backfill: batched, throttled, resumable; dual-write new code</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Contract: switch reads, drop old column in later release</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Index: CREATE INDEX CONCURRENTLY; constraints NOT VALID then validate.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Expand: add nullable column / new table (metadata-only, fast)
 Backfill: batched, throttled, resumable; dual-write new code
 Contract: switch reads, drop old column in later release
-Index: CREATE INDEX CONCURRENTLY; constraints NOT VALID then validate.</code></pre>
+Index: CREATE INDEX CONCURRENTLY; constraints NOT VALID then validate.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>The pattern, concretely</strong> — renaming <code>users.name</code> to <code>users.full_name</code>:</p>
 <ol>
@@ -585,7 +602,18 @@ backfill: UPDATE ... WHERE id BETWEEN ? AND ?  (batches, throttled, resumable)</
 <p><strong>Q: How do you backfill 300M rows safely?</strong> A: Small PK-range batches, throttled by replica lag/load, resumable and idempotent, with verification and quarantine for bad rows.</p>
 <p><strong>Q: Why set lock_timeout on migrations?</strong> A: A queued exclusive lock blocks all traffic behind it; failing fast and retrying beats a self-inflicted outage.</p>
 <p><strong>Q: When do you contract?</strong> A: After metrics prove old-shape usage is zero and a bake period passes; dropping is the irreversible step deserving explicit care.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Migration safety reduces to two quantities: how long an exclusive lock is held, and how much extra write load the transition injects. For DDL that queues behind running transactions, the damage is not the lock duration itself but the queue that forms behind it: if the table serves \(\lambda\) queries/s and the DDL waits \(t_w\) for its ACCESS EXCLUSIVE lock, roughly \(\lambda t_w\) queries pile up, and they then drain at the database's spare capacity. With <code>lock_timeout</code> set to \(\tau\), worst-case pile-up is bounded by \(\lambda \tau\), which is why a short timeout converts an unbounded outage into a retryable failure. Backfill cost has a similar closed form. Copying \(N\) rows in batches of \(b\) with per-batch cost dominated by WAL generation \(w\) bytes per row gives total WAL \(Nw\) and, if throttled to a fraction \(f\) of the replica's apply capacity \(v_{apply}\), a minimum duration</p>
+<div class="math-display">\[T_{backfill} \ge \frac{N w}{f \, v_{apply}}, \qquad \text{lag}_{replica} \approx \frac{\text{unapplied WAL}}{v_{apply}}\]</div>
+<p>Dual-write amplification compounds this: during the transition every logical write touches old and new shapes, so write volume roughly doubles on the migrated columns, and any index on the new column adds its own maintenance. The expand phase is cheap precisely because metadata-only DDL has \(t_w\) measured in milliseconds; the contract phase is dangerous because dropping a column is irreversible even though it is also fast.</p>
+<p><strong>Second worked example (hypothetical).</strong> Consider a hypothetical rename-and-retype on a 900M-row events table, distinct from the address-splitting case above: converting <code>amount_cents</code> (integer) to a <code>numeric</code> column with a new name, on a primary whose replicas apply WAL at 40 MB/s. Each backfilled row generates about 250 bytes of WAL including index updates, so total WAL is \(900\text{M} \times 250 \approx 225\) GB. Throttling to \(f = 0.25\) of apply capacity (10 MB/s) to keep replica lag under a couple of seconds implies \(T \ge 225\text{ GB} / 10\text{ MB/s} \approx 6.3\) hours; running unthrottled at the primary's 80 MB/s generation rate would finish in under an hour but build roughly \((80-40)\text{ MB/s} \times 3{,}600\text{ s} \approx 144\) GB of replica backlog, hours of lag, and likely replica disconnection. Sensitivity: batch size barely changes total WAL, but batches of 1,000 rows commit 900,000 times and add commit overhead, while batches of 100,000 hold row locks and snapshot horizons long enough to block vacuum and bloat the table; 5,000–20,000 rows per batch is the usual sweet spot. If dual-write is implemented with a trigger instead of application code, divergence risk falls but every write pays trigger overhead, measurable as a few percent of write latency — acceptable during a days-long transition, worth removing at contract time.</p>
+<p>Edge cases hide in defaults and constraints. Adding a column with a volatile default such as <code>random()</code> forces a table rewrite under lock in older versions and still surprises teams. Adding a <code>NOT NULL</code> column without a default fails on existing rows; the safe path is nullable, backfill, add a <code>CHECK ... NOT VALID</code>, validate, then set <code>NOT NULL</code>. Foreign keys added directly scan and lock both tables; <code>NOT VALID</code> plus <code>VALIDATE CONSTRAINT</code> takes only a weaker lock for the scan. Unique indexes built non-concurrently block writes for the whole build, and a failed concurrent build leaves an invalid index that still costs write overhead until dropped. Backfills that update rows in primary-key order but skip recently modified rows create a verification gap unless the predicate re-checks a version or timestamp. Long-running transactions anywhere on the table — including idle analytics sessions — block DDL and vacuum alike, so migration windows must hunt them down first.</p>
+<p>Decision rules with thresholds: set <code>lock_timeout</code> to 1–5 s and retry DDL with backoff, never queue unboundedly; abort and investigate if DDL cannot acquire its lock after, say, 20 retries, which signals a long transaction to kill or wait out. Throttle backfills to keep replica lag below 2–5 s and primary CPU below about 70%, pausing automatically when either threshold trips. Require verification before switching reads: row-count equality, null-rate comparison, and checksum or sampled-diff mismatch below an agreed bound such as 0.001%, with mismatches quarantined rather than silently accepted. Keep the old shape for at least one full deploy cycle plus a bake period of days for high-traffic tables, and treat contract as a separate change with its own review. If the table exceeds roughly a billion rows or the change needs a type rewrite, prefer shadow-table tooling with change streaming over in-place backfill, because WAL volume, not elapsed time, becomes the binding constraint.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/ddl-alter.html">PostgreSQL ALTER TABLE documentation</a></li>
+<li><a href="https://www.postgresql.org/docs/current/sql-createindex.html">PostgreSQL CREATE INDEX documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Expand → dual-write/backfill → switch reads → verify → contract.</li>
 <li>Concurrent indexes, NOT VALID constraints, lock_timeout on all DDL.</li>
@@ -593,7 +621,7 @@ backfill: UPDATE ... WHERE id BETWEEN ? AND ?  (batches, throttled, resumable)</
 <li>Contract last, after bake period; it is the point of no return.</li>
 </ul></article><nav class='pager'><a href='0112-database-connection-management-and-proxies-pgbouncer.html'>&larr; Database connection management and proxies (PgBouncer)</a><a class='next' href='0114-unique-id-generation-uuid-snowflake-ulid-sequences.html'>Unique ID generation: UUID, Snowflake, ULID, sequences &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

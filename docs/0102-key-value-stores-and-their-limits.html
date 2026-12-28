@@ -4,6 +4,9 @@
 <title>Key–value stores and their limits · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="key-value-stores-and-their-limits">Key–value stores and their limits</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Key–value stores and their limits</span></nav><div class='page-meta'>5 · Databases · 1,733 words · ~9 min read</div><article><h1 id="key-value-stores-and-their-limits">Key–value stores and their limits</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A key–value store maps opaque keys to opaque values with get/put/delete semantics and, typically, no query capability beyond the key itself. Redis, Memcached, DynamoDB in simple mode, etcd, and embedded engines like RocksDB/LevelDB all occupy this space at different points of durability and distribution. The model's power is its narrowness: with only point lookups to support, implementations achieve extreme throughput, predictable latency, and simple scaling by key partitioning. Its limit is the same narrowness — any question not phrased as "value for this exact key" must be answered by the application, a secondary index you maintain, or another system.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A key–value store is a coat-check: hand over a ticket (key), get exactly your coat (value). It does not know what a coat is, cannot find "all red coats", and does not care. That ignorance is why it is fast and scalable — and why every feature beyond coat-check (search, filtering, aggregation, relationships) must be built in the layers around it, usually by encoding answers into keys at write time. Designing with key–value stores is largely key design: choosing keys so that the questions you will ask become exact lookups or short prefix scans.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Client --GET/PUT/DELETE key--&gt; KV store (opaque value)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Client --GET/PUT/DELETE key</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">KV store (opaque value)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">No secondary query: access pattern must be known by key design</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Conditional writes (CAS / SET NX), TTLs, ordered scans in some engines</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Range: volatile cache (Memcached) to Raft-linearizable (etcd).</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Client --GET/PUT/DELETE key--&gt; KV store (opaque value)
   No secondary query: access pattern must be known by key design
   Conditional writes (CAS / SET NX), TTLs, ordered scans in some engines
-Range: volatile cache (Memcached) to Raft-linearizable (etcd).</code></pre>
+Range: volatile cache (Memcached) to Raft-linearizable (etcd).</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Core operations and guarantees.</strong> <code>GET</code>, <code>PUT</code>/<code>SET</code>, <code>DELETE</code>, often compare-and-swap or conditional writes (<code>SET NX</code>, version checks), TTL expiry, and sometimes range/prefix scans if keys are ordered (RocksDB, etcd, DynamoDB sort keys). Consistency ranges from eventual (distributed caches) to linearizable (etcd via Raft, single-node Redis by serial execution). Durability ranges from none (Memcached) to WAL-backed (RocksDB, Redis AOF). Naming where a given store sits on those two axes matters more than the family label.</p>
 <p><strong>Key design as schema.</strong> Because queries are key-shaped, structure is encoded in keys:</p>
@@ -580,6 +600,21 @@ feature:{flag}:{user_id}        -&gt; "on"/"off" (or hash locally)</code></pre>
 <p><strong>Q: How does it scale, and what breaks first?</strong> A: Partition by key hash for near-linear throughput; hot keys break first because one key lives on one node.</p>
 <p><strong>Q: Consistency/durability range in this family?</strong> A: From volatile eventual caches to Raft-linearizable etcd and WAL-durable RocksDB; name the specific store's guarantees, not the family's.</p>
 <p><strong>Q: Large values?</strong> A: Keep blobs in object storage, pointers in KV; large values punish memory, replication, and read-modify-write updates.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-why-point-lookups-are-cheap-and-everything-else-is-not">Mechanism: why point lookups are cheap and everything else is not</h3>
+<p>A hash-table-backed key–value store resolves a key in expected \(O(1)\) probes, independent of total key count \(N\), provided load factor \(\alpha = N / \text{buckets}\) stays bounded; probe length grows as roughly \(1/(1-\alpha)\), so at \(\alpha=0.9\) expected probes are about ten times those at \(\alpha=0.5\), which is why engines rehash or use extendible hashing long before the table fills. Ordered stores (RocksDB, etcd's B-tree) pay \(O(\log N)\) comparisons but buy prefix scans. The real cost driver is usually not lookup but value movement: throughput in bytes is bounded by \(\text{ops/sec} \times (\text{key}+\text{value size})\), so doubling value size at fixed network bandwidth halves sustainable operations. Memory per entry is similarly dominated by overhead for small values: a 50-byte value in a store with 90 bytes of key, pointer, expiry and allocator overhead costs about \(2.8\times\) its payload, and that multiplier, not raw payload, sizes the fleet.</p>
+<div class="math-display">\[\text{bytes/sec} \approx \text{ops/sec}\times (k+v),\qquad E[\text{probes}] \sim \frac{1}{1-\alpha},\qquad \text{RAM} \approx N\,(k+v+\text{overhead})\]</div>
+<h3 id="second-worked-example-hypothetical-session-store-sizing-and-sensitivity">Second worked example (hypothetical): session store sizing and sensitivity</h3>
+<p>Hypothetical: a consumer app holds 80 million active sessions, each a 400-byte JSON blob under a 36-byte key, read 120,000 times/sec and written 15,000 times/sec. Payload memory is \(80\text{M}\times 436 \approx 35\) GB, but with roughly 100 bytes/entry overhead and allocator fragmentation factor \(1.3\), one copy needs about \(80\text{M}\times 536\times 1.3 \approx 56\) GB; with one replica for failover, budget \(\approx 112\) GB of RAM across the cluster. Network egress for reads is \(120{,}000\times 436 \approx 52\) MB/sec — trivial — so RAM, not bandwidth, is the constraint. Sensitivity: if product adds a 2 KB "recent activity" field to every session, value size grows \(6\times\), one copy balloons past 250 GB, and read egress to \(\approx 290\) MB/sec, while the access pattern (fetch whole session) rarely needs that field. The fix is structural, not more nodes: split the hot 400-byte core from the cold activity blob under a second key fetched only on profile screens, or move activity to the primary database. The same arithmetic in reverse justifies the store: 135,000 point operations/sec is far beyond comfortable row-lock territory for a relational table, yet routine here.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Expiry is not free: mass simultaneous TTL expiry (for example, sessions all created during a launch spike with identical 30-day TTLs) concentrates deletion work and can stall a single-threaded engine; jitter TTLs by \(\pm 10\%\). Compare-and-swap loops under contention degrade into retry storms — if 100 writers CAS the same key, about 99 fail each round, so effective throughput collapses roughly as \(1/\text{contenders}\). Distributed locks built on <code>SET NX</code> with a TTL are unsafe for correctness unless the protected resource checks a fencing token, because a paused lock holder can wake after expiry and write over its successor. Eviction policies interact badly with mixed workloads: an <code>allkeys-lru</code> cache will happily evict rate-limit counters to make room for cache entries, silently disabling protection. Finally, keyspace scans and big-key deletions are \(O(\text{size})\) blocking operations in single-threaded engines; one 5-million-member set deleted synchronously can freeze the node for seconds.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Choose key–value when at least roughly 95% of accesses are exact-key and values stay under about 10 KB; beyond that, split values or use a document/relational store. Keep per-entry overhead in the sizing model whenever values are under 1 KB, and provision RAM at \(1.5\)–\(2\times\) computed payload per copy. If a single key exceeds roughly 10–20% of one node's throughput, salt it into \(S\) sub-keys and aggregate on read, accepting \(S\times\) read cost. Require fencing tokens for any lock guarding correctness, jitter all bulk TTLs, and separate evictable cache data from non-evictable counters into different instances or policies.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+<li><a href="https://etcd.io/docs/">etcd documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Get/put/delete by exact key; key design is the schema.</li>
@@ -588,7 +623,7 @@ feature:{flag}:{user_id}        -&gt; "on"/"off" (or hash locally)</code></pre>
 <li>Pin down durability/consistency per store; family label guarantees neither.</li>
 </ul></article><nav class='pager'><a href='0101-wide-column-stores-cassandra-dynamodb-model.html'>&larr; Wide-column stores (Cassandra/DynamoDB model)</a><a class='next' href='0103-search-indexes-and-inverted-indexes-elasticsearch.html'>Search indexes and inverted indexes (Elasticsearch) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-why-point-lookups-are-cheap-and-everything-else-is-not'>Mechanism: why point lookups are cheap and everything else is not</a><a class='toc-3' href='#second-worked-example-hypothetical-session-store-sizing-and-sensitivity'>Second worked example (hypothetical): session store sizing and sensitivity</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

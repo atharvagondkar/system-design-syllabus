@@ -4,6 +4,9 @@
 <title>PACELC: latency vs consistency when no partition · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="pacelc-latency-vs-consistency-when-no-partition">PACELC: latency vs consistency when no partition</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>PACELC: latency vs consistency when no partition</span></nav><div class='page-meta'>6 · Distributed systems theory · 404 words · ~2 min read</div><article><h1 id="pacelc-latency-vs-consistency-when-no-partition">PACELC: latency vs consistency when no partition</h1>
 <blockquote>6.1 Consistency &amp; CAP · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>PACELC (Abadi, 2010) extends CAP: <strong>if</strong> there is a <strong>P</strong>artition, trade <strong>A</strong>vailability against <strong>C</strong>onsistency; <strong>E</strong>lse, trade <strong>L</strong>atency against <strong>C</strong>onsistency. Systems get a pair label such as PA/EL (available under partition, low-latency otherwise) or PC/EC (consistent in both regimes, paying latency). The else-branch matters most day to day: partitions are rare, but the latency–consistency trade-off is paid on every request.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Keeping replicas perfectly in step requires coordination before answering — checking with peers that you hold the latest value — costing at least one network round trip: sub-millisecond in a rack, tens of milliseconds across regions. Skipping the check gives fast local reads that may be stale. CAP never mentions this everyday cost, so two "CP" systems can feel entirely different: one answers locally with bounded staleness, the other waits for a cross-region quorum on each read.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Partition? --yes--&gt; C vs A choice (CAP)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Partition? --yes</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">C vs A choice (CAP)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">no: Latency vs Consistency choice (PACELC 'ELC')</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">PA/EL: Cassandra/Dynamo defaults PC/EC: Spanner, etcd</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Labels describe defaults; tunable stores choose per operation.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Partition? --yes--&gt; C vs A choice (CAP)
     |
     no: Latency vs Consistency choice (PACELC 'ELC')
 PA/EL: Cassandra/Dynamo defaults   PC/EC: Spanner, etcd
-Labels describe defaults; tunable stores choose per operation.</code></pre>
+Labels describe defaults; tunable stores choose per operation.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Classic placements: Dynamo, Cassandra and Riak default to PA/EL; HBase and MongoDB with majority read concern lean PC/EC; Spanner is PC/EC, using Paxos quorums plus TrueTime commit-wait; PNUTS (a historical Yahoo system) was PC/EL, consistent under partition but latency-optimised normally via per-record mastership and asynchronous cross-region replication.</p>
 <pre><code>Strongly consistent cross-region operation latency floor:
@@ -576,7 +596,18 @@ Labels describe defaults; tunable stores choose per operation.</code></pre>
 <p><strong>Q: Does EL violate CAP?</strong> A: No — CAP constrains partition behaviour; EL is the no-partition latency choice.</p>
 <p><strong>Q: How prove EL staleness is safe?</strong> A: Monitor replication-lag percentiles and sampled stale-read rate against a stated staleness budget.</p>
 <p>A useful habit is to annotate architecture diagrams with PACELC classes per data flow rather than per box. The same database may serve PA/EL catalogue reads, PC/EC checkout writes and session-consistent profile reads; the diagram should show which path pays quorum latency and which accepts staleness. That annotation also guides alerting: EL paths need replication-lag alerts, EC paths need quorum-latency and minority-side error alerts, and confusing the two produces dashboards that look healthy while the actual guarantee is being violated.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>PACELC's else-branch rests on a latency lower bound: if a write at one replica and a subsequent read at another must reflect that write, information must travel between them, so the sum of write and read latency is at least the one-way message delay \(d\) between replicas. Either the write waits for propagation (paying on writes), the read checks with peers (paying on reads), or some split of the two — but \(T_{write} + T_{read} \ge d\) for strongly consistent operations across distance \(d\), a result formalised by Lipton and Sandberg and by Attiya and Welch. Quorum placement determines which \(d\) applies: with replicas at distances sorted \(d_{(1)} \le d_{(2)} \le \dots\), a quorum operation waits for the \(k\)-th fastest acknowledgement, so latency is governed by an order statistic, not the slowest replica:</p>
+<div class="math-display">\[T_{write} + T_{read} \ge d, \qquad T_{quorum} \approx d_{(k)} + T_{local}, \quad k = W \text{ or } R\]</div>
+<p>Hence EC systems cluster replicas so \(d_{(2)}\) stays a few milliseconds. The EL alternative converts latency into a staleness distribution: if replication lag \(L\) has distribution \(F\), the probability a local read is stale for a key written at rate \(\mu\) is roughly \(1 - e^{-\mu E[L]}\), so staleness risk grows with per-key write rate, not total throughput. Hot keys are therefore the first to violate EL assumptions, a fact aggregate lag percentiles conceal.</p>
+<p><strong>Second worked example (hypothetical).</strong> Consider a hypothetical multiplayer game backend, distinct from the profile-read case above: player state in three regions, 30,000 state reads/s and 6,000 writes/s, with inter-region RTTs of 25 ms (near pair) and 110 ms (far region). An EC design with quorum reads pays about 25 ms at p50 for reads touching the near quorum; concurrency by Little's law is \(30{,}000 \times 0.025 = 750\) in-flight reads, versus \(30{,}000 \times 0.003 = 90\) for EL local reads at 3 ms — an 8-fold difference in connection and thread budget for identical throughput. Staleness under EL: median replication lag 150 ms, p99 1.2 s. A player's own position updates at \(\mu = 10\) writes/s, so \(1 - e^{-10 \times 0.15} \approx 78\%\) chance a cross-region read of that player is at least one update stale — irrelevant for rendering other players, unacceptable for the player's own inventory. Sensitivity: moving the far replica to a region 40 ms away instead of 110 ms barely changes EC p50 (the near quorum still governs) but improves EC availability during a near-region failure, while EL staleness p99 improves roughly proportionally to lag. If write rate per key were 0.01/s (a settings document), stale probability falls below 0.2% and EL is clearly right; the same infrastructure thus wants EL for position, session-consistent reads for inventory, and EC only for currency purchases at perhaps 50/s, where 25 ms is invisible.</p>
+<p>Edge cases blur the clean two-branch picture. Degraded links — 5% packet loss, doubled RTT — are neither partition nor health; EC systems see latency blow up before any failure detector fires, and EL systems see lag grow, so both branches degrade simultaneously. Read-your-writes tokens convert EL into a conditional EC: normally local, but a read following a write may wait for the replica to catch up, paying latency exactly when the user just acted and notices delay most. An EC database behind a TTL cache is EL from the client's perspective. Finally, PACELC labels describe defaults, and per-operation tuning means the same cluster can be PA/EL for one table and PC/EC for another, so audits must sample operations, not configuration files.</p>
+<p>Decision rules with thresholds: compute the latency floor from replica geometry first — if the quorum RTT \(d_{(k)}\) exceeds about 30% of the operation's p99 budget, EC is infeasible for that path and the design must be EL, session-consistent, or re-placed. Estimate stale-read probability per key class using \(1 - e^{-\mu E[L]}\) with measured lag; accept EL when that probability times the cost of a stale action stays below the latency saving's value, and require EC or version-token waits when \(\mu E[L] &gt; 0.1\) for correctness-sensitive keys. Budget concurrency explicitly: every 10 ms of added latency at 10,000 requests/s costs 100 in-flight slots, so check thread and connection pools against \(\lambda W\) before approving an EC path. Alert on replication lag p99 against a stated staleness budget (for example 2 s) rather than on lag alone, and treat sustained breach as an availability incident for EL paths, because the guarantee users experience has already changed. Re-place replicas before re-architecting.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cassandra.apache.org/doc/latest/">Apache Cassandra documentation</a></li>
+<li><a href="https://cloud.google.com/spanner/docs/">Google Cloud Spanner documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Partition → A vs C; Else → L vs C.</li>
 <li>PA/EL: Cassandra/Dynamo defaults. PC/EC: Spanner, etcd. PC/EL: PNUTS.</li>
@@ -584,7 +615,7 @@ Labels describe defaults; tunable stores choose per operation.</code></pre>
 <li>Added latency becomes concurrency: L = λW.</li>
 </ul></article><nav class='pager'><a href='0115-cap-theorem-precisely-stated.html'>&larr; CAP theorem, precisely stated</a><a class='next' href='0117-consistency-models-strong-eventual-causal-read-your-writes-monotonic-reads.html'>Consistency models: strong, eventual, causal, read-your-writes, monotonic reads &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

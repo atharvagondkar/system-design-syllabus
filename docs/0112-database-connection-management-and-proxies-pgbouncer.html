@@ -4,6 +4,9 @@
 <title>Database connection management and proxies (PgBouncer) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,40 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="database-connection-management-and-proxies-pgbouncer">Database connection management and proxies (PgBouncer)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Database connection management and proxies (PgBouncer)</span></nav><div class='page-meta'>5 · Databases · 1,898 words · ~9 min read</div><article><h1 id="database-connection-management-and-proxies-pgbouncer">Database connection management and proxies (PgBouncer)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Database connection management governs how application instances open, pool, and reuse connections to a database, and proxies like PgBouncer sit between applications and Postgres to multiplex many client connections onto few server connections. This matters because a Postgres connection is a backend process costing megabytes of memory and scheduler overhead, so thousands of direct connections degrade the database itself. Pooling — in the application, in a proxy, or both — decouples the number of application workers from the number of database backends actually executing queries.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Each database connection is a dedicated phone line with an operator sitting at the end, even when nobody is talking. A thousand application servers each holding ten lines means ten thousand operators, mostly idle, consuming salaries (memory) and getting in each other's way when they do speak. A pool is a switchboard: callers share a modest set of lines, grabbing one only for the duration of a call. PgBouncer is a switchboard building in front of the database, letting tens of thousands of client connections share a few hundred real backends — provided calls do not depend on the same operator remembering previous conversations, which is exactly the session-state caveat.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>App fleet x300, pool 20 each = 6,000 conns --X--&gt; Postgres backends
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">App fleet x300, pool 20 each = 6,000 conns --X</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">Postgres backends</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="122" text-anchor="middle">App fleet</text>
+<line class="dg-arrow" x1="258" y1="118" x2="306" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">PgBouncer (transaction pooling)</text>
+<line class="dg-arrow" x1="554" y1="118" x2="602" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="98" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="122" text-anchor="middle">~200 server conns</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Postgres backend = process per connection; pooler multiplexes clients.</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Caveat: session features (prepared stmts, LISTEN) break in txn mode.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>App fleet x300, pool 20 each = 6,000 conns --X--&gt; Postgres backends
 App fleet --&gt; PgBouncer (transaction pooling) --&gt; ~200 server conns
 Postgres backend = process per connection; pooler multiplexes clients.
-Caveat: session features (prepared stmts, LISTEN) break in txn mode.</code></pre>
+Caveat: session features (prepared stmts, LISTEN) break in txn mode.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Why connections are expensive in Postgres.</strong> Each connection is a backend process (several MB RAM baseline, version/config-dependent, more with <code>work_mem</code> allocations), participates in lock/snapshot bookkeeping, and contends for CPU when active. Practical guidance: active backends beyond roughly 2–4x CPU cores add contention without throughput; total connections in the thousands actively harm performance. MySQL threads are cheaper per connection but not free; the pooling principle generalises.</p>
 <p><strong>Application-side pooling.</strong> Each app instance keeps a pool (HikariCP, pgxpool) of, say, 10–30 connections, sized by concurrency needs and database budget divided across instances. Pool sizing formula folklore (cores x 2 + spindles) matters less than the fleet arithmetic: instances x pool size must stay within the database's healthy backend count, including headroom for migrations, admin, and replicas.</p>
@@ -578,7 +604,18 @@ with PgBouncer: 4,000 client conns -&gt; 200 server conns (transaction pooling)<
 <p><strong>Q: How do you size pools?</strong> A: Start from healthy backend count for the database, divide across instances/proxies, monitor queue wait and database CPU, adjust — fleet arithmetic first.</p>
 <p><strong>Q: What breaks in transaction pooling?</strong> A: Prepared statements (unless supported), session SET, advisory session locks, LISTEN/NOTIFY, temp tables — audit and convert to transaction-scoped equivalents.</p>
 <p><strong>Q: Pool wait rising — bigger pool?</strong> A: Only if database CPU has headroom; if the database is saturated, bigger pools worsen contention — fix slow queries/transactions instead.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Pool sizing is a queueing problem, not a memory problem alone. Model the server-connection pool as \(c\) identical servers, each transaction holding a connection for mean service time \(S\) (including the application's think time inside the transaction, which is often the dominant term), with arrivals at rate \(\lambda\). Utilisation is \(\rho = \lambda S / c\), and stability requires \(\rho &lt; 1\). The Erlang-C intuition, sharpened by the Kingman approximation for general service-time variance, says mean queue wait explodes as \(\rho \to 1\):</p>
+<div class="math-display">\[W_q \approx \frac{\rho}{1-\rho} \cdot \frac{c_a^2 + c_s^2}{2} \cdot \frac{S}{c}, \qquad c_{needed} = \lambda S + z\sqrt{\lambda S}\]</div>
+<p>The square-root staffing rule on the right is the practical derivation: provision mean concurrency \(\lambda S\) (Little's law) plus a safety term proportional to its square root, where \(z \approx 1\)–\(2\) buys wait probabilities in the low single digits. Note what is absent: application instance count. Multiplexing works precisely because \(c\) depends on concurrent transactions, not on how many idle client connections exist. The second derivation concerns Postgres itself: beyond roughly \(2\)–\(4\times\) CPU cores of <em>active</em> backends, extra backends add context switching and lock-manager contention, so effective service time \(S(c)\) grows with \(c\); throughput \(\lambda = c/S(c)\) then has an interior maximum, and oversizing the pool past that knee reduces total throughput while inflating tail latency.</p>
+<p><strong>Second worked example (hypothetical).</strong> Take a hypothetical checkout API, separate from the 300-instance fleet above: peak \(\lambda = 4{,}000\) transactions/s, mean connection hold \(S = 8\) ms (5 ms of queries plus 3 ms of application logic between statements), on a 16-core database. Mean concurrency is \(\lambda S = 32\), so square-root staffing gives \(c \approx 32 + 1.5\sqrt{32} \approx 40\) server connections; utilisation \(\rho = 0.8\), and Kingman with moderate variance (\(c_s^2 \approx 4\) from occasional slow queries) predicts mean queue wait of a few milliseconds with a p99 in the tens of milliseconds. Sensitivity analysis: if a deploy adds an external API call inside the transaction, raising \(S\) to 80 ms, mean concurrency jumps to 320 — ten times the pool — and the queue grows without bound at any plausible \(c\) the database tolerates, because 320 active backends on 16 cores also inflates \(S\) further through contention. Conversely, trimming \(S\) to 4 ms by moving logic outside the transaction halves the needed pool to about 20. Doubling \(c\) from 40 to 80 at the original \(S\) cuts queue wait sharply but pushes active backends to \(5\times\) cores during bursts, so database-side p99 may worsen even as pool wait improves; the optimum is where marginal queue saving equals marginal contention cost, typically near \(\rho \approx 0.7\)–\(0.85\) with \(c\) capped near \(2\)–\(3\times\) cores.</p>
+<p>Edge cases are mostly semantic. Transaction pooling silently breaks anything scoped to a session: <code>SET</code> without <code>LOCAL</code>, session advisory locks, <code>LISTEN/NOTIFY</code>, temporary tables, and prepared statements unless the pooler tracks them. Idle-in-transaction sessions are worse than slow queries because they hold a server connection while doing nothing; a single leaked transaction per minute can drain a 40-connection pool within the hour. Authentication and TLS handshakes to the pooler can dominate short transactions if clients reconnect per request. Poolers also hide database overload signals: clients see queue wait instead of connection refusal, so without wait-time metrics and client-side timeouts, overload presents as mysterious latency rather than clean shedding. During failover, a pooler may keep handing out connections to a demoted primary until health checks notice, so <code>server_lifetime</code> and reset queries matter.</p>
+<p>Decision rules: size server pools from measured \(\lambda S\) at peak, not from instance count, targeting \(\rho \le 0.85\) and \(c\) no larger than about \(3\times\) database cores unless benchmarks prove otherwise. Set client pool sizes small (5–10) once a proxy exists, since queueing should happen in one observable place. Alert when pool wait p99 exceeds roughly 25% of transaction p99, or when waiters exceed \(c\) for more than a minute — that indicates \(S\) grew, not that \(c\) is merely small. Enforce <code>idle_in_transaction_session_timeout</code> (for example 30–60 s) and statement timeouts so no client can hold a server connection indefinitely. Choose transaction mode only after auditing for session state; if more than a small fraction of traffic needs session features, split pools — transaction mode for the bulk, a small session-mode pool for the exceptions — rather than giving up multiplexing entirely.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.pgbouncer.org/">PgBouncer documentation</a></li>
+<li><a href="https://www.postgresql.org/docs/current/index.html">PostgreSQL documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Connections are processes; healthy backends ~hundreds, app fleets want thousands.</li>
 <li>PgBouncer transaction mode multiplexes; audit session-state features first.</li>
@@ -586,7 +623,7 @@ with PgBouncer: 4,000 client conns -&gt; 200 server conns (transaction pooling)<
 <li>Run poolers in HA pairs; long transactions hold connections hostage.</li>
 </ul></article><nav class='pager'><a href='0111-embedded-databases-sqlite-in-system-design.html'>&larr; Embedded databases (SQLite) in system design</a><a class='next' href='0113-schema-migrations-at-scale-expand-contract.html'>Schema migrations at scale (expand–contract) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

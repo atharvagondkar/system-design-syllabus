@@ -4,6 +4,9 @@
 <title>ACID properties in depth · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,35 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="acid-properties-in-depth">ACID properties in depth</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>ACID properties in depth</span></nav><div class='page-meta'>5 · Databases · 1,967 words · ~10 min read</div><article><h1 id="acid-properties-in-depth">ACID properties in depth</h1>
 <blockquote>5.1 Relational internals · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>ACID is the set of guarantees a transaction system provides: Atomicity (a transaction's changes all happen or none do), Consistency (a transaction moves the database from one valid state to another, respecting declared constraints), Isolation (concurrent transactions do not interfere in ways that break correctness, to a specified degree), and Durability (once a transaction commits, its effects survive crashes). The term comes from Haerder and Reuter (1983), building on Jim Gray's work. Precision matters: each letter guarantees less than casual usage suggests, and none of them, alone or together, means "the data is correct" in a business sense.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Think of a bank transfer as the canonical transaction: debit account A and credit account B. Atomicity says you never see the debit without the credit. Consistency says the database's own rules — balances are numbers, accounts referenced exist, maybe balance ≥ 0 if declared as a constraint — hold before and after. Isolation says a concurrent transfer touching the same accounts does not produce a result impossible under some serial order (at the strongest level). Durability says once the bank tells you "done", a power cut does not un-happen it. Notice what is absent: if the application transfers the wrong amount to the wrong person, ACID faithfully and durably records that mistake. ACID protects the mechanics, not the intent.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Atomicity:   all-or-nothing commit          [txn: debit+credit]
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Atomicity: all-or-nothing commit [txn: debit+credit]</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Consistency: invariants hold (FK, checks) [balance &gt;= 0]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Isolation: concurrent txns do not corrupt each other</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Durability: committed data survives crash [WAL fsync]</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">ACID is per-transaction scope; distributed scope costs coordination.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Atomicity:   all-or-nothing commit          [txn: debit+credit]
 Consistency: invariants hold (FK, checks)   [balance &gt;= 0]
 Isolation:   concurrent txns do not corrupt each other
 Durability:  committed data survives crash  [WAL fsync]
-ACID is per-transaction scope; distributed scope costs coordination.</code></pre>
+ACID is per-transaction scope; distributed scope costs coordination.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Atomicity</strong> is implemented with undo information: the engine records before-images (undo log / rollback segments) or versions, so an aborted or crashed transaction's partial changes can be removed. In MVCC systems, aborted versions simply never become visible. Atomicity is also what makes retries safe to reason about: a failed transaction leaves no partial state to clean up.</p>
 <p><strong>Consistency</strong> is the odd letter out: it is largely a property of the application plus declared constraints (primary/foreign keys, unique, check constraints, triggers). The database enforces what you declare; invariants you never declare — "total debits equal total credits across the ledger" — are the application's responsibility, maintained by writing transactions that preserve them. Interviewers probe exactly this: consistency in ACID is not a mechanism the database magically provides.</p>
@@ -580,6 +600,18 @@ ACID is per-transaction scope; distributed scope costs coordination.</code></pre
 <p><strong>Q: What does durability depend on physically?</strong> A: The commit record reaching non-volatile storage before acknowledgement, and storage that honours flush requests; machine loss additionally needs synchronous replication.</p>
 <p><strong>Q: Is snapshot isolation serializable?</strong> A: No — it prevents many anomalies but allows write skew, where two transactions read overlapping data and write disjoint rows, jointly breaking an invariant.</p>
 <p><strong>Q: How do you keep ACID-like behaviour across services?</strong> A: You do not, directly: local ACID per service plus transactional outbox, idempotent consumers, and sagas with compensating actions for the cross-service flow.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Formally, a transaction is a state transformer \(T\) and consistency says: if state \(S\) satisfies invariant predicate \(I(S)\) and \(T\) is written correctly, then \(S'=T(S)\) satisfies \(I(S')\). The database enforces only the fragment of \(I\) expressed as constraints; the rest is a proof obligation on the application. Atomicity makes this compositional under failure: the observable states are \(S\) and \(S'\), never intermediates, so invariants need only hold at transaction boundaries. Isolation is the concurrency analogue — serializability says the interleaved execution is equivalent to some serial order \(T_1;T_2;\dots;T_n\), so if each \(T_i\) preserves \(I\), the whole execution does. Weaker levels break that induction for specific invariant shapes: snapshot isolation preserves invariants over a single row (write-write conflicts abort) but not invariants of the form "predicate over a set remains true" when writers touch disjoint rows, which is exactly write skew. Durability is a probabilistic/physical claim layered underneath: after commit acknowledgement, the probability that \(S'\) is lost equals the probability that the storage stack loses flushed data, which is why it is engineered (WAL, synchronous replication) rather than proved.</p>
+<p>A useful derivation is the cost of strengthening each letter. Atomicity via undo/versioning costs write amplification proportional to changed bytes. Isolation via serializable execution costs aborts: if transactions conflict with probability \(p\) per attempt and retries are independent, expected attempts per success are \(1/(1-p)\), so \(p=0.1\) costs 11% extra work while \(p=0.5\) doubles it and \(p\to 1\) is livelock. Durability via synchronous replication to a standby at round-trip latency \(d\) adds \(d\) to every commit; at \(d=30\) ms cross-region, a single client connection caps at \(\approx 33\) commits/sec and even 1,000 concurrent clients pay 30 ms of latency floor.</p>
+<div class="math-display">\[E[\text{attempts}] = \frac{1}{1-p}, \qquad \text{commit latency} \geq d_{\text{sync replica}}, \qquad I(S)\ \wedge\ T\ \text{correct} \Rightarrow I(T(S))\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Consider a hypothetical double-entry ledger processing 40,000 transfers/sec, invariant: sum of all account balances is constant and no balance goes negative. Each transfer debits one account and credits another inside one transaction, with a <code>CHECK (balance &gt;= 0)</code> constraint as the declared fragment of \(I\); the constant-sum fragment is undeclared and rests entirely on every code path writing both legs. Now add a fee feature: a buggy deploy credits fees to a revenue account without the matching debit for 20 minutes. Atomicity, isolation, and durability all perform flawlessly — every wrong transfer commits atomically, serializably, and durably — while the ledger silently creates money at \(40{,}000\times 1{,}200\) seconds \(=48\) million transfers, say 0.1% affected, i.e. 48,000 phantom credits. Detection requires an invariant audit job recomputing \(\sum \text{balances}\) against the known constant, because no ACID letter will flag it. Sensitivity: had the sum invariant been enforced by a deferred constraint trigger checking both legs per transaction, the bug would have failed loudly on the first transfer at a cost of one extra indexed aggregation per commit — cheap insurance at this scale, and the general lesson is to declare every invariant the engine can check.</p>
+<p>Edge cases: constraints can be deferred to commit time, which is necessary for cyclic foreign keys but means violations surface late. Unique constraints under concurrency are enforced with speculative insertion and waiting, so two concurrent inserts of the same key serialise rather than both failing cleanly. "Atomic" DDL varies: Postgres wraps most DDL transactionally, MySQL largely does not, so a failed migration can leave half-applied schema in one engine and none in the other. Long transactions degrade every letter at once — they hold locks (isolation cost), pin snapshots (storage), and widen the window in which a crash forces large undo. Finally, ACID says nothing about read freshness from replicas or about exactly-once delivery to external systems; a committed transaction plus a crashed email send is the outbox problem, not an ACID failure.</p>
+<p>Decision rules: declare invariants as constraints whenever they are row-local or key-based (checks, uniques, foreign keys) — the engine checking is strictly better than application hope. Name the isolation level per use case; require serializable or explicit locking only where a set-predicate invariant exists, and budget retry capacity using \(1/(1-p)\) with measured conflict rates. Keep transactions short — milliseconds, never spanning network calls or user think time — and treat any transaction open over a few seconds in OLTP as a defect. Pay for synchronous replication when the loss of acknowledged commits is unacceptable, and state the added commit latency \(d\) explicitly in the design. Run periodic invariant audits for the undeclared fragment of \(I\); ACID guarantees mechanics, audits guarantee meaning.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL transaction isolation</a></li>
+<li><a href="https://www.postgresql.org/docs/current/tutorial-transactions.html">PostgreSQL transactions tutorial</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>A: all-or-nothing (undo/versions). C: declared constraints + app invariants. I: level-dependent anomaly prevention. D: WAL flushed before ack.</li>
@@ -588,7 +620,7 @@ ACID is per-transaction scope; distributed scope costs coordination.</code></pre
 <li>ACID never guarantees the business logic was correct.</li>
 </ul></article><nav class='pager'><a href='0084-write-ahead-log-wal-and-crash-recovery.html'>&larr; Write-ahead log (WAL) and crash recovery</a><a class='next' href='0086-transaction-isolation-levels-and-anomalies.html'>Transaction isolation levels and anomalies &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

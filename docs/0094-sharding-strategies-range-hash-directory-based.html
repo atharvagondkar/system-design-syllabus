@@ -4,6 +4,9 @@
 <title>Sharding strategies: range, hash, directory-based · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="sharding-strategies-range-hash-directory-based">Sharding strategies: range, hash, directory-based</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Sharding strategies: range, hash, directory-based</span></nav><div class='page-meta'>5 · Databases · 1,854 words · ~9 min read</div><article><h1 id="sharding-strategies-range-hash-directory-based">Sharding strategies: range, hash, directory-based</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Sharding splits a dataset horizontally across multiple database nodes (shards), each holding a disjoint subset of rows, so storage and write throughput scale by adding nodes. The three classic strategies differ in how a key maps to a shard: range-based (contiguous key ranges per shard), hash-based (hash of the shard key modulo/virtual buckets), and directory-based (an explicit lookup table mapping key or tenant to shard). The shard key choice is among the most consequential decisions in a design because it determines load balance, which queries stay single-shard, and how painful future rebalancing will be.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A library that outgrows one building splits its collection. Range sharding shelves by surname ranges: finding all authors from M to P is one building, but a popular letter overloads its building. Hash sharding assigns each book by a scrambled code: load spreads evenly, but finding everything by one author means checking every building. Directory sharding keeps a master catalogue saying which building holds what: flexible — a celebrity author's collection can get its own building — but the catalogue itself becomes critical infrastructure every lookup depends on. Every sharding conversation is choosing which of those pains you prefer.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Range:      shard by key range [a-f][g-m][n-z]  (scans easy, hot range)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Range: shard by key range [a-f][g-m][n-z] (scans easy, hot range)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Hash: shard = hash(key) mod N (even, scans scatter)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">Directory: lookup table key</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">shard (flexible, extra hop)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Shard key choice = load distribution + query locality decision.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Range:      shard by key range [a-f][g-m][n-z]  (scans easy, hot range)
 Hash:       shard = hash(key) mod N            (even, scans scatter)
 Directory:  lookup table key -&gt; shard          (flexible, extra hop)
-Shard key choice = load distribution + query locality decision.</code></pre>
+Shard key choice = load distribution + query locality decision.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Range-based.</strong> Shard boundaries on key ranges (user IDs 0–1M, timestamps by month, alphabetical). Strengths: range scans and ordered queries stay within few shards; splitting a hot range is conceptually simple. Weaknesses: skewed access concentrates load (newest timestamp range takes all writes — the classic time-series hot shard), and range boundaries need active management as data grows unevenly.</p>
 <p><strong>Hash-based.</strong> <code>shard = hash(key) mod N</code>, or better, hash to a large fixed number of virtual buckets (e.g. 1,024) assigned to physical shards, so rebalancing moves buckets rather than rehashing everything. Consistent hashing is the ring variant minimising movement when nodes join/leave. Strengths: even spread for high-cardinality keys. Weaknesses: range queries scatter to all shards; related rows (a user's orders) co-locate only if they share the shard key.</p>
@@ -578,6 +598,17 @@ scatter-gather:     no shard key -&gt; all nodes, merge results</code></pre>
 <p><strong>Q: When is directory-based right?</strong> A: Multi-tenant systems needing per-tenant placement/migration and isolation, accepting a cached, highly available lookup on the path.</p>
 <p><strong>Q: What breaks when you shard?</strong> A: Cross-shard joins, transactions, global uniqueness, and secondary indexes; each needs an application-level answer or a separate system.</p>
 <p><strong>Q: How do you grow shard count?</strong> A: Pre-partition into many virtual buckets and reassign buckets to new nodes with online data movement, rather than rehashing modulo N.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The three strategies differ in the mathematics of load distribution. Hash sharding into \(N\) shards assigns each key independently, so if there are \(M\) roughly equal-traffic keys, the load per shard is binomial with mean \(M/N\) and standard deviation \(\sqrt{M/N \cdot (1 - 1/N)}\), giving a coefficient of variation near \(\sqrt{N/M}\). With \(M = 10^7\) keys and \(N = 64\) shards that is about 0.25% — essentially perfect balance — but the derivation assumes keys carry equal traffic. Under Zipf-like popularity, where the \(i\)-th hottest key draws traffic proportional to \(1/i^s\), balance is governed by where the top few keys land, and no hash function fixes a single key that alone exceeds one shard's capacity. Range sharding has the opposite profile: load per shard is whatever the access distribution over the key range says it is, so balance must be engineered by choosing boundaries at quantiles of <em>traffic</em>, not of key count, and re-derived as traffic shifts. Directory sharding replaces both with a cached lookup; balance is as good as recorded placement, and directory availability becomes critical, requiring replication and client caching.</p>
+<div class="math-display">\[\text{hash load CV} \approx \sqrt{\frac{N}{M}}, \qquad \text{range load} = \int_{\text{range}} f_{traffic}(x)\,dx\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Take a multi-tenant invoicing SaaS, distinct from the messaging case: 20,000 tenants, the largest 50 generating 45% of 6,000 writes/s, total data 12 TB and growing 30%/year. Hash by tenant_id into 16 shards spreads the 19,950 small tenants evenly but places each giant tenant wholly on one shard; if the single largest tenant is 8% of writes (480/s) and a shard sustains 800 writes/s, that shard runs hot while others idle, and adding shards does not split the giant. Range sharding by tenant signup date is worse: new tenants write most, so the newest range absorbs a disproportionate share. Directory-based placement fits the actual distribution: pin each of the top 50 tenants to dedicated or lightly shared shards, hash the long tail across the rest, and migrate a tenant when it crosses a size threshold. Sensitivity: if instead the top tenant were only 0.5% of traffic, plain hash sharding would balance within a few percent and the directory's operational cost would buy nothing; the decision flips on measured skew, specifically the ratio of largest-tenant load to per-shard capacity. Hashing (tenant_id, invoice_id) would spread the giant but scatter-gather its invoice list, so tenant locality dominates.</p>
+<p><strong>Edge cases and failure analysis.</strong> Hash sharding with <code>hash(key) mod N</code> and no bucket layer makes growth from \(N\) to \(N+1\) remap about \(N/(N+1)\) of keys, turning a capacity addition into a near-total data migration. Range sharding on auto-increment IDs concentrates all inserts on the last shard while older shards serve only reads — sometimes deliberately exploited for append-mostly data, usually an accident. Directory mappings cached by clients go stale during tenant migration, so routing must tolerate a "moved, retry at shard X" response rather than failing or, worse, writing to both homes. Shard keys that can change — a user switching tenant, an email used as key being edited — force row migration with dual-write windows; immutable surrogate IDs avoid the entire class.</p>
+<p><strong>Decision rules.</strong> Choose hash (with virtual buckets, at least roughly 10–50 buckets per shard, e.g. 1,024 buckets for up to ~64 shards) when the key is high-cardinality, the largest single key is under about 10% of a shard's capacity, and dominant queries carry the key. Choose range when ordered scans over the key are a primary access pattern and you can staff boundary management, splitting ranges before any shard exceeds about 70% of disk or write budget. Choose directory when tenant skew is extreme (top tenant above ~25% of a shard, or top 1% of tenants above ~30% of load), when per-tenant isolation/migration is a product requirement, and you can run the directory as replicated, cached infrastructure. In all cases, verify the key against the top five queries by volume: if fewer than about 90% of requests can route to a single shard, the key is wrong regardless of balance. Pre-size bucket counts for at least 3–5x growth, because re-bucketing later is a full migration.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.mongodb.com/docs/manual/sharding/">MongoDB Manual: Sharding</a></li>
+<li><a href="https://vitess.io/docs/">Vitess documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Shard key from dominant queries first, distribution second, stability always.</li>
@@ -586,7 +617,7 @@ scatter-gather:     no shard key -&gt; all nodes, merge results</code></pre>
 <li>Shard late: cache, replicas, partitioning, vertical scaling first.</li>
 </ul></article><nav class='pager'><a href='0093-read-replicas-and-read-scaling.html'>&larr; Read replicas and read scaling</a><a class='next' href='0095-hot-partitions-and-shard-key-pitfalls.html'>Hot partitions and shard-key pitfalls &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Read replicas and read scaling · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,44 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="read-replicas-and-read-scaling">Read replicas and read scaling</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Read replicas and read scaling</span></nav><div class='page-meta'>5 · Databases · 1,911 words · ~10 min read</div><article><h1 id="read-replicas-and-read-scaling">Read replicas and read scaling</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Read replicas are follower copies of a database that serve read queries, spreading read load across multiple nodes while writes continue to go to the single leader. Read scaling via replicas works when the workload is read-heavy, reads tolerate replication lag, and the leader's write capacity is not the bottleneck. It is usually the first scaling lever after indexing and caching because it requires no application data-model change — but it has firm limits: replicas do not increase write throughput, each replica adds lag and operational surface, and routing reads safely is an application responsibility.</p>
 <h2 id="intuition">Intuition</h2>
 <p>If one librarian both writes new catalogue entries and answers all questions, the queue is mostly question-askers. Adding assistant librarians who receive copies of every new entry lets questions spread out, while entries still go through the head librarian to keep the catalogue coherent. Assistants are always slightly behind on the newest entries, so questions about something just added must go to the head. And if the bottleneck is actually the rate of new entries, hiring more assistants does nothing — you need more head librarians, each owning part of the catalogue, which is sharding.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Writes --&gt; Primary --replication--&gt; Replica 1 --+
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Writes</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Primary --replication</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Replica 1</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">Replica 2</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">&gt; read traffic</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Replica 3</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Cache in front absorbs hot reads; replicas scale cache-miss reads.</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">Watch lag: stale reads, and failover promotes a replica (fencing).</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Writes --&gt; Primary --replication--&gt; Replica 1 --+
                               --&gt; Replica 2 --+--&gt; read traffic
                               --&gt; Replica 3 --+
 Cache in front absorbs hot reads; replicas scale cache-miss reads.
-Watch lag: stale reads, and failover promotes a replica (fencing).</code></pre>
+Watch lag: stale reads, and failover promotes a replica (fencing).</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>The scaling arithmetic.</strong> Suppose reads:writes = 20:1 and one node handles 10,000 operations/sec mixed. Moving reads to k replicas gives roughly k x (per-replica read capacity) total read throughput, minus replication apply load each replica must also perform. The leader still executes all writes plus the cost of shipping WAL to k followers. Diminishing returns arrive via leader network/CPU for replication, connection counts, and the fact that hot data fits in cache everywhere while cold reads still hit disk on whichever replica serves them.</p>
 <pre><code>total_read_capacity ≈ k x replica_read_capacity x (1 - apply_overhead)
@@ -577,6 +606,17 @@ useful while: reads &gt;&gt; writes AND lag tolerance &gt; typical lag</code></p
 <p><strong>Q: Replica vs cache for read scaling?</strong> A: Cache wins for hot-key, high-repeat reads and cuts latency most; replicas serve arbitrary queries over full data with SQL flexibility but lag.</p>
 <p><strong>Q: Why dedicate an analytics replica?</strong> A: Heavy scans would evict cache and inflate lag on user-facing replicas; isolation protects OLTP latency, accepting large lag on the analytics copy.</p>
 <p><strong>Q: How many replicas is too many?</strong> A: When replication shipping load, connection management, and full-copy storage costs outweigh read gains — diminishing returns typically after a handful per leader.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Replica read capacity is not simply \(k\) times one node, because each replica spends part of its budget replaying writes and because cache behaviour changes as you add nodes. Model one replica's total operation budget as \(C\) ops/s, of which replay consumes \(\alpha W\) where \(W\) is the write rate and \(\alpha &gt; 1\) accounts for index maintenance and WAL decoding being more expensive per write than the original execution. Usable read capacity per replica is then \(C - \alpha W\), and \(k\) replicas deliver \(k(C - \alpha W)\) — but only until the leader's cost of shipping WAL to \(k\) destinations, roughly \(k\) times the WAL byte rate in network egress plus per-connection overhead, becomes the binding constraint. Cache memory does not divide by \(k\) either: every replica holds all data and must keep the same hot subset warm. Queueing sets the latency side: at utilisation \(\rho\) per replica, mean response time inflates by about \(1/(1-\rho)\) over service time, so running replicas at 90% CPU to "use the hardware" multiplies queueing delay roughly tenfold; the practical capacity of a replica is its throughput at \(\rho \approx 0.6\)–\(0.7\), not its saturation throughput.</p>
+<div class="math-display">\[R_{total} = k\,(C - \alpha W), \qquad \text{latency inflation} \approx \frac{1}{1-\rho}\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Consider a job-board API, unlike the content platform above: 60,000 reads/s and 4,000 writes/s at peak, one node budget \(C = 25{,}000\) ops/s, replay cost factor \(\alpha = 1.5\). Each replica spends \(1.5 \times 4000 = 6{,}000\) ops/s replaying, leaving 19,000 for reads at saturation and about \(0.65 \times 19{,}000 \approx 12{,}400\) at a sane utilisation target. Serving 60,000 reads/s therefore needs \(\lceil 60000/12400 \rceil = 5\) replicas, not the 3 a naive \(60000/25000\) suggests. Sensitivity: if writes double to 8,000/s while reads stay flat, replay consumes 12,000 ops/s per replica, usable reads fall to about 8,500 each, and you now need 8 replicas — write growth silently eats read capacity on every replica simultaneously, which is why replica count must be revisited when write rate changes, not only when reads grow. A cache changes the picture more than another replica: if 70% of reads are job-detail pages cacheable with a 60 s TTL, database reads drop to 18,000/s and 2 replicas suffice, at the cost of bounded staleness.</p>
+<p><strong>Edge cases and failure analysis.</strong> Replica promotion during failover shrinks read capacity at the worst moment: one replica becomes the leader, the read pool loses a member, and clients retrying against a reconnecting endpoint can stampede the survivors — capacity-plan for \(k-1\) replicas serving peak, not \(k\). A lagging replica removed from the pool concentrates its share of reads on the rest, potentially pushing them past \(\rho = 0.9\) and cascading; load-shedding or a cache tier must absorb the step change. Connection arithmetic bites quietly: 200 app instances with a pool of 20 per replica across 5 replicas is 20,000 connections, each costing memory and scheduler overhead on the database; a proxy or smaller pools are mandatory at that scale. Read replicas also do not help reads that must see uncommitted or just-committed state, reads inside write transactions, or <code>SELECT ... FOR UPDATE</code> — code that opens a transaction and reads-then-writes must stay on the leader, and ORMs that silently route all reads to replicas break exactly this pattern. A distant replica adds RTT to every query: 50 ORM queries per page at 30 ms RTT adds 1.5 s unless batched.</p>
+<p><strong>Decision rules.</strong> Add replicas while reads:writes is at least roughly 5:1, lag tolerance exceeds typical lag by an order of magnitude, and per-replica utilisation at peak stays under about 70% with one replica assumed down. Prefer a cache first when the top 1% of keys attract over half of reads or when read latency, not throughput, is the complaint. Stop adding replicas and shard or re-architect when write replay consumes more than about a third of each replica's budget (\(\alpha W &gt; C/3\)), when \(k\) exceeds roughly 5–8 per leader and WAL shipping/connection management dominate, or when the leader itself saturates on writes. Evict replicas above about 2 s lag from user reads, and re-derive replica count whenever write rate moves by over 50%.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ReadRepl.html">Amazon RDS User Guide: Working with Read Replicas</a></li>
+<li><a href="https://www.postgresql.org/docs/current/high-availability.html">PostgreSQL documentation: High Availability, Load Balancing, and Replication</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Replicas scale reads, never writes; each holds the full dataset.</li>
@@ -585,7 +625,7 @@ useful while: reads &gt;&gt; writes AND lag tolerance &gt; typical lag</code></p
 <li>Write-bound → cache the hot path, shard, or change store; more replicas will not save you.</li>
 </ul></article><nav class='pager'><a href='0092-multi-leader-and-leaderless-replication.html'>&larr; Multi-leader and leaderless replication</a><a class='next' href='0094-sharding-strategies-range-hash-directory-based.html'>Sharding strategies: range, hash, directory-based &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

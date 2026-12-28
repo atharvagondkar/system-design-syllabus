@@ -4,6 +4,9 @@
 <title>Search indexes and inverted indexes (Elasticsearch) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,49 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="search-indexes-and-inverted-indexes-elasticsearch">Search indexes and inverted indexes (Elasticsearch)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Search indexes and inverted indexes (Elasticsearch)</span></nav><div class='page-meta'>5 · Databases · 1,816 words · ~9 min read</div><article><h1 id="search-indexes-and-inverted-indexes-elasticsearch">Search indexes and inverted indexes (Elasticsearch)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A search index is a data structure optimised for finding documents matching terms and filters, ranked by relevance. Its core is the inverted index: a dictionary mapping each term to a postings list of documents containing it (with positions, frequencies, and field information). Elasticsearch/OpenSearch and Lucene implement this with sharding, replication, near-real-time refresh, and BM25 relevance scoring. Search indexes are derived data — built from a primary store via indexing pipelines — and trade strong consistency and transactional guarantees for text search, faceting, and ranking that relational indexes cannot provide.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A book's index at the back maps words to pages; searching the book cover-to-cover for every query would be absurd. The inverted index is that back-of-book index for your whole corpus: to find documents containing "wireless headphones", you look up both terms' page lists and intersect them, rather than scanning every document. Ranking then asks which of the matching documents is most about those terms — rare terms count more than common ones, repeated mentions count with diminishing returns, and short documents mentioning a term are more focused than long ones. That intuition, formalised, is BM25.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Docs --&gt; Analyser (tokenise, stem) --&gt; Inverted index
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Docs</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Analyser (tokenise, stem)</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Inverted index</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">term</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">postings [doc ids, freq, positions]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="206" text-anchor="middle">Query</text>
+<line class="dg-arrow" x1="184" y1="202" x2="232" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="182" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="206" text-anchor="middle">dictionary lookup</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="206" text-anchor="middle">merge postings</text>
+<line class="dg-arrow" x1="628" y1="202" x2="676" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="182" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="206" text-anchor="middle">BM25 rank + filters</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Elasticsearch: shards/replicas, ~1s refresh (near-real-time visibility)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Docs --&gt; Analyser (tokenise, stem) --&gt; Inverted index
          term -&gt; postings [doc ids, freq, positions]
 Query --&gt; dictionary lookup --&gt; merge postings --&gt; BM25 rank + filters
-Elasticsearch: shards/replicas, ~1s refresh (near-real-time visibility)</code></pre>
+Elasticsearch: shards/replicas, ~1s refresh (near-real-time visibility)</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Analysis pipeline.</strong> Text is analysed at index and query time identically: tokenisation (splitting), lowercasing, stop-word removal, stemming/lemmatisation ("running" → "run"), synonyms, and language-specific analysers. Mismatched analysis between indexing and querying is a classic cause of "search cannot find what is plainly there". Keyword fields (exact values for filtering/faceting) bypass analysis; text fields are analysed. Choosing per field is schema design.</p>
 <p><strong>Inverted index internals.</strong> Term dictionary (often a finite-state transducer in Lucene) points to postings lists, compressed with delta encoding and bit-packing, storing doc IDs, term frequencies, and positions for phrase queries. Indexes are built from immutable segments: new documents go to a buffer, refresh (default <code>refresh_interval</code> 1s in Elastic Stack — <a href="https://www.elastic.co/docs/manage-data/data-store/near-real-time-search">Elastic near-real-time search docs</a>) makes them searchable as a new segment, background merges combine segments and purge deleted documents. Near-real-time means a just-indexed document may be invisible for about a second — design UX and tests around it.</p>
@@ -577,6 +612,21 @@ k1 ≈ 1.2 (term-frequency saturation), b ≈ 0.75 (length normalisation)</code>
 <p><strong>Q: How do you keep the index in sync?</strong> A: CDC/outbox from the primary store into an idempotent indexer; alias-swap reindexing for mapping changes; the primary store stays authoritative.</p>
 <p><strong>Q: Shard sizing guidance?</strong> A: Tens of GB per shard, enough shards for parallelism and node balance, few enough that per-query fan-out stays cheap; primary count is hard to change later.</p>
 <p><strong>Q: Lexical vs vector search?</strong> A: BM25 excels at exact terms, names, SKUs; vectors excel at semantic paraphrase; hybrid retrieval with rank fusion is the modern default for user-facing search.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-postings-intersection-and-where-bm25-saturates">Mechanism: postings intersection and where BM25 saturates</h3>
+<p>For a conjunctive query over terms with document frequencies \(df_1 \le df_2 \le \dots\), galloping intersection costs roughly \(O(df_1 \log(df_2/df_1))\) rather than \(O(df_1+df_2)\), because the rarest term's postings list drives the search and skip pointers jump through longer lists. This is why adding one rare term (a SKU, a surname) collapses query cost, while queries of only common terms ("the best phone") are the expensive ones and lean on block-max WAND pruning: each block of postings stores its maximum possible score contribution, letting the engine skip blocks that cannot beat the current top-\(k\) threshold. BM25's term-frequency factor \(tf(k_1+1)/(tf+k_1(\cdot))\) saturates: with \(k_1=1.2\), going from \(tf=1\) to \(tf=2\) raises the factor far more than \(tf=10\) to \(tf=20\), which is precisely the anti-keyword-stuffing property. The inverse document frequency term \(\ln(1+(N-df+0.5)/(df+0.5))\) falls to near zero as \(df\to N\), so ubiquitous terms contribute almost nothing regardless of frequency.</p>
+<div class="math-display">\[\text{cost}_{\cap}\approx O\!\left(df_{\min}\log\frac{df_{\text{other}}}{df_{\min}}\right),\qquad \lim_{tf\to\infty}\frac{tf(k_1+1)}{tf+k_1}=k_1+1\]</div>
+<h3 id="second-worked-example-hypothetical-support-ticket-search-sensitivity">Second worked example (hypothetical): support-ticket search sensitivity</h3>
+<p>Hypothetical: 60 million support tickets, average 120 analysed tokens each, searched by agents at 400 queries/sec with filters on account and status. Postings volume is \(60\text{M}\times 120 = 7.2\) billion postings; at roughly 1–2 bytes per posting after delta/bit-packing plus positions, expect 15–30 GB of index before replicas. A query "refund invoice 8841" is cheap because the numeric token's \(df\) may be a few hundred. Sensitivity runs the other way for filter selectivity: filtering to one enterprise account holding 0.5% of tickets still requires intersecting postings cluster-wide unless routing by account confines the query to one shard — routing cuts fan-out from, say, 12 shards to 1 and scanned postings by about \(200\times\), at the price of shard imbalance when one account holds 20% of tickets. Refresh tuning is the other lever: dropping <code>refresh_interval</code> from 1s to 30s for this internal tool reduces segment creation thirtyfold and merges get cheaper, while agents tolerate half a minute of indexing lag; the same change on a customer-facing catalogue would surface as "my new listing is missing" complaints. Shard count follows data, not query rate: at 25 GB primary, two to three primary shards suffice, and twelve would mostly buy fan-out overhead.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Deletes and updates are tombstones inside segments until merges purge them, so an index with 50% churn carries up to twice the live postings and every query pays for dead documents. Aggregations over high-cardinality keyword fields can exhaust heap via circuit breakers, especially nested bucket aggregations whose bucket count multiplies across levels. Analyser asymmetry — synonyms applied at index time only, or stemming at query time only — produces zero-result queries for documents that plainly exist, and is undetectable from cluster health. Deep pagination with <code>from+size</code> forces every shard to materialise and ship that many hits; page 1,000 at size 20 means 20,000 candidates per shard merged at the coordinator. Finally, relevance is corpus-relative: as \(N\) and \(df\) drift with growth, scores shift, so A/B comparisons across index rebuilds need judged query sets, not raw score thresholds.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Target shard sizes of roughly 10–50 GB and keep total shards per node in the low hundreds at most; if average shard size is under 1 GB, you are over-sharded. Use routing when a filter key (tenant/account) appears in nearly every query and its cardinality is high enough to balance shards; avoid it when the largest tenant exceeds about 10% of data. Cap <code>from+size</code> near 10,000 and switch to <code>search_after</code> beyond that. Set refresh to 1s only where visibility truly matters; bulk loads should use 30s or <code>-1</code> with a final refresh. If judged-set NDCG does not move, boost tuning is noise — change analysis, fields, or retrieval model instead.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html">Elasticsearch reference</a></li>
+<li><a href="https://lucene.apache.org/core/">Apache Lucene</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Inverted index: term → postings; analysis identical at index/query time.</li>
@@ -585,7 +635,7 @@ k1 ≈ 1.2 (term-frequency saturation), b ≈ 0.75 (length normalisation)</code>
 <li>Shards tens of GB; fan-out cost and deep pagination are the traps.</li>
 </ul></article><nav class='pager'><a href='0102-key-value-stores-and-their-limits.html'>&larr; Key–value stores and their limits</a><a class='next' href='0104-vector-databases-and-ann-indexes-hnsw-ivf.html'>Vector databases and ANN indexes (HNSW, IVF) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-postings-intersection-and-where-bm25-saturates'>Mechanism: postings intersection and where BM25 saturates</a><a class='toc-3' href='#second-worked-example-hypothetical-support-ticket-search-sensitivity'>Second worked example (hypothetical): support-ticket search sensitivity</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

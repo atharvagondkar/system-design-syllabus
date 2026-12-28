@@ -4,6 +4,9 @@
 <title>Leader–follower replication and replication lag · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,37 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="leader-follower-replication-and-replication-lag">Leader–follower replication and replication lag</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Leader–follower replication and replication lag</span></nav><div class='page-meta'>5 · Databases · 1,632 words · ~8 min read</div><article><h1 id="leader-follower-replication-and-replication-lag">Leader–follower replication and replication lag</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Leader–follower replication (also primary–replica or master–slave) designates one node, the leader, to accept all writes, and streams its change log to follower nodes that apply the same changes and serve reads. Replication lag is the delay between a write committing on the leader and becoming visible on a follower — milliseconds in healthy same-datacentre setups, seconds to minutes under load, network trouble, or long-running transactions on the follower. The model is the default scaling story for relational databases because it preserves a single write order and strong consistency on the leader, while its cracks all come from lag and failover.</p>
 <h2 id="intuition">Intuition</h2>
 <p>One author writes the book; printing presses elsewhere reproduce each new page as it arrives. Readers at a press see the book as of the last page that press received. Usually that is moments behind the author, so nobody notices. But a reader who just handed the author a correction and then checks at a press may not see their own correction — read-your-writes violated — and during a busy period the presses fall pages behind. If the author disappears, a press must be promoted to author, and any pages that never reached it are lost or must be reconciled.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Writes --&gt; Leader --WAL/binlog stream--&gt; Follower A (lag ms-s)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">Writes</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Leader --WAL/binlog stream</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">Follower A (lag ms-s)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">&gt; Follower B (lag varies)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Reads: leader (fresh) or followers (stale by lag)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Lag causes read-your-writes violations; route sensitive reads to leader.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Writes --&gt; Leader --WAL/binlog stream--&gt; Follower A (lag ms-s)
                       |---------------&gt; Follower B (lag varies)
 Reads: leader (fresh) or followers (stale by lag)
-Lag causes read-your-writes violations; route sensitive reads to leader.</code></pre>
+Lag causes read-your-writes violations; route sensitive reads to leader.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Mechanics.</strong> The leader appends changes to its WAL/binlog; followers stream and replay them. Physical replication ships page-level changes (Postgres streaming replication); logical replication ships row-level changes, enabling selective tables and cross-version upgrades. Followers apply changes in leader order, preserving transactional consistency at each replay point — a follower is always at some past consistent state of the leader, never a torn mixture (assuming correct implementation).</p>
 <p><strong>Synchronous vs asynchronous.</strong> Asynchronous replication acknowledges commits without waiting for followers: lowest latency, but a leader crash can lose the last unreplicated commits. Synchronous replication waits for at least one follower to confirm receipt (or apply, depending on level) before acknowledging: no committed-data loss on failover, at the cost of commit latency tied to follower round trip and availability coupling — if the synchronous follower dies, writes stall or degrade to async by policy. Semi-synchronous and quorum variants (wait for k of n) split the difference.</p>
@@ -576,6 +599,17 @@ lag under load: follower apply rate &lt; leader write rate =&gt; lag grows unbou
 <p><strong>Q: What causes replication lag to spike?</strong> A: Write bursts exceeding apply throughput, large transactions, DDL, follower read load, network issues, and replay conflicts with long queries.</p>
 <p><strong>Q: What must failover get right?</strong> A: Fence the old leader, promote the most current follower, redirect clients, and handle the possibility that async commits were lost.</p>
 <p><strong>Q: Do followers help a write-bound system?</strong> A: No — writes still go through one leader; write scaling needs partitioning/sharding or a different replication model.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Lag is best modelled as a queue, not a fixed delay. Let the leader generate WAL at rate \(\lambda\) bytes/s and a follower replay at rate \(\mu\) bytes/s. If \(B(t)\) is the backlog in bytes, then whenever \(B(t) &gt; 0\), \(dB/dt = \lambda - \mu\), and the time lag a reader experiences is approximately \(B(t)/\mu\), because the follower needs that long to replay everything already queued ahead of a new commit. Two consequences follow immediately. First, stability requires \(\lambda &lt; \mu\) on average, not merely at the median: a follower whose replay rate equals the leader's average write rate has no headroom to drain bursts, so lag performs a random walk and any excursion persists. Second, recovery time is governed by headroom, not by backlog alone: draining a backlog \(B\) while writes continue takes \(B/(\mu - \lambda)\), which explodes as utilisation \(\rho = \lambda/\mu\) approaches 1. Synchronous commit latency is \(L_{local} + RTT + L_{remote\ fsync}\): a cross-region RTT of 80 ms caps a single-threaded writer near 12 commits/s regardless of disk speed.</p>
+<div class="math-display">\[T_{drain} = \frac{B}{\mu - \lambda}, \qquad \rho = \frac{\lambda}{\mu} &lt; 1 \text{ required for bounded lag}\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Consider a payments ledger, distinct from the profile-picture case above, writing 40 MB/s of WAL at peak. A follower replays at 50 MB/s when idle but only 35 MB/s while serving reporting queries, because replay competes for buffer cache and I/O. During a 10-minute reporting window, \(\lambda - \mu = 5\) MB/s, so backlog grows to \(5 \times 600 = 3{,}000\) MB, i.e. time lag of roughly \(3000/35 \approx 86\) seconds. When the report ends, headroom is \(50 - 40 = 10\) MB/s, so draining takes \(3000/10 = 300\) seconds — five more minutes of stale reads after the cause has gone. Sensitivity: if peak WAL were 45 MB/s instead, headroom after the report falls to 5 MB/s and drain time doubles to 10 minutes; if reporting throttled replay only to 42 MB/s, backlog after 10 minutes is zero because \(\mu &gt; \lambda\) throughout. The design lever is therefore not "add followers" but "guarantee replay headroom": cap reporting concurrency, give replay I/O priority, or move reporting to a dedicated follower excluded from user reads.</p>
+<p><strong>Edge cases and failure analysis.</strong> A single huge transaction is a lag spike in disguise: followers typically cannot expose its effects until the commit record replays, so a 5 GB batch update appears as zero lag, then a step jump, and read-your-writes checks based on wall-clock time misfire. Clock-based lag metrics (<code>now() - pg_last_xact_replay_timestamp()</code>) also report growing "lag" on an idle system simply because no new transaction has replayed, so alerting on time lag alone pages people for a healthy, quiet database; byte lag and time lag must be read together. Replication slots invert the failure: a follower that dies while holding a slot forces the leader to retain WAL indefinitely, converting a follower outage into leader disk exhaustion — set a maximum slot WAL retention and accept that a long-dead follower must re-sync from scratch. A failover promoting a follower while the old leader still accepts writes creates divergent WAL streams that cannot be merged automatically.</p>
+<p><strong>Decision rules.</strong> Keep sustained replay utilisation below roughly \(\rho \le 0.7\) so bursts drain in bounded time; treat \(\rho &gt; 0.85\) for more than a few minutes as a capacity incident, not a tuning issue. Route a read to a follower only if measured lag is under your freshness budget (for example 1 s for user-facing reads, 60 s for analytics) and remove followers breaching it automatically. Use synchronous replication only within a region where RTT is a few milliseconds and the cost of losing even one acknowledged commit exceeds the latency cost; use async across regions and state the resulting recovery point objective in seconds of transactions, not "near zero". Bound slot WAL retention to a fraction of leader disk (say 10–20%) so a dead follower cannot fill the leader. For read-your-writes, prefer LSN-token waits with a short bound (e.g. wait up to 500 ms, then read the leader) over fixed time-based session pinning, because the token is exact while the timer is a guess that fails precisely during lag spikes.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/warm-standby.html">PostgreSQL documentation: Log-Shipping Standby Servers</a></li>
+<li><a href="https://dev.mysql.com/doc/refman/8.0/en/replication.html">MySQL 8.0 Reference Manual: Replication</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>One writer, many readers; followers are past-consistent snapshots of the leader.</li>
@@ -584,7 +618,7 @@ lag under load: follower apply rate &lt; leader write rate =&gt; lag grows unbou
 <li>Exclude lagging followers from user reads; fence on failover.</li>
 </ul></article><nav class='pager'><a href='0090-normalisation-vs-denormalisation.html'>&larr; Normalisation vs denormalisation</a><a class='next' href='0092-multi-leader-and-leaderless-replication.html'>Multi-leader and leaderless replication &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

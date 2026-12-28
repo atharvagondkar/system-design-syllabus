@@ -4,6 +4,9 @@
 <title>Wide-column stores (Cassandra/DynamoDB model) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="wide-column-stores-cassandra-dynamodb-model">Wide-column stores (Cassandra/DynamoDB model)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Wide-column stores (Cassandra/DynamoDB model)</span></nav><div class='page-meta'>5 · Databases · 1,122 words · ~6 min read</div><article><h1 id="wide-column-stores-cassandra-dynamodb-model">Wide-column stores (Cassandra/DynamoDB model)</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Wide-column stores organise data by partition key and clustering keys: all rows sharing a partition key are stored together, sorted by clustering columns, and each row can carry a sparse, varying set of columns. Cassandra and DynamoDB are the exemplars, with different surfaces — Cassandra exposes CQL tables with partition/clustering keys and tunable consistency; DynamoDB exposes items under partition/sort keys with provisioned/on-demand capacity and global secondary indexes. Both are built for massive, predictable access patterns: queries must be designed first, and tables shaped to serve exactly those queries.</p>
 <h2 id="intuition">Intuition</h2>
 <p>A relational table is a spreadsheet you can interrogate any way you like, paying join/scan costs at query time. A wide-column table is a set of pre-sorted filing drawers: the partition key chooses the drawer, clustering keys order the folders inside, and a query is fast precisely because it opens one drawer and reads folders in order. Ask a question the drawers were not organised for — find all folders mentioning a word — and you are opening every drawer. Query-first design is not a slogan; it is the physical reality of the storage layout.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Partition key --&gt; rows stored together, sorted by clustering keys
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Partition key</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">rows stored together, sorted by clustering keys</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">(user_id, ts DESC): one partition = one user's timeline, range scan</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Cassandra: RF=3, per-query consistency (ONE/QUORUM/LOCAL_QUORUM)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">DynamoDB: partition+sort key; per-partition-key throughput ceilings</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Partition key --&gt; rows stored together, sorted by clustering keys
   (user_id, ts DESC): one partition = one user's timeline, range scan
 Cassandra: RF=3, per-query consistency (ONE/QUORUM/LOCAL_QUORUM)
-DynamoDB: partition+sort key; per-partition-key throughput ceilings</code></pre>
+DynamoDB: partition+sort key; per-partition-key throughput ceilings</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Data model.</strong> Primary key = partition key + clustering columns. The partition key is hashed to determine node placement (Cassandra token ring; DynamoDB internal partitioning); rows within a partition are stored sorted by clustering keys, enabling efficient range scans inside a partition (<code>WHERE user_id = ? AND ts BETWEEN ...</code>). Columns beyond the key are sparse — rows need not share the same set — and updates are upserts at cell level with timestamps. Storage engines are LSM-based, so writes are sequential and compaction reclaims overwritten cells and tombstones.</p>
 <p><strong>Query-first table design.</strong> Enumerate access patterns, then create one table (Cassandra) or index (DynamoDB GSI) per pattern, duplicating data across tables as needed. Denormalisation is the norm: a messages-by-conversation table and a conversations-by-user table hold overlapping data written by the application or streams. Joins do not exist; if a screen needs data from two patterns, it makes two queries or the data was pre-joined at write time.</p>
@@ -581,6 +601,21 @@ CREATE TABLE messages_by_conversation (
 <p><strong>Q: How do you bound partition size?</strong> A: Add a bucket component (time window) to the partition key and merge buckets on read when needed.</p>
 <p><strong>Q: Consistency choices?</strong> A: RF=3 with quorum reads/writes for balance; ONE for latency/availability with staleness; understand LWW cell resolution either way.</p>
 <p><strong>Q: When is wide-column wrong?</strong> A: Ad-hoc queries, joins, strong multi-row transactions, or modest scale where relational simplicity wins.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-quorum-arithmetic-and-partition-physics">Mechanism: quorum arithmetic and partition physics</h3>
+<p>With replication factor \(RF\) and write/read consistency \(W\) and \(R\) replicas acknowledged, strong (read-your-write across replicas) overlap requires \(W+R&gt;RF\), because any read set and write set must then intersect in at least \(W+R-RF\) nodes. For the canonical \(RF=3\), \(W=R=2\) (QUORUM/QUORUM) the intersection is exactly one node, which carries the newest timestamped cell. Dropping to \(W=1, R=1\) removes that guarantee: a read can hit either of the two replicas that missed the write, so staleness probability under uniform replica choice is roughly \(2/3\) immediately after the write, decaying as anti-entropy and read repair propagate it. Latency is governed not by the mean replica but by the \(W\)-th fastest acknowledgement, so quorum latency approximates the second order statistic of three replica latencies; one slow node in another availability zone therefore sets the tail. Partition placement is a hash of the partition key onto a token ring, while clustering keys only order rows inside that partition, which is why a range predicate on a clustering column is a contiguous disk scan but the same predicate without the partition key is a full scatter-gather.</p>
+<div class="math-display">\[P(\text{stale read}\mid RF=3,W=1,R=1)\approx \frac{RF-W}{RF}=\frac{2}{3},\qquad W+R&gt;RF \Rightarrow \text{overlap}\ge W+R-RF\]</div>
+<h3 id="second-worked-example-hypothetical-iot-telemetry-sensitivity">Second worked example (hypothetical): IoT telemetry sensitivity</h3>
+<p>Hypothetical: 2 million sensors each emit one 200-byte reading every 30 seconds, i.e. about \(66{,}700\) writes/sec, queried as "last 24 hours for sensor X". Partitioning by <code>sensor_id</code> alone gives each partition \(2{,}880\) rows/day and grows without bound: after one year a partition holds about \(1.05\) million rows and roughly \(210\) MB before replication, so repair streaming and compaction of that partition become multi-minute operations and a single sensor's read must skip over a year of cells. Bucketing by <code>(sensor_id, day)</code> caps a partition at \(2{,}880\) rows (\(\approx 0.6\) MB); a 24-hour query touches at most two day-buckets and merges them client-side. Sensitivity: if the emit interval tightens to 5 seconds, ingest rises sixfold to \(400{,}000\) writes/sec and a day-bucket holds \(17{,}280\) rows (\(\approx 3.5\) MB) — still healthy — whereas the unbucketed design reaches \(210\) MB in two months. Conversely bucketing by hour at the original rate creates \(48\) million tiny partitions per day across the fleet, inflating partition-index and compaction metadata for no read benefit, because queries span 24 hours anyway. The bucket width should match the dominant query window, not the ingest rate.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Tombstones are the silent killer: a TTL or delete writes a marker that must be retained until <code>gc_grace_seconds</code> passes and compaction merges it with the data it shadows; reading a partition where 90% of cells are tombstoned can scan ten times the live data and trip tombstone-overflow thresholds. Last-write-wins resolves concurrent cell updates by timestamp, so clock skew between application servers can make a causally later write lose to an earlier one stamped by a fast clock. In DynamoDB, adaptive capacity eventually rebalances a hot partition but only after throttling has already occurred, and a global secondary index whose partition key is low-cardinality (say, <code>status = OPEN</code> for most items) throttles writes to the base table itself. Large partitions also break repair: Merkle-tree comparison and streaming are per-partition, so one 500 MB partition dominates repair time for its whole token range.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Keep Cassandra partitions under roughly 100 MB and a few hundred thousand rows; bucket by time when projected size crosses that within the retention period. Treat a single DynamoDB partition-key value sustaining more than about 1,000 write units/sec or 3,000 strongly consistent read units/sec as a redesign trigger, not a capacity purchase. Use \(RF=3\) with LOCAL_QUORUM as the default; drop to \(W=1\) only when the application provably tolerates the \(2/3\) immediate-staleness window above and can reconcile. If more than about 20% of queries need a non-key predicate, the access patterns have outgrown the model — add a table per pattern or move that query to search/analytics rather than reaching for filtering scans.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://cassandra.apache.org/doc/latest/">Apache Cassandra documentation</a></li>
+<li><a href="https://aws.amazon.com/dynamodb/">Amazon DynamoDB</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Query-first: partition key = drawer, clustering keys = order inside.</li>
@@ -589,7 +624,7 @@ CREATE TABLE messages_by_conversation (
 <li>Tunable consistency + LWW: design writes to avoid same-cell races.</li>
 </ul></article><nav class='pager'><a href='0100-document-stores-mongodb-model.html'>&larr; Document stores (MongoDB model)</a><a class='next' href='0102-key-value-stores-and-their-limits.html'>Key–value stores and their limits &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-quorum-arithmetic-and-partition-physics'>Mechanism: quorum arithmetic and partition physics</a><a class='toc-3' href='#second-worked-example-hypothetical-iot-telemetry-sensitivity'>Second worked example (hypothetical): IoT telemetry sensitivity</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

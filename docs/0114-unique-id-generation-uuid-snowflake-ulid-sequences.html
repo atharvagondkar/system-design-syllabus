@@ -4,6 +4,9 @@
 <title>Unique ID generation: UUID, Snowflake, ULID, sequences · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="unique-id-generation-uuid-snowflake-ulid-sequences">Unique ID generation: UUID, Snowflake, ULID, sequences</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Unique ID generation: UUID, Snowflake, ULID, sequences</span></nav><div class='page-meta'>5 · Databases · 1,837 words · ~9 min read</div><article><h1 id="unique-id-generation-uuid-snowflake-ulid-sequences">Unique ID generation: UUID, Snowflake, ULID, sequences</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Unique ID generation assigns identifiers that never collide across records, nodes, and time, while balancing sortability, size, coordination cost, and information leakage. The main families: database sequences/auto-increment (centralised, monotonic, small), UUIDs (128-bit, coordination-free, random or time-ordered variants), Snowflake IDs (64-bit, time-ordered, node-partitioned), and ULIDs/KSUIDs (lexicographically sortable, timestamp-prefixed). The choice affects index locality, sharding, API exposure, and whether IDs themselves leak business information like order volume or creation order.</p>
 <h2 id="intuition">Intuition</h2>
 <p>An ID is a name tag issued under constraints. A central ticket dispenser (sequence) gives neat ascending numbers but everyone must queue at one machine, and the numbers reveal exactly how many tickets were issued. Letting everyone invent random 128-bit names (UUIDv4) needs no queue and collisions are astronomically unlikely, but the names are long and unordered, scattering database index inserts everywhere. Snowflake splits the name tag into fields — timestamp, machine number, local counter — so names sort by creation time, need no central queue, and fit in 64 bits, as long as machines agree on the time and their own numbers.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>UUIDv4: random 128-bit, no coordination, poor index locality
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">UUIDv4: random 128-bit, no coordination, poor index locality</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">UUIDv7/ULID: time-ordered prefix, sortable, still decentralised</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Snowflake: 41-bit ms | 10-bit worker | 12-bit seq = 64-bit ordered</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Sequence: central, gapless-ish, bottleneck + reveals volume</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>UUIDv4: random 128-bit, no coordination, poor index locality
 UUIDv7/ULID: time-ordered prefix, sortable, still decentralised
 Snowflake: 41-bit ms | 10-bit worker | 12-bit seq = 64-bit ordered
-Sequence: central, gapless-ish, bottleneck + reveals volume</code></pre>
+Sequence: central, gapless-ish, bottleneck + reveals volume</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Sequences.</strong> Database sequences/auto-increment: monotonic, compact (8 bytes), perfect index locality (appends at B-tree right edge). Costs: single-node coordination (sharding needs ranges/strides per shard — odd/even allocation, pre-allocated blocks cached by app servers), predictability (enumerable IDs leak volume and invite scraping/IDOR probing), and gaps from rollbacks/caching (normal; sequences guarantee uniqueness, not contiguity).</p>
 <p><strong>UUIDs.</strong> 128-bit. v4 is random (122 random bits): collision probability negligible — birthday bound reaches ~50% only around 2^61 IDs. Costs: 16 bytes (36 as text), random insert pattern fragmenting clustered indexes and hurting cache locality. v1/v6/v7 embed timestamps: UUIDv7 (RFC 9562) puts a 48-bit Unix millisecond timestamp first, then randomness — time-ordered, index-friendly, coordination-free, the modern default recommendation. ULID is similar: 48-bit ms timestamp + 80-bit randomness, Crockford base32, 26 chars, lexicographically sortable.</p>
@@ -578,7 +595,18 @@ max per worker ≈ 4.1M IDs/sec; roughly time-ordered across workers</code></pre
 <p><strong>Q: Why avoid sequences in sharded systems?</strong> A: Central coordination bottleneck and cross-shard allocation complexity; block allocation or Snowflake/UUIDv7 distribute generation.</p>
 <p><strong>Q: Collision risk of random IDs?</strong> A: Birthday bound ~2^(b/2); 122-bit UUIDv4 is negligible-risk, 64-bit random collides around billions, short IDs need checks/retries.</p>
 <p><strong>Q: Should public IDs be sequential?</strong> A: Prefer unguessable public IDs (dual-ID pattern) to prevent enumeration/volume leakage, while still enforcing authorisation on every access.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The governing derivation for random identifiers is the birthday bound. Drawing \(n\) IDs uniformly from \(2^b\) values, the collision probability is \(P \approx 1 - \exp(-n(n-1)/(2 \cdot 2^b))\), so risk becomes material when \(n\) approaches \(2^{b/2}\), long before the space is exhausted. Inverting gives the design rule: to keep collision probability below \(\epsilon\) at volume \(n\), need roughly \(b \ge 2\log_2 n + \log_2(1/\epsilon)\) random bits. Structured IDs replace probability with accounting: a Snowflake-style layout partitions bits among time, worker, and per-millisecond sequence, so capacity is a product, \(2^{b_t}\) milliseconds of lifetime times \(2^{b_w}\) workers times \(2^{b_s}\) IDs per millisecond per worker, and the binding constraint is whichever field the workload exhausts first. Time-ordered random IDs such as UUIDv7 split the difference: the timestamp prefix gives index locality, while the remaining random bits must still satisfy the birthday bound <em>within</em> each millisecond bucket, because IDs minted in the same millisecond share the prefix and collide only through their random suffix:</p>
+<div class="math-display">\[P_{coll} \approx 1 - \exp\left(-\frac{n(n-1)}{2^{b+1}}\right), \qquad \text{capacity}_{snow} = 2^{b_w} \cdot 2^{b_s} \ \text{IDs/ms}\]</div>
+<p>Index locality has its own arithmetic: appending to the right edge of a B-tree touches one hot leaf page, whereas uniform-random inserts touch a number of distinct leaves proportional to insert count until the tree fits in cache, multiplying page splits, WAL, and cache misses by roughly the ratio of tree size to buffer pool.</p>
+<p><strong>Second worked example (hypothetical).</strong> Consider a hypothetical payments ledger minting IDs on 64 app servers at a peak of 80,000 IDs/s, distinct from the messaging case above, with IDs as primary keys and also printed on customer receipts. UUIDv4 gives \(b=122\) random bits; even at \(n = 10^{12}\) lifetime IDs, \(P_{coll} \approx 10^{24}/2^{123} \approx 10^{-13}\), negligible — but random inserts into a 500 GB clustered index thrash the buffer pool. A custom Snowflake layout with 41-bit milliseconds, 7-bit worker (128 servers, double today's fleet), and 15-bit sequence allows \(32{,}768\) IDs/ms/worker, versus the required \(80{,}000/64 = 1{,}250\) IDs/s/worker — three orders of magnitude of headroom, meaning sequence bits could be traded for worker bits if the fleet might grow past 128. Sensitivity: if peak grows 100-fold to 8M IDs/s across 512 servers, per-worker demand is 15,625 IDs/s, still trivially inside 15-bit sequence capacity, but worker bits must reach 9, so the layout chosen today determines whether that future is a config change or an ID-format migration. UUIDv7 avoids worker management entirely; its 74 random bits (after timestamp, version, and variant) give per-millisecond collision risk at 80 IDs/ms of about \(80^2/2^{75}\), utterly negligible, at the cost of 16-byte keys doubling index entry size versus 8-byte Snowflake. For receipts, neither is ideal: both leak creation time, so a separate random public reference is warranted.</p>
+<p>Edge cases are dominated by clocks and identity assignment. A worker whose clock steps backwards must not mint IDs in an already-used millisecond with a reset sequence; correct implementations spin-wait, borrow future milliseconds, or refuse, each with different latency and monotonicity consequences. Virtual-machine snapshot restore and container cloning can resurrect a worker ID with a stale clock, producing duplicates that no amount of sequence width prevents. UUIDv7 generators that use a monotonic counter in the random field improve ordering within a millisecond but must handle counter overflow by waiting for the next millisecond. Sequence-based IDs cached in blocks by application servers create gaps and out-of-order commits, breaking any consumer that treats ID order as commit order. Finally, lexicographic sortability of ULIDs and UUIDv7 holds only if encoding preserves byte order — case-insensitive or locale-aware string collation in some databases silently destroys it.</p>
+<p>Decision rules: if IDs are internal primary keys at more than roughly 10,000 inserts/s into a table larger than the buffer pool, require time-ordered IDs (UUIDv7, ULID, or Snowflake) and reject UUIDv4. Choose Snowflake when 8-byte keys matter and worker identity can be assigned reliably at deploy time; choose UUIDv7 when generators are ephemeral, numerous (thousands of clients), or outside your operational control. Size random suffixes from the inverted birthday bound with \(\epsilon \le 10^{-9}\) at projected lifetime volume, which means at least about 90 random bits for \(10^{12}\) IDs — short codes under 60 bits always need collision detection and retry. Reserve worker bits for at least \(4\times\) today's fleet, and alert on clock-backwards events rather than silently absorbing them. Keep public-facing IDs unguessable with at least 80 bits of entropy, separate from internal keys, whenever enumeration would leak volume or enable probing.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://datatracker.ietf.org/doc/html/rfc9562">RFC 9562, Universally Unique IDentifiers</a></li>
+<li><a href="https://www.postgresql.org/docs/current/functions-uuid.html">PostgreSQL UUID functions documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>Sequence: compact/monotonic, centralised, enumerable. UUIDv7/ULID: ordered, coordination-free, 16 B.</li>
 <li>Snowflake: 41/10/12 bits, 64-bit ordered, needs worker IDs + clock guards.</li>
@@ -586,7 +614,7 @@ max per worker ≈ 4.1M IDs/sec; roughly time-ordered across workers</code></pre
 <li>Index locality favours time-ordered IDs; public IDs should be unguessable.</li>
 </ul></article><nav class='pager'><a href='0113-schema-migrations-at-scale-expand-contract.html'>&larr; Schema migrations at scale (expand–contract)</a><a class='next' href='0115-cap-theorem-precisely-stated.html'>CAP theorem, precisely stated &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

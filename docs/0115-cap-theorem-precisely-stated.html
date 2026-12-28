@@ -4,6 +4,9 @@
 <title>CAP theorem, precisely stated · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,41 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cap-theorem-precisely-stated">CAP theorem, precisely stated</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 6 · Distributed systems theory &rsaquo; <span>CAP theorem, precisely stated</span></nav><div class='page-meta'>6 · Distributed systems theory · 1,895 words · ~9 min read</div><article><h1 id="cap-theorem-precisely-stated">CAP theorem, precisely stated</h1>
 <blockquote>6.1 Consistency &amp; CAP · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>The CAP theorem (Brewer, 2000; proved by Gilbert and Lynch, 2002) says a distributed store cannot simultaneously guarantee: <strong>Consistency</strong> meaning linearizability — every read returns the latest completed write, as if one copy existed; <strong>Availability</strong> — every request to a non-failed node gets a non-error response; and <strong>Partition tolerance</strong> — operation continues despite arbitrary message loss or delay between nodes. It constrains behaviour <em>during</em> a partition; it is not a permanent pick-two menu.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Two data centres lose connectivity. A client writes <code>x=2</code> in A; a client in B reads <code>x</code>. If B answers from local state it may say <code>x=1</code>, breaking linearizability. If B refuses or waits, it breaks availability. B cannot distinguish "A crashed" from "link down" from "A is slow", and that indistinguishability drives the proof. Partition tolerance is not optional in any system whose nodes can lose contact; the real choice is what to sacrifice while partitioned.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Partition happens (network splits A | B):
+<figure class="diagram"><svg viewBox="0 0 860 404" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Partition happens (network splits A | B):</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="122" text-anchor="middle">CP: refuse writes/reads on minority side</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="122" text-anchor="middle">consistency kept</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="206" text-anchor="middle">AP: serve both sides, reconcile later</text>
+<line class="dg-arrow" x1="406" y1="202" x2="454" y2="202" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="182" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="206" text-anchor="middle">availability kept</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">CAP: under partition, choose C or A. No partition: both possible.</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">'CA' assumes partitions away; real networks partition.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Partition happens (network splits A | B):
   CP: refuse writes/reads on minority side -&gt; consistency kept
   AP: serve both sides, reconcile later   -&gt; availability kept
 CAP: under partition, choose C or A. No partition: both possible.
-'CA' assumes partitions away; real networks partition.</code></pre>
+'CA' assumes partitions away; real networks partition.</code></pre></details></figure>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
 <p>Suppose G1 and G2 are partitioned and a write <code>v1</code> completes on G1. A read on G2 must return <code>v1</code> for linearizability, yet G2's state is identical to an execution where the write never happened and returning <code>v0</code> is correct. No algorithm can return <code>v1</code> in the first execution and <code>v0</code> in the second, because G2 cannot tell them apart. Hence C or A must yield.</p>
 <pre><code>During a partition, per operation:
@@ -576,7 +602,18 @@ CAP: under partition, choose C or A. No partition: both possible.
 <p><strong>Q: What happens on the majority side of a CP system?</strong> A: It serves normally with a quorum; only the minority loses availability — hence odd replica counts (3, 5).</p>
 <p><strong>Q: How choose CP vs AP?</strong> A: Price both errors: rejected requests versus acting on stale/divergent data plus reconciliation.</p>
 <p>In design reviews, state the partition behaviour explicitly for each critical operation: what the minority side returns, what error the client sees, whether retries can amplify load against the surviving quorum, and how divergence (if any) is detected and repaired after healing. Teams that cannot answer those four questions have not actually made a CAP decision, whatever label is on the architecture diagram. Testing matters too: fault-injection that drops inter-region traffic in staging reveals whether timeouts, quorum settings and client retry policies produce the intended CP or AP behaviour or an accidental third outcome such as cascading unavailability on both sides.</p>
-<h2 id="cheat-sheet">Cheat sheet</h2>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The Gilbert–Lynch proof is an indistinguishability argument, and formalising it exposes exactly which assumptions do the work. Consider a read/write register replicated on nodes \(G_1\) and \(G_2\) in an asynchronous network where messages may be lost. Execution \(\alpha\): no partition, a client writes \(v_1\) to \(G_1\) and it completes, then a client reads from \(G_2\). Linearizability forces the read to return \(v_1\), so \(G_2\) must have learned of the write. Execution \(\beta\): every message between \(G_1\) and \(G_2\) is dropped, the same write completes on \(G_1\), and the same read arrives at \(G_2\). Availability forces \(G_2\) to respond; but \(G_2\)'s local history in \(\beta\) is identical to an execution where the write never happened, where returning \(v_0\) is the only correct answer. A deterministic (or randomised, with the argument applied to distributions) algorithm cannot return \(v_1\) in \(\alpha\) and \(v_0\) in \(\beta\) when its view is the same, so at least one guarantee fails:</p>
+<div class="math-display">\[\text{view}_{G_2}(\alpha) = \text{view}_{G_2}(\beta) \ \Rightarrow\ \text{answer}(\alpha) = \text{answer}(\beta), \quad \text{yet linearizability demands } v_1 \ne v_0\]</div>
+<p>Note the hidden premises: asynchrony (no bound on message delay, so \(G_2\) cannot wait a known interval and conclude), availability defined as response from every non-failing node, and consistency defined as atomicity of a single register. Relax any premise and the impossibility softens into an engineering trade: bounded-delay networks make partitions detectable with high probability, and weaker consistency (causal, session) is achievable with full availability. CAP bounds worst-case guarantees, not typical behaviour.</p>
+<p><strong>Second worked example (hypothetical).</strong> Take a hypothetical inventory service for a flash sale, distinct from the ledger-and-catalogue case above: 200,000 units of one SKU, three regions, demand of 5,000 orders/s. An AP design letting each region sell against a local counter during a 10-minute partition risks overselling: if the partition isolates a region holding a stale count while the other two sell through the stock, the isolated region might accept, say, 1,500 orders against inventory that no longer exists, creating 1,500 refunds and support contacts. A CP design with quorum writes rejects orders on the minority side; if that side carries 25% of demand for 600 s, roughly \(0.25 \times 5{,}000 \times 600 = 750{,}000\) order attempts fail or must reroute, of which perhaps 10% are lost sales rather than retries — 75,000 lost orders, dwarfing the AP refund cost. Sensitivity: the arithmetic flips if the item is non-refundable or regulated (a concert seat, a prescription), where oversell cost per unit is 100-fold higher, or if rerouting minority traffic to the majority side is cheap, cutting CP losses to near zero. It also flips with partition duration: AP damage scales with writes accepted against stale state, CP damage with demand turned away, so expected cost is \(P(\text{partition}) \times \text{duration} \times \text{rate} \times \text{unit cost}\) on both sides — the comparison is empirical, not ideological. A hybrid caps AP risk: pre-allocate each region a quota of stock (for example 50,000 units) it may sell while partitioned, bounding oversell to zero while keeping availability until the quota exhausts.</p>
+<p>Edge cases arise because real partitions are partial and asymmetric: node A reaches B, B reaches C, but A cannot reach C, so different nodes hold different beliefs about who is in the majority, and quorum systems must ensure at most one side can form a quorum. Clock-based leader leases can produce two leaders if clock skew exceeds the lease margin, yielding CP-in-name-only split-brain. Aggressive client retries can also overload the majority when the partition heals. Finally, "availability" measured as HTTP 200s can hide CAP violations in the other direction — an AP system returning stale data with a success code is available but may be <em>wrong</em> in ways monitoring never flags.</p>
+<p>Decision rules: classify each operation by pricing the two errors — cost of a rejected request versus cost of acting on stale or divergent state, including reconciliation — and choose CP only when the second exceeds the first by a comfortable margin, since partitions are rare but reconciliation is certain once divergence occurs. Require odd replica counts (3 or 5) for quorum systems so a majority is well defined, and verify with fault injection that the minority side actually rejects within your timeout budget (for example under 2 s) rather than hanging. Bound AP divergence wherever possible with quotas, version checks, or staleness limits, converting unbounded inconsistency into a capped quantity. Document the partition behaviour per operation — an unexamined default is still a CAP decision, just an accidental one.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.nosqlsummer.org/papers/cap-theorem/">Gilbert and Lynch, Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services</a></li>
+<li><a href="https://etcd.io/docs/">etcd documentation</a>## Cheat sheet</li>
+</ul>
 <ul>
 <li>At most two of linearizability, every-node-answers, partition tolerance — during a partition.</li>
 <li>Proof core: crash, delay and partition are indistinguishable.</li>
@@ -584,7 +621,7 @@ CAP: under partition, choose C or A. No partition: both possible.
 <li>"CA" across a network is a category error. Latency without partitions → PACELC.</li>
 </ul></article><nav class='pager'><a href='0114-unique-id-generation-uuid-snowflake-ulid-sequences.html'>&larr; Unique ID generation: UUID, Snowflake, ULID, sequences</a><a class='next' href='0116-pacelc-latency-vs-consistency-when-no-partition.html'>PACELC: latency vs consistency when no partition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

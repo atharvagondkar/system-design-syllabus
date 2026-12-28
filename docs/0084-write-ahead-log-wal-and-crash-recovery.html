@@ -4,6 +4,9 @@
 <title>Write-ahead log (WAL) and crash recovery · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,19 +534,42 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="write-ahead-log-wal-and-crash-recovery">Write-ahead log (WAL) and crash recovery</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Write-ahead log (WAL) and crash recovery</span></nav><div class='page-meta'>5 · Databases · 1,990 words · ~10 min read</div><article><h1 id="write-ahead-log-wal-and-crash-recovery">Write-ahead log (WAL) and crash recovery</h1>
 <blockquote>5.1 Relational internals · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A write-ahead log (WAL) is an append-only record of changes that a database writes and flushes to durable storage before applying those changes to its main data files — or, more precisely, before acknowledging the transaction as committed. On crash, the database replays the log to redo committed changes that had not yet reached the data files and undo uncommitted ones, restoring a consistent state. The WAL is the mechanism behind the D in ACID, and the same idea appears as the redo log in MySQL/InnoDB, the journal in filesystems, and the commit log in Kafka-style systems.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Imagine updating a ledger book with a pen: if power fails mid-page, you cannot tell which entries were finished. Instead, first write every intended change into a bound diary, in order, and only then copy changes into the ledger at leisure. After a crash, read the diary: anything recorded there is re-applied to the ledger; anything not in the diary never officially happened. The diary is append-only, so writing it is fast sequential I/O, while the expensive random updates to the ledger can be batched, reordered, and done lazily. The rule that makes it work is in the name: the log record reaches disk before the data change it describes is allowed to.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Txn --&gt; append WAL record --&gt; fsync WAL --&gt; ack commit
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">Txn</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">append WAL record</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">fsync WAL</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">ack commit</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">apply to data pages later crash? replay WAL</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Rule: log reaches durable storage before the change is acknowledged.</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Checkpoint bounds replay; archive WAL for point-in-time recovery.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Txn --&gt; append WAL record --&gt; fsync WAL --&gt; ack commit
               |                                |
               v                                v
         apply to data pages later        crash? replay WAL
 Rule: log reaches durable storage before the change is acknowledged.
-Checkpoint bounds replay; archive WAL for point-in-time recovery.</code></pre>
+Checkpoint bounds replay; archive WAL for point-in-time recovery.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>The protocol.</strong> For each transaction, the engine appends log records describing its changes (in Postgres, physical page-level redo records identified by log sequence number, LSN; in other systems, logical row changes). Commit means: the commit record is flushed to durable storage (<code>fsync</code>) — only then is success reported to the client. Data pages in the buffer pool may be written back to the data files much later, in any order, because the WAL can reconstruct them.</p>
 <pre><code>commit path:
@@ -585,6 +611,18 @@ recovery:
 <p><strong>Q: How does recovery know what to undo?</strong> A: Transactions without a commit record in the replayed log are treated as aborted; their changes are rolled back or simply never made visible, depending on engine design.</p>
 <p><strong>Q: What is group commit buying?</strong> A: Amortising one fsync across many transactions, raising commit throughput by orders of magnitude for a small latency increase.</p>
 <p><strong>Q: How does WAL enable point-in-time recovery and CDC?</strong> A: Archived WAL plus a base backup replays to any chosen timestamp; logical decoding of the same stream yields row-level change events for downstream systems.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>Recovery time and commit throughput both reduce to simple rate equations that should be computed, not guessed. If checkpoints occur every \(\Delta t\) seconds and WAL is generated at rate \(R\) bytes/sec, worst-case replay volume is \(R\Delta t\), and replay time is \(R\Delta t / v\) where \(v\) is replay speed in bytes/sec (bounded by sequential read bandwidth and by CPU applying records). Checkpoint policy is therefore a direct trade: halving \(\Delta t\) halves worst-case recovery time but forces dirty-page flushing twice as often, and because a page dirtied repeatedly between checkpoints is written once per checkpoint interval, more frequent checkpoints increase total data-page writes — the classic reason checkpoint spreading (writing pages gradually across the interval) exists.</p>
+<p>Group commit throughput follows from batching arithmetic. If one <code>fsync</code> costs \(s\) seconds and commits arrive at rate \(\lambda\), unbatched commit throughput caps at \(1/s\). With group commit collecting arrivals during a window \(w\), each flush carries about \(\lambda w\) transactions, so throughput rises toward \(\lambda\) itself as long as \(\lambda w \geq 1\); the cost is added latency averaging \(w/2\) plus the flush. By Little's law, sustaining \(\lambda\) commits/sec at latency \(\ell\) requires \(\lambda\ell\) transactions concurrently in flight, which is why a single-threaded client can never saturate group commit: with \(\ell=2\) ms it caps at 500 commits/sec no matter how fast the disk is.</p>
+<div class="math-display">\[T_{\text{replay}} \approx \frac{R\,\Delta t}{v}, \qquad \text{batch size} \approx \lambda w, \qquad \text{concurrency needed} = \lambda \ell\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Take a hypothetical inventory service committing 12,000 transactions/sec, each writing \(\approx 800\) bytes of WAL (one row update plus index entries). Then \(R\approx 9.6\) MB/sec \(\approx 830\) GB/day of WAL — archive storage and replica network must be sized for that, not for the much smaller net data growth. With checkpoints every 10 minutes, worst-case replay is \(9.6\times 600\approx 5.8\) GB; at a replay speed of 200 MB/sec that is \(\approx 29\) seconds plus startup overhead, comfortably inside a 5-minute recovery objective, while checkpoints every 2 minutes would cut replay to \(\approx 6\) seconds at the price of flushing hot inventory pages five times as often. On latency: if <code>fsync</code> on the volume costs \(s=0.4\) ms, unbatched commits cap at 2,500/sec, far below the 12,000/sec offered load; a group-commit window of \(w=1\) ms batches \(\approx 12\) transactions per flush, needing only \(\approx 1{,}000\) flushes/sec and adding \(\approx 0.5\) ms average latency. Sensitivity: if transaction size grows to 4 KB of WAL (wide rows, several indexes), \(R\) jumps to 48 MB/sec and daily WAL to \(\approx 4.1\) TB, at which point archiving bandwidth, not commit latency, becomes the design constraint and WAL compression or fewer indexes enter the conversation.</p>
+<p>Edge cases are mostly about the durability chain having weak links the protocol cannot see. A storage stack with a volatile write cache can acknowledge <code>fsync</code> and lose the data on power failure, voiding every guarantee above it; cloud volumes differ in flush semantics and must be verified, not assumed. Torn writes — a page half-written when power dies — are why full-page writes after checkpoints exist in Postgres: the first modification of a page after a checkpoint logs the whole page image so replay can repair a torn page. Replication slots and lagging standbys pin WAL segments, converting a slow replica into primary-disk exhaustion. Logical decoding slots pin WAL the same way, so an abandoned CDC consumer is a disk-full incident in slow motion. Finally, WAL replay is single-threaded or lightly parallel in most engines, so \(v\) is often CPU-bound applying records, not disk-bound reading them.</p>
+<p>Decision rules: size checkpoint interval from the recovery objective using \(T_{\text{replay}}\approx R\Delta t/v\) with measured \(R\) and \(v\), then check the resulting page-flush load is acceptable; if both cannot hold, the answer is faster storage or WAL compression, not hope. Enable group commit (it is default in most engines) and ensure client concurrency satisfies \(\lambda\ell\) before blaming the disk for commit throughput. Alert on WAL directory growth rate and on replication-slot retained bytes, with thresholds tied to hours-to-disk-full, not absolute gigabytes. Treat any setting that acknowledges before flush (<code>synchronous_commit = off</code> and equivalents) as a product-level data-loss decision requiring explicit sign-off and a quantified loss window. Test restore from base backup plus archived WAL on a schedule; untested PITR is a hypothesis.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/wal-intro.html">PostgreSQL WAL introduction</a></li>
+<li><a href="https://www.postgresql.org/docs/current/continuous-archiving.html">PostgreSQL continuous archiving and PITR</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Rule: log record durable before data change / before commit ack.</li>
@@ -593,7 +631,7 @@ recovery:
 <li>WAL also powers replication, CDC, and PITR; a full WAL disk halts writes.</li>
 </ul></article><nav class='pager'><a href='0083-lsm-trees-memtable-sstables-compaction.html'>&larr; LSM trees: memtable, SSTables, compaction</a><a class='next' href='0085-acid-properties-in-depth.html'>ACID properties in depth &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

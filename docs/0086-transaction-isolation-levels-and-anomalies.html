@@ -4,6 +4,9 @@
 <title>Transaction isolation levels and anomalies · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="transaction-isolation-levels-and-anomalies">Transaction isolation levels and anomalies</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Transaction isolation levels and anomalies</span></nav><div class='page-meta'>5 · Databases · 1,963 words · ~10 min read</div><article><h1 id="transaction-isolation-levels-and-anomalies">Transaction isolation levels and anomalies</h1>
 <blockquote>5.1 Relational internals · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Transaction isolation levels define which interference anomalies concurrent transactions may exhibit. The classic anomalies are: dirty read (reading another transaction's uncommitted change), non-repeatable read (re-reading a row and finding it changed by a committed transaction), phantom read (re-running a predicate query and finding new matching rows), and write skew (two transactions read overlapping data, write disjoint rows, and jointly violate an invariant). The SQL standard's levels — read uncommitted, read committed, repeatable read, serializable — are defined by which anomalies they forbid, though real engines' implementations and exact guarantees differ from the textbook table.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Isolation is about how much of other people's in-progress work you are allowed to see and be affected by. At the weakest end you see half-finished edits that might be rolled back — like reading a document while someone is mid-sentence deleting a paragraph. At the strongest end, concurrent transactions behave as if they ran one after another in some order, which is easy to reason about but costs concurrency, aborts, or both. Every level in between is a negotiated settlement: permit some anomalies that most applications tolerate, in exchange for fewer locks, fewer aborts, and higher throughput.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Read committed:   stmt snapshot; no dirty reads; reads can change
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Read committed: stmt snapshot; no dirty reads; reads can change</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Repeatable read: txn snapshot; same reads; write skew possible*</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Serializable: equivalent to some serial order; aborts/retries</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">*engine-dependent (SSI/locking). Pick weakest level that is correct.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Read committed:   stmt snapshot; no dirty reads; reads can change
 Repeatable read:  txn snapshot; same reads; write skew possible*
 Serializable:     equivalent to some serial order; aborts/retries
-*engine-dependent (SSI/locking). Pick weakest level that is correct.</code></pre>
+*engine-dependent (SSI/locking). Pick weakest level that is correct.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>The standard ladder</strong> (anomalies permitted):</p>
 <div class='table-wrap'><table><thead><tr><th>Level</th><th>Dirty read</th><th>Non-repeatable</th><th>Phantom</th><th>Write skew</th></tr></thead><tbody>
@@ -585,6 +602,18 @@ T2: UPDATE doctors SET on_call=false WHERE id=2; COMMIT;  -- 0 on call!
 <p><strong>Q: How do you make check-then-act safe at read committed?</strong> A: Conditional atomic update with rowcount check, or SELECT FOR UPDATE to hold the row lock across the decision.</p>
 <p><strong>Q: Cost of serializable?</strong> A: Aborts requiring retries (SSI) or lock contention/deadlocks (2PL); fine for correctness-critical paths, wasteful as a blanket default.</p>
 <p><strong>Q: Lost update — how prevented?</strong> A: Atomic increment in SQL, locking read, optimistic version check, or snapshot isolation's write-write conflict abort.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The dependency-graph view makes levels precise. Build a graph whose nodes are committed transactions and whose edges are conflicts: write-read (T2 reads T1's write, so \(T_1 \to T_2\)), read-write anti-dependency (T1 reads a version T2 overwrites, \(T_1 \to T_2\)), and write-write. An execution is serializable iff this graph is acyclic. Snapshot isolation forbids write-write conflicts between concurrent transactions and gives each transaction a consistent snapshot, which eliminates many cycles — but the write-skew cycle consists of two read-write anti-dependencies (\(T_1 \to T_2\) and \(T_2 \to T_1\)) with no write-write edge, so SI admits it. Serializable Snapshot Isolation works by detecting the dangerous structure this creates: a pivot transaction with an inbound rw-antidependency from a concurrent transaction and an outbound rw-antidependency to another, which is a necessary (not sufficient) condition for a cycle, hence some SSI aborts are false positives. That is the mechanistic reason SSI aborts transactions that "did nothing wrong".</p>
+<p>Conflict probability can be estimated before choosing a level. If transactions touch a hot set of \(H\) rows uniformly, run for duration \(\tau\), and arrive at rate \(\lambda\), the expected number of concurrent transactions is \(\lambda\tau\) and the chance a given transaction's write set collides with a concurrent one scales roughly as \(1-e^{-\lambda\tau w/H}\) for write-set size \(w\). Short transactions and large \(H\) make conflicts rare and serializable cheap; a single hot row (\(H=1\)) makes collision certain and no isolation level fixes that — only restructuring the hot spot does.</p>
+<div class="math-display">\[P(\text{conflict}) \approx 1 - e^{-\lambda \tau w / H}, \qquad E[\text{attempts}] = \frac{1}{1-P(\text{abort})}\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Suppose a hypothetical course-enrolment system: a popular course has 200 seats, enrolment opens to 5,000 students in 10 minutes (\(\approx 8.3\) attempts/sec), each transaction reads the enrolled count, checks it is below 200, and inserts an enrolment row. Under snapshot isolation every transaction reads its own snapshot; inserts touch disjoint new rows, so there is no write-write conflict and the count check is write skew in disguise — enrolments can overshoot 200 by however many transactions overlap near the boundary. If each transaction runs \(\tau=50\) ms, expected concurrency is \(8.3\times 0.05\approx 0.42\), so overshoot is likely small but nonzero, and "small" is not a correctness argument when the 201st student has a confirmation email. Fixes priced out: (1) a counter row updated conditionally (<code>UPDATE courses SET enrolled=enrolled+1 WHERE id=? AND enrolled&lt;200</code>) creates a deliberate write-write conflict on one row, serialising enrolments through that row lock at maybe 2 ms hold time, capping throughput near 500/sec — 60\(\times\) the offered load, so the bottleneck is theoretical; (2) serializable isolation with retries, where abort probability near the boundary rises but total attempts stay trivial at this scale; (3) a unique constraint on \((\text{course\_id}, \text{seat\_number})\) with seat numbers assigned from a sequence capped at 200, pushing enforcement into the index. Sensitivity: at 100\(\times\) the arrival rate (830/sec) the counter row's 500/sec cap binds and option (3) or sharded counters win — the right answer flips with \(\lambda\), which is why quoting rates matters.</p>
+<p>Edge cases: read committed in Postgres re-evaluates updated rows after lock waits (EvalPlanQual), so a conditional update sees the newest committed version — behaviour other engines do not share, and code ported between them changes semantics silently. Repeatable read means snapshot isolation in Postgres but snapshot-plus-gap-locks in InnoDB, so phantom behaviour for locking reads differs under the same level name. Read-only transactions under SSI can still be aborted or, with deferrable mode, made to wait for a safe snapshot. Long-running read transactions widen \(\tau\) in the conflict formula for everyone else. And isolation never protects against a transaction that is simply wrong: serializable execution of a buggy transfer is a perfectly ordered mistake.</p>
+<p>Decision rules: default to read committed plus conditional atomic updates or <code>SELECT ... FOR UPDATE</code> for single-row invariants; this covers most OLTP correctly at minimal cost. Move a specific transaction type to repeatable read when it needs a stable multi-statement snapshot (reports, multi-step reads), accepting write-skew analysis. Reserve serializable for set-predicate invariants that cannot be materialised as a counter row or constraint, and only with bounded retries, jittered backoff, and idempotency so re-execution is safe. Estimate \(P(\text{conflict})\) from \(\lambda\), \(\tau\), and hot-set size before adopting serializable on a hot path; if expected attempts \(1/(1-p)\) exceed about 1.2, restructure the contention instead. Always verify level semantics against the actual engine's documentation, never the textbook table alone.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL transaction isolation</a></li>
+<li><a href="https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html">MySQL InnoDB transaction isolation levels</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Ladder: read committed → repeatable read/SI → serializable; name anomalies, not just levels.</li>
@@ -593,7 +622,7 @@ T2: UPDATE doctors SET on_call=false WHERE id=2; COMMIT;  -- 0 on call!
 <li>Serializable and SI write conflicts demand retry logic.</li>
 </ul></article><nav class='pager'><a href='0085-acid-properties-in-depth.html'>&larr; ACID properties in depth</a><a class='next' href='0087-mvcc-and-snapshot-isolation.html'>MVCC and snapshot isolation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

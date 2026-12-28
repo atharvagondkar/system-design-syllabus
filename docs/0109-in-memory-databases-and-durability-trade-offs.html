@@ -4,6 +4,9 @@
 <title>In-memory databases and durability trade-offs · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,34 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="in-memory-databases-and-durability-trade-offs">In-memory databases and durability trade-offs</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>In-memory databases and durability trade-offs</span></nav><div class='page-meta'>5 · Databases · 1,792 words · ~9 min read</div><article><h1 id="in-memory-databases-and-durability-trade-offs">In-memory databases and durability trade-offs</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>An in-memory database keeps its primary dataset in RAM, using disk (if at all) for durability via snapshots and logs rather than as the working store. Redis, Memcached (cache-grade), SAP HANA, VoltDB, and in-memory modes of general databases span the category. Removing disk from the read/write path cuts latency to microseconds and raises throughput dramatically, at the cost of capacity bounded by RAM economics and durability that must be engineered explicitly: whatever is only in memory vanishes on crash or power loss.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Disk is a warehouse across town; RAM is the desk in front of you. Working from the desk is a hundred times faster, but the desk is small and expensive per square metre, and if the building burns down, desk contents are gone unless you photographed them (snapshots) or kept a diary of every change (write-ahead log/AOF) stored elsewhere. In-memory design is deciding which data deserves desk space, how often to photograph the desk, and how much loss since the last photograph the business tolerates.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Dataset in RAM --&gt; microsecond access, high throughput per node
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">Dataset in RAM</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">microsecond access, high throughput per node</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Durability: snapshots + append log + replicas (disk not in read path)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Cost: RAM $/GB &gt;&gt; SSD &gt;&gt; object storage; dataset must fit, with replicas</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Tier: hot in RAM, warm on SSD, cold in object storage.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Dataset in RAM --&gt; microsecond access, high throughput per node
 Durability: snapshots + append log + replicas (disk not in read path)
 Cost: RAM $/GB &gt;&gt; SSD &gt;&gt; object storage; dataset must fit, with replicas
-Tier: hot in RAM, warm on SSD, cold in object storage.</code></pre>
+Tier: hot in RAM, warm on SSD, cold in object storage.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Why RAM is fast.</strong> No seek/rotation, no page-cache misses, data structures designed for pointers rather than pages (hash tables, skiplists, trees without fanout constraints). Latencies: RAM access ~100 ns, in-memory DB operation ~1–10 µs locally, versus SSD random read ~50–100 µs and disk milliseconds. Note network RTT often dominates: a remote in-memory store at 0.5 ms RTT versus local SSD can narrow the gap — co-location and pipelining matter.</p>
 <p><strong>Durability mechanisms.</strong> Snapshotting (Redis RDB): periodic fork-and-dump of memory to disk; recovery loads the snapshot, losing writes since. Append-only log (Redis AOF): every write logged, fsync policy trades loss window (everysec ≈ ≤1s loss; always ≈ durable, slower). Replication to other nodes (in-memory replicas, possibly with disk) protects against node loss. Serious in-memory systems combine log + snapshot + replication; cache-grade systems use none and treat loss as a cold cache.</p>
@@ -579,6 +599,21 @@ recovery time ≈ snapshot load + log replay (size / disk bandwidth)</code></pre
 <p><strong>Q: Recovery time concerns?</strong> A: Reloading snapshots and replaying logs scales with dataset size; replicas and incremental snapshots bound the unavailable window.</p>
 <p><strong>Q: Capacity planning?</strong> A: Raw data plus per-key overhead, fragmentation, replication factor, and headroom — commonly 1.5–2x raw size per copy.</p>
 <p><strong>Q: In-memory DB vs cache?</strong> A: Cache data is disposable and refillable; in-memory DB data is authoritative with engineered durability — confusing the two loses data.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-latency-budget-and-the-durability-throughput-frontier">Mechanism: latency budget and the durability–throughput frontier</h3>
+<p>End-to-end latency for a remote in-memory operation decomposes as network RTT plus server execution; on a LAN the RTT is roughly 0.2–0.5 ms while server time for a simple command is 1–10 µs, so the network, not RAM, sets the floor — pipelining \(P\) commands per round trip raises throughput toward \(P/\text{RTT}\) operations per connection and is worth more than any data-structure micro-optimisation. Durability choices trace a frontier: fsync-per-write bounds loss to zero acknowledged writes but caps throughput near the storage device's fsync rate (hundreds to thousands/sec on many SSDs, worse on network volumes); group commit with a window \(t\) amortises one fsync over all writes in that window, trading up to \(t\) seconds of loss for near-memory throughput. Synchronous replication moves the same trade to the network: acknowledging only after a replica confirms adds one RTT but survives node loss without disk. Expected data loss is loss-window \(\times\) write rate, which converts an abstract policy into countable lost operations.</p>
+<div class="math-display">\[\text{latency}\approx \text{RTT}+t_{\text{exec}},\qquad E[\text{lost writes}]\approx \text{write rate}\times\text{loss window}\]</div>
+<h3 id="second-worked-example-hypothetical-feature-store-sensitivity">Second worked example (hypothetical): feature-store sensitivity</h3>
+<p>Hypothetical: an ML feature store serves 300 million user feature vectors of 200 bytes for online inference at 80,000 reads/sec and 5,000 updates/sec, p99 budget 5 ms. Payload is 60 GB; with per-key overhead and fragmentation at \(1.6\times\), one copy needs about 96 GB RAM, and a replica doubles that to roughly 192 GB — a handful of large-memory nodes, sharded by user hash. Sensitivity to durability: features are recomputable from the offline store within an hour, so snapshot-plus-replica with a 5-minute loss window risks \(5{,}000\times300=1.5\) million stale feature updates after a double failure, degrading model quality slightly rather than corrupting anything; fsync-always would buy nothing the business values. Sensitivity to value size is sharper: expanding vectors to 2 KB (richer features) pushes one copy toward 700+ GB and read egress to \(80{,}000\times2\text{KB}=160\) MB/sec per shard set, at which point tiering cold users to SSD or quantising features to int8 (4\(\times\) smaller) beats buying RAM. Sensitivity to locality: co-locating the store in the inference region keeps RTT near 0.3 ms; serving cross-region adds 60+ ms and blows the 5 ms budget regardless of RAM speed.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Fork-based snapshots copy page tables and trigger copy-on-write on every page modified during the dump; under heavy writes this can double memory pressure and stall or OOM the node precisely when it is busiest. Replication lag under write bursts means failover promotes a replica missing seconds of writes even with AOF enabled on the primary — durability is set by the replica's state, not the primary's disk. Memory fragmentation after churn can strand 30–50% of RAM unusable for large allocations while reporting plenty free. Eviction under <code>maxmemory</code> silently converts a database into a lossy cache; if the dataset is authoritative, eviction must alarm, not absorb. Restart reload of a 100 GB snapshot from object storage at 500 MB/sec takes over three minutes before log replay even starts, during which the shard is unavailable unless a replica serves.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Pay for RAM only for data whose access rate or latency budget SSD cannot meet; if p99 budget exceeds ~5–10 ms and the working set fits page cache, a disk database is usually cheaper per GB by an order of magnitude. Provision memory at \(1.5\)–\(2\times\) payload per copy and alert at 70% utilisation, before eviction or fork pressure bites. Choose loss window from business cost: recomputable data tolerates minutes, money-moving data needs synchronous replication or a durable system of record behind the in-memory layer. Pipeline or batch client requests whenever RTT exceeds server time by \(10\times\) or more. Keep in-memory shards small enough that snapshot reload plus replay fits the failover budget, typically under a few minutes.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://redis.io/docs/latest/">Redis documentation</a></li>
+<li><a href="https://memcached.org/">Memcached</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>RAM latency µs, capacity expensive; durability is engineered, not default.</li>
@@ -587,7 +622,7 @@ recovery time ≈ snapshot load + log replay (size / disk bandwidth)</code></pre
 <li>Authoritative vs disposable data decides how much durability to buy.</li>
 </ul></article><nav class='pager'><a href='0108-data-warehouses-and-lakehouses-snowflake-bigquery-delta.html'>&larr; Data warehouses and lakehouses (Snowflake/BigQuery/Delta)</a><a class='next' href='0110-newsql-distributed-sql-spanner-cockroachdb-vitess.html'>NewSQL / distributed SQL (Spanner, CockroachDB, Vitess) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-latency-budget-and-the-durability-throughput-frontier'>Mechanism: latency budget and the durability–throughput frontier</a><a class='toc-3' href='#second-worked-example-hypothetical-feature-store-sensitivity'>Second worked example (hypothetical): feature-store sensitivity</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

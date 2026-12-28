@@ -4,6 +4,9 @@
 <title>B-tree indexes: structure, fanout, range scans · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,20 +534,43 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="b-tree-indexes-structure-fanout-range-scans">B-tree indexes: structure, fanout, range scans</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>B-tree indexes: structure, fanout, range scans</span></nav><div class='page-meta'>5 · Databases · 1,521 words · ~8 min read</div><article><h1 id="b-tree-indexes-structure-fanout-range-scans">B-tree indexes: structure, fanout, range scans</h1>
 <blockquote>5.1 Relational internals · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A B-tree index — in practice almost always a B+tree — is a balanced, high-fanout search tree stored in fixed-size pages (defaults: 8 KB in Postgres, 16 KB in InnoDB; both configurable) that maps sorted keys to row locations. Internal pages hold separator keys and child pointers; leaf pages hold the actual index entries in key order, linked left-to-right so range scans walk the leaves sequentially. Fanout of hundreds means even billions of rows need only 3–4 levels, so a point lookup costs 3–4 page reads, most of them cached. It is the default index because it serves equality, range, ordering, and prefix queries with one structure.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Think of a phone book engineered for disk: each page does not list one name but hundreds of guideposts telling you which section to open next, so you narrow down in a few page turns instead of flipping linearly. The fanout is the whole trick — because a page holds hundreds of keys, tree height grows logarithmically with a huge base, and the top levels stay permanently in the buffer pool. The linked leaves are the second trick: once you find the first key of a range, the rest are neighbours, so <code>WHERE created_at BETWEEN ...</code> or <code>ORDER BY created_at LIMIT 50</code> reads sequentially instead of hopping around.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>B+tree index (pages, high fanout):
+<figure class="diagram"><svg viewBox="0 0 860 488" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">B+tree index (pages, high fanout):</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">[ 50 | 100 ]</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">/ | \</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">[10|30] [60|80] [120|150] &lt;- internal: separator keys</text>
+<line class="dg-arrow" x1="430" y1="310" x2="430" y2="344" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="350" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="374" text-anchor="middle">leaf pages linked left-to-right: range scan = walk leaves</text>
+<line class="dg-arrow" x1="430" y1="394" x2="430" y2="428" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="458" text-anchor="middle">Lookup: root</text>
+<line class="dg-arrow" x1="406" y1="454" x2="454" y2="454" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="434" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="458" text-anchor="middle">leaf in ~3-4 page reads; fanout hundreds per page.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>B+tree index (pages, high fanout):
               [ 50 | 100 ]
              /     |      \
        [10|30]  [60|80]  [120|150]     &lt;- internal: separator keys
           |        |          |
        leaf pages linked left-to-right: range scan = walk leaves
-Lookup: root -&gt; leaf in ~3-4 page reads; fanout hundreds per page.</code></pre>
+Lookup: root -&gt; leaf in ~3-4 page reads; fanout hundreds per page.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Structure and fanout.</strong> For a page of size P with key+pointer entries of size E, fanout f ≈ P/E. With 8 KB pages and ~16-byte entries, f ≈ 500. Height h satisfies f^h ≥ N entries: 500^3 = 125 million, 500^4 = 62.5 billion. So a 100-million-row index is about 3 levels deep; the root and internal pages are tiny and cached, making a lookup effectively one or two real I/Os, often zero if the leaf is cached too.</p>
 <pre><code>lookup(key):
@@ -582,6 +608,18 @@ range scan: find first leaf, then follow leaf links until key &gt; upper bound</
 <p><strong>Q: How do you design an index for <code>WHERE a=? AND b&gt;? ORDER BY b</code>?</strong> A: Composite <code>(a, b)</code> — equality column first, then range/order column — so one descent plus an ordered leaf walk answers it.</p>
 <p><strong>Q: When does an index hurt?</strong> A: Write-heavy tables (maintenance per index), low-selectivity queries, and oversized indexes evicting useful pages from the buffer pool.</p>
 <p><strong>Q: Why are time-ordered IDs index-friendly?</strong> A: Inserts append at the right edge, keeping hot pages cached and avoiding random page splits that UUIDv4 keys cause.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The height derivation deserves precision because fill factor and key width move it. A page of size \(P\) bytes with usable fraction \(\phi\) (fill factor minus fragmentation) holding entries of \(E\) bytes gives fanout \(f=\lfloor \phi P / E \rfloor\). A tree of height \(h\) (root to leaf) holds at most \(f^{h}\) entries, so the minimum height for \(N\) entries is \(h=\lceil \log_f N \rceil\). The sensitivity is in \(E\): because \(f\) sits in the base of the logarithm, doubling key width does not double height, but it can push you across a level boundary, and every extra level is one more page touch per lookup and, worse, one more level of internal pages competing for buffer-pool space. Internal-page footprint matters for caching: level \(h-1\) holds about \(N/f^{2}\) pages, so the pages that must stay resident shrink by a factor of \(f\) per level.</p>
+<div class="math-display">\[h=\left\lceil \frac{\ln N}{\ln f} \right\rceil, \qquad f=\left\lfloor \frac{\phi P}{E} \right\rfloor, \qquad \text{resident internal pages}\approx \frac{N}{f^{2}}+\frac{N}{f^{3}}+\cdots\]</div>
+<p>Range-scan cost follows a different term: scanning \(R\) consecutive entries reads about \(R / (\phi P/E)\) leaf pages sequentially, which prefetching makes cheap, plus heap fetches unless the index is covering. The crossover against a sequential scan is governed by correlation: if index order matches heap order, heap fetches hit consecutive pages and index scans stay attractive to high row fractions; if uncorrelated, each entry may touch a distinct heap page and the planner rightly abandons the index once the matched fraction exceeds roughly 5–20%.</p>
+<p><strong>Second worked example (hypothetical).</strong> Suppose a hypothetical telemetry table holds \(N=2\) billion rows and you index \((\text{device\_id}, \text{ts})\) where device_id is a 16-byte UUID and ts is 8 bytes; with tuple overhead the entry is about \(E=40\) bytes. With \(P=8192\) and \(\phi=0.9\), \(f\approx 184\), and since \(184^{4}\approx 1.1\) billion \(&lt; 2\) billion, the tree needs a fifth level. Shrinking the key by using an 8-byte surrogate device ID cuts \(E\) to about 32 bytes, giving \(f\approx 230\) and \(230^{4}\approx 2.8\) billion — back to four levels, purely from key width. Index size is \(N\cdot E/\phi \approx 2\times10^{9}\times 40/0.9 \approx 89\) GB, versus \(\approx 71\) GB with the surrogate — an 18 GB saving and one fewer page touch per probe, purely from key width. A query for one device's last hour returning 3,600 entries reads \(3600/184\approx 20\) leaf pages in order; if it also needs a payload column not in the index, add up to 3,600 heap fetches, which is why adding that column via <code>INCLUDE</code> (making \(E\) larger but eliminating heap access) often wins despite the fatter index.</p>
+<p>Edge cases: prefix compression and deduplication (Postgres B-tree deduplication for low-cardinality keys) change effective \(E\) dramatically, so measure real index size rather than trusting arithmetic. Partial indexes break the \(N\) in the formula — index only pending rows and \(N\) may drop by 99%. NULL-heavy columns, collation-aware ordering, and expression indexes each change which queries the tree can answer at all. Page splits under random inserts leave leaves at \(\approx 69\%\) average occupancy (the classic \(\ln 2\) result for random insertion into splitting pages), so \(\phi\) degrades over time; right-edge appends with a lowered fill factor trade space for fewer splits. Finally, an index that fits in cache behaves like a different structure from one that does not: the same query can be 100\(\times\) slower after the working set outgrows RAM, with no schema change.</p>
+<p>Decision rules: keep indexed key width small — prefer 8-byte surrogates over 16-byte UUIDs in hot composite indexes when the height calculation sits near a level boundary. Add an index only for a named query, and drop indexes whose scan count stays near zero over a full business cycle. Make the index covering when a query reads few rows but always needs the same extra columns and heap fetches dominate measured cost. Set fill factor around 70–90 for update-heavy tables to leave room for HOT updates and splits; keep 100 only for append-only, never-updated data. If a predicate matches more than roughly a fifth of the table, expect and accept a sequential scan instead of forcing the index.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/btree.html">PostgreSQL B-tree indexes</a></li>
+<li><a href="https://www.postgresql.org/docs/current/indexes-types.html">PostgreSQL index types</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Fanout ~hundreds/page → height 3–4 for 10^8–10^10 rows; top levels always cached.</li>
@@ -590,7 +628,7 @@ range scan: find first leaf, then follow leaf links until key &gt; upper bound</
 <li>Covering indexes skip the heap; every extra index taxes writes.</li>
 </ul></article><nav class='pager'><a href='0081-sql-vs-nosql-decision-framework.html'>&larr; SQL vs NoSQL decision framework</a><a class='next' href='0083-lsm-trees-memtable-sstables-compaction.html'>LSM trees: memtable, SSTables, compaction &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

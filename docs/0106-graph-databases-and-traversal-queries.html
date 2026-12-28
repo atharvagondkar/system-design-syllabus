@@ -4,6 +4,9 @@
 <title>Graph databases and traversal queries · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,40 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="graph-databases-and-traversal-queries">Graph databases and traversal queries</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Graph databases and traversal queries</span></nav><div class='page-meta'>5 · Databases · 1,747 words · ~9 min read</div><article><h1 id="graph-databases-and-traversal-queries">Graph databases and traversal queries</h1>
 <blockquote>5.3 Database types &amp; specialised stores · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A graph database stores entities as nodes and relationships as first-class edges, each with properties, and answers traversal queries — follow edges from a starting node through multiple hops — efficiently via index-free adjacency: each node directly references its neighbours, so hop cost depends on the node's degree, not total graph size. Neo4j is the archetype; Amazon Neptune and TigerGraph occupy managed/distributed niches. Graph stores shine when the questions are about connections: friends-of-friends, shortest paths, recommendation by shared neighbours, fraud rings, dependency impact analysis.</p>
 <h2 id="intuition">Intuition</h2>
 <p>In a relational schema, relationships live in join tables, and a three-hop question — friends of friends of friends who liked this — becomes a three-way self-join whose intermediate results explode combinatorially. In a graph store, relationships are physical pointers: start at the user node, walk edges to friends, their friends, and so on, touching only the neighbourhood you explore. The cost is proportional to the explored subgraph, not the database. The flip side: questions that are not traversals — aggregate sales by region, scan all users by signup date — gain nothing from adjacency pointers and are usually better served by relational/columnar stores.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>(User)-[:FOLLOWS]-&gt;(User)-[:LIKES]-&gt;(Post)-[:TAGGED]-&gt;(Topic)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="38" text-anchor="middle">(User)-[:FOLLOWS]</text>
+<line class="dg-arrow" x1="184" y1="34" x2="232" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="38" text-anchor="middle">(User)-[:LIKES]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="38" text-anchor="middle">(Post)-[:TAGGED]</text>
+<line class="dg-arrow" x1="628" y1="34" x2="676" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="14" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="38" text-anchor="middle">(Topic)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Traversal: start node, walk edges k hops (index-free adjacency)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Great: recommendations, fraud rings, permissions reachability.</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Poor: global aggregations, scans; supernodes explode traversals.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>(User)-[:FOLLOWS]-&gt;(User)-[:LIKES]-&gt;(Post)-[:TAGGED]-&gt;(Topic)
 Traversal: start node, walk edges k hops (index-free adjacency)
 Great: recommendations, fraud rings, permissions reachability.
-Poor: global aggregations, scans; supernodes explode traversals.</code></pre>
+Poor: global aggregations, scans; supernodes explode traversals.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Model and storage.</strong> Property graph: nodes with labels and properties, directed typed relationships with properties. Index-free adjacency means traversal follows stored references (in Neo4j, relationship records linked per node) without index lookups per hop. Entry points come from indexes on node properties (find user by ID/email), then traversal takes over. Query languages (Cypher, Gremlin) express patterns declaratively:</p>
 <pre><code>MATCH (u:User {id: $id})-[:FRIEND]-&gt;(f)-[:FRIEND]-&gt;(fof)
@@ -577,6 +603,21 @@ ORDER BY mutuals DESC LIMIT 20   -- friend suggestions by mutual count</code></p
 <p><strong>Q: How do you handle supernodes?</strong> A: Cap expansions, exclude high-degree nodes from traversals, store their adjacency separately, and maintain counters instead of counting edges.</p>
 <p><strong>Q: Shortest path at scale?</strong> A: Bidirectional BFS from both ends, degree-aware expansion, depth limits; precompute for frequent pairs if needed.</p>
 <p><strong>Q: How do graph stores scale?</strong> A: Mostly vertical plus read replicas; distributed variants pay cross-partition traversal costs, and whole-graph analytics move to batch processing.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="mechanism-branching-factor-is-the-whole-cost-model">Mechanism: branching factor is the whole cost model</h3>
+<p>Traversal cost is governed by effective branching factor \(b\) (average matching degree after type/direction filters) and depth \(d\): nodes visited grow as \(1+b+b^2+\dots+b^d \approx b^d\) for \(b&gt;1\). Index-free adjacency makes each step a pointer chase of roughly constant cost, but it cannot change the exponent — only filtering, direction choice, and pruning can. Bidirectional BFS for shortest path replaces \(b^d\) with about \(2b^{d/2}\), which at \(b=50\), \(d=6\) is the difference between \(1.6\times10^{10}\) and \(2.5\times10^5\) visited nodes. Degree distribution matters more than mean degree: in power-law graphs a few supernodes hold most edges, so expected degree of a node reached by following a random edge is \(\langle k^2\rangle/\langle k\rangle\), far above \(\langle k\rangle\) — traversals are disproportionately likely to wander into supernodes, which is why caps must be degree-aware rather than depth-only. Relational joins pay the same \(b^d\) intermediate-result growth, plus index probes per row; the graph advantage is a smaller constant and early pruning, not different asymptotics.</p>
+<div class="math-display">\[\text{visited}\approx b^{d}\ \text{(one-way)},\qquad \text{visited}_{\text{bidir}}\approx 2\,b^{d/2},\qquad E[k\mid\text{reached by edge}]=\frac{\langle k^2\rangle}{\langle k\rangle}\]</div>
+<h3 id="second-worked-example-hypothetical-payments-fraud-ring-sensitivity">Second worked example (hypothetical): payments fraud-ring sensitivity</h3>
+<p>Hypothetical: a payments graph has 40 million accounts/devices/cards as nodes and 300 million edges (<code>USED_DEVICE</code>, <code>PAID</code>, <code>SHARES_PHONE</code>). Investigating one flagged account, a 3-hop expansion with filtered branching \(b\approx 12\) visits about \(1+12+144+1{,}728\approx1{,}900\) nodes — instant. Sensitivity is brutal in \(b\): if a shared-device edge type connects through a popular VPN exit node or a merchant settlement account with degree 200,000, one hop through it makes the frontier 200,000 and the next hop unusable. The fix is modelling, not hardware: exclude or separately handle nodes above a degree threshold (say 1,000) for shared-infrastructure types, weight edges by rarity (an edge through a device used by 3 accounts is evidence; through one used by 30,000 it is noise), and score candidate ring members by weighted shared-neighbour counts rather than raw reachability. Depth sensitivity cuts the other way: extending to 4 hops at \(b=12\) visits \(\approx 21{,}000\) nodes and mostly adds legitimate commerce, diluting precision — fraud rings are usually dense within 2–3 hops, so the fourth hop buys false positives. Precomputing connected components nightly in batch identifies known rings, leaving online traversal for investigating new seeds.</p>
+<h3 id="edge-cases-and-failure-analysis">Edge cases and failure analysis</h3>
+<p>Variable-length path queries without depth bounds or uniqueness constraints revisit nodes exponentially in dense regions and can pin a node for minutes; always bound depth and use relationship-uniqueness semantics deliberately. Write contention concentrates on supernode adjacency lists: appending an edge to a celebrity node serialises against every other writer touching that node. Property-heavy edges (storing full transaction payloads on relationships) bloat traversal because every hop drags properties through cache; keep payloads in the transactional store and edges lean. Graph projections synced from a relational source drift when CDC lags or deletes are missed, producing phantom paths — investigations then chase entities that no longer exist. Finally, global algorithms (PageRank, community detection) run as online traversals are a category error; they belong in batch engines over exported snapshots.</p>
+<h3 id="decision-rules-and-thresholds">Decision rules and thresholds</h3>
+<p>Adopt a graph store when queries need variable depth of 3+ hops, path-as-answer, or measured join explosion — not for fixed 1–2 hop lookups. Cap expansions through nodes with degree above roughly 1,000–10,000 (tune by type) and maintain counters instead of counting adjacency. Bound every variable-length pattern's depth (typically \(\le 5\)–\(6\) online) and use bidirectional search for shortest paths beyond 3 hops. If the graph exceeds one large node's RAM and queries are global, plan batch processing rather than distributed online traversal. Keep edge properties minimal; if an edge needs its own lifecycle, model it as a node.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://neo4j.com/docs/">Neo4j documentation</a></li>
+<li><a href="https://aws.amazon.com/neptune/">Amazon Neptune</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Nodes + edges as first-class data; traversal cost ~ explored neighbourhood.</li>
@@ -585,7 +626,7 @@ ORDER BY mutuals DESC LIMIT 20   -- friend suggestions by mutual count</code></p
 <li>Relational for 1–2 hops/aggregations; project graph views via CDC when needed.</li>
 </ul></article><nav class='pager'><a href='0105-time-series-databases-and-downsampling.html'>&larr; Time-series databases and downsampling</a><a class='next' href='0107-oltp-vs-olap-and-columnar-storage.html'>OLTP vs OLAP and columnar storage &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#mechanism-branching-factor-is-the-whole-cost-model'>Mechanism: branching factor is the whole cost model</a><a class='toc-3' href='#second-worked-example-hypothetical-payments-fraud-ring-sensitivity'>Second worked example (hypothetical): payments fraud-ring sensitivity</a><a class='toc-3' href='#edge-cases-and-failure-analysis'>Edge cases and failure analysis</a><a class='toc-3' href='#decision-rules-and-thresholds'>Decision rules and thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

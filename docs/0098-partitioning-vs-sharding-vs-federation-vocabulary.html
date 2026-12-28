@@ -4,6 +4,9 @@
 <title>Partitioning vs sharding vs federation vocabulary · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,31 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="partitioning-vs-sharding-vs-federation-vocabulary">Partitioning vs sharding vs federation vocabulary</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 5 · Databases &rsaquo; <span>Partitioning vs sharding vs federation vocabulary</span></nav><div class='page-meta'>5 · Databases · 1,874 words · ~9 min read</div><article><h1 id="partitioning-vs-sharding-vs-federation-vocabulary">Partitioning vs sharding vs federation vocabulary</h1>
 <blockquote>5.2 Replication &amp; partitioning · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Partitioning, sharding, and federation are three distinct ways to split data, and using the words precisely signals whether a design is thought through. Partitioning splits a table into pieces (partitions) managed as one logical table, usually within one database — by range, list, or hash — for manageability, pruning, and maintenance. Sharding splits data across independent database nodes, each a separate database holding a subset, to scale storage and writes beyond one machine. Federation splits by function: different databases for different domains (users DB, orders DB, billing DB), each independently owned and scaled. The three compose: a federated orders database can itself be sharded, and each shard's tables partitioned by month.</p>
 <h2 id="intuition">Intuition</h2>
 <p>Partitioning is organising one filing cabinet with labelled drawers: still one cabinet, but you open only the drawer you need and can discard old drawers wholesale. Sharding is buying more cabinets and deciding which files go in which — now finding a file requires knowing the rule, and questions spanning cabinets get complicated. Federation is giving each department its own cabinet room: accounting's files, HR's files, each managed by its owners, with cross-department questions answered by asking around rather than opening one drawer. Same verb "split", three different axes: within a table, across nodes for scale, across domains for ownership.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>Partitioning: one DB, table split into partitions (pruning, lifecycle)
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Partitioning: one DB, table split into partitions (pruning, lifecycle)</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">Sharding: many DBs, each owns a key subset (scale-out writes)</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">Federation: split by function/tenant across DBs (orders DB, users DB)</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">Same word family, different blast radius and query capability.</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Partitioning: one DB, table split into partitions (pruning, lifecycle)
 Sharding:     many DBs, each owns a key subset (scale-out writes)
 Federation:   split by function/tenant across DBs (orders DB, users DB)
-Same word family, different blast radius and query capability.</code></pre>
+Same word family, different blast radius and query capability.</code></pre></details></figure>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Partitioning (within one database).</strong> Postgres declarative partitioning, MySQL partitioning: one logical table, physical partitions by range (monthly), list (region), or hash. Benefits: partition pruning (queries filtering on the partition key scan only relevant partitions), fast retention (drop/detach old partitions instead of mass DELETE), per-partition indexes and vacuum, and bulk loading into a new partition. Limits: everything still lives on one node (unless partitions are foreign tables), so it does not scale writes beyond that node; unique constraints must include the partition key in Postgres, a real design constraint.</p>
 <p><strong>Sharding (across nodes).</strong> Each shard is an independent database; routing by shard key happens in the application, a proxy (Vitess, ProxySQL), or a distributed layer. Benefits: linear-ish scaling of storage and write throughput, fault isolation per shard. Costs: cross-shard queries/transactions, rebalancing, multiplied operations. Sharding is a scaling decision; partitioning is a data-management decision.</p>
@@ -578,6 +595,17 @@ wide table split into hot/cold columns    -&gt; vertical partitioning</code></pr
 <p><strong>Q: Can you combine all three?</strong> A: Yes — federate by domain, shard the hot domain, partition each shard's tables by time; each split solves a different problem.</p>
 <p><strong>Q: Vertical vs horizontal partitioning?</strong> A: Horizontal splits rows by key; vertical splits columns by access pattern (hot narrow vs bulky cold).</p>
 <p><strong>Q: Does partitioning scale writes?</strong> A: Only marginally (index/vacuum locality); the node is still the ceiling — write scaling needs sharding or a different store.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<p>The three splits can be distinguished formally by what they do to three quantities: the largest unit that must fit on one node, the set of queries answerable without coordination, and the failure blast radius. Partitioning within one database changes none of the node-level limits — total data, write throughput, and connection count still bound by one machine — but it changes maintenance cost from \(O(\text{table})\) to \(O(\text{partition})\): dropping a month of data becomes a metadata operation instead of a <code>DELETE</code> scanning and vacuuming billions of rows, and partition pruning reduces a query touching one of \(P\) monthly partitions from scanning \(O(N)\) rows to \(O(N/P)\) plus index descent, provided the predicate includes the partition key in a form the planner can prove. Sharding divides the node-level limits by shard count: storage and write capacity scale roughly linearly in \(k\) shards, but any query without the shard key costs \(O(k)\) fan-out, and cross-shard atomicity leaves the database entirely. Federation divides by domain instead: each database's limits apply to its own domain, cross-domain queries cost an API or event hop with no transactional guarantee, and the benefit is organisational — schema change rate, deployment cadence, and on-call ownership decouple. Retention arithmetic: growth \(g\) rows/day with retention \(R\) days gives steady-state \(gR\) rows; partitioning makes expiry \(O(1)\) per partition instead of perpetual mass deletes and vacuum.</p>
+<div class="math-display">\[\text{pruned scan} \approx \frac{N}{P}, \qquad \text{steady-state rows} = g \times R, \qquad \text{shard capacity} \approx k \times C_{node}\]</div>
+<p><strong>Second worked example (hypothetical).</strong> Take a health-insurance claims platform, distinct from the logistics case above. Claims tables hold 900 million rows growing 1.5 million/day, retained 7 years for regulation; queries almost always filter by claim date within a 90-day window. Partitioning by month gives 84 partitions, pruning cuts typical scans by roughly \(84/3 = 28\)x, and regulatory purge drops whole partitions. Nothing here needs sharding: write rate is only about 50/s average. Meanwhile the member-eligibility and provider-directory domains change schema weekly under different teams and are read by many services, so they federate into their own databases with published APIs, even though their data is small — the split is about ownership, not size. Sensitivity: if claims ingestion jumped to 20,000 writes/s from real-time hospital feeds, partitioning would not save the single node; the claims domain would then shard by member_id (keeping a member's claim history co-located) while retaining monthly partitioning inside each shard for retention.</p>
+<p><strong>Edge cases and failure analysis.</strong> Partitioning has sharp edges: in PostgreSQL, unique constraints must include the partition key, so a global unique claim number needs a separate mechanism; foreign keys referencing a partitioned table are restricted; and too many partitions (thousands) slow planning because the planner considers each partition, turning simple queries into planning-bound ones. Sharding's vocabulary trap is calling a partitioned table "sharded" and expecting write scaling that never arrives, or calling federation "sharding by function" and then being surprised that cross-domain joins need application code. Federation fails by over-splitting: twelve databases whose data is joined in every request recreate a distributed monolith with network latency and no transactions, strictly worse than the single database it replaced.</p>
+<p><strong>Decision rules.</strong> Partition when a table exceeds roughly 50–100 million rows or tens of GB, queries reliably filter on the partition key, or retention deletes are a recurring operational cost; keep partition count in the tens to low hundreds, each partition ideally 1–50 GB. Shard only when a single node's write throughput, storage, or IOPS is measurably the ceiling — sustained utilisation above roughly 70% after indexing, caching, and replicas — and a shard key exists that keeps at least about 90% of queries single-shard. Federate when domains have different owners, change rates, scaling profiles, or compliance boundaries, and cross-domain access can be expressed as APIs/events with eventual consistency; do not federate domains joined transactionally in the core user flow. Compose in order of increasing cost: partition first (cheapest, reversible), federate by domain as the organisation grows, shard last and only the domains that prove they need it. In interviews and design docs, always name the axis, the key, and the query that stays cheap — "partition claims by month for pruning and retention" is a design; "partition the database" is not.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.postgresql.org/docs/current/ddl-partitioning.html">PostgreSQL documentation: Table Partitioning</a></li>
+<li><a href="https://www.mongodb.com/docs/manual/sharding/">MongoDB Manual: Sharding</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Partitioning = drawers in one cabinet (manageability); sharding = more cabinets (scale); federation = department rooms (ownership).</li>
@@ -586,7 +614,7 @@ wide table split into hot/cold columns    -&gt; vertical partitioning</code></pr
 <li>Partition key must appear in queries for pruning to help.</li>
 </ul></article><nav class='pager'><a href='0097-cross-shard-queries-joins-and-scatter-gather.html'>&larr; Cross-shard queries, joins and scatter–gather</a><a class='next' href='0099-consistent-hashing-for-data-placement.html'>Consistent hashing for data placement &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example-hypothetical'>Worked example (hypothetical)</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
