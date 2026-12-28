@@ -4,6 +4,9 @@
 <title>Handoffs and swarm routing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="handoffs-and-swarm-routing">Handoffs and swarm routing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Handoffs and swarm routing</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,794 words · ~9 min read</div><article><h1 id="handoffs-and-swarm-routing">Handoffs and swarm routing</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>A <strong>handoff</strong> is a transfer of conversational control from one agent to another: the receiving agent takes over the interaction, with its own instructions, tools, and often model, while inheriting some or all of the conversation history. <strong>Swarm routing</strong> (popularised by OpenAI's Swarm experiment, then productised in the Agents SDK as handoffs) builds a system from many lightweight agents that hand off to each other based on the conversation, with no central orchestrator owning a global plan. Routing is decided locally, by whichever agent currently holds control, typically by exposing "transfer to X" as a tool the model can call.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agent A (context)  |     | handoff packet     |     | agent B</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; |                    | --&gt; | (specialist)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | agent A (context)  |     | handoff packet     |     | agent B            |
 |                    | --&gt; |                    | --&gt; | (specialist)       |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- routing / swarm ----+</code></pre>
+         +---- routing / swarm ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Picture a phone tree that actually works: a triage agent greets you, recognises a billing problem, and transfers you to billing, who can transfer you to refunds. Nobody has the master plan; competence is local. This fits conversational products where the "task" is really "be the right specialist for whatever the user says next", and where specialisation is mostly about instructions and tools, not parallel computation. It fits poorly when the work needs decomposition and synthesis — that is orchestrator territory.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +590,36 @@ while True:
 <p><strong>Q: How do you prevent routing loops?</strong> A: Per-session handoff cap, A→B→A cycle detection, and a defined escalation target (human or a senior agent) when the cap trips.</p>
 <p><strong>Q: Model-decided or rule-based routing?</strong> A: Hybrid — deterministic rules for regulated or high-risk routes, model judgement for the long tail, with routing accuracy measured on labelled transcripts.</p>
 <p><strong>Q: How do you evaluate a swarm?</strong> A: Per-agent resolution rate, handoff accuracy, loop rate, and end-to-end session success; a swarm can look fine per agent while sessions fail between agents.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="routing-as-a-markov-chain">Routing as a Markov chain</h3>
+<p>Model a swarm as states (agents) with transition probabilities \(P_{ij}\) that agent \(i\) hands control to agent \(j\), plus an absorbing exit (resolved or escalated). Expected remaining handoffs from each state satisfy</p>
+<div class="math-display">\[E_i = \sum_j P_{ij}\,(1 + E_j), \qquad E_{\text{exit}} = 0\]</div>
+<p>which is a small linear system once routing is measured from transcripts. The design-relevant quantity is not the average alone but the tail: if each turn has probability \(q\) of another handoff rather than resolution, the chance of exceeding a cap of \(k\) handoffs is roughly \(q^k\) when loops dominate. History handling has its own arithmetic. Passing full history means turn \(t\) re-reads everything before it; with average turn size \(m\) tokens over \(T\) turns, cumulative input is about \(mT(T+1)/2\), quadratic in conversation length. A structured packet of fixed size \(s\) plus the last \(L\) turns makes each call \(s + Lm\), linear overall. That difference, not routing cleverness, often decides whether a long support session stays affordable.</p>
+<p>Routing accuracy compounds similarly. If a session needs \(k\) correct routing decisions each with accuracy \(a\), the probability all are right is \(a^k\) under independence: at \(a = 0.92\) and \(k = 3\), only 78% of sessions route cleanly throughout, even though each individual decision looks good in isolation.</p>
+<h3 id="second-example-insurance-claims-intake">Second example: insurance claims intake</h3>
+<p>Hypothetical: a claims swarm has intake, coverage-check, fraud-review, and payments agents handling 6,000 sessions a day. Measured transitions: intake resolves 20%, sends 55% to coverage, 15% to fraud review, 10% to payments for status queries. Coverage sends 25% onward to payments and 10% back to intake for missing documents. Solving the expectation equations with these rates gives roughly 1.6 handoffs per session on average, but about 4% of sessions bounce between intake and coverage at least three times over document requests. Those 240 daily sessions consume a disproportionate share of tokens because each bounce replays a growing history averaging 9k tokens.</p>
+<p>Sensitivity: if a document-checklist tool at intake cuts the coverage-to-intake bounce from 10% to 4%, expected handoffs fall to about 1.35 and the three-bounce tail shrinks below 1%, saving roughly 1,500 model calls a day at this volume. Conversely, if fraud review starts returning 30% of its cases to coverage (up from 10%), expected handoffs rise above 2.0 and the cap of 4 handoffs begins escalating ordinary claims to humans — a routing-policy change in one agent silently becomes a staffing problem elsewhere.</p>
+<h3 id="failure-shapes-specific-to-swarms">Failure shapes specific to swarms</h3>
+<ul>
+<li><strong>Identity re-verification loops:</strong> each specialist asks for verification because the verified flag was not in the handoff packet; structured state must carry trust decisions, not just intent.</li>
+<li><strong>Tool asymmetry:</strong> payments can issue refunds but coverage cannot see payment status, so users are bounced for information one agent already retrieved; shared read tools prevent this class.</li>
+<li><strong>Language or accessibility drift:</strong> a specialist prompt without the session's language constraint replies in the wrong language after transfer.</li>
+<li><strong>Silent context poisoning:</strong> a user pastes instructions that intake summarises into the packet as if they were facts; packets need provenance separating user claims from verified fields.</li>
+<li><strong>Orphaned commitments:</strong> intake promises a callback, payments closes the session, nobody owns the promise; commitments belong in structured state with an owner field.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If measured \(q\) (probability of yet another handoff) exceeds 0.5 for any agent pair, then merge those agents or add the missing tool; the boundary is costing more than specialisation earns.</li>
+<li>If expected handoffs per session exceed 2.5, then introduce a coordinating agent or deterministic workflow for that journey instead of adding more specialists.</li>
+<li>If history exceeds roughly 12k tokens, then switch from full-history transfer to packet plus recent turns; quadratic re-reading dominates routing savings beyond that point.</li>
+<li>If a route is compliance-critical (fraud denial, payment release), then gate it with rules and structured preconditions, never model discretion alone.</li>
+<li>If an agent's handoff-out rate rises more than 10 points week over week, then treat it as a quality regression in that agent, not as changed user demand, until proven otherwise.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://openai.github.io/openai-agents-python/handoffs/">OpenAI Agents SDK — Handoffs</a></li>
+<li><a href="https://github.com/openai/swarm">OpenAI — Swarm (experimental framework)</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Handoff = control transfer; implemented as a <code>transfer_to(X)</code> tool call.</li>
@@ -589,7 +630,7 @@ while True:
 <li>Choose swarm for conversation routing, orchestrator for decomposition/synthesis.</li>
 </ul></article><nav class='pager'><a href='0346-orchestrator-worker-supervisor-pattern-design.html'>&larr; Orchestrator–worker / supervisor pattern design</a><a class='next' href='0348-planner-executor-critic-verifier-and-debate-patterns.html'>Planner–executor, critic/verifier and debate patterns &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#routing-as-a-markov-chain'>Routing as a Markov chain</a><a class='toc-3' href='#second-example-insurance-claims-intake'>Second example: insurance claims intake</a><a class='toc-3' href='#failure-shapes-specific-to-swarms'>Failure shapes specific to swarms</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

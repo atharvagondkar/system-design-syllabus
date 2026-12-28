@@ -4,6 +4,9 @@
 <title>Durable execution for agents: checkpoint, resume, idempotency · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="durable-execution-for-agents-checkpoint-resume-idempotency">Durable execution for agents: checkpoint, resume, idempotency</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Durable execution for agents: checkpoint, resume, idempotency</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,798 words · ~9 min read</div><article><h1 id="durable-execution-for-agents-checkpoint-resume-idempotency">Durable execution for agents: checkpoint, resume, idempotency</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Durable execution</strong> for agents means a run survives process crashes, deploys, and long pauses (including waiting hours for human approval) by checkpointing its state at defined points and resuming from the last checkpoint instead of restarting. <strong>Checkpointing</strong> is persisting enough state — conversation, plan progress, tool results, budget spent — to continue. <strong>Idempotency</strong> ensures that re-executing a step after a crash does not duplicate its side effects: the payment is not charged twice, the email not sent twice. The pattern borrows from workflow engines (Temporal, Azure Durable Functions, AWS Step Functions) applied to agent loops.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agent step         |     | checkpoint         |     | resume after crash</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (durable)          | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | agent step         |     | checkpoint         |     | resume after crash |
 |                    | --&gt; | (durable)          | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- idempotency keys ----+</code></pre>
+         +---- idempotency keys ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>An agent run is not a request; it is a long-lived process that spends real money and takes real actions. If it dies at step 37 of 40, restarting from zero wastes the spend and may repeat side effects. But naive resume is also dangerous: the crash may have happened <em>after</em> the tool executed but <em>before</em> the result was recorded, so the resumer cannot know whether the email was sent. Durable execution is the discipline of making that ambiguity safe — record intent before acting, make actions idempotent, and reconcile on recovery.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +589,36 @@
 <p><strong>Q: What exactly goes in a checkpoint?</strong> A: Step cursor, recorded model/tool outputs, plan state, budget spent, pending approvals, pinned model/prompt/tool versions.</p>
 <p><strong>Q: How do approval pauses work durably?</strong> A: Checkpoint, release compute, wait on a signal with a timeout; approval or expiry resumes the run from stored state.</p>
 <p><strong>Q: How do you undo a partially completed run?</strong> A: Saga compensations: each side-effecting step defines its inverse (cancel, refund, delete draft), executed in reverse order on abort.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="choosing-checkpoint-frequency-from-failure-rates">Choosing checkpoint frequency from failure rates</h3>
+<p>Checkpointing is insurance with a premium. Let a checkpoint cost \(C\) seconds (serialise, write, fsync or commit), let failures arrive as a Poisson process with mean time between failures \(M\), and let checkpoints be taken every \(\tau\) seconds of work. Expected overhead per unit time is roughly the premium rate \(C/\tau\) plus expected rework: a failure loses on average \(\tau/2\) of work, and failures occur at rate \(1/M\), giving</p>
+<div class="math-display">\[f(\tau) = \frac{C}{\tau} + \frac{\tau}{2M}, \qquad \tau^{*} = \sqrt{2CM}\]</div>
+<p>This is the classic Young/Daly result. With \(C = 0.2\) seconds for a database commit and \(M = 6\) hours between process losses, \(\tau^{*} = \sqrt{2 \times 0.2 \times 21600} \approx 93\) seconds. Agent steps usually take longer than that, so checkpointing every step is near-optimal; the formula bites when state is huge (multi-megabyte histories make \(C\) seconds-scale) or when steps are sub-second tool calls. Storage grows linearly if each checkpoint snapshots full history: \(n\) steps of average history \(H\) is \(nH\) bytes, versus \(H + n \cdot \delta\) for incremental deltas of size \(\delta\) — gigabytes versus megabytes on long runs.</p>
+<p>Ambiguity probability also has a shape: the dangerous window is the interval between side effect and result record. If that window is \(w\) seconds per step and crashes arrive at rate \(1/M\), the chance a given step is caught ambiguous is about \(w/M\), tiny per step but multiplied across thousands of steps and runs it becomes a weekly event, so reconciliation must be automated.</p>
+<h3 id="second-example-procurement-agent-placing-orders">Second example: procurement agent placing orders</h3>
+<p>Hypothetical: an agent assembles purchase orders across 40 suppliers over two days, pausing for finance approval on orders above USD 5,000. Each supplier step costs about USD 0.90 in model and tool calls. Per-step checkpoints cost 150 ms and a few kilobytes of delta. A deploy kills the process at supplier 31: resume replays 30 recorded results, re-executes only the in-flight step, and loses under a dollar of work. The ambiguous step is "submit order to supplier 31": intent and idempotency key were recorded before submission, so recovery queries the supplier portal by key, finds order confirmation, and proceeds without a duplicate purchase order.</p>
+<p>Sensitivity: checkpoint only every 10 steps instead, and the same crash redoes up to 9 supplier steps — about USD 8 and, worse, re-sends 3 approval requests that finance already answered, because approvals were not yet durable. Conversely, snapshot the full 2 MB conversation at every step for 10,000 daily runs of 40 steps: storage churn is \(10000 \times 40 \times 2\) MB \(= 800\) GB per day of writes, versus roughly 8 GB with 20 KB deltas. Frequency is cheap; snapshot size is not.</p>
+<h3 id="edge-cases-recovery-must-survive">Edge cases recovery must survive</h3>
+<ul>
+<li><strong>Key expiry at the provider:</strong> idempotency keys retained 24 hours do not protect a run resumed after a three-day approval pause; re-check state by business identifier before resubmitting.</li>
+<li><strong>Non-deterministic replay:</strong> workflow code that reads the clock or a random source during replay diverges from recorded history; inject time and randomness as recorded inputs.</li>
+<li><strong>Schema drift mid-run:</strong> a checkpoint written by version 12 resumed by version 13 with renamed fields; version checkpoints and migrate explicitly.</li>
+<li><strong>Approval arriving twice:</strong> duplicate webhook deliveries resume a run twice; dedupe on event ID inside the same transaction that advances state.</li>
+<li><strong>Compensation failure:</strong> the undo step itself fails (refund API down), leaving a half-undone saga; compensations need their own retries and an operator queue.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If step duration exceeds \(\sqrt{2CM}\) for your checkpoint cost and failure rate, then checkpoint every step; below that, batch checkpoints at phase boundaries.</li>
+<li>If a side effect cannot be queried or deduplicated by key, then gate it behind human confirmation or design a reconciliation check before automating it.</li>
+<li>If expected pause duration exceeds provider idempotency-key retention, then store business identifiers and verify state on resume instead of trusting the key.</li>
+<li>If checkpoint deltas exceed roughly 100 KB per step, then store references to artefacts rather than embedding them in state.</li>
+<li>If runs routinely span deploys or approvals, then adopt a workflow engine; hand-rolled resume logic fails on timers and signals first.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.temporal.io/durable-execution">Temporal documentation — Durable execution</a></li>
+<li><a href="https://docs.stripe.com/api/idempotent_requests">Stripe API documentation — Idempotent requests</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Intent before action, result after; reconcile ambiguous steps by idempotency key.</li>
@@ -588,7 +629,7 @@
 <li>Long/approval-heavy runs: workflow engine; short runs: step table.</li>
 </ul></article><nav class='pager'><a href='0351-multi-agent-failure-modes-loops-cascading-errors-cost-blow-up.html'>&larr; Multi-agent failure modes: loops, cascading errors, cost blow-up</a><a class='next' href='0353-agent-backpressure-rate-limits-and-fairness-across-tenants.html'>Agent backpressure, rate limits and fairness across tenants &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#choosing-checkpoint-frequency-from-failure-rates'>Choosing checkpoint frequency from failure rates</a><a class='toc-3' href='#second-example-procurement-agent-placing-orders'>Second example: procurement agent placing orders</a><a class='toc-3' href='#edge-cases-recovery-must-survive'>Edge cases recovery must survive</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

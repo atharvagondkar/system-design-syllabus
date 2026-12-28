@@ -4,6 +4,9 @@
 <title>Agent state persistence and session design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="agent-state-persistence-and-session-design">Agent state persistence and session design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Agent state persistence and session design</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,654 words · ~8 min read</div><article><h1 id="agent-state-persistence-and-session-design">Agent state persistence and session design</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Agent state persistence</strong> is how an agent's working data — conversation, task progress, plan, tool results, files, memory — is stored across turns, pauses, crashes, and sessions. <strong>Session design</strong> defines the boundaries and identity of an interaction: what a session contains, how it is keyed (user, tenant, thread), how long it lives, and how concurrent sessions interact. Together they decide whether an agent is a stateless responder or a continuing collaborator that can pause for approval on Tuesday and resume on Thursday.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">session request</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agent state store</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">resume / replay</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">expiry + deletion</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | session request    | --&gt; | agent state store  | --&gt; | resume / replay    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- expiry + deletion ----+</code></pre>
+         +---- expiry + deletion ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>The model itself is stateless; every appearance of continuity is state the harness stores and replays into context. That makes state design the agent's memory architecture, with the same questions as any distributed system: what is the source of truth, what is derived (context assembly), what is cached, what expires, and what happens when two writers collide. Teams that treat state as "the chat history in a table" discover the gaps at the first crash, the first multi-device user, or the first compliance deletion request.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +595,28 @@ write rule: compare-and-swap on version; checkpoint atomically with budget updat
 <p><strong>Q: Where do files and artefacts live?</strong> A: Object storage, referenced from state — never inside session rows.</p>
 <p><strong>Q: How does a paused approval resume days later?</strong> A: Checkpointed run state with pinned versions; approval event resumes from cursor, budget intact.</p>
 <p><strong>Q: How do you honour deletion requests?</strong> A: Cascading delete across sessions, logs, artefacts, memory, and embeddings, with an audit check that nothing remains.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="checkpoint-granularity-is-a-write-amplification-dial">Checkpoint granularity is a write-amplification dial</h3>
+<p>Persisting agent state after every step buys crash recovery at a price set by state size and step rate. If a run checkpoints a state blob of \(S\) bytes at each of \(n\) steps, naive full-snapshot storage writes</p>
+<div class="math-display">\[W_{\text{full}} = nS, \qquad W_{\text{delta}} = S + \sum_{i=1}^{n} \delta_i\]</div>
+<p>where \(\delta_i\) is the per-step change. For \(S=2\) MB of accumulated plan, tool results, and file references over \(n=200\) steps, full snapshots write 400 MB per run; deltas averaging 20 KB write about 6 MB — a 66-fold difference that decides whether checkpointing is a rounding error or a storage line item. Retention multiplies again: keeping every checkpoint for time-travel debugging costs \(nS\) per run retained, while keeping only the latest plus periodic snapshots costs a small multiple of \(S\). Replay cost runs the other way. Rebuilding context from an append-only log of \(M\) messages costs token processing proportional to \(M\) unless compaction checkpoints cache the summary; the classic compromise is snapshot-plus-tail, where resume loads the last compacted state and replays only events since. Session TTL interacts with all of this: state retained for a 90-day resume window across \(U\) users scales as \(U \times S\), so expiry policy is capacity policy.</p>
+<h3 id="a-second-example-long-running-coding-sessions">A second example: long-running coding sessions</h3>
+<p>Hypothetical: a coding agent service runs 5,000 concurrent sessions, each checkpointing after every tool call, averaging 60 calls per session-hour and a 1.5 MB serialised state including diffs and test output references. Full snapshots would write \(5{,}000 \times 60 \times 1.5\) MB \(= 450\) GB per hour into the state store, saturating write throughput and inflating replication lag. Switching to delta checkpoints averaging 30 KB cuts that to about 9 GB per hour, and keeping only the latest checkpoint plus one snapshot per 15 minutes bounds retained storage near \(5{,}000 \times 1.5 \times 5 \approx 37.5\) GB. Sensitivity: if test outputs are stored inline instead of as object references and state balloons to 12 MB, retained storage jumps eightfold to roughly 300 GB and resume latency follows, because deserialising state becomes the bottleneck. The same arithmetic in reverse shows why artefact externalisation matters more than database choice at this scale.</p>
+<h3 id="consistency-and-lifecycle-traps">Consistency and lifecycle traps</h3>
+<p>The dangerous failures are quiet ones. A checkpoint written non-atomically with the budget counter lets a crash resurrect a run with spent budget forgotten, enabling double-spend on resume. In-flight tool calls are ambiguous after a crash — did the payment execute? — and only idempotency keys plus a reconciliation query resolve it; blind retry duplicates side effects. Schema evolution bites when a deploy changes state shape while week-old sessions resume into new code that misreads old fields; versioned state with explicit migration, or pinning sessions to code versions, is mandatory. Concurrent writers — phone and laptop, human edit and agent run — need compare-and-swap on a version field, else last-writer-wins silently discards work. Deletion requests that miss checkpoint history, compaction summaries, or embedding indexes leave personal data recoverable long after the session row is gone.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(nS\) per run exceeds a few tens of megabytes, then use delta checkpoints or snapshot-plus-tail rather than full snapshots per step.</li>
+<li>If a step has external side effects, then checkpoint intent before execution and outcome after, keyed by an idempotency token.</li>
+<li>If sessions can outlive a deploy, then version the state schema and migrate or pin; never let new code guess at old blobs.</li>
+<li>If two clients can write one session, then require compare-and-swap on version and surface conflicts instead of overwriting.</li>
+<li>If retention exceeds the resume window users actually use, then shorten TTL or archive to cheaper storage; measure resume-age distribution first.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://docs.langchain.com/oss/javascript/langgraph/checkpointers">LangGraph checkpointers</a></li>
+<li><a href="https://docs.langchain.com/oss/javascript/langgraph/interrupts">LangGraph interrupts</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>State categories: log, run checkpoint, artefacts, memory, pinned versions.</li>
@@ -588,7 +627,7 @@ write rule: compare-and-swap on version; checkpoint atomically with budget updat
 <li>Pin model/prompt/tool versions per session.</li>
 </ul></article><nav class='pager'><a href='0363-human-in-the-loop-design-approvals-interrupts-escalation.html'>&larr; Human-in-the-loop design: approvals, interrupts, escalation</a><a class='next' href='0365-rag-taxonomy-naive-advanced-modular-and-the-decision-table.html'>RAG taxonomy: naive, advanced, modular — and the decision table &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#checkpoint-granularity-is-a-write-amplification-dial'>Checkpoint granularity is a write-amplification dial</a><a class='toc-3' href='#a-second-example-long-running-coding-sessions'>A second example: long-running coding sessions</a><a class='toc-3' href='#consistency-and-lifecycle-traps'>Consistency and lifecycle traps</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

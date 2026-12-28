@@ -4,6 +4,9 @@
 <title>Retrieval at scale: sharding, freshness, ACLs and deletion · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="retrieval-at-scale-sharding-freshness-acls-and-deletion">Retrieval at scale: sharding, freshness, ACLs and deletion</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Retrieval at scale: sharding, freshness, ACLs and deletion</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,687 words · ~8 min read</div><article><h1 id="retrieval-at-scale-sharding-freshness-acls-and-deletion">Retrieval at scale: sharding, freshness, ACLs and deletion</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Retrieval at scale</strong> is the infrastructure discipline behind production RAG: <strong>sharding</strong> the index across nodes, keeping it <strong>fresh</strong> as documents change, enforcing <strong>ACLs</strong> so users retrieve only what they may see, and honouring <strong>deletion</strong> so removed content actually disappears from every index and cache. Demo RAG ignores all four; production systems fail on them — stale answers, permission leaks, and deleted data resurfacing are the incidents that end deployments.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">ingest + ACLs      |     | sharded vector     |     | filtered retrieval</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | index              | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | ingest + ACLs      |     | sharded vector     |     | filtered retrieval |
 |                    | --&gt; | index              | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- freshness/deletion ----+</code></pre>
+         +---- freshness/deletion ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A vector index over a static corpus is a library book; a production index is a living system fed by document pipelines, permission changes, and deletion requests, queried by many tenants with different rights. The hard problems are distributed-systems problems wearing AI clothes: partitioning, replication, consistency, access control at query time, and garbage collection across derived artefacts (embeddings, BM25 postings, caches, summaries). Design them explicitly or discover them in an audit.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -581,6 +592,27 @@ deletion: tombstone immediately (unsearchable) -&gt; purge vectors/postings/cach
 <p><strong>Q: Deletion design?</strong> A: Immediate tombstone, then purge across vector/lexical indexes, caches, and derived artefacts, with audit verification.</p>
 <p><strong>Q: Shard by tenant or hash?</strong> A: Tenant for isolation and ACL simplicity, sub-sharding large tenants; hash for even load when isolation is handled in-index.</p>
 <p><strong>Q: How do you change embedding models safely?</strong> A: Blue-green index rebuild, golden-query recall comparison, traffic switch, retire old index — never mix model versions.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="selectivity-overfetch-and-fan-out-tails">Selectivity, overfetch and fan-out tails</h3>
+<p>Access control changes the effective size of the searchable corpus. If only a fraction \(a\) of chunks is visible to a user and retrieval post-filters an unfiltered top-\(K\) list, the expected visible count is roughly \(aK\) when permissions are uncorrelated with relevance. To obtain \(k=10\) visible results at \(a=0.02\), one must fetch about \(K=k/a=500\) candidates, and variance means some queries still fall short. Filter-aware traversal avoids that overfetch but may need to explore more graph neighbours when visible nodes are sparse. Sharding adds a tail-latency mechanism. If each of \(S\) shards independently meets a deadline with probability \(0.99\), all shards meet it with probability \(0.99^S\). For \(S=64\), that is only \(52.6\%\), so a per-shard p99 design becomes roughly a coin flip at query level. Freshness obeys queueing arithmetic: by Little's law, \(L=\lambda W\), where \(\lambda\) is document-change arrival rate and \(W\) is publish-to-searchable time. If changes arrive at 300 per second and the pipeline holds 90,000 documents in flight, average freshness lag is \(300\) seconds, exactly at a five-minute SLA with no headroom for bursts.</p>
+<div class="math-display">\[K_{\mathrm{fetch}}\approx\frac{k}{a},\qquad P(\mathrm{all\ shards\ on\ time})=0.99^{S},\qquad L=\lambda W.\]</div>
+<h3 id="legal-document-platform-with-narrow-permissions">Legal-document platform with narrow permissions</h3>
+<p>Imagine a hypothetical legal platform holding 80 million chunks across law-firm matters. A typical associate can access \(1.5\%\) of chunks, while a partner can access \(12\%\). Post-filtering for the associate requires fetching about \(10/0.015\approx667\) candidates for ten visible results; for the partner, about \(83\). That eightfold difference means one global overfetch setting either starves associates or wastes compute on partners. Filter-aware search with permission bitmaps is therefore not an optimisation but a fairness requirement. Sensitivity to matter structure matters: if relevance concentrates inside accessible matters, effective \(a\) among top candidates may be \(20\%\), not \(1.5\%\), and post-filtering looks deceptively fine in tests using realistic queries. Adversarial or cross-matter research queries break that correlation. Freshness shows similar sensitivity. At 120 changed documents per second and 45,000 in flight, lag averages \(375\) seconds. Halving embedding batch delay so in-flight falls to 24,000 cuts lag to \(200\) seconds without adding index nodes. Deletion capacity must be sized too: purging 2 million chunks from vector, lexical and summary stores at a safe 5,000 chunks per second takes 400 seconds of pure purge work, excluding cache invalidation and audit scans. A one-hour deletion promise is feasible; a one-minute promise requires tombstoning to carry the guarantee while purge proceeds asynchronously.</p>
+<h3 id="consistency-traps">Consistency traps</h3>
+<p>Permission revocation and document update can race: a chunk may be re-embedded with new text but old ACLs, briefly exposing revised content to a removed group. Version vectors or a single atomic metadata record prevent mixing fields from different generations. Embedding-model migration creates another mixed state if old and new vectors share an index and scores are compared as if commensurable. Deletion audits that query only the primary index miss reranker caches, query-result caches, generated summaries and analytics exports. Hot-shard skew can arise from one large tenant whose documents dominate a hash range, while tenant-based sharding can strand capacity when that tenant is idle. Replica lag means a tombstone may be visible on one replica and not another, so read-your-delete guarantees need routing or version checks after legal removal.</p>
+<h3 id="design-rules-with-numbers">Design rules with numbers</h3>
+<ul>
+<li>If median visible fraction \(a\) is below \(0.05\), then post-filtering is disallowed for interactive search.</li>
+<li>If shard count exceeds 32, then per-shard deadlines must target at least p99.9 or partial-result policy must be explicit.</li>
+<li>If in-flight documents imply \(W\) above \(70\%\) of the freshness SLA at peak \(\lambda\), then add pipeline capacity before tightening the SLA.</li>
+<li>If a deletion request is legally urgent, then tombstone synchronously and verify absence across derived stores within the stated purge window.</li>
+<li>If ACL and content versions differ on any chunk, then exclude that chunk until reconciliation completes.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1603.09320">Efficient and Robust Approximate Nearest Neighbor Search Using Hierarchical Navigable Small World Graphs</a></li>
+<li><a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj">Regulation (EU) 2016/679, General Data Protection Regulation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Shard for isolation/load; scatter-gather tail latency managed by replication and deadlines.</li>
@@ -591,7 +623,7 @@ deletion: tombstone immediately (unsearchable) -&gt; purge vectors/postings/cach
 <li>Monitor recall on golden queries, shard skew, cost per tenant.</li>
 </ul></article><nav class='pager'><a href='0379-citation-grounding-and-answer-verification-design.html'>&larr; Citation, grounding and answer-verification design</a><a class='next' href='0381-eval-system-design-offline-online-and-shadow-pipelines.html'>Eval system design: offline, online and shadow pipelines &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#selectivity-overfetch-and-fan-out-tails'>Selectivity, overfetch and fan-out tails</a><a class='toc-3' href='#legal-document-platform-with-narrow-permissions'>Legal-document platform with narrow permissions</a><a class='toc-3' href='#consistency-traps'>Consistency traps</a><a class='toc-3' href='#design-rules-with-numbers'>Design rules with numbers</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

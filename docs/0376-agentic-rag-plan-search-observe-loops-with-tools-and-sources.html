@@ -4,6 +4,9 @@
 <title>Agentic RAG: plan–search–observe loops with tools and sources · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="agentic-rag-plan-search-observe-loops-with-tools-and-sources">Agentic RAG: plan–search–observe loops with tools and sources</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Agentic RAG: plan–search–observe loops with tools and sources</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,587 words · ~8 min read</div><article><h1 id="agentic-rag-plan-search-observe-loops-with-tools-and-sources">Agentic RAG: plan–search–observe loops with tools and sources</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Agentic RAG</strong> puts retrieval inside an agent loop: the model plans what to search, issues searches (and other tools — SQL, APIs, calculators, web), observes results, decides whether evidence suffices, reformulates, and repeats until it can answer with citations or must declare insufficiency. Unlike fixed-pipeline RAG, the retrieval strategy itself is decided at runtime, per question, by the model — including which sources to consult, in what order, and when to stop.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agent plan         |     | search + observe   |     | tools + sources</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | loop               | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | agent plan         |     | search + observe   |     | tools + sources    |
 |                    | --&gt; | loop               | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- stop when grounded ----+</code></pre>
+         +---- stop when grounded ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Fixed RAG assumes one retrieval suffices. Real research questions do not work that way: you search, learn the vocabulary of the domain, discover the key entity, search again with better terms, follow a citation, check a number in a database. Agentic RAG models that loop. The gain is adaptivity on complex questions; the costs are latency, token spend, unpredictability, and new failure modes — loops, source fixation, and confident synthesis over insufficient evidence. It is a routing decision: simple questions deserve fixed pipelines; complex ones earn the loop.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -549,10 +560,33 @@
 <p><strong>Source/tool design:</strong> each source is a tool with a clear description — document search, web search, SQL, ticket system, calculator — with argument schemas and result shaping. Source quality signals (date, authority, tenant ACL) travel with results so the model can weigh evidence.</p>
 <p><strong>Stopping rules:</strong> evidence sufficiency criteria, maximum iterations/searches, token/dollar budget, deadline, and diminishing-returns detection (new searches returning already-seen sources). "Insufficient evidence" is a valid terminal answer with what was searched stated.</p>
 <p><strong>Citation discipline:</strong> evidence items carry stable IDs; the final answer cites IDs per claim; a verification pass can check claims against cited evidence before delivery.</p>
-<pre><code>state: subquestions[], evidence[{id, source, text}], tried_queries[], budget
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="How it works" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">state: subquestions[], evidence[{id, source, text}], tried_queries[], budget</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="97" y="122" text-anchor="middle">loop: plan next search</text>
+<line class="dg-arrow" x1="184" y1="118" x2="232" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="236" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="319" y="122" text-anchor="middle">execute</text>
+<line class="dg-arrow" x1="406" y1="118" x2="454" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="541" y="122" text-anchor="middle">add evidence</text>
+<line class="dg-arrow" x1="628" y1="118" x2="676" y2="118" marker-end="url(#ah)"/>
+<rect class="dg-node" x="680" y="98" width="166" height="40" rx="10"/>
+<text class="dg-text" x="763" y="122" text-anchor="middle">assess gaps</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">stop: sufficient evidence | budget/iterations exhausted | no new sources</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">answer: synthesise with per-claim citations to evidence IDs</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>state: subquestions[], evidence[{id, source, text}], tried_queries[], budget
 loop: plan next search -&gt; execute -&gt; add evidence -&gt; assess gaps
 stop: sufficient evidence | budget/iterations exhausted | no new sources
-answer: synthesise with per-claim citations to evidence IDs</code></pre>
+answer: synthesise with per-claim citations to evidence IDs</code></pre></details></figure>
 <p><strong>Routing:</strong> classify question complexity upfront — factoid → fixed RAG; multi-hop/comparison/research → agentic loop with budget scaled to difficulty. Hybrid systems also escalate: fixed RAG first, agentic loop only if retrieval confidence is low.</p>
 <h2 id="worked-example">Worked example</h2>
 <p>Hypothetical: "Why did churn spike in March, and is it related to the pricing change?" Fixed RAG retrieves chunks mentioning churn and pricing and speculates. Agentic loop: searches churn reports (finds spike concentrated in one segment), queries the warehouse for churn by segment/week (exact numbers), searches pricing-change announcements and support tickets for that segment, finds a billing-error incident overlapping the spike, verifies dates align, then answers with citations distinguishing correlation evidence from the pricing hypothesis. Hypothetical cost: 7 searches + 2 SQL queries + synthesis ≈ 6× a fixed-RAG query in tokens and ~20 seconds latency. Routed only to complex analytical questions (say 15% of traffic), blended cost rises modestly while that slice's answer quality transforms.</p>
@@ -579,6 +613,29 @@ answer: synthesise with per-claim citations to evidence IDs</code></pre>
 <p><strong>Q: How are citations kept honest?</strong> A: Evidence IDs from collection through synthesis, per-claim citation, verification pass before delivery.</p>
 <p><strong>Q: Which questions get the loop?</strong> A: Multi-hop, comparative, analytical — routed by complexity classification or escalated on low fixed-RAG confidence.</p>
 <p><strong>Q: What state does the loop carry?</strong> A: Sub-questions and status, labelled evidence, tried queries, budget spent — checkpointed for resume.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="why-loop-cost-grows-faster-than-loop-count">Why loop cost grows faster than loop count</h3>
+<p>Suppose iteration \(i\) appends \(e_i\) evidence tokens and the planner re-reads a state of size \(S_i=S_0+\sum_{j&lt;i}e_j\). Even when every search returns a fixed \(e=1{,}800\) tokens, planner input after \(k\) rounds is not \(ke\) but the sum of growing prefixes. Ignoring tool-output shaping, cumulative read tokens are</p>
+<div class="math-display">\[T(k)=kS_0+e\frac{k(k-1)}{2}+kq,\]</div>
+<p>where \(q\) is the short planning instruction repeated each round. The quadratic term is the capacity mechanism interviewers probe: evidence accumulation makes later reasoning dearer than early exploration, and summarising state changes the exponent, not merely a constant. If \(S_0=2{,}500\), \(e=1{,}800\) and \(q=350\), then \(T(4)=11{,}400+10{,}800+1{,}400=23{,}600\) input tokens, whereas \(T(8)=20{,}000+50{,}400+2{,}800=73{,}200\). Doubling rounds roughly triples planner input. Parallel searches alter latency differently: for independent calls with completion CDF \(F(t)\), the maximum of \(m\) calls satisfies \(P(\max\le t)=F(t)^m\), so fan-out buys breadth while pushing the tail outward unless per-call deadlines truncate stragglers.</p>
+<h3 id="a-second-case-contract-renewal-diligence">A second case: contract-renewal diligence</h3>
+<p>Consider a hypothetical legal-operations agent asked whether a vendor contract auto-renews, which clauses cap liability, and whether a later amendment overrides the original cap. It plans three independent branches: contract text, amendments, and purchase-order history. Each branch retrieves four passages. A compact evidence ledger stores clause identifiers, dates and 120-token extracts instead of full passages, reducing \(e\) from \(1{,}800\) to \(720\) per round. Across six rounds, the formula gives \(T(6)=15{,}000+720\times15+2{,}100=27{,}900\) tokens, versus \(15{,}000+27{,}000+2{,}100=44{,}100\) with unshaped evidence: a \(37\%\) saving before any model downgrade. Sensitivity is sharp. If amendment search keeps returning near-duplicates and \(e\) rises to \(1{,}400\), cost becomes \(38{,}100\), erasing most of the ledger benefit. Conversely, stopping after four rounds when the amendment date and governing-law clause are both verified cuts input to about \(15{,}740\) tokens, a further \(44\%\) reduction, provided the two unresolved sub-questions are genuinely immaterial. The design lesson is to budget marginal information, not searches: another round is justified only when expected claim coverage gained exceeds its token and delay price.</p>
+<h3 id="where-loops-mislead">Where loops mislead</h3>
+<p>A planner can decompose a false premise into internally consistent sub-questions, then collect confirming fragments for each. Tool errors create a subtler trap: an empty SQL result may mean no matching rows, a permission-filtered view, or a malformed predicate, yet the observer may record it as negative evidence. Cyclic reformulations can also evade exact-query deduplication by rotating synonyms while retrieving the same documents; novelty should therefore be measured on source identifiers and claim coverage, not query strings. Finally, parallel branches may observe different document versions during an update, producing contradictions that are really version skew. Pinning a snapshot timestamp or document version in every evidence record makes that diagnosable.</p>
+<h3 id="thresholds-worth-encoding">Thresholds worth encoding</h3>
+<ul>
+<li>If the first fixed retrieval covers every named entity and yields a top-score margin above a calibrated threshold, then answer without entering the loop.</li>
+<li>If two consecutive rounds add under \(5\%\) new source identifiers and no new claim, then stop or escalate to a human rather than reformulating again.</li>
+<li>If projected \(T(k+1)\) would exceed the remaining token budget, then compress evidence into the ledger before another search is authorised.</li>
+<li>If independent branches disagree on dates or governing versions, then run one targeted reconciliation search; unresolved conflict must appear in the answer.</li>
+<li>If a tool returns empty while its permission scope is narrower than the question scope, then label the result inconclusive, never absent.</li>
+</ul>
+<p>Operationally, log marginal coverage per round: new claims supported, contradictions resolved and tokens spent. A loop whose third round adds many passages but no supported claim is exploring, not converging. Dashboards should separate planner tokens, tool latency and synthesis tokens, because each has a different remedy: state compression, parallel deadlines, or a smaller final model.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2210.03629">ReAct: Synergizing Reasoning and Acting in Language Models</a></li>
+<li><a href="https://arxiv.org/abs/2302.04761">Toolformer: Language Models Can Teach Themselves to Use Tools</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Plan → search → observe → assess → repeat or answer with citations.</li>
@@ -589,7 +646,7 @@ answer: synthesise with per-claim citations to evidence IDs</code></pre>
 <li>Expect multiples of fixed-RAG cost on the agentic slice; blend by routing.</li>
 </ul></article><nav class='pager'><a href='0375-mag-and-tag-memory-augmented-and-tool-sql-api-augmented-generation.html'>&larr; MAG and TAG: memory-augmented and tool/SQL/API-augmented generation</a><a class='next' href='0377-self-rag-crag-flare-and-adaptive-rag-routing.html'>Self-RAG, CRAG, FLARE and adaptive RAG routing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#why-loop-cost-grows-faster-than-loop-count'>Why loop cost grows faster than loop count</a><a class='toc-3' href='#a-second-case-contract-renewal-diligence'>A second case: contract-renewal diligence</a><a class='toc-3' href='#where-loops-mislead'>Where loops mislead</a><a class='toc-3' href='#thresholds-worth-encoding'>Thresholds worth encoding</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

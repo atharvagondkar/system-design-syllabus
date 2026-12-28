@@ -4,6 +4,9 @@
 <title>ANN index internals for RAG: HNSW, IVF, PQ and vector quantisation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="ann-index-internals-for-rag-hnsw-ivf-pq-and-vector-quantisation">ANN index internals for RAG: HNSW, IVF, PQ and vector quantisation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>ANN index internals for RAG: HNSW, IVF, PQ and vector quantisation</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,761 words · ~9 min read</div><article><h1 id="ann-index-internals-for-rag-hnsw-ivf-pq-and-vector-quantisation">ANN index internals for RAG: HNSW, IVF, PQ and vector quantisation</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Approximate nearest neighbour (ANN) indexes</strong> trade a little recall for large speed gains when searching vectors. <strong>HNSW</strong> (Hierarchical Navigable Small World) builds a multi-layer proximity graph; search greedily descends from sparse top layers to the dense base layer. <strong>IVF</strong> (Inverted File) partitions vectors into Voronoi cells via k-means; search probes only the nearest cells. <strong>Product Quantisation (PQ)</strong> compresses vectors by splitting them into sub-vectors, each replaced by a codebook index — 1 byte per sub-vector. <strong>Scalar/binary quantisation</strong> compresses each dimension to int8 or 1 bit. These combine: IVF-PQ is the classic large-scale recipe; HNSW with quantised vectors is the common RAG default.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">vectors            |     | HNSW / IVF-PQ      |     | ANN candidates</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | index              | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | vectors            |     | HNSW / IVF-PQ      |     | ANN candidates     |
 |                    | --&gt; | index              | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- recall vs latency ----+</code></pre>
+         +---- recall vs latency ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Exact search over N vectors of dimension d costs O(N·d) per query — at 10M vectors × 1024 dims, that is 10 billion operations, far beyond interactive latency. ANN structures exploit geometry: nearby points cluster, so a graph walk (HNSW) or cell pruning (IVF) visits a tiny fraction of vectors and still finds near-exact neighbours. Quantisation attacks the other cost — memory and bandwidth: smaller vectors mean more fit in RAM/cache and distance computations get cheaper, at some recall loss that reranking with full vectors can recover.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +589,28 @@ recall@10 targets: 0.95+ typical; tune efSearch / nprobe / oversample to hit it<
 <p><strong>Q: What do M and efSearch control in HNSW?</strong> A: M is graph connectivity (memory/build vs recall); efSearch is query beam width (latency vs recall), tunable per query.</p>
 <p><strong>Q: How do metadata filters interact with ANN?</strong> A: Post-filtering destroys recall when filters are selective; use filter-aware traversal or retrieve with oversampling proportional to selectivity.</p>
 <p><strong>Q: How do you validate an ANN configuration?</strong> A: Recall@k against exact search on representative queries, plus p95 latency and memory, swept over efSearch/nprobe.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="filter-selectivity-rewrites-the-recall-equation">Filter selectivity rewrites the recall equation</h3>
+<p>ANN benchmarks usually quote unfiltered recall, but RAG queries carry ACL and metadata filters. If a filter passes a fraction \(\sigma\) of the corpus and filtering happens after ANN search, retrieving \(N\) candidates yields only about \(\sigma N\) survivors, so obtaining \(k\) usable results needs</p>
+<div class="math-display">\[N \approx \frac{k}{\sigma}, \qquad \text{oversample factor} \approx \frac{1}{\sigma}\]</div>
+<p>At \(\sigma = 0.01\) — one tenant's documents in a shared index — that is a 100-fold oversample, destroying the latency ANN was bought for; filter-aware graph traversal or per-tenant partitioning becomes structural, not optional. IVF has its own governing ratio: probing \(n_{\text{probe}}\) of \(n_{\text{list}}\) cells scans roughly \(n_{\text{probe}}/n_{\text{list}}\) of the corpus, so latency scales with that fraction times cell size, and skewed cell populations make the tail worse than the mean. HNSW memory is \(N(d b + M \times 4)\) bytes to first order for dimension \(d\), bytes \(b\), and \(M\) links stored as 4-byte IDs per layer-adjusted node; quantisation attacks the \(db\) term while graph overhead stays, which is why binary quantisation's headline 32-fold compression shrinks once graph bytes are counted. PQ distance via lookup tables trades arithmetic for memory bandwidth: \(m\) sub-quantisers mean \(m\) table lookups per candidate, cheap until candidate counts explode.</p>
+<h3 id="a-second-example-multi-tenant-help-centre-search">A second example: multi-tenant help-centre search</h3>
+<p>Hypothetical: a SaaS help centre holds 80 million chunks across 4,000 tenants, 768-dimensional embeddings. Float32 vectors alone are \(80\text{M} \times 768 \times 4 \approx 246\) GB; int8 scalar quantisation brings vectors to about 61 GB, and an HNSW graph at \(M=16\) adds on the order of \(80\text{M} \times 16 \times 4 \approx 5\) GB plus overhead — feasible on a few large nodes. The catch is tenancy: median tenant owns 0.02% of chunks, so post-filtering would need oversampling near 5,000-fold for median tenants. Sensitivity: partitioning the index per tenant solves filtering but creates 4,000 tiny graphs whose per-graph overhead and cold-cache behaviour dominate; a hybrid — shared index for large tenants, filter-aware traversal with tenant labels for the rest — balances both. If embedding dimension doubles in a model upgrade, vector memory doubles to roughly 123 GB quantised, forcing either more nodes or PQ codes at 64 bytes per vector (about 5 GB total) with oversample-and-rerank to recover recall.</p>
+<h3 id="index-pathologies-under-production-conditions">Index pathologies under production conditions</h3>
+<p>HNSW recall degrades as tombstoned deletes accumulate and graph navigability decays, visible only if recall is monitored against exact search on live query samples. IVF centroids trained on last year's corpus misassign drifted data, overloading hot cells and starving others. Quantisation codebooks trained on unrepresentative samples — English-only data, say — distort distances for other languages. Binary quantisation without reranking loses the fine distinctions between near-duplicate chunks, precisely the distinctions RAG precision needs. Build time is its own failure: HNSW construction over tens of millions of vectors takes hours, so recovery plans that assume quick rebuilds are fiction; snapshots and incremental insert paths matter. Finally, efSearch tuned on offline queries with generous latency budgets silently breaches p95 when production query mix shifts toward harder, less clustered vectors.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If filter selectivity \(\sigma\) is routinely below about 0.05, then require filter-aware search or partitioning; post-filtering will not scale.</li>
+<li>If vector memory \(Ndb\) exceeds node RAM after quantisation choices, then move to PQ or binary codes with oversampling plus full-precision rerank.</li>
+<li>If delete churn exceeds roughly 5% of the corpus monthly on HNSW, then schedule rebuilds and monitor recall decay between them.</li>
+<li>If IVF cell sizes vary by more than about threefold, then retrain centroids or rebalance before tuning nprobe.</li>
+<li>If recall@10 against exact search on sampled live queries drops below target, then raise efSearch or nprobe first; reindex only when knobs saturate.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1603.09320">Efficient and robust approximate nearest neighbor search using HNSW graphs</a></li>
+<li><a href="https://github.com/facebookresearch/faiss/wiki/Faiss-indexes">Faiss indexes documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>HNSW: layered proximity graph; M connectivity, efSearch recall/latency knob.</li>
@@ -588,7 +621,7 @@ recall@10 targets: 0.95+ typical; tune efSearch / nprobe / oversample to hit it<
 <li>Tune against recall@k vs exact ground truth and p95 latency.</li>
 </ul></article><nav class='pager'><a href='0369-reranking-and-context-compression-after-retrieval.html'>&larr; Reranking and context compression after retrieval</a><a class='next' href='0371-graphrag-and-lazygraphrag-community-summaries-local-vs-global-search.html'>GraphRAG and LazyGraphRAG: community summaries, local vs global search &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#filter-selectivity-rewrites-the-recall-equation'>Filter selectivity rewrites the recall equation</a><a class='toc-3' href='#a-second-example-multi-tenant-help-centre-search'>A second example: multi-tenant help-centre search</a><a class='toc-3' href='#index-pathologies-under-production-conditions'>Index pathologies under production conditions</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

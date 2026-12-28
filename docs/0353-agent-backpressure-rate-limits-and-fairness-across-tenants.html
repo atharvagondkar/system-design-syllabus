@@ -4,6 +4,9 @@
 <title>Agent backpressure, rate limits and fairness across tenants · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="agent-backpressure-rate-limits-and-fairness-across-tenants">Agent backpressure, rate limits and fairness across tenants</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Agent backpressure, rate limits and fairness across tenants</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,746 words · ~9 min read</div><article><h1 id="agent-backpressure-rate-limits-and-fairness-across-tenants">Agent backpressure, rate limits and fairness across tenants</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Backpressure</strong> is the mechanism by which a system under load slows or sheds incoming work instead of collapsing: bounded queues, admission control, and signals to producers to wait. For agents, <strong>rate limits</strong> cap requests, tokens, tool calls, and concurrency per tenant, user, and provider, and <strong>fairness</strong> ensures one tenant's burst cannot starve others sharing model-provider quotas, tool capacity, and compute. The unit of limiting is different from classic APIs: an agent run is not one request but a minutes-long process consuming tokens, tool calls, and dollars, so limits must apply to runs, concurrency, and spend — not just requests per second.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">tenants / requests |     | admission + fair   |     | agent/model</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | queue              | --&gt; | capacity</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | tenants / requests |     | admission + fair   |     | agent/model        |
 |                    | --&gt; | queue              | --&gt; | capacity           |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- backpressure signal ----+</code></pre>
+         +---- backpressure signal ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Model providers impose hard ceilings (tokens per minute, requests per minute per account). Every tenant's agents draw from that shared pool. Without fairness, one tenant's batch job at 9 a.m. eats the quota and every interactive user gets 429s — the noisy-neighbour problem, amplified because agent runs hold resources for minutes. Backpressure done well converts overload from cascading failure (timeouts, retries, more load) into graceful delay or explicit rejection with a retry-after signal.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +589,36 @@ queue with deadline: if wait &gt; deadline, reject with retry-after (don't queue
 <p><strong>Q: Queue or reject under overload?</strong> A: Queue briefly with deadlines for interactive work; reject batch early with retry-after. Unbounded queueing is delayed failure.</p>
 <p><strong>Q: How do you stop retry storms?</strong> A: Backoff with jitter, retry-after compliance, attempt caps, and circuit breakers per provider — enforced in the harness, not left to prompts.</p>
 <p><strong>Q: What fairness metric do you report?</strong> A: Actual token share versus weighted fair share per tenant during contention, plus queue wait and rejection rate by class.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="token-buckets-burst-debt-and-queueing-delay">Token buckets, burst debt, and queueing delay</h3>
+<p>A token bucket with refill rate \(r\) and capacity \(b\) admits a burst of \(b\) instantly, then enforces average rate \(r\). The burst is borrowed from the future: after a full-bucket burst, the bucket needs \(b/r\) seconds to refill, during which sustained demand above \(r\) queues. Sizing \(b\) is therefore choosing how much unfairness-in-time you permit. Fair division under contention is a max-min allocation: raise all tenants' shares together until some hit their demand, then redistribute the remainder — the water-filling solution that weighted variants generalise with weights \(w_i\).</p>
+<p>Queueing delay follows Little's law:</p>
+<div class="math-display">\[L = \lambda W\]</div>
+<p>with arrival rate \(\lambda\) runs per minute and mean run duration \(W\) minutes, mean concurrent runs \(L\) is fixed regardless of scheduling cleverness. If \(\lambda = 30\) and \(W = 4\), the system holds 120 concurrent runs on average; a concurrency cap of 80 does not reduce work, it moves 40 runs into a queue whose wait grows until arrivals slow. Utilisation near capacity is the danger zone: in simple queueing models mean wait scales like \(1/(1-\rho)\) for utilisation \(\rho\), so moving from \(\rho = 0.8\) to \(\rho = 0.95\) multiplies waiting roughly fourfold. Headroom is a latency feature, not waste.</p>
+<h3 id="second-example-three-product-lines-one-provider-quota">Second example: three product lines, one provider quota</h3>
+<p>Hypothetical: a platform serves interactive copilots, nightly document summarisation, and a data-extraction API from one provider account capped at 3M tokens per minute. Weights are 6:2:2, so contended shares are 1.8M, 600k, and 600k tokens per minute. At 21:00 the summarisation job submits 900 documents averaging 40k tokens: 36M tokens, an hour of its fair share. Interactive traffic simultaneously needs 1.2M per minute, below its 1.8M share, so work-conserving scheduling lends the unused 600k to summarisation, finishing it in about 30 minutes without touching extraction's share.</p>
+<p>Sensitivity: remove work conservation (strict partitions) and summarisation takes the full hour while 600k tokens per minute of quota sit idle — fairness bought with waste. Remove weights instead (first-come-first-served) and the batch, arriving as one burst, can occupy most of the quota for 12 minutes, pushing interactive p95 latency from seconds to minutes. If interactive demand grows to 2.4M per minute, above its weighted share, no scheduling policy satisfies everyone: the choices are raising quota, shedding batch to a cheaper model tier, or accepting interactive queueing — and the weights decide who feels it first.</p>
+<h3 id="edge-cases-in-multi-tenant-limiting">Edge cases in multi-tenant limiting</h3>
+<ul>
+<li><strong>Token-estimate error:</strong> admission uses estimated run cost, but actual runs vary tenfold; reserve against p80 estimates and settle against actuals, or tenants learn to lowball.</li>
+<li><strong>Priority inversion:</strong> a low-priority run holding a scarce tool connection blocks interactive runs; preempt or time-slice tool access, not just model quota.</li>
+<li><strong>Fairness across time zones:</strong> daily budgets reset at midnight UTC punish tenants whose business day straddles the reset; use rolling windows.</li>
+<li><strong>Starvation by small runs:</strong> thousands of tiny runs from one tenant exhaust request-rate limits while token share looks fair; limit both dimensions.</li>
+<li><strong>Degradation opacity:</strong> silently routing a tenant to a smaller model under load corrupts their evals; expose tier in response metadata.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If utilisation of provider quota exceeds 0.85 sustained in peak windows, then add quota, shed batch, or tier models; queueing delay will otherwise dominate user experience.</li>
+<li>If a tenant's burst capacity \(b\) exceeds about five minutes of its fair share, then shrink the bucket; larger bursts are just scheduled unfairness.</li>
+<li>If queued wait would exceed the run's deadline, then reject immediately with retry-after rather than executing stale work.</li>
+<li>If interactive and batch share capacity, then reserve a floor share for each class and lend only the surplus.</li>
+<li>If fairness deviation (actual versus weighted share during contention) exceeds 10% for an hour, then treat it as a scheduling bug, not a demand pattern.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://developers.openai.com/api/docs/guides/rate-limits">OpenAI API documentation — Rate limits</a></li>
+<li><a href="https://sre.google/sre-book/handling-overload/">Google SRE Book chapter on handling overload</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Limit runs, concurrency, tokens, tool calls, dollars — not just RPS.</li>
@@ -588,7 +629,7 @@ queue with deadline: if wait &gt; deadline, reject with retry-after (don't queue
 <li>In-run ceilings complement admission control.</li>
 </ul></article><nav class='pager'><a href='0352-durable-execution-for-agents-checkpoint-resume-idempotency.html'>&larr; Durable execution for agents: checkpoint, resume, idempotency</a><a class='next' href='0354-coordination-and-consensus-between-agents-awareness-level.html'>Coordination and consensus between agents (awareness level) &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#token-buckets-burst-debt-and-queueing-delay'>Token buckets, burst debt, and queueing delay</a><a class='toc-3' href='#second-example-three-product-lines-one-provider-quota'>Second example: three product lines, one provider quota</a><a class='toc-3' href='#edge-cases-in-multi-tenant-limiting'>Edge cases in multi-tenant limiting</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

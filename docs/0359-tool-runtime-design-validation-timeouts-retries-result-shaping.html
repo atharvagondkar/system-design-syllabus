@@ -4,6 +4,9 @@
 <title>Tool runtime design: validation, timeouts, retries, result shaping · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="tool-runtime-design-validation-timeouts-retries-result-shaping">Tool runtime design: validation, timeouts, retries, result shaping</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Tool runtime design: validation, timeouts, retries, result shaping</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,729 words · ~9 min read</div><article><h1 id="tool-runtime-design-validation-timeouts-retries-result-shaping">Tool runtime design: validation, timeouts, retries, result shaping</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>The <strong>tool runtime</strong> is the harness component that executes model-requested tool calls safely and usefully: validating arguments against schemas, enforcing permissions, applying timeouts and retries, running calls in parallel where independent, and <strong>shaping results</strong> — truncating, filtering, and formatting outputs — before they enter the context. It is the boundary between the model's intentions and real systems, and therefore where reliability, security, and cost are actually controlled.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">model tool call    |     | validate/timeout/r |     | tool execution</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | etry               | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | model tool call    |     | validate/timeout/r |     | tool execution     |
 |                    | --&gt; | etry               | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- shape result for model ----+</code></pre>
+         +---- shape result for model ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>The model emits a JSON blob saying "call <code>search</code> with these arguments". Everything after that is engineering: Are the arguments valid? Is this agent allowed to call this tool with these values? How long may it take? If it fails, retry or report? The result is 80,000 tokens of logs — what slice does the model actually need? A weak runtime passes raw reality into the context and raw model output into production systems; a strong runtime mediates both directions.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -580,6 +591,36 @@ retry only if idempotent; backoff = base * 2^attempt + jitter; circuit-break on 
 <p><strong>Q: Validation beyond JSON Schema?</strong> A: Semantic authorisation — tenant ownership, path containment, value ranges, policy on argument content — enforced in the runtime.</p>
 <p><strong>Q: How do you parallelise tool calls safely?</strong> A: Execute independent calls from one turn concurrently with caps; sequence calls with data dependencies; preserve result-to-call correlation.</p>
 <p><strong>Q: How are tool errors surfaced to the model?</strong> A: As structured observations with error class and corrective hint, so the model can fix arguments or choose another path.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="timeout-percentiles-and-the-price-of-retries">Timeout percentiles and the price of retries</h3>
+<p>Setting a tool timeout is choosing a percentile of its latency distribution to sacrifice. If latency is lognormal with median 800 ms and p95 of 3.5 seconds, a 2-second timeout fails perhaps 8% of healthy calls; retrying those adds load exactly when the dependency is slow. Expected attempts under failure probability \(f\) with cap \(r\) are</p>
+<div class="math-display">\[E[\text{attempts}] = \frac{1-f^{r}}{1-f}\]</div>
+<p>and that expectation, not the cap, drives load, and expected added latency includes backoff waits, so a retry policy is a latency budget, not a free reliability knob. Tail composition matters across a step: if a step makes \(k\) parallel calls each with p99 latency \(L\), the step's p99 is worse than \(L\) — the probability at least one call exceeds its p99 is \(1 - 0.99^k\), about 10% at \(k=10\). Fan-out converts rare per-call tails into routine step tails, arguing for hedged requests or partial-result deadlines on wide parallel calls.</p>
+<p>Validation errors form a correction loop with geometric cost: if the model fixes an invalid call with probability \(s\) per attempt, expected extra turns are \((1-s)/s\). Error message quality moves \(s\) directly — a structured error naming the field, expected type, and received value might yield \(s = 0.85\) (0.18 extra turns), while "invalid arguments" might yield \(s = 0.4\) (1.5 extra turns). Result shaping has an information budget: the shaped result should preserve decision-relevant fields while capping tokens, and truncation markers must state what was omitted, or the model treats a partial list as complete.</p>
+<h3 id="second-example-inventory-and-order-management-tools">Second example: inventory and order-management tools</h3>
+<p>Hypothetical: a retail operations agent uses tools for stock lookup, supplier lead times, and purchase-order creation. Stock lookup returns full warehouse breakdowns averaging 6k tokens; shaping to the three relevant warehouses plus totals cuts this to 500 tokens. Across 20 lookups per run and 5,000 runs a day, shaping saves \(20 \times 5500 \times 5000 = 550\)M input tokens daily in re-reading, before counting quality gains from a less cluttered context. Purchase-order creation is non-idempotent without a key, so the runtime generates a key from run ID plus order hash; a timeout then triggers a status query by key rather than a blind re-create.</p>
+<p>Sensitivity: tighten stock-lookup timeout from 5 seconds to 1.5 seconds to improve responsiveness, and healthy-call failures rise from 1% to 9%; with two retries, expected attempts per lookup become about 1.10 and supplier-system load rises 10%, while step p95 latency barely improves because retries dominate the tail. Loosen result shaping to include all warehouses "for completeness" and context per run grows by about 110k tokens, forcing compaction mid-run and occasionally evicting the original purchase intent. Both knobs look local; both propagate to system-level cost and quality.</p>
+<h3 id="edge-cases-at-the-runtime-boundary">Edge cases at the runtime boundary</h3>
+<ul>
+<li><strong>Argument smuggling:</strong> a valid string field contains instructions or a second query; semantic validation and parameterised execution, not schema alone, contain this.</li>
+<li><strong>Partial parallel failure:</strong> three of five calls succeed; the runtime must return per-call status so the model does not assume uniform success.</li>
+<li><strong>Result-size bombs:</strong> a tool returns a base64 blob or unbounded list; enforce byte caps before tokenisation, at the transport layer.</li>
+<li><strong>Clock disagreement:</strong> tool deadlines computed on a different clock than the run deadline cause overruns; use monotonic clocks and remaining-budget propagation.</li>
+<li><strong>Error loops:</strong> the model repeats an identical invalid call; detect repeated argument hashes and escalate with a changed error or a hard stop.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If a tool is not idempotent and lacks a deduplication key, then no automatic retries; on timeout, query state or ask a human.</li>
+<li>If parallel fan-out exceeds about eight calls, then set a step deadline with partial results rather than waiting for the slowest call.</li>
+<li>If validation correction success \(s\) is below 0.6 on traces, then rewrite error observations before blaming the model.</li>
+<li>If a tool's shaped result still exceeds roughly 2k tokens routinely, then add pagination or field selection parameters to the tool itself.</li>
+<li>If retry load would exceed 15% of a dependency's capacity during its degradation, then circuit-break and degrade the agent's plan instead.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://json-schema.org/specification">JSON Schema — Specification</a></li>
+<li><a href="https://developers.openai.com/api/docs/guides/function-calling">OpenAI API documentation — Function calling</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Runtime mediates both directions: validate/authorise requests, shape results.</li>
@@ -590,7 +631,7 @@ retry only if idempotent; backoff = base * 2^attempt + jitter; circuit-break on 
 <li>Log every call for tracing, cost, and eval.</li>
 </ul></article><nav class='pager'><a href='0358-compaction-and-summarisation-of-long-agent-runs.html'>&larr; Compaction and summarisation of long agent runs</a><a class='next' href='0360-sandboxing-and-permissions-code-execution-browser-computer-use.html'>Sandboxing and permissions: code execution, browser/computer use &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#timeout-percentiles-and-the-price-of-retries'>Timeout percentiles and the price of retries</a><a class='toc-3' href='#second-example-inventory-and-order-management-tools'>Second example: inventory and order-management tools</a><a class='toc-3' href='#edge-cases-at-the-runtime-boundary'>Edge cases at the runtime boundary</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

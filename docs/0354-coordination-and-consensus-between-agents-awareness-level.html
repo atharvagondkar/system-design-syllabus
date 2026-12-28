@@ -4,6 +4,9 @@
 <title>Coordination and consensus between agents (awareness level) · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="coordination-and-consensus-between-agents-awareness-level">Coordination and consensus between agents (awareness level)</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Coordination and consensus between agents (awareness level)</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,818 words · ~9 min read</div><article><h1 id="coordination-and-consensus-between-agents-awareness-level">Coordination and consensus between agents (awareness level)</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Coordination and consensus between agents</strong> covers how multiple agents agree on shared facts or decisions when no single agent is in charge: who leads, what the current state is, whether a proposal is accepted. Classical distributed consensus (Paxos, Raft) lets machines agree on a value despite crashes; agent systems occasionally need analogous guarantees — one agent must own a task, a group must commit to one plan, a claim must be accepted or rejected once. This is an awareness-level topic: the skill is recognising when you need agreement machinery, and usually concluding that a coordinator, a database transaction, or a voting heuristic is the right-sized answer.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agents propose     |     | coordination /     |     | agreed action</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | vote               | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | agents propose     |     | coordination /     |     | agreed action      |
 |                    | --&gt; | vote               | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- timeout / fallback ----+</code></pre>
+         +---- timeout / fallback ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Agents feel like they should "discuss and agree", but LLM discussion is not consensus: it has no termination guarantee, no fault model, and participants can be persuaded by fluent nonsense. Real consensus protocols exist because agreement under failure is genuinely hard — the FLP result says deterministic consensus is impossible in a fully asynchronous system with even one crash fault, which is why Raft/Paxos rely on timeouts and leader election. The practical insight: borrow consensus from infrastructure (a database, etcd, a queue) for the few facts that must be agreed exactly, and use lightweight voting or a designated decider for judgement calls.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -576,6 +587,36 @@ quorum intuition: majority of 2f+1 nodes tolerates f failures (Raft/Paxos)</code
 <p><strong>Q: Voting versus consensus?</strong> A: Voting aggregates judgement with no fault model; consensus guarantees one committed value despite failures. Different problems, different tools.</p>
 <p><strong>Q: What if the coordinator dies?</strong> A: Leader election via lease in a consensus-backed store; the new coordinator reads committed state and continues.</p>
 <p><strong>Q: When are CRDTs the answer?</strong> A: Shared state edited concurrently by agents that must merge without coordination — collaborative documents, annotations — accepting eventual consistency.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="quorums-leases-and-what-voting-really-guarantees">Quorums, leases, and what voting really guarantees</h3>
+<p>Consensus safety rests on quorum intersection: with \(n = 2f+1\) replicas, any two majorities overlap in at least one node, so two conflicting decisions cannot both gather a majority without that node voting twice, which the protocol forbids. Availability needs \(f+1\) live nodes, hence 3 nodes tolerate 1 failure and 5 tolerate 2, while write latency is set by the \((f+1)\)-th fastest response. Leases trade safety margin for recovery speed: a lease of length \(T\) with heartbeat interval \(h\) detects a dead owner within about \(T\), but a live owner whose heartbeats are delayed beyond \(T\) — garbage-collection pause, network partition — loses ownership while still acting. Fencing epochs are what make that survivable, because downstream stores reject writes carrying stale epochs.</p>
+<p>Voting among agents is statistics with a correlation caveat. Condorcet's jury theorem says majority accuracy rises with \(n\) when voters are independent and each better than chance. With pairwise error correlation \(\rho\), effective voters are near</p>
+<div class="math-display">\[n_{\text{eff}} \approx \frac{n}{1+(n-1)\rho}\]</div>
+<p>so correlation, not headcount, is the binding term; nine agents at \(\rho = 0.5\) count as about 1.8 independent votes. The practical lever is decorrelating inputs — different evidence subsets, tools, or model families — not adding lookalike voters.</p>
+<h3 id="second-example-warehouse-robots-claiming-picking-tasks">Second example: warehouse robots claiming picking tasks</h3>
+<p>Hypothetical: 60 software agents coordinate warehouse robots, claiming picking tasks from a shared store. Each claim is a compare-and-swap with a 30-second lease, heartbeated every 10 seconds, and a fencing epoch checked by the robot gateway before motion commands. Task completion averages 4 minutes, so a healthy claim heartbeats about 24 times. If an agent crashes, its task becomes claimable within 30 seconds; with 2,000 tasks a day and a 0.5% agent-crash rate per task, about 10 tasks a day wait an extra half minute — acceptable. Duplicate picks require both a lease expiry during a pause and a gateway that ignores epochs; with fencing enforced, the stale owner's motion command is rejected and logged.</p>
+<p>Sensitivity: shorten the lease to 6 seconds with 2-second heartbeats and crash recovery drops to 6 seconds, but ordinary network jitter of a few seconds now causes false expiries: if 1% of heartbeats are delayed beyond 6 seconds, roughly a fifth of 4-minute tasks experience at least one false takeover attempt, each generating fencing rejections and replanning churn. Lengthen the lease to 5 minutes instead and false takeovers vanish, but crashed agents strand tasks for 5 minutes, which at peak volume misses dispatch cut-offs. The optimum sits where heartbeat-delay tail and recovery deadline cross, and it is measurable from heartbeat latency histograms.</p>
+<h3 id="edge-cases-agreement-machinery-must-handle">Edge cases agreement machinery must handle</h3>
+<ul>
+<li><strong>Split-brain coordinators:</strong> a partitioned coordinator keeps issuing decisions while a new one is elected; decisions must carry epochs that executors verify.</li>
+<li><strong>Clock skew on lease expiry:</strong> comparing timestamps across machines invites early expiry; let the store's clock govern, or use monotonic revisions.</li>
+<li><strong>Vote ties and abstentions:</strong> even-sized panels and agents abstaining on low confidence need a defined tiebreak before the vote, not improvisation after.</li>
+<li><strong>Committed but unread decision:</strong> the group commits a plan to shared state, but an agent acting on a cached copy executes the old plan; version checks precede action.</li>
+<li><strong>Byzantine-flavoured injection:</strong> a compromised agent votes maliciously; inside one organisation the fix is permissioning and input sanitisation, not \(3f+1\) protocols.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If exactly one actor may perform an action, then use an atomic claim with lease and fencing; never rely on agents agreeing in conversation.</li>
+<li>If heartbeat p99 delay exceeds one third of lease length, then lengthen the lease or fix the heartbeat path before tuning anything else.</li>
+<li>If voter correlation is plausibly above 0.4, then invest in diverse evidence before enlarging the panel.</li>
+<li>If a decision must survive coordinator death, then write it once to a consensus-backed store and have executors read that version.</li>
+<li>If agreement is only about quality of judgement, then vote or use a judge and skip consensus infrastructure entirely.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://raft.github.io/raft.pdf">Ongaro and Ousterhout — In Search of an Understandable Consensus Algorithm (Raft paper)</a></li>
+<li><a href="https://etcd.io/docs/v3.5/learning/api_guarantees/">etcd documentation — API guarantees</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Classify agreement: ownership, committed decision, judgement, mergeable state.</li>
@@ -586,7 +627,7 @@ quorum intuition: majority of 2f+1 nodes tolerates f failures (Raft/Paxos)</code
 <li>BFT is rarely the frame internally; permissions and verification are.</li>
 </ul></article><nav class='pager'><a href='0353-agent-backpressure-rate-limits-and-fairness-across-tenants.html'>&larr; Agent backpressure, rate limits and fairness across tenants</a><a class='next' href='0355-agent-harness-architecture-loop-tools-context-policy-state.html'>Agent harness architecture: loop, tools, context, policy, state &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#quorums-leases-and-what-voting-really-guarantees'>Quorums, leases, and what voting really guarantees</a><a class='toc-3' href='#second-example-warehouse-robots-claiming-picking-tasks'>Second example: warehouse robots claiming picking tasks</a><a class='toc-3' href='#edge-cases-agreement-machinery-must-handle'>Edge cases agreement machinery must handle</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

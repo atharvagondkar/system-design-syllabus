@@ -4,6 +4,9 @@
 <title>Agent harness architecture: loop, tools, context, policy, state · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="agent-harness-architecture-loop-tools-context-policy-state">Agent harness architecture: loop, tools, context, policy, state</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Agent harness architecture: loop, tools, context, policy, state</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,794 words · ~9 min read</div><article><h1 id="agent-harness-architecture-loop-tools-context-policy-state">Agent harness architecture: loop, tools, context, policy, state</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>An <strong>agent harness</strong> is the software around the model that turns a stateless text predictor into a working agent: the loop that calls the model, executes its tool requests, feeds results back, manages the context window, enforces policy and budgets, persists state, and decides when to stop. The model proposes; the harness disposes. Two products using the same model differ mostly in harness quality — which is why "the model got smarter" and "the agent got better" are separate claims, and why harness engineering is a distinct discipline from prompt writing.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">user task          |     | harness loop       |     | policy + state</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (model+tools)      | --&gt; | store</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | user task          |     | harness loop       |     | policy + state     |
 |                    | --&gt; | (model+tools)      | --&gt; | store              |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- observe -&gt; next step ----+</code></pre>
+         +---- observe -&gt; next step ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A useful decomposition: <strong>loop, tools, context, policy, state</strong>. The loop is the control flow (call model → parse actions → execute → append observations → repeat until done or capped). Tools are the agent's hands, with schemas and a runtime. Context is everything the model sees, assembled fresh each turn under a token budget. Policy is what the agent may not do, enforced outside the model. State is what survives across turns and sessions. If you can draw those five boxes and say what lives in each, you can reason about any agent product — and locate any failure in exactly one box.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -582,6 +593,36 @@
 <p><strong>Q: When is a workflow graph better than a free loop?</strong> A: When paths are known and predictability/audit matter more than adaptation — regulated processes, fixed pipelines with LLM judgement nodes.</p>
 <p><strong>Q: How do you stop runaway runs?</strong> A: Step, token, dollar, and deadline caps in the loop, no-progress detection, and human interrupt — all enforced by the harness.</p>
 <p><strong>Q: How do you eval a harness change?</strong> A: Fixed task suite run end-to-end, scoring success, cost, and latency; change one component at a time, version everything.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="the-harness-as-a-cost-and-latency-budget">The harness as a cost and latency budget</h3>
+<p>Each loop iteration re-sends assembled context, so run cost is a sum over steps, not a per-step constant. If context grows by \(g\) tokens per step from a base \(C_0\), input tokens over \(n\) steps are</p>
+<div class="math-display">\[\sum_{t=1}^{n} (C_0 + g t) = n C_0 + g \frac{n(n+1)}{2}\]</div>
+<p>The quadratic term is the harness's fault or credit: result shaping, compaction, and tool-definition disclosure all act on \(g\) and \(C_0\). With \(C_0 = 8\)k, \(g = 1.5\)k, and \(n = 40\), input totals about \(320\text{k} + 1.23\text{M} \approx 1.55\)M tokens — growth contributes four fifths. Halving \(g\) through shaping saves more than any plausible prompt shortening. Latency decomposes similarly: step time is model time plus tool time plus assembly, and only tool time parallelises within a step. If tools take 60% of step latency and three independent calls run concurrently, step latency falls by up to 40%; if calls are dependent, the same harness change buys nothing, which is why dependency declaration belongs in tool metadata.</p>
+<p>Policy gates have a throughput price expressible the same way. A gate that falsely blocks 2% of legitimate actions, each requiring a human glance averaging 3 minutes, converts 1,000 daily actions into an hour of review labour. Gate design is therefore a precision problem: block rarely and accurately, or the organisation routes around the gate.</p>
+<h3 id="second-example-data-pipeline-operations-agent">Second example: data-pipeline operations agent</h3>
+<p>Hypothetical: an agent monitors and repairs data pipelines, averaging 28 steps per incident. Base context is 10k tokens (instructions, tool definitions for 34 tools, runbook index); unshaped tool results add about 2.2k tokens per step. Input per incident is roughly \(28 \times 10\text{k} + 2.2\text{k} \times 406 \approx 1.17\)M tokens. The harness team makes three changes: progressive tool disclosure cuts base context to 6k, result shaping caps additions at 700 tokens per step, and a verification gate requires a freshness check before declaring an incident resolved. Input falls to about \(168\text{k} + 284\text{k} \approx 452\)k tokens, a 61% reduction, while resolution quality rises because the gate catches premature "fixed" declarations.</p>
+<p>Sensitivity: if incidents lengthen to 60 steps (a harder failure mix), unshaped input balloons to about 4.6M tokens while the shaped harness stays near 1.6M — shaping value grows quadratically with run length. If instead tool count doubles to 68 without disclosure, base context rises by roughly 6k and every incident pays \(28 \times 6\text{k} = 168\)k extra tokens for tools mostly unused. The counterfactuals point the same way: harness parameters, not model choice, dominate unit economics at scale.</p>
+<h3 id="edge-cases-by-component">Edge cases by component</h3>
+<ul>
+<li><strong>Loop:</strong> model emits a final answer and a tool call in the same turn; the harness needs a defined precedence, usually execute tools and continue.</li>
+<li><strong>Tools:</strong> two tools with near-identical descriptions cause systematic mis-selection that looks like model error; rename and differentiate before retraining anything.</li>
+<li><strong>Context:</strong> retrieved runbook contradicts current system state; label sources with timestamps so recency can win explicitly.</li>
+<li><strong>Policy:</strong> approval gate times out at 2 a.m.; define whether timeout means deny, escalate, or proceed for each action class in advance.</li>
+<li><strong>State:</strong> two sessions for the same incident run concurrently and both repair; state needs ownership or merge rules, not last-writer-wins.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If growth term \(g n^2/2\) exceeds base term \(n C_0\), then prioritise shaping and compaction over prompt trimming.</li>
+<li>If visible tools exceed about 30, then implement progressive disclosure or namespacing and measure selection accuracy before and after.</li>
+<li>If a policy gate's false-block rate exceeds 5% of gated actions, then narrow its trigger conditions; review fatigue will defeat it otherwise.</li>
+<li>If step latency is tool-dominated and calls are independent, then parallelise; if model-dominated, reduce context or model tier for routine steps.</li>
+<li>If a failure cannot be assigned to exactly one of loop, tools, context, policy, or state, then tracing is insufficient and fixing that precedes other work.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.anthropic.com/engineering/building-effective-agents">Anthropic guide to building effective agents</a></li>
+<li><a href="https://openai.github.io/openai-agents-python/running_agents/">OpenAI Agents SDK — Running agents</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Harness = loop + tools + context + policy + state; model proposes, harness disposes.</li>
@@ -592,7 +633,7 @@
 <li>Trace every step; version prompt + tools + model together.</li>
 </ul></article><nav class='pager'><a href='0354-coordination-and-consensus-between-agents-awareness-level.html'>&larr; Coordination and consensus between agents (awareness level)</a><a class='next' href='0356-context-engineering-budgeting-ordering-progressive-disclosure.html'>Context engineering: budgeting, ordering, progressive disclosure &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#the-harness-as-a-cost-and-latency-budget'>The harness as a cost and latency budget</a><a class='toc-3' href='#second-example-data-pipeline-operations-agent'>Second example: data-pipeline operations agent</a><a class='toc-3' href='#edge-cases-by-component'>Edge cases by component</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

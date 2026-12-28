@@ -4,6 +4,9 @@
 <title>Orchestrator–worker / supervisor pattern design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="orchestrator-worker-supervisor-pattern-design">Orchestrator–worker / supervisor pattern design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Orchestrator–worker / supervisor pattern design</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,731 words · ~9 min read</div><article><h1 id="orchestrator-worker-supervisor-pattern-design">Orchestrator–worker / supervisor pattern design</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p>The <strong>orchestrator–worker</strong> (supervisor) pattern has one lead agent that decomposes a task, delegates subtasks to worker agents — often specialised by prompt, tools, or model — collects their results, and synthesises the final output. Workers do not talk to each other; all coordination flows through the orchestrator, which owns the plan, the budget, and accountability for the answer. It is the hub-and-spoke topology, as opposed to peer-to-peer swarms or a fixed pipeline.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">orchestrator       |     | worker agents      |     | shared result</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (scoped)           | --&gt; | store</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | orchestrator       |     | worker agents      |     | shared result      |
 |                    | --&gt; | (scoped)           | --&gt; | store              |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- supervisor checks ----+</code></pre>
+         +---- supervisor checks ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Think of a tech lead with a team of contractors: the lead writes briefs, checks deliverables, and integrates. The pattern works because decomposition and synthesis are themselves the hard reasoning, and they stay in one context that sees the whole problem, while execution — searching, coding a module, analysing a dataset — is parallelised into fresh contexts that cannot pollute each other. Anthropic's multi-agent research system is the canonical public example: a lead agent plans, spawns search subagents in parallel, then synthesises, with a separate citation pass.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -576,6 +587,36 @@ total_cost = orchestrator_tokens + sum(worker_tokens)   # enforce &lt;= run_budg
 <p><strong>Q: How do you choose worker count?</strong> A: By independence and budget: one worker per genuinely independent slice, concurrency capped by provider limits and cost; more workers than slices buys duplication.</p>
 <p><strong>Q: Which model where?</strong> A: Strongest model for orchestration/synthesis; cheaper models for well-specified execution; escalate a worker only when its brief proves hard.</p>
 <p><strong>Q: How is this different from a swarm?</strong> A: Control never leaves the orchestrator; workers cannot route to each other. That gives a global plan and budget at the price of a central bottleneck.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="where-the-parallelism-actually-saturates">Where the parallelism actually saturates</h3>
+<p>Let a job split into \(n\) worker slices, with serial orchestrator time \(T_s\) (planning plus synthesis), mean worker time \(T_w\), and concurrency cap \(c\). Ignoring stragglers, makespan is approximately</p>
+<div class="math-display">\[T(n,c) \approx T_s + \left\lceil \frac{n}{c} \right\rceil T_w + T_{\text{gap}}\]</div>
+<p>where \(T_{\text{gap}}\) is any second round. The synthesis side imposes a harder ceiling than scheduling: if each worker returns \(r\) tokens and the orchestrator can devote \(S\) tokens to results after reserving space for its own reasoning and output, then \(n \le S/r\). With \(S = 60{,}000\) and \(r = 4{,}000\), at most 15 reports fit. Raising \(n\) therefore forces smaller \(r\), trading depth per slice for breadth. Cost has the opposite shape: every worker repays a fixed brief-and-instructions overhead \(h\), so total tokens grow as \(n(h + w)\) for useful work \(w\) per worker. The useful fraction \(w/(h+w)\) is why slicing a 6k-token subtask behind a 3k-token brief is wasteful: a third of spend is repeated framing.</p>
+<p>Stragglers bend the curve further. If worker durations are independent with a 10% chance each of exceeding twice the median, the probability that at least one of \(n\) workers is such a straggler is \(1 - 0.9^n\): 41% at \(n=5\), 65% at \(n=10\), 88% at \(n=20\). Parallel makespan is set by the maximum, not the mean, so wide fan-outs need per-worker deadlines and a policy for synthesising from \(n-1\) results rather than waiting indefinitely for the last report.</p>
+<h3 id="second-example-auditing-a-monorepo-migration">Second example: auditing a monorepo migration</h3>
+<p>Hypothetical: an orchestrator audits 12 services for a database-driver migration, one worker per service. Each worker uses 18k tokens and about 50 seconds; planning plus synthesis takes 35k tokens and 40 seconds. At concurrency \(c=6\), workers run in two waves, giving roughly \(40 + 2 \times 50 = 140\) seconds and \(35 + 12 \times 18 = 251\)k tokens. A single agent doing the same reading sequentially might use 150k tokens (no repeated briefs) but take about 10 minutes and risk losing early services from context.</p>
+<p>Sensitivity: drop concurrency to \(c=3\) because of a provider limit and makespan rises to \(40 + 4 \times 50 = 240\) seconds, while token cost is unchanged — concurrency buys latency, not efficiency. Alternatively keep \(c=6\) but split each service in two (\(n=24\), each worker 11k tokens because briefs repeat): tokens climb to \(35 + 24 \times 11 = 299\)k, four waves make latency worse at 240 seconds, and synthesis must reconcile 24 partial reports. Finer slicing only pays if it unlocks otherwise-idle concurrency or isolates a genuinely hard service.</p>
+<h3 id="edge-cases-worth-designing-for">Edge cases worth designing for</h3>
+<ul>
+<li><strong>Correlated slices:</strong> if services share a library, twelve workers may each report the same root cause as twelve findings; deduplication keys (file path, symbol) must be part of the result schema.</li>
+<li><strong>One slice dominates:</strong> a service ten times larger than the rest sets makespan alone; split by measured size, not by organisational unit.</li>
+<li><strong>Synthesis contradiction:</strong> workers using different driver versions as reference produce incompatible recommendations; pin versions in every brief.</li>
+<li><strong>Partial completion presented as coverage:</strong> a worker that timed out on tests must return an explicit unknown, and synthesis must list unaudited services by name.</li>
+<li><strong>Write conflicts during fixes:</strong> read-only audit workers are safe in parallel, but remediation workers editing shared files need serialisation or disjoint file ownership.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(n \times r\) would exceed the synthesis budget \(S\), then shrink report size or add a summarisation layer; do not let truncation choose what survives.</li>
+<li>If useful work per worker \(w &lt; 2h\), then merge slices until framing overhead falls below roughly a third of worker spend.</li>
+<li>If p95 worker time exceeds \(2\times\) the median, then set worker deadlines near p90 and synthesise with flagged gaps instead of blocking on the tail.</li>
+<li>If slices share mutable state or a common dependency, then assign one owner for the shared part and make other workers read-only consumers of its report.</li>
+<li>If a second gap round is proposed, then require it to name uncovered questions whose expected value exceeds another \(n(h+w)\) spend; otherwise ship with stated uncertainty.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.anthropic.com/engineering/multi-agent-research-system">Anthropic — How we built our multi-agent research system</a></li>
+<li><a href="https://www.anthropic.com/engineering/building-effective-agents">Anthropic — Building effective agents</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Hub-and-spoke: orchestrator plans, briefs, budgets, synthesises; workers execute statelessly.</li>
@@ -586,7 +627,7 @@ total_cost = orchestrator_tokens + sum(worker_tokens)   # enforce &lt;= run_budg
 <li>Cost = orchestrator + Σ workers; enforce a run-level ceiling.</li>
 </ul></article><nav class='pager'><a href='0345-when-multi-agent-beats-single-agent-and-when-it-loses.html'>&larr; When multi-agent beats single-agent (and when it loses)</a><a class='next' href='0347-handoffs-and-swarm-routing.html'>Handoffs and swarm routing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#where-the-parallelism-actually-saturates'>Where the parallelism actually saturates</a><a class='toc-3' href='#second-example-auditing-a-monorepo-migration'>Second example: auditing a monorepo migration</a><a class='toc-3' href='#edge-cases-worth-designing-for'>Edge cases worth designing for</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

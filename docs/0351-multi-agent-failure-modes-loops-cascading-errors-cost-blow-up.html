@@ -4,6 +4,9 @@
 <title>Multi-agent failure modes: loops, cascading errors, cost blow-up · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="multi-agent-failure-modes-loops-cascading-errors-cost-blow-up">Multi-agent failure modes: loops, cascading errors, cost blow-up</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Multi-agent failure modes: loops, cascading errors, cost blow-up</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,742 words · ~9 min read</div><article><h1 id="multi-agent-failure-modes-loops-cascading-errors-cost-blow-up">Multi-agent failure modes: loops, cascading errors, cost blow-up</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Multi-agent failure modes</strong> are the ways systems of interacting agents break beyond single-agent errors: <strong>loops</strong> (agents repeatedly triggering each other or repeating steps without progress), <strong>cascading errors</strong> (one agent's mistake poisoning others' inputs, amplifying through the system), and <strong>cost blow-up</strong> (token, tool, and time spend multiplying through parallelism, recursion, and retries). They share a root cause: agents are stochastic, verbose, and persuasive, so interactions create feedback paths that deterministic software does not have.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agent loop         |     | tool/agent calls   |     | cost + error</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; |                    | --&gt; | cascade</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | agent loop         |     | tool/agent calls   |     | cost + error       |
 |                    | --&gt; |                    | --&gt; | cascade            |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- circuit break / cap ----+</code></pre>
+         +---- circuit break / cap ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Single-agent failures are mostly local: a wrong answer, a failed tool call. Multi-agent failures are systemic — closer to distributed-systems failures (retry storms, cascading timeouts) crossed with social dynamics (groupthink, confident misinformation). An agent that hallucinates a fact does not just err; it writes that fact into shared state or a brief, where three other agents treat it as ground truth and build on it. The defences are therefore also systemic: budgets, circuit breakers, provenance, verification gates, and hard termination conditions enforced outside the models.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +589,36 @@ alert when: cost_per_successful_task rises, not just cost_per_run</code></pre>
 <p><strong>Q: How do you stop one worker's error infecting synthesis?</strong> A: Provenance and evidence requirements, verification before results are trusted, contradiction checks, and workers independent of each other's drafts.</p>
 <p><strong>Q: Retry policy across layers?</strong> A: One owner per failure class, bounded attempts, exponential backoff with jitter, circuit breakers on failing tools — never multiplicative retries.</p>
 <p><strong>Q: What metrics page you?</strong> A: Cost per successful task, loop/cap-trip rate, p95 run duration, and error rate by agent role — tail metrics, not averages.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="three-multipliers-one-tail">Three multipliers, one tail</h3>
+<p>Loops, cascades, and cost share a branching-process skeleton. If each agent step spawns on average \(R\) further steps (respawned workers, follow-up questions, retries), expected total steps are \(1/(1-R)\) for \(R&lt;1\), and the variance explodes as \(R\) approaches 1. Systems therefore fail in the tail long before the mean looks alarming: a run whose \(R\) is usually 0.6 but occasionally 0.98 produces rare runs fifty times the median cost.</p>
+<p>Retry amplification has an exact form. With attempt caps \(r_1, r_2, r_3\) at three layers, worst-case leaf attempts are the product \(r_1 r_2 r_3\), and expected attempts under independent failure probability \(f\) per attempt are</p>
+<div class="math-display">\[E = \prod_{\ell} \frac{1 - f^{r_\ell}}{1-f}\]</div>
+<p>At \(f = 0.3\) and caps of 3 per layer, expected attempts are about \(1.39^3 \approx 2.7\) per leaf operation, with a worst case of 27 — the gap between those numbers is where incident reviews live. Cascades obey a similar product: if a false claim is copied by each reader with probability \(c\) and read by \(k\) agents, expected infected agents grow geometrically until verification gates cut \(c\). Provenance labels lower \(c\) because downstream agents can discount unverified claims instead of treating board entries as ground truth.</p>
+<h3 id="second-example-onboarding-document-checks">Second example: onboarding document checks</h3>
+<p>Hypothetical: a know-your-customer pipeline uses agents for document extraction, sanctions screening, and address verification, coordinated by an orchestrator. Normal cost is USD 0.22 per applicant. A blurry passport scan makes extraction return low confidence; the orchestrator respawns extraction with different prompts, screening re-runs on each new extracted name variant, and address verification retries a flaky bureau API three times per variant. One applicant generates 14 extraction attempts, 14 screening runs, and 42 bureau calls, costing USD 6.80 — about 31 times normal — and still ends in manual review.</p>
+<p>Sensitivity: cap name variants at 3 and make screening run once per applicant on the union of variants. Worst-case bureau calls fall from 42 to 9, and the same pathological applicant costs about USD 1.40. Tighten further with a per-applicant ceiling of USD 1.00 and a scarcity exit ("documents illegible, request re-upload") and tail cost is bounded by construction, at the price of sending perhaps 0.8% more applicants to re-upload. Loosen the extraction confidence threshold instead, and respawns fall but false name variants pass to screening, trading cost blow-up for cascade risk: the two failure modes share one knob.</p>
+<h3 id="signals-that-precede-the-incident">Signals that precede the incident</h3>
+<ul>
+<li><strong>Cost per successful task drifting up</strong> while cost per run looks flat, indicating retries are buying completions at rising prices.</li>
+<li><strong>Repeated brief similarity:</strong> successive worker briefs with near-identical embeddings signal a gap-check loop asking the same question.</li>
+<li><strong>Claim multiplicity:</strong> the same unverified assertion appearing in several agents' outputs, traceable to one origin.</li>
+<li><strong>Cap-trip clustering:</strong> budget ceilings tripping on one tenant, topic, or tool rather than uniformly, pointing at a specific feedback path.</li>
+<li><strong>Progress-free steps:</strong> tool calls returning no new entities, sources, or state changes for several consecutive steps.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If estimated \(R\) for respawns exceeds 0.85 on any task class, then cap rounds and require each round to state what new information it seeks.</li>
+<li>If retries exist at more than one layer for the same failure, then remove all but one owner and set its cap from the product budget you can tolerate.</li>
+<li>If a claim lacks provenance, then downstream agents must treat it as a hypothesis; unverified claims never enter shared state as facts.</li>
+<li>If p99 run cost exceeds 10 times the median, then enforce a hard per-run ceiling with graceful partial output before tuning prompts.</li>
+<li>If a tool's error rate doubles while call volume rises, then open its circuit breaker; agent retries during an outage manufacture load.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://sre.google/sre-book/handling-overload/">Google SRE Book — Handling overload</a></li>
+<li><a href="https://genai.owasp.org/llm-top-10/">OWASP GenAI — LLM Top 10</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Loops: step/round/handoff caps + progress detection + escalation path.</li>
@@ -588,7 +629,7 @@ alert when: cost_per_successful_task rises, not just cost_per_run</code></pre>
 <li>Trace trees with per-agent tokens/latency are non-negotiable.</li>
 </ul></article><nav class='pager'><a href='0350-hierarchical-agents-and-recursive-delegation-budgets.html'>&larr; Hierarchical agents and recursive delegation budgets</a><a class='next' href='0352-durable-execution-for-agents-checkpoint-resume-idempotency.html'>Durable execution for agents: checkpoint, resume, idempotency &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#three-multipliers-one-tail'>Three multipliers, one tail</a><a class='toc-3' href='#second-example-onboarding-document-checks'>Second example: onboarding document checks</a><a class='toc-3' href='#signals-that-precede-the-incident'>Signals that precede the incident</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

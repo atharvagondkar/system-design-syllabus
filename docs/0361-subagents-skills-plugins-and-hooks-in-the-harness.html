@@ -4,6 +4,9 @@
 <title>Subagents, skills, plugins and hooks in the harness · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="subagents-skills-plugins-and-hooks-in-the-harness">Subagents, skills, plugins and hooks in the harness</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Subagents, skills, plugins and hooks in the harness</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,762 words · ~9 min read</div><article><h1 id="subagents-skills-plugins-and-hooks-in-the-harness">Subagents, skills, plugins and hooks in the harness</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Four harness extension mechanisms. <strong>Subagents</strong> are delegated model loops spawned by a main agent for bounded subtasks, returning distilled results. <strong>Skills</strong> are packaged procedural knowledge (<code>SKILL.md</code> plus optional scripts/references) loaded on demand. <strong>Plugins</strong> bundle extensions — tools, skills, hooks, MCP servers — into installable, versioned units. <strong>Hooks</strong> are deterministic code callbacks fired at harness lifecycle points (before/after a tool call, on session start, before compaction) that can inspect, modify, block, or log what is happening. Together they decide how a harness grows capability without growing its core.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">parent agent       |     | subagents / skills |     | tools + plugins</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | / hooks            | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | parent agent       |     | subagents / skills |     | tools + plugins    |
 |                    | --&gt; | / hooks            | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- return summary only ----+</code></pre>
+         +---- return summary only ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Each mechanism answers a different extension question. Need parallelism or context isolation? Subagent. Need the agent to know how your team does a procedure? Skill. Need to distribute a capability bundle to many users? Plugin. Need a guarantee that holds regardless of model behaviour — formatting after every edit, blocking writes to protected paths, logging every tool call? Hook, because hooks are code, and code does not get persuaded. Confusing these — writing a skill that says "always run the formatter" instead of a hook that runs it — is the classic harness design error.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +590,28 @@ hook:     lifecycle event -&gt; code decision: allow/block/modify/log (guarantee
 <p><strong>Q: What makes plugins a security boundary?</strong> A: They bundle executable code, tools, and network access; installing one is trusting its author, so review, pin versions, and sandbox.</p>
 <p><strong>Q: Where do hooks sit in the loop?</strong> A: At lifecycle points — session start, pre/post tool call, pre-compaction, stop — receiving structured events and returning allow/block/modify.</p>
 <p><strong>Q: How do these compose?</strong> A: A plugin ships skills for knowledge, subagent definitions for delegation, and hooks for guarantees; each mechanism does its own job.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="where-the-tokens-actually-go">Where the tokens actually go</h3>
+<p>Delegation is often sold as context saving, but the saving is in the parent window, not in total spend. If a parent would otherwise ingest \(W\) tokens of raw exploration and keep a distilled brief of \(B\) tokens, spawning \(n\) subagents each with fixed overhead \(O\) (system prompt, tool schemas, brief) and working set \(W_i\) gives</p>
+<div class="math-display">\[C_{\text{total}} = C_{\text{parent}} + \sum_{i=1}^{n} (O + W_i), \qquad \Delta_{\text{parent}} = W - B\]</div>
+<p>so total tokens usually rise while parent occupancy falls by \(\Delta_{\text{parent}}\). That trade is worthwhile when parent context is the scarce resource — long sessions where every extra token is re-attended on each subsequent turn. If the parent will run \(T\) more turns, keeping \(W\) resident costs roughly \(W \times T\) attended tokens, whereas the subagent path pays \(W\) once inside the child plus \(B \times T\) in the parent. Break-even arrives near \(T^{*} \approx O/(W-B)\) turns; with \(W=60{,}000\), \(B=2{,}000\) and \(O=8{,}000\), \(T^{*}\) is below one turn, so isolation pays almost immediately. Skills invert the arithmetic: an index entry of \(s\) tokens is always resident, the body of \(L\) tokens loads only on match with probability \(p\), so expected cost is \(s + pL\) per session versus \(L\) if pasted into the system prompt. Hooks cost no tokens at all but add wall-clock latency \(h\) per matched tool call; over \(m\) calls that is \(mh\), which is why a 2-second test-running hook belongs on stop, not on every edit.</p>
+<h3 id="a-second-example-incident-triage-fan-out">A second example: incident triage fan-out</h3>
+<p>Hypothetical: an on-call agent investigates a latency incident by spawning four read-only subagents in parallel — logs, metrics, recent deploys, dependency status — each consuming about 45,000 tokens and returning a 600-token brief. Parent context grows by 2,400 tokens instead of roughly 180,000, and wall-clock time is set by the slowest child, say 90 seconds, rather than the serial sum near 300 seconds. Sensitivity: if the briefs balloon to 6,000 tokens each because the brief template did not cap output, parent growth becomes 24,000 tokens and the synthesis turn must reconcile four overlapping narratives; if instead only two children are spawned because deploys and dependencies are merged, token spend halves but the merged child needs write-capable deploy tooling, weakening least privilege. Varying the hook budget shows a different cliff: a post-tool audit hook at 15 ms across 400 tool calls adds 6 seconds, invisible; the same hook accidentally matching every file read and running a 400 ms linter adds 160 seconds and becomes the incident.</p>
+<h3 id="failure-edges-worth-naming">Failure edges worth naming</h3>
+<p>Subagents fail by brief underspecification: the child optimises the literal brief, returns a confident summary of the wrong slice, and the parent cannot see the discarded evidence. Recursive spawning without a depth cap turns one task into a token bonfire. Skills fail by routing collision — two descriptions both match "deploy", the wrong body loads, and procedure-following becomes procedure-confusing; stale skill bodies are worse, because they are followed precisely after the underlying tool changed. Plugins fail at the trust seam: a version bump silently adds a network tool, or a hook script runs with the user's full credentials. Hooks fail by blocking without an actionable reason, producing retry loops, or by mutating inputs so the model's mental model of what it called diverges from what executed.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If a rule must hold on 100% of executions and can be checked by code, then implement it as a hook, never as skill prose.</li>
+<li>If expected raw exploration \(W\) exceeds roughly 15% of the parent window and the result compresses below \(W/10\), then delegate to a subagent; if the work needs shared mutable state, then keep it in the parent.</li>
+<li>If a procedure is used in under 20% of sessions and its body exceeds 2,000 tokens, then package it as a skill so \(s+pL\) beats permanent residency.</li>
+<li>If a hook's p95 latency exceeds 250 ms and it fires per tool call, then move it to a rarer lifecycle point or make it asynchronous.</li>
+<li>If a plugin requests network access plus filesystem write, then pin its version, review the diff on upgrade, and sandbox it before enabling.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://code.claude.com/docs/en/hooks">Claude Code hooks reference</a></li>
+<li><a href="https://code.claude.com/docs/en/sub-agents">Claude Code subagents</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Subagent = delegated loop; skill = loaded knowledge; plugin = bundle; hook = deterministic guarantee.</li>
@@ -589,7 +622,7 @@ hook:     lifecycle event -&gt; code decision: allow/block/modify/log (guarantee
 <li>Subagents for bounded read-heavy work, not coupled editing.</li>
 </ul></article><nav class='pager'><a href='0360-sandboxing-and-permissions-code-execution-browser-computer-use.html'>&larr; Sandboxing and permissions: code execution, browser/computer use</a><a class='next' href='0362-guardrails-and-policy-engine-placement-in-the-agent-loop.html'>Guardrails and policy engine placement in the agent loop &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#where-the-tokens-actually-go'>Where the tokens actually go</a><a class='toc-3' href='#a-second-example-incident-triage-fan-out'>A second example: incident triage fan-out</a><a class='toc-3' href='#failure-edges-worth-naming'>Failure edges worth naming</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

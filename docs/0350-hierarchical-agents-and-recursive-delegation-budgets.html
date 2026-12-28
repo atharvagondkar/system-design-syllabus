@@ -4,6 +4,9 @@
 <title>Hierarchical agents and recursive delegation budgets · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="hierarchical-agents-and-recursive-delegation-budgets">Hierarchical agents and recursive delegation budgets</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Hierarchical agents and recursive delegation budgets</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,748 words · ~9 min read</div><article><h1 id="hierarchical-agents-and-recursive-delegation-budgets">Hierarchical agents and recursive delegation budgets</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Hierarchical agents</strong> organise delegation as a tree: a top-level agent delegates to mid-level supervisors, which delegate to leaf workers, and results flow back up. <strong>Recursive delegation</strong> is the mechanism — an agent that receives a task may itself spawn subagents for parts of it — and <strong>delegation budgets</strong> are the limits that keep recursion finite and affordable: maximum depth, maximum total agents, token/dollar ceilings per subtree, wall-clock deadlines, and step limits, all inherited and subdivided as work descends the tree.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">root agent +       |     | sub-orchestrators  |     | leaf workers</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">budget             | --&gt; |                    | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | root agent +       |     | sub-orchestrators  |     | leaf workers       |
 | budget             | --&gt; |                    | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- budget roll-up ----+</code></pre>
+         +---- budget roll-up ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Organisations discovered hierarchy because one manager cannot supervise fifty people; span of control saturates around five to ten reports. The same holds for an orchestrator whose context must hold every worker's brief and result. Hierarchy buys scale — each supervisor summarises its subtree, so the root sees digests, not raw output — at the price of telephone-game distortion: every summarisation layer can drop the detail that mattered, and accountability diffuses across layers. The engineering core is budget arithmetic: without hard, inherited limits, recursion is a fork bomb with an invoice.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -576,6 +587,36 @@ branching b, depth d  -&gt;  worst-case agents = (b^(d+1) - 1)/(b - 1)
 <p><strong>Q: What does a supervisor add over flat orchestration?</strong> A: Span-of-control relief: it holds domain context, briefs its workers, and returns a digest, so the root's context scales sublinearly with workers.</p>
 <p><strong>Q: A child needs more budget mid-task — what happens?</strong> A: It requests from its parent, which reallocates from reserve or siblings' unspent budget, or escalates upward; the root envelope is never silently exceeded.</p>
 <p><strong>Q: How do you debug a bad root answer?</strong> A: Trace tree: every node's brief, budget, digest, and evidence pointers, so you can find which layer distorted or dropped the key fact.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="allocating-a-fixed-envelope-across-unequal-children">Allocating a fixed envelope across unequal children</h3>
+<p>Suppose a parent must divide budget \(B\) among children whose quality grows with the logarithm of spend, \(q_i = a_i \ln(1 + b_i)\), where \(a_i\) reflects how much slice \(i\) matters. Maximising total quality subject to \(\sum b_i = B\) gives, by Lagrange multipliers, \(a_i/(1+b_i) = \lambda\) for every funded child: marginal quality per token is equalised, so important slices get more, but with diminishing returns nobody gets everything. Equal splits are optimal only when slices are equally important and equally difficult, which is rarely measured and often false.</p>
+<p>Depth taxes fidelity multiplicatively. If each summarisation layer preserves a given critical detail with probability \(1-\varepsilon\), a leaf fact reaches the root intact with probability</p>
+<div class="math-display">\[P_{\text{root}} = (1-\varepsilon)^d\]</div>
+<p>At \(\varepsilon = 0.08\), depth 2 preserves 85% of such details and depth 4 only 72% — before any worker error. Evidence pointers that let the root verify a sample of leaf claims convert this from silent loss into detectable loss. Latency has the opposite geometry: critical-path time is the sum down one root-to-leaf chain, so depth adds serial synthesis delays even when total parallelism is enormous. A four-level tree with 20-second synthesis per level cannot answer in under about 80 seconds however wide it grows.</p>
+<h3 id="second-example-security-audit-of-a-payments-codebase">Second example: security audit of a payments codebase</h3>
+<p>Hypothetical: a root agent audits authentication, payments, data export, and admin tooling. Total envelope 600k tokens, root reserves 90k for synthesis, leaving 510k. Weighting by risk and code size gives payments 210k, authentication 150k, export 90k, admin 60k. Each supervisor spawns at most 4 leaf workers, so worst case is \(1 + 4 + 16 = 21\) agents. Leaf reports are capped at 3k tokens, so each supervisor reads at most 12k of leaf output and returns a 4k digest; the root reads 16k of digests, well inside its reserve.</p>
+<p>Sensitivity: add a third delegation level so leaves can spawn file-level checkers, branching 4. Worst case jumps to \(1 + 4 + 16 + 64 = 85\) agents, and if each leaf still spends its 12k allocation the envelope arithmetic breaks unless leaf budgets shrink to about 3k each — too small to read a payment module. Holding the envelope fixed, depth three forces shallower leaves; holding leaf depth fixed, cost roughly quadruples. If instead payments turns out clean after 90k tokens, its supervisor returns 120k unspent, which the root reallocates to export, where anomalies were found: reallocation from measured progress beats the initial weights.</p>
+<h3 id="edge-cases-in-trees">Edge cases in trees</h3>
+<ul>
+<li><strong>Reserve erosion:</strong> supervisors spend their synthesis reserve on more workers and return raw dumps upward; reserves must be fenced in the runtime, not merely labelled.</li>
+<li><strong>Deadline mismatch:</strong> a child with a generous token budget but a deadline after the root's synthesis slot produces work nobody can use.</li>
+<li><strong>Asymmetric failure visibility:</strong> three healthy subtrees and one silent one read as full coverage unless partial flags are mandatory fields in digests.</li>
+<li><strong>Recursive self-similarity:</strong> a supervisor decomposes exactly as its parent did, adding a layer with no new function; require each level to state its distinct responsibility.</li>
+<li><strong>Budget laundering:</strong> a child asks siblings directly for tokens, bypassing the parent's accounting; all transfers route through the parent ledger.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If a proposed level cannot name a function its parent lacks (domain context, tool access, verification), then flatten it.</li>
+<li>If \((1-\varepsilon)^d\) with your measured digest-loss rate falls below 0.8, then add evidence spot-checks or reduce depth.</li>
+<li>If one child consumes over 60% of its envelope in the first third of its deadline, then trigger a progress review rather than automatic top-up.</li>
+<li>If unspent budget returns from a finished subtree, then reallocate by marginal value across siblings, not proportionally to original shares.</li>
+<li>If worst-case agent count at chosen branching exceeds your trace-review capacity, then cap total agents explicitly; unauditable trees are liabilities.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.anthropic.com/engineering/multi-agent-research-system">Anthropic engineering post on its multi-agent research system</a></li>
+<li><a href="https://www.anthropic.com/engineering/building-effective-agents">Anthropic engineering post on building effective agents</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Hierarchy = span-of-control relief; price = summarisation distortion per layer.</li>
@@ -586,7 +627,7 @@ branching b, depth d  -&gt;  worst-case agents = (b^(d+1) - 1)/(b - 1)
 <li>Partial results flagged and propagated; never silently complete.</li>
 </ul></article><nav class='pager'><a href='0349-blackboard-shared-state-coordination-vs-message-passing.html'>&larr; Blackboard / shared-state coordination vs message passing</a><a class='next' href='0351-multi-agent-failure-modes-loops-cascading-errors-cost-blow-up.html'>Multi-agent failure modes: loops, cascading errors, cost blow-up &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#allocating-a-fixed-envelope-across-unequal-children'>Allocating a fixed envelope across unequal children</a><a class='toc-3' href='#second-example-security-audit-of-a-payments-codebase'>Second example: security audit of a payments codebase</a><a class='toc-3' href='#edge-cases-in-trees'>Edge cases in trees</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

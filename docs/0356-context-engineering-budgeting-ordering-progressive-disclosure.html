@@ -4,6 +4,9 @@
 <title>Context engineering: budgeting, ordering, progressive disclosure · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="context-engineering-budgeting-ordering-progressive-disclosure">Context engineering: budgeting, ordering, progressive disclosure</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Context engineering: budgeting, ordering, progressive disclosure</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,801 words · ~9 min read</div><article><h1 id="context-engineering-budgeting-ordering-progressive-disclosure">Context engineering: budgeting, ordering, progressive disclosure</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Context engineering</strong> is the discipline of deciding what enters the model's context window on each call — instructions, conversation, tool results, retrieved documents, memory, examples — in what form, in what order, and within what token budget. It supersedes "prompt engineering" for agents because the prompt is no longer a static string a human wrote; it is a dynamically assembled artefact, rebuilt every turn from many sources, most of them machine-generated. The context window is the agent's entire working memory: anything not in it does not exist for the model, and anything in it competes for attention.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">system + task      |     | context            |     | model window</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | budget/order       | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | system + task      |     | context            |     | model window       |
 |                    | --&gt; | budget/order       | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- progressive disclosure ----+</code></pre>
+         +---- progressive disclosure ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Two facts drive the field. First, attention is not uniform: models use the beginning and end of long contexts more reliably than the middle ("lost in the middle"), so ordering is a design variable, not an afterthought. Second, more context is not monotonically better: irrelevant material distracts, stale material misleads, and every token is re-read and re-billed on each subsequent call. The craft is curation under a budget — the smallest set of tokens that maximises the chance of the right next action.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +590,36 @@ cost note: every token in context is re-billed each turn unless prefix-cached</c
 <p><strong>Q: What is progressive disclosure here?</strong> A: Loading tool definitions, skills, docs, and memory on demand from a cheap index, instead of paying full cost every turn.</p>
 <p><strong>Q: Why does ordering matter?</strong> A: Attention favours beginnings and ends; stable prefix also enables caching. Task and latest evidence go where they will be used.</p>
 <p><strong>Q: How do you know context changes helped?</strong> A: Eval task success, cost, and latency before/after on a fixed suite; context tweaks are hypotheses, not vibes.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="cache-economics-and-the-price-of-position">Cache economics and the price of position</h3>
+<p>Context assembly interacts with prompt caching through prefix stability. If a cached prefix of \(P\) tokens is billed at fraction \(\alpha\) of the normal input price, and the variable suffix is \(V\) tokens, per-call input cost is proportional to</p>
+<div class="math-display">\[C_{\text{call}} \propto \alpha P + V\]</div>
+<p>so prefix stability is a direct cost lever. Moving stable material (instructions, tool definitions, reference tables) into the prefix and volatile material (timestamps, retrieved chunks, latest observation) after it can cut cost severalfold without removing a single token. The failure mode is a single volatile token early in the prefix — a session ID in the system prompt — invalidating cache for everything after it.</p>
+<p>Progressive disclosure has an expected-value form. Loading a skill or tool definition of size \(s\) upfront costs \(s\) every call; loading on demand costs an index entry \(i\) plus, with probability \(p\) of being needed, a load round-trip costing \(s\) plus extra latency. Disclosure wins when \(i + p s &lt; s\), i.e. \(p &lt; 1 - i/s\). For a 4k-token skill with a 60-token index entry, disclosure wins unless the skill is needed on more than about 98.5% of calls. Retrieval obeys a precision budget: if \(k\) chunks of size \(c\) are injected and only fraction \(\pi\) are relevant, wasted tokens are \((1-\pi)kc\), and irrelevant chunks also compete for attention, so raising \(k\) past the point where marginal precision collapses costs twice.</p>
+<h3 id="second-example-contract-question-answering-for-a-legal-team">Second example: contract question-answering for a legal team</h3>
+<p>Hypothetical: an agent answers questions over master service agreements. Naive assembly loads the full 90k-token contract plus 12k of instructions and tool definitions on every call: 102k input tokens per question, with the operative clause often mid-context. Engineered assembly keeps a cached 10k prefix (instructions, tools, clause taxonomy), retrieves the 6 most relevant clauses at about 700 tokens each, and appends the question and any prior exchange capped at 3k. Per-call input is roughly \(10\text{k} + 4.2\text{k} + 3\text{k} = 17.2\)k tokens, and with cache discount \(\alpha = 0.1\) on the prefix, billed-equivalent input is near 8.2k — about twelve times cheaper than naive, with clauses adjacent to the question.</p>
+<p>Sensitivity: if retrieval precision falls from 0.8 to 0.4 on amendments-heavy contracts, relevant clauses may be missing entirely; raising \(k\) from 6 to 12 restores recall but doubles retrieval tokens to 8.4k and pushes early clauses toward the attention-poor middle. A better lever is clause-aware chunking with amendment supersession labels, which raises precision without raising \(k\). If questions become mostly about one known contract, \(p\) for loading it whole approaches 1 and the disclosure inequality flips: pin the contract in the cached prefix and skip retrieval.</p>
+<h3 id="edge-cases-in-assembly">Edge cases in assembly</h3>
+<ul>
+<li><strong>Cache-busting identifiers:</strong> request IDs or timestamps in the system prompt destroy prefix reuse across calls.</li>
+<li><strong>Superseded evidence:</strong> an old pricing table and its replacement both retrieved; without version labels the model averages or picks arbitrarily.</li>
+<li><strong>Instruction dilution:</strong> safety constraints stated once, 80k tokens before the decision point, lose to a vivid recent tool result; repeat constraints near generation.</li>
+<li><strong>Index without affordance:</strong> progressive disclosure fails if index descriptions do not let the model recognise when to load; descriptions are routing logic, not documentation.</li>
+<li><strong>Budget starvation of output:</strong> assembly fills the window and leaves no room for a long answer; reserve output tokens as a first-class section.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If a section is stable across calls and larger than about 2k tokens, then place it in the cached prefix and audit for volatile tokens inside it.</li>
+<li>If a skill or tool is needed on fewer than 90% of calls, then disclose it progressively from an index rather than loading it upfront.</li>
+<li>If retrieval precision at chosen \(k\) falls below 0.5 on labelled queries, then fix chunking and ranking before increasing \(k\).</li>
+<li>If per-call context exceeds roughly 60% of the window in steady state, then introduce compaction or disclosure; headroom is needed for spikes.</li>
+<li>If answer quality drops as context grows on evals, then treat tokens as a cost to justify individually, not as free insurance.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents">Anthropic — Effective context engineering for AI agents</a></li>
+<li><a href="https://arxiv.org/abs/2307.03172">Liu et al. — Lost in the Middle (original paper)</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Context is curated per turn under explicit section budgets.</li>
@@ -589,7 +630,7 @@ cost note: every token in context is re-billed each turn unless prefix-cached</c
 <li>More context ≠ better: distraction, staleness, re-billing cost.</li>
 </ul></article><nav class='pager'><a href='0355-agent-harness-architecture-loop-tools-context-policy-state.html'>&larr; Agent harness architecture: loop, tools, context, policy, state</a><a class='next' href='0357-memory-tiers-working-episodic-semantic-procedural.html'>Memory tiers: working, episodic, semantic, procedural &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#cache-economics-and-the-price-of-position'>Cache economics and the price of position</a><a class='toc-3' href='#second-example-contract-question-answering-for-a-legal-team'>Second example: contract question-answering for a legal team</a><a class='toc-3' href='#edge-cases-in-assembly'>Edge cases in assembly</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

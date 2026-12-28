@@ -4,6 +4,9 @@
 <title>Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="hybrid-retrieval-bm25-dense-sparse-splade-colbert-late-interaction">Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,698 words · ~8 min read</div><article><h1 id="hybrid-retrieval-bm25-dense-sparse-splade-colbert-late-interaction">Hybrid retrieval: BM25 + dense + sparse (SPLADE) + ColBERT late interaction</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Hybrid retrieval</strong> combines multiple retrieval signals so their strengths cover each other's blind spots. <strong>BM25</strong> is lexical ranking over exact terms with term-frequency saturation and document-length normalisation. <strong>Dense retrieval</strong> embeds queries and passages into vectors and ranks by cosine similarity, capturing paraphrase and semantics. <strong>Sparse learned retrieval (SPLADE)</strong> produces high-dimensional sparse vectors over vocabulary terms with learned weights and term expansion, keeping inverted-index efficiency. <strong>ColBERT-style late interaction</strong> embeds every token and scores by summing, for each query token, its maximum similarity to any document token — fine-grained matching at higher storage/compute cost. Fusion (typically reciprocal rank fusion) merges ranked lists without needing comparable scores.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">query              |     | BM25 + dense +     |     | fusion + rerank</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | SPLADE             | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | query              |     | BM25 + dense +     |     | fusion + rerank    |
 |                    | --&gt; | SPLADE             | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- ColBERT late interaction ----+</code></pre>
+         +---- ColBERT late interaction ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Exact terms and meaning are different signals. A query containing a policy code, error string, or product SKU needs lexical precision that dense embeddings blur; a query phrased differently from the document needs semantic matching that BM25 cannot see. Production retrieval failures are usually one or the other, so running both and fusing ranks is the highest-yield upgrade over either alone. SPLADE and ColBERT are attempts to get semantic quality with lexical structure (SPLADE) or token-level precision (ColBERT), each paying in index size or query compute.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -577,6 +588,28 @@ typical k1 = 1.2-2.0 (tf saturation), b = 0.75 (length normalisation)</code></pr
 <p><strong>Q: SPLADE versus BM25?</strong> A: SPLADE learns term weights and expansion, keeping inverted-index retrieval while adding semantic reach; cost is model-tied indexing.</p>
 <p><strong>Q: When is ColBERT worth it?</strong> A: When matching quality on nuanced queries justifies 10–30× index storage and heavier query compute, usually as reranking over fused candidates.</p>
 <p><strong>Q: How deep do you retrieve before fusion/reranking?</strong> A: Top-50–200 per method, fuse, cross-encoder rerank to the 5–10 chunks that enter the prompt.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="why-rank-fusion-works-and-what-depth-buys">Why rank fusion works, and what depth buys</h3>
+<p>Reciprocal rank fusion scores a document \(d\) across retrievers \(i\) as</p>
+<div class="math-display">\[\mathrm{RRF}(d) = \sum_i \frac{1}{k + \mathrm{rank}_i(d)}, \qquad k \approx 60\]</div>
+<p>The constant \(k\) is a damping knob: with \(k=60\), rank 1 contributes \(1/61 \approx 0.0164\) and rank 10 contributes \(1/70 \approx 0.0143\), so being first rather than tenth in one list matters less than appearing respectably in both lists — exactly the consensus behaviour hybrid retrieval wants. Lower \(k\) toward 10 sharpens top-rank dominance; raise it and fusion approaches counting appearances. Depth interacts multiplicatively with recall: if BM25 and dense each retrieve \(N\) candidates with per-method recall \(R_B(N)\) and \(R_D(N)\), fused recall is bounded by the union, roughly \(R_B + R_D - R_{B \cap D}\), and no fusion rule can exceed that union. Doubling \(N\) from 50 to 100 typically buys a few recall points at near-linear reranking cost, which is why depth is set by the reranker's latency budget, not by retrieval itself. SPLADE changes the cost shape rather than the fusion maths: learned expansion inflates posting lists, so query latency scales with total activated terms, while ColBERT's late interaction moves cost into storage, \(S = N_{\text{chunks}} \times \bar{t} \times d \times b\) bytes for average tokens \(\bar{t}\), dimension \(d\), and \(b\) bytes per component.</p>
+<h3 id="a-second-example-marketplace-catalogue-search">A second example: marketplace catalogue search</h3>
+<p>Hypothetical: a marketplace indexes 4 million product listings; queries mix exact model numbers, brand-plus-attribute phrases, and vague intent ("gift for a runner"). Dense-only recall@20 is 0.58 on model-number queries; BM25-only is 0.93 there but 0.61 on vague intent. Hybrid RRF over top-100 from each reaches 0.91 and 0.84 respectively, then a cross-encoder reranks to the displayed 20. Sensitivity: cutting per-method depth to 25 saves reranker time but drops fused union recall on vague queries to about 0.76, because the right listing often sits at dense rank 40–80; raising depth to 200 gains under one further point while doubling rerank latency, a poor trade at marketplace query volumes. Storage sensitivity is starker for ColBERT: 4 million listings averaging 120 tokens at 128 dimensions int8 need \(4\times10^6 \times 120 \times 128 \approx 61\) GB before index overhead, versus about 4 GB for single 1024-dim int8 vectors — justifiable only if late interaction demonstrably lifts conversion on the vague slice.</p>
+<h3 id="edges-in-the-seams-between-retrievers">Edges in the seams between retrievers</h3>
+<p>Tokenisation mismatch quietly sabotages lexical arms: if indexing splits model numbers on hyphens but queries do not, exact match evaporates. Dense arms degrade on negation and numeric constraints ("under 500 grams", "not refurbished"), returning semantically near but constraint-violating items that fusion may promote. SPLADE expansion can drift into neighbouring brands, an error that looks like relevance until measured per slice. Learned retrievers couple index to model version, so an embedding upgrade forces re-embedding the corpus while BM25 keeps serving — plan dual-index migration. Fusion itself hides failure: aggregate recall can rise while one slice collapses, and RRF's rank-only view cannot express "BM25 is certain, dense is guessing" without weighted variants. Finally, deduplication matters more in hybrid systems, because the same listing surfacing from both arms is consensus, while five near-identical listings from one arm is flooding.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If exact-token queries exceed roughly 10% of traffic or carry disproportionate value, then keep a lexical arm; dense-only is a known loss there.</li>
+<li>If fused union recall at depth \(N\) is within one point of depth \(2N\) on evals, then keep \(N\) and spend the latency elsewhere.</li>
+<li>If one retriever's top-1 precision dwarfs the other's on a slice, then use weighted RRF for that slice rather than equal weights.</li>
+<li>If ColBERT storage \(S\) exceeds the memory budget by more than the measured quality gain justifies, then restrict late interaction to reranking fused candidates.</li>
+<li>If an embedding or SPLADE model upgrade is planned, then budget full reindexing and run old and new indexes in shadow before cutover.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2107.05720">SPLADE: sparse lexical and expansion model for first stage ranking</a></li>
+<li><a href="https://arxiv.org/abs/2004.12832">ColBERT: efficient and effective passage search via contextualized late interaction</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>BM25: exact terms, k1≈1.2–2.0, b≈0.75. Dense: semantics, weak on codes.</li>
@@ -587,7 +620,7 @@ typical k1 = 1.2-2.0 (tf saturation), b = 0.75 (length normalisation)</code></pr
 <li>Hybrid is usually the highest-yield retrieval upgrade.</li>
 </ul></article><nav class='pager'><a href='0365-rag-taxonomy-naive-advanced-modular-and-the-decision-table.html'>&larr; RAG taxonomy: naive, advanced, modular — and the decision table</a><a class='next' href='0367-query-transformation-rewriting-hyde-multi-query-decomposition.html'>Query transformation: rewriting, HyDE, multi-query, decomposition &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#why-rank-fusion-works-and-what-depth-buys'>Why rank fusion works, and what depth buys</a><a class='toc-3' href='#a-second-example-marketplace-catalogue-search'>A second example: marketplace catalogue search</a><a class='toc-3' href='#edges-in-the-seams-between-retrievers'>Edges in the seams between retrievers</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

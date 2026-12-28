@@ -4,6 +4,9 @@
 <title>Golden datasets: construction, coverage, contamination, refresh · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="golden-datasets-construction-coverage-contamination-refresh">Golden datasets: construction, coverage, contamination, refresh</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Golden datasets: construction, coverage, contamination, refresh</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,597 words · ~8 min read</div><article><h1 id="golden-datasets-construction-coverage-contamination-refresh">Golden datasets: construction, coverage, contamination, refresh</h1>
 <h2 id="definition">Definition</h2>
 <p>A golden dataset is a curated, versioned set of evaluation cases — inputs plus expected behaviour, reference answers, rubrics or executable checks — used to judge whether a model, prompt or agent change is an improvement. "Golden" means labels are trusted enough to gate releases, which implies human review, documented labelling guidelines and known provenance for every case. It is distinct from training data (used to change weights) and from raw production logs (unlabelled, biased toward whatever users happened to ask).</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">real failures      |     | golden dataset     |     | eval runs</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (versioned)        | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | real failures      |     | golden dataset     |     | eval runs          |
 |                    | --&gt; | (versioned)        | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- refresh, avoid contamination ----+</code></pre>
+         +---- refresh, avoid contamination ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A golden set is a measurement instrument. Like a thermometer, its value depends on calibration (label quality), range (coverage of the input space) and stability (not drifting silently between runs). A 200-case set of easy, happy-path questions measures almost nothing; a smaller set stratified across difficulty, intent, language, risk and known failure classes measures a great deal.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -552,7 +563,7 @@
 <pre><code>discrimination(case) = variance of pass/fail across recent candidate versions
 retire if pass_rate &gt; 0.98 across last 5 versions and slice is low-risk</code></pre>
 <h2 id="worked-example">Worked example</h2>
-<p>Hypothetical: a claims-processing assistant builds a 1,500-case golden set: 600 from production (stratified by claim type and outcome), 400 expert edge cases (missing documents, conflicting dates, suspected fraud phrasing), 300 synthetic variants human-checked, 200 adversarial (prompt injection inside uploaded documents). Labelling: two annotators per case at $1.20/case ≈ $3,600, kappa 0.78 after one rubric revision. Coverage audit shows non-English claims are 9% of traffic but 2% of cases; 120 cases added. Quarterly refresh adds ~150 failure-derived cases and retires ~100 saturated ones. A held-out 300-case "sealed" set, refreshed twice a year and never used in tuning, checks adaptive overfitting: when the tuning set gains 3 points but sealed gains 0.4, the team knows it is overfitting.</p>
+<p>Hypothetical: a claims-processing assistant builds a 1,500-case golden set: 600 from production (stratified by claim type and outcome), 400 expert edge cases (missing documents, conflicting dates, suspected fraud phrasing), 300 synthetic variants human-checked, 200 adversarial (prompt injection inside uploaded documents). Labelling: two annotators per case at \(1.20/case ≈\)3,600, kappa 0.78 after one rubric revision. Coverage audit shows non-English claims are 9% of traffic but 2% of cases; 120 cases added. Quarterly refresh adds ~150 failure-derived cases and retires ~100 saturated ones. A held-out 300-case "sealed" set, refreshed twice a year and never used in tuning, checks adaptive overfitting: when the tuning set gains 3 points but sealed gains 0.4, the team knows it is overfitting.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Source</th><th>Realism</th><th>Label cost</th><th>Contamination risk</th><th>Best for</th></tr></thead><tbody>
 <tr><td>Production failures</td><td>Highest</td><td>Medium (scrub+label)</td><td>Low if recent</td><td>Regression prevention</td></tr>
@@ -576,6 +587,28 @@ retire if pass_rate &gt; 0.98 across last 5 versions and slice is low-risk</code
 <p><strong>Q: Reference answers or rubrics?</strong> A: Rubrics with criteria and examples scale better for open-ended output; exact references suit extraction/classification. Hybrid: rubric plus a reference for calibration.</p>
 <p><strong>Q: A case is ambiguous and annotators split?</strong> A: Fix the rubric or split the case; persistent ambiguity means the product behaviour itself is undefined — escalate to policy owners.</p>
 <p><strong>Q: Can synthetic data replace production cases?</strong> A: For coverage of rare combinations yes, after human filtering; for measuring real distribution performance, no.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="coverage-cells-multiply-faster-than-budgets">Coverage cells multiply faster than budgets</h3>
+<p>A coverage matrix with \(I\) intents and \(M\) modifiers has \(IM\) cells. Requiring \(r\) cases per cell implies \(N=rIM\) before risk weighting. With 24 intents, 8 modifiers and \(r=25\), the set already needs 4,800 cases. Full factorial coverage is usually impossible, so allocation should follow expected loss: cases in a cell reduce uncertainty roughly as \(1/\sqrt{n_c}\), while harm scales with traffic share \(w_c\) and severity \(h_c\). A useful allocation heuristic is</p>
+<div class="math-display">\[n_c \propto \sqrt{w_c h_c},\]</div>
+<p>which concentrates cases where uncertainty reduction buys the most risk reduction, rather than spreading them evenly. Label agreement needs similar care. Cohen's \(\kappa=(p_o-p_e)/(1-p_e)\) can look low when one label dominates, because expected agreement \(p_e\) is high. A set with \(94\%\) raw agreement but \(p_e=0.90\) yields \(\kappa=0.40\), signalling that rare-class agreement, not overall diligence, is the problem. Contamination risk compounds through reuse: if each tuning round has even a \(2\%\) chance of leaking a sealed case into prompts or training, after 30 rounds the chance at least one leak occurred is \(1-0.98^{30}\approx45\%\). Access control is therefore a statistical safeguard, not bureaucratic decoration.</p>
+<h3 id="multilingual-banking-chatbot-rebuilt-by-risk">Multilingual banking chatbot, rebuilt by risk</h3>
+<p>Consider a hypothetical banking assistant whose golden set has 2,400 cases across payments, cards, loans and account access in five languages. Traffic analysis shows one language is \(18\%\) of conversations but only \(4\%\) of cases, while fraud-adjacent card-freeze requests are \(1\%\) of traffic and \(3\%\) of cases. Applying \(n_c\propto\sqrt{w_ch_c}\) with severity weights might move 260 cases toward the underrepresented language and keep card-freeze coverage high despite low traffic. Sensitivity to severity is instructive. If card-freeze severity weight rises from 5 to 20, its allocation multiplier doubles because \(\sqrt{20/5}=2\), potentially crowding out loan-disclosure cases whose errors create regulatory exposure. The matrix must therefore cap any single cell and reserve minimums for regulated slices. Refresh dynamics also matter. If \(8\%\) of cases become obsolete each quarter through policy or product changes, only \(0.92^4\approx72\%\) of an untouched set remains current after a year. Replacing 200 cases quarterly costs, at a hypothetical USD 6 per fully adjudicated case, USD 1,200 per quarter, far less than misreading a release decision caused by stale labels. A sealed 400-case holdout refreshed semiannually provides the adaptive-overfitting check: tuning-set gains exceeding sealed gains by more than two points trigger investigation.</p>
+<h3 id="contamination-and-decay-in-disguise">Contamination and decay in disguise</h3>
+<p>Near-duplicates can contaminate without exact overlap when synthetic variants share account numbers, phrasing templates or solution structure with tuning examples. Public benchmark cases may enter through vendor model updates even if the team never trained on them. Labels decay when a fee schedule changes but expected answers still cite the old amount; version metadata must bind each case to policy effective dates. Sampling production failures overrepresents users who complain, underrepresenting silent abandonment. Expert-authored cases can encode one specialist's interpretation where policy is genuinely ambiguous, turning a product decision into a hidden label. Provenance fields should record source, policy version, author, language origin and whether the case was translated, because translated cases often lose ambiguity present in native phrasing.</p>
+<h3 id="dataset-governance-rules">Dataset governance rules</h3>
+<ul>
+<li>If a slice exceeds \(10\%\) of traffic but holds under \(5\%\) of cases, then rebalance before the next release gate.</li>
+<li>If raw agreement is high but \(\kappa\) is low due to prevalence, then report rare-class precision and recall instead of retraining annotators blindly.</li>
+<li>If tuning gains exceed sealed-holdout gains by over two points, then freeze tuning against the main set and audit leakage paths.</li>
+<li>If a case's policy version is superseded, then quarantine it until relabelled, even when models still pass it.</li>
+<li>If any coverage cell lacks an owner and refresh date, then treat its cases as expired for gating purposes.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/1803.09010">Datasheets for Datasets</a></li>
+<li><a href="https://github.com/PAIR-code/datacardsplaybook">Data Cards Playbook</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Golden = trusted labels + provenance + versioning; used for gating, not training.</li>
@@ -585,7 +618,7 @@ retire if pass_rate &gt; 0.98 across last 5 versions and slice is low-risk</code
 <li>Defend against training, prompt and selection contamination; keep a sealed holdout.</li>
 </ul></article><nav class='pager'><a href='0381-eval-system-design-offline-online-and-shadow-pipelines.html'>&larr; Eval system design: offline, online and shadow pipelines</a><a class='next' href='0383-llm-as-judge-calibration-bias-and-judge-economics.html'>LLM-as-judge: calibration, bias and judge economics &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#coverage-cells-multiply-faster-than-budgets'>Coverage cells multiply faster than budgets</a><a class='toc-3' href='#multilingual-banking-chatbot-rebuilt-by-risk'>Multilingual banking chatbot, rebuilt by risk</a><a class='toc-3' href='#contamination-and-decay-in-disguise'>Contamination and decay in disguise</a><a class='toc-3' href='#dataset-governance-rules'>Dataset governance rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

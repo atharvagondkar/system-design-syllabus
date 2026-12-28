@@ -4,6 +4,9 @@
 <title>Planner–executor, critic/verifier and debate patterns · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="planner-executor-critic-verifier-and-debate-patterns">Planner–executor, critic/verifier and debate patterns</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Planner–executor, critic/verifier and debate patterns</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,815 words · ~9 min read</div><article><h1 id="planner-executor-critic-verifier-and-debate-patterns">Planner–executor, critic/verifier and debate patterns</h1>
 <blockquote>17.2 Multi-agent systems design · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Three composable reasoning patterns. <strong>Planner–executor</strong> separates deciding <em>what to do</em> (a plan: ordered steps with dependencies) from <em>doing it</em> (executing steps, often with tools), so the plan can be inspected, revised, or approved before execution. <strong>Critic/verifier</strong> adds a second pass — a model, a set of checks, or executable tests — that evaluates a draft or result against criteria and triggers revision. <strong>Debate</strong> runs multiple agents arguing different positions over rounds, with a judge (or majority vote) selecting the outcome. All three trade extra model calls for reliability on tasks where a single pass is error-prone.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">planner</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">executor + tools</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">critic/verifier</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">revise or accept</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | planner            | --&gt; | executor + tools   | --&gt; | critic/verifier    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- revise or accept ----+</code></pre>
+         +---- revise or accept ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Humans separate these roles for a reason: the person who wrote the code is blind to its bugs, and a plan reviewed before execution is cheaper than a mess cleaned up after. The catch is that an LLM critic shares the generator's blind spots — same training, similar failure modes — so verification only adds real signal when it uses different information: executed tests, retrieved sources, formal checks, a different model family, or a rubric decomposed into independently checkable claims. Debate similarly helps when agents genuinely explore different solution paths; if they converge instantly, you paid several times for one opinion.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -575,6 +592,37 @@ debate cost ~ n_agents x r_rounds calls; self-consistency cost ~ k samples</code
 <p><strong>Q: Debate or self-consistency?</strong> A: Self-consistency first — cheaper, no persuasion dynamics. Debate when positions genuinely differ and a judge can weigh arguments, e.g. policy or design trade-offs.</p>
 <p><strong>Q: How many revision rounds?</strong> A: Cap at 2–3, exit on pass, keep best-so-far; measure marginal success per round on evals and stop where it flattens.</p>
 <p><strong>Q: Who verifies the verifier?</strong> A: Labelled eval sets for judge accuracy, agreement with human ratings, and periodic audits; a judge below human agreement thresholds gates nothing.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="what-a-critic-can-and-cannot-buy-in-bayes-terms">What a critic can and cannot buy, in Bayes terms</h3>
+<p>Let a draft be correct with prior probability \(p\). A verifier with sensitivity \(Se\) (approves correct drafts) and specificity \(Sp\) (rejects incorrect ones) changes the odds after approval to</p>
+<div class="math-display">\[P(\text{correct} \mid \text{approved}) = \frac{p \cdot Se}{p \cdot Se + (1-p)(1-Sp)}\]</div>
+<p>The uncomfortable term is \((1-Sp)\): a sycophantic critic with \(Sp = 0.3\) barely moves a \(p = 0.7\) draft, approving it to about 0.77 posterior, while a grounded checker with \(Sp = 0.95\) lifts it above 0.98. Measuring a critic therefore means measuring specificity on known-bad drafts, not agreement rate on ordinary traffic, where most drafts are fine and any rubber stamp looks accurate.</p>
+<p>Debate has a parallel correction. Averaging \(n\) agents whose errors correlate with coefficient \(\rho\) gives an effective sample size near \(n_{\text{eff}} = n / (1 + (n-1)\rho)\). Five debaters at \(\rho = 0.6\) — plausible for same-family models with similar prompts — behave like \(5/3.4 \approx 1.5\) independent opinions. Diversity of information (different sources, tools, or model families) reduces \(\rho\); extra rounds of persuasion mostly do not.</p>
+<p>Planning cost obeys a break-even: a plan costing \(C_p\) tokens pays if it prevents rework with probability above \(C_p / C_{\text{rework}}\). Cheap plans for expensive executions clear this easily; elaborate plans for three-step tasks almost never do.</p>
+<h3 id="second-example-analytics-answers-with-a-sql-verifier">Second example: analytics answers with a SQL verifier</h3>
+<p>Hypothetical: a business-analytics agent answers questions by generating SQL. Single-pass correctness is 72%. A verifier executes the query in a sandbox, checks row-count sanity, recomputes one headline number by an independent aggregation, and rejects queries touching tables outside the allowlist. On labelled bad queries it catches 85% (\(Sp = 0.85\)) and wrongly rejects 8% of good ones. Approved answers are then correct with probability \(0.72 \times 0.92 / (0.72 \times 0.92 + 0.28 \times 0.15) \approx 94\%\). Rejected drafts get one revision round that fixes half of remaining errors, pushing end-to-end correctness toward 96% at about 1.6 times the single-pass cost, because most queries pass immediately.</p>
+<p>Sensitivity: replace execution checks with a same-model critic asked to eyeball the SQL, and suppose specificity falls to 0.35. Approved-answer correctness drops to roughly 79% — barely above the 72% baseline — while cost still rises by the critic call. Alternatively keep the grounded verifier but let base correctness fall to 50% on a harder question mix: posterior after approval is \(0.46/(0.46 + 0.075) \approx 86\%\), showing the same verifier buys less absolute safety exactly when the generator struggles, which argues for routing hard questions to a stronger generator rather than stacking critics.</p>
+<h3 id="edge-cases">Edge cases</h3>
+<ul>
+<li><strong>Verifier gaming:</strong> the generator learns to produce queries that pass row-count checks while answering a subtly different question; rotate checks and audit approved answers against human labels.</li>
+<li><strong>Plan invalidation by data:</strong> step two reveals the table was deprecated; executors need authority to trigger replanning, with the trigger condition written into the plan.</li>
+<li><strong>Debate anchoring:</strong> showing agents each other's first answers before they commit destroys independence; collect sealed first positions.</li>
+<li><strong>Revision oscillation:</strong> round two fixes the critic's complaint and reintroduces round one's error; keep best-so-far scored by the verifier, not the latest draft.</li>
+<li><strong>Judge position bias:</strong> pairwise judges favour the first or longer answer; randomise order and penalise verbosity in rubrics.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If verifier specificity on seeded bad drafts is below 0.7, then do not gate releases on it; use it only as advisory feedback.</li>
+<li>If error correlation between debaters is plausibly above 0.5, then spend the budget on diverse retrieval or a stronger single model before adding debaters.</li>
+<li>If execution steps are irreversible or each costs more than about twenty times the planning call, then require an inspectable plan with approval; otherwise interleave reasoning and acting.</li>
+<li>If two revision rounds have not passed verification, then escalate or return best-so-far with the failing criteria named; a third identical round rarely changes the outcome.</li>
+<li>If marginal accuracy per extra call falls below the value of latency it adds on evals, then remove the pattern, however rigorous it feels.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2305.04091">Plan-and-Solve Prompting (original paper)</a></li>
+<li><a href="https://arxiv.org/abs/2305.14325">Improving Factuality and Reasoning through Multiagent Debate (original paper)</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Planner–executor: plan as artefact; replan on failure; parallelise independent steps.</li>
@@ -585,7 +633,7 @@ debate cost ~ n_agents x r_rounds calls; self-consistency cost ~ k samples</code
 <li>Justify every extra call with measured lift per dollar.</li>
 </ul></article><nav class='pager'><a href='0347-handoffs-and-swarm-routing.html'>&larr; Handoffs and swarm routing</a><a class='next' href='0349-blackboard-shared-state-coordination-vs-message-passing.html'>Blackboard / shared-state coordination vs message passing &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#what-a-critic-can-and-cannot-buy-in-bayes-terms'>What a critic can and cannot buy, in Bayes terms</a><a class='toc-3' href='#second-example-analytics-answers-with-a-sql-verifier'>Second example: analytics answers with a SQL verifier</a><a class='toc-3' href='#edge-cases'>Edge cases</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

@@ -4,6 +4,9 @@
 <title>Human-in-the-loop design: approvals, interrupts, escalation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="human-in-the-loop-design-approvals-interrupts-escalation">Human-in-the-loop design: approvals, interrupts, escalation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Human-in-the-loop design: approvals, interrupts, escalation</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,602 words · ~8 min read</div><article><h1 id="human-in-the-loop-design-approvals-interrupts-escalation">Human-in-the-loop design: approvals, interrupts, escalation</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Human-in-the-loop (HITL)</strong> design decides where a person must approve, correct, or take over an agent's work: <strong>approvals</strong> before consequential actions, <strong>interrupts</strong> that pause a running agent for input or redirection, and <strong>escalation</strong> paths when the agent is stuck, uncertain, or out of its authority. Good HITL is a designed interface with explicit triggers, context packages for the human, timeouts, and resume mechanics — not a vague promise that "a human reviews things".</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agent proposes     |     | human approval     |     | execute or revise</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">action             | --&gt; | gate               | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | agent proposes     |     | human approval     |     | execute or revise  |
 | action             | --&gt; | gate               | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- escalation path ----+</code></pre>
+         +---- escalation path ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Full autonomy and full manual control are both wrong defaults. The design variable is <em>which decisions</em> need a human, based on irreversibility, impact, and model confidence. Reversible, low-impact actions should flow without friction; irreversible or high-impact actions need approval; low-confidence situations need escalation. Every approval request taxes human attention, so the system must spend that attention where it buys the most risk reduction — an agent that asks permission for everything trains humans to approve everything, which is worse than asking rarely and meaningfully.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -554,7 +565,7 @@ timeout policy: expire -&gt; cancel action (safe default) or proceed (only if pr
 measure: approval rate, override rate, time-to-decide, incidents per 1k actions</code></pre>
 <p><strong>Feedback loop:</strong> approval/override decisions are labelled data — they reveal where gates are misplaced and where the agent errs; review override patterns and adjust thresholds, prompts, or policy. <strong>Timeouts:</strong> an approval that never comes must resolve safely — cancel by default for irreversible actions, with reminders and delegation to a backup approver.</p>
 <h2 id="worked-example">Worked example</h2>
-<p>Hypothetical: a customer-support agent drafts replies and can issue refunds. Policy: replies auto-send for informational intents; refunds ≤ $25 auto-issue; refunds $25–$200 need agent-lead approval with the conversation, order, and rationale attached; above $200 escalate to a human specialist. Of 1,000 daily cases, suppose 700 auto-resolve, 220 need reply review, 60 need refund approval, 20 escalate. If review takes 40 seconds average, human time is roughly 3.1 hours/day versus reviewing everything at 11 hours. Override data shows leads reject 8% of refund proposals, mostly one intent category — a signal to fix that flow or lower its auto-limit. The numbers are hypothetical; the tiering by impact and the override feedback loop are the design.</p>
+<p>Hypothetical: a customer-support agent drafts replies and can issue refunds. Policy: replies auto-send for informational intents; refunds ≤ \(25 auto-issue; refunds\)25–$200 need agent-lead approval with the conversation, order, and rationale attached; above $200 escalate to a human specialist. Of 1,000 daily cases, suppose 700 auto-resolve, 220 need reply review, 60 need refund approval, 20 escalate. If review takes 40 seconds average, human time is roughly 3.1 hours/day versus reviewing everything at 11 hours. Override data shows leads reject 8% of refund proposals, mostly one intent category — a signal to fix that flow or lower its auto-limit. The numbers are hypothetical; the tiering by impact and the override feedback loop are the design.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>HITL mode</th><th>Human role</th><th>Latency added</th><th>Best for</th><th>Risk</th></tr></thead><tbody>
 <tr><td>Approve-before-execute</td><td>Gatekeeper</td><td>Minutes–hours</td><td>Irreversible, high-impact actions</td><td>Approval fatigue, rubber-stamping</td></tr>
@@ -578,6 +589,28 @@ measure: approval rate, override rate, time-to-decide, incidents per 1k actions<
 <p><strong>Q: What happens when approval times out?</strong> A: Safe default — cancel the irreversible action, remind and delegate to a backup approver; never silently proceed.</p>
 <p><strong>Q: How do interrupts work mechanically?</strong> A: Durable checkpoint, compute released, human input appended on resume; progress streaming makes the interrupt informed.</p>
 <p><strong>Q: How do HITL decisions improve the system?</strong> A: Overrides are labelled data: they retune thresholds, reveal weak flows, and build eval sets.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="approvals-are-a-queue-so-size-them-like-one">Approvals are a queue, so size them like one</h3>
+<p>Human review capacity is a service rate, and agent fleets generate arrivals. With approval requests arriving at rate \(\lambda\) per hour and each review taking mean time \(1/\mu\), utilisation is \(\rho = \lambda/\mu\); as \(\rho\) approaches 1, waiting time explodes roughly like \(1/(1-\rho)\) even before queueing subtleties. Little's law, \(L = \lambda W\), then converts delay into stuck work: if 120 approvals arrive hourly and each waits \(W=0.5\) hours, an average of 60 agent runs sit parked holding state, budget reservations, and user expectations. The economic gate criterion is equally explicit. Approve-before-execute is worth its friction when</p>
+<div class="math-display">\[P(\text{error}) \times C_{\text{harm}} \;&gt;\; C_{\text{review}} + C_{\text{delay}}\]</div>
+<p>where \(C_{\text{delay}}\) includes the parked-run cost and the user's waiting. This inequality explains why the same action flips categories as volume grows: at low volume \(C_{\text{delay}}\) is trivial and gating is cheap insurance; at high volume the queue term dominates and the correct response is sampling, better automation, or narrower gates — not more reviewers staring faster. Escalation triggers obey a similar accounting: a confidence threshold \(\tau\) trades missed escalations against rescue load, and only a calibration curve of actual error versus stated confidence can place \(\tau\) sensibly.</p>
+<h3 id="a-second-example-production-change-agent">A second example: production change agent</h3>
+<p>Hypothetical: an infrastructure agent proposes configuration changes; low-risk changes auto-apply, anything touching production traffic shaping needs an engineer's approval. The fleet proposes 300 changes a day, 18% gated, so 54 approvals daily at a median 6 minutes each — 5.4 reviewer-hours, split across three engineers, \(\rho\) comfortable. Sensitivity: a noisy new detector doubles proposals to 600 and the gated share rises to 30% because the detector flags traffic-adjacent resources; arrivals become 180 approvals, 18 reviewer-hours, and the queue saturates. Median wait stretches from 20 minutes to over 4 hours, agents time out and re-propose, adding duplicate arrivals — a retry-driven feedback loop. The fix that restores stability is not exhortation but gate redesign: auto-apply changes whose blast radius is one canary cell with automatic rollback, reserving humans for multi-cell changes, which cuts gated share back under 10% while keeping expected harm roughly flat because rollback caps \(C_{\text{harm}}\).</p>
+<h3 id="edges-fatigue-staleness-and-split-brain-resume">Edges: fatigue, staleness, and split-brain resume</h3>
+<p>Approval fatigue shows up measurably as decision time collapsing toward two seconds and override rates near zero; at that point the gate is theatre with latency. Approvals also go stale: an action approved against state \(S\) may execute against state \(S'\) after a long wait, so the package needs a validity window and revalidation of preconditions at execution. Interrupts create split-brain risk when the human edits the underlying artefact directly while the agent's checkpoint still holds the old version; resume must reconcile or explicitly overwrite with consent. Escalation without a handover package burns the rescuer's first minutes reconstructing context, and escalation to a queue nobody staffs at night converts a stuck agent into a silently dead one. Finally, sticky always-approve decisions, convenient in SDKs, quietly widen authority beyond the single action the human thought they were blessing.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If forecast \(\rho &gt; 0.7\) for the reviewer pool at peak arrivals, then narrow gates, add sampling, or staff up before launch; queues do not forgive optimism.</li>
+<li>If \(P(\text{error}) \times C_{\text{harm}}\) is below review-plus-delay cost for a class, then auto-allow it with audit sampling instead of gating.</li>
+<li>If median decision time falls under 10 seconds on complex packages, then treat the gate as failed and redesign the package or the gate.</li>
+<li>If approval wait can exceed the state-validity window, then revalidate preconditions at execution and expire stale approvals to cancel.</li>
+<li>If an interrupt lets humans edit shared artefacts, then version-check on resume and surface conflicts rather than overwriting silently.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://openai.github.io/openai-agents-python/beta/human_in_the_loop/">OpenAI Agents SDK human-in-the-loop</a></li>
+<li><a href="https://docs.langchain.com/oss/python/langchain/human-in-the-loop">LangChain human-in-the-loop middleware</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Gate by irreversibility × impact; spend human attention where it buys risk reduction.</li>
@@ -588,7 +621,7 @@ measure: approval rate, override rate, time-to-decide, incidents per 1k actions<
 <li>Calibrate confidence triggers against real error rates.</li>
 </ul></article><nav class='pager'><a href='0362-guardrails-and-policy-engine-placement-in-the-agent-loop.html'>&larr; Guardrails and policy engine placement in the agent loop</a><a class='next' href='0364-agent-state-persistence-and-session-design.html'>Agent state persistence and session design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#approvals-are-a-queue-so-size-them-like-one'>Approvals are a queue, so size them like one</a><a class='toc-3' href='#a-second-example-production-change-agent'>A second example: production change agent</a><a class='toc-3' href='#edges-fatigue-staleness-and-split-brain-resume'>Edges: fatigue, staleness, and split-brain resume</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

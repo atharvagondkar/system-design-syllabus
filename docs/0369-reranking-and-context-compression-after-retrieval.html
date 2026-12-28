@@ -4,6 +4,9 @@
 <title>Reranking and context compression after retrieval · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="reranking-and-context-compression-after-retrieval">Reranking and context compression after retrieval</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Reranking and context compression after retrieval</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,572 words · ~8 min read</div><article><h1 id="reranking-and-context-compression-after-retrieval">Reranking and context compression after retrieval</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Reranking</strong> reorders retrieved candidates with a stronger, slower model than the first-stage retriever: typically a <strong>cross-encoder</strong> that reads query and passage together and outputs a relevance score, applied to the top 50–200 candidates to select the 5–10 that enter the prompt. <strong>Context compression</strong> then shrinks what enters the prompt — extracting relevant sentences, summarising chunks, or dropping redundancy — so the generation model sees dense evidence instead of bulk. Together they are the post-retrieval quality stage: retrieval optimises recall, reranking optimises precision at the top, compression optimises context spend.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">candidate chunks</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">reranker</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">compress context</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">answer with citations</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | candidate chunks   | --&gt; | reranker           | --&gt; | compress context   |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- answer with citations ----+</code></pre>
+         +---- answer with citations ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>First-stage retrieval (BM25, dense) scores query and document independently or lexically — fast enough for millions of documents, too crude to judge true relevance. A cross-encoder attends over both texts jointly, catching negation, entity match, and whether the passage actually answers the question. It is far too slow for the full corpus but perfect for reordering a shortlist. Compression then recognises that even a relevant 1,000-token chunk may contain 80 relevant tokens; paying prompt space and attention for the other 920 is waste that also dilutes grounding.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -576,6 +593,28 @@ metrics: recall@100 (stage 1), precision@8 / nDCG (rerank), faithfulness (genera
 <p><strong>Q: Compression or just fewer chunks?</strong> A: Fewer chunks risks losing evidence; compression keeps breadth while cutting bulk — but validate qualifier retention.</p>
 <p><strong>Q: LLM reranker versus cross-encoder?</strong> A: Cross-encoder for volume/latency; LLM listwise for high-value, reasoning-heavy ranking where seconds are acceptable.</p>
 <p><strong>Q: What bounds reranking gains?</strong> A: Stage-1 recall@N. Measure it first; fix retrieval before polishing order.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="reranking-depth-is-a-latency-throughput-equation">Reranking depth is a latency-throughput equation</h3>
+<p>A cross-encoder scoring \(N\) candidates per query, each pair costing \(t\) milliseconds of accelerator time at batch efficiency \(\eta\), adds latency roughly</p>
+<div class="math-display">\[L_{\text{rerank}} \approx \frac{N \times t}{\eta(\text{batch})}, \qquad \text{throughput} \approx \frac{\eta}{N t} \ \text{queries/sec/GPU}\]</div>
+<p>Batching is the lever: scoring pairs one at a time wastes the accelerator, while batching across candidates — and across concurrent queries — raises \(\eta\) severalfold, at the cost of queueing delay for the first query in a batch. Quality versus \(N\) is concave: recall@N of stage one rises steeply then flattens, so reranking 200 instead of 100 candidates typically buys a fraction of the gain that 50-to-100 bought, while latency doubles. Compression has its own arithmetic. If top-\(k\) chunks average \(c\) tokens and extraction keeps a fraction \(\phi\), prompt evidence falls from \(kc\) to \(\phi kc\); at input price \(p\) per token and query volume \(Q\), daily saving is \(Q p k c (1-\phi)\), which must exceed compressor compute plus the cost of its errors. The error term is not symmetric: dropping a qualifier can flip an answer's meaning, so compression quality should be measured as answer-change rate, not token reduction.</p>
+<h3 id="a-second-example-earnings-filing-question-answering">A second example: earnings-filing question answering</h3>
+<p>Hypothetical: analysts query 60,000 earnings filings; hybrid retrieval recall@100 is 0.93, precision@5 only 0.52 because boilerplate risk-factor chunks match everything. A cross-encoder reranking 100 candidates at an effective 0.9 ms per pair batched adds about 90 ms and lifts precision@5 to 0.81. Sensitivity: raising \(N\) to 300 triples rerank latency to roughly 270 ms for perhaps two more precision points, breaching the interactive budget; cutting \(N\) to 40 halves latency but caps recall@40 near 0.86, and final answer correctness drops more than the latency saving is worth during earnings season. Compression then extracts relevant sentences from the top 8 chunks: evidence falls from about 7,200 to 1,900 tokens. At 30,000 queries a day and hypothetical input pricing, that saving dwarfs the small extractor's cost — but when extraction is made aggressive (\(\phi = 0.15\)), answers start losing "excluding one-time charges" qualifiers, and correctness falls despite cheaper prompts, marking the compression floor.</p>
+<h3 id="post-retrieval-failure-modes">Post-retrieval failure modes</h3>
+<p>Rerankers inherit training distribution: a model tuned on web search may rank fluent marketing copy above terse contractual clauses. Score calibration is another trap — cross-encoder scores are comparable within a query, not across queries, so thresholding them globally to decide "no good evidence" needs per-domain calibration. Listwise LLM rerankers add position bias and non-determinism, and their cost scales with candidate text length, punishing exactly the deep shortlists that help most. Compression by summarisation can merge figures from different chunks into a single invented number, and extractive methods can sever a pronoun from its antecedent. Deduplication thresholds cut both ways: too lax and near-duplicates crowd out diverse evidence; too strict and legitimately corroborating sources collapse into one. Ordering effects persist after reranking — strongest evidence buried mid-context is attended less reliably than evidence at the edges.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If stage-one recall@N is below about 0.85, then fix retrieval depth or quality before buying a stronger reranker.</li>
+<li>If doubling \(N\) gains under one precision point on evals while doubling rerank latency, then keep the smaller \(N\).</li>
+<li>If reranker p95 latency exceeds roughly 25% of the end-to-end budget, then batch across queries, shrink candidate text, or use a smaller model.</li>
+<li>If compression raises answer-change rate on a labelled set by more than the token saving justifies, then raise \(\phi\) or restrict compression to deduplication only.</li>
+<li>If scores will gate abstention, then calibrate thresholds per domain on labelled data; never reuse raw cross-encoder cutoffs across corpora.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.sbert.net/docs/cross_encoder/overview.html">Sentence Transformers cross-encoder documentation</a></li>
+<li><a href="https://docs.cohere.com/docs/reranking">Cohere reranking documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Retrieve for recall (top-50–200), rerank for precision (top-5–10), compress for context spend.</li>
@@ -586,7 +625,7 @@ metrics: recall@100 (stage 1), precision@8 / nDCG (rerank), faithfulness (genera
 <li>Validate with precision@k and answer correctness, not vibes.</li>
 </ul></article><nav class='pager'><a href='0368-chunking-strategies-semantic-parent-child-contextual-retrieval.html'>&larr; Chunking strategies: semantic, parent–child, contextual retrieval</a><a class='next' href='0370-ann-index-internals-for-rag-hnsw-ivf-pq-and-vector-quantisation.html'>ANN index internals for RAG: HNSW, IVF, PQ and vector quantisation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#reranking-depth-is-a-latency-throughput-equation'>Reranking depth is a latency-throughput equation</a><a class='toc-3' href='#a-second-example-earnings-filing-question-answering'>A second example: earnings-filing question answering</a><a class='toc-3' href='#post-retrieval-failure-modes'>Post-retrieval failure modes</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

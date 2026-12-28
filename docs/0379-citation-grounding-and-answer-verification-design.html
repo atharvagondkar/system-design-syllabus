@@ -4,6 +4,9 @@
 <title>Citation, grounding and answer-verification design · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,27 +534,52 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="citation-grounding-and-answer-verification-design">Citation, grounding and answer-verification design</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Citation, grounding and answer-verification design</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,634 words · ~8 min read</div><article><h1 id="citation-grounding-and-answer-verification-design">Citation, grounding and answer-verification design</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Citation and grounding design</strong> ensures generated answers are traceable to retrieved evidence: every factual claim maps to a source chunk the user (or auditor) can inspect. <strong>Answer verification</strong> is the checking layer — automated or model-based — that tests whether claims are actually supported by their cited evidence, whether citations exist and resolve, and whether the answer exceeds what sources say. Grounding is a property of the whole pipeline: retrieval supplies evidence with stable IDs, generation cites those IDs per claim, verification enforces the contract, and the UI renders citations as inspectable references.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">retrieved evidence |     | answer + citations |     | verifier</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; |                    | --&gt; | (grounding)</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | retrieved evidence |     | answer + citations |     | verifier           |
 |                    | --&gt; |                    | --&gt; | (grounding)        |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- reject unsupported ----+</code></pre>
+         +---- reject unsupported ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>An answer with citations <em>looks</em> trustworthy; the design question is whether the citations actually support the claims. Models attach plausible-looking references to statements the source never made, cite the right document for the wrong claim, or blend three sources into a claim none of them supports. Verification exists because citation formatting is easy to fake and support is what matters. The standard to aim for: a sceptical reader clicking any citation finds the exact passage that justifies the sentence.</p>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Evidence identity:</strong> retrieved chunks carry stable IDs, document title, section/page, date, and URL or internal reference. IDs survive reranking, compression, and context assembly unchanged — if compression extracts sentences, each extract keeps its source ID.</p>
 <p><strong>Generation contract:</strong> the model is instructed and formatted to cite per claim (sentence-level), using only provided IDs, and to say "sources do not cover this" rather than answer uncited. Structured output (claim + citation IDs) is easier to verify than free text with bracketed numbers.</p>
 <p><strong>Verification layers:</strong> (1) Mechanical — cited IDs exist, belong to the retrieved set, resolve to real passages. (2) Support checking — an entailment model or LLM judge tests whether the cited passage supports the claim (supported / partially / unsupported), ideally with the passage text, not the whole document. (3) Coverage — factual claims without citations are flagged. (4) Consistency — numbers, dates, and entities in the answer match the evidence exactly (string/numeric checks catch transpositions judges miss).</p>
-<pre><code>evidence: [{id, doc, section, page, text}] -&gt; generate claims with citation IDs
+<figure class="diagram"><svg viewBox="0 0 860 320" role="img" aria-label="How it works" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="38" text-anchor="middle">evidence: [{id, doc, section, page, text}]</text>
+<line class="dg-arrow" x1="406" y1="34" x2="454" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="38" text-anchor="middle">generate claims with citation IDs</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">verify: IDs resolve? claim entailed by cited text? uncited factual claims? numbers match?</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">policy on failure: regenerate with feedback | drop unsupported claims | answer with caveat | abstain</text>
+<line class="dg-arrow" x1="430" y1="226" x2="430" y2="260" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="266" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="290" text-anchor="middle">metrics: citation precision (supported/total), claim coverage, abstention rate</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>evidence: [{id, doc, section, page, text}] -&gt; generate claims with citation IDs
 verify: IDs resolve? claim entailed by cited text? uncited factual claims? numbers match?
 policy on failure: regenerate with feedback | drop unsupported claims | answer with caveat | abstain
-metrics: citation precision (supported/total), claim coverage, abstention rate</code></pre>
+metrics: citation precision (supported/total), claim coverage, abstention rate</code></pre></details></figure>
 <p><strong>Failure policy</strong> is a product decision: in high-stakes domains, unsupported claims are removed or the answer abstains; in low-stakes, caveats suffice. <strong>UI:</strong> citations render as links/highlights to the exact passage, with document context — a citation the user cannot inspect is decoration. <strong>Eval:</strong> labelled sets measuring citation precision/recall and faithfulness, run on every pipeline change; frameworks such as RAGAS formalise faithfulness and answer-relevance scoring.</p>
 <h2 id="worked-example">Worked example</h2>
 <p>Hypothetical: a policy assistant answers 1,000 questions/day. Mechanical checks pass 100% (IDs always resolve — the model only cites provided IDs). Support verification with an entailment judge finds 11% of claims partially supported and 4% unsupported, concentrated in synthesis sentences blending two policies. Policy: unsupported claims trigger one regeneration with verifier feedback; persistent failures drop the claim and add "sources do not fully cover this". Post-policy citation precision rises from 85% to 97% in this illustration, abstention/caveat rate 6%, added latency ~400ms for verification on the answer path. The product trade is explicit: slightly slower, occasionally more hedged answers that auditors can trust — versus fluent answers whose citations are theatre.</p>
@@ -579,6 +607,28 @@ metrics: citation precision (supported/total), claim coverage, abstention rate</
 <p><strong>Q: What happens when verification fails?</strong> A: Regenerate with feedback, drop unsupported claims, caveat, or abstain — policy set by domain stakes.</p>
 <p><strong>Q: Sentence-level or paragraph-level citations?</strong> A: Claim/sentence level; paragraph citations hide which source supports which assertion.</p>
 <p><strong>Q: Key grounding metrics?</strong> A: Citation precision (supported share), claim coverage (cited share), faithfulness, abstention rate — tracked per pipeline version.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="a-verifier-flag-is-a-bayesian-signal-not-a-verdict">A verifier flag is a Bayesian signal, not a verdict</h3>
+<p>Let \(\pi\) be the prevalence of genuinely unsupported claims, \(Se\) verifier sensitivity and \(Sp\) specificity. Among claims the verifier flags, the share truly unsupported is</p>
+<div class="math-display">\[P(\mathrm{bad}\mid\mathrm{flag})=\frac{Se\pi}{Se\pi+(1-Sp)(1-\pi)}.\]</div>
+<p>With \(\pi=0.04\), \(Se=0.90\) and \(Sp=0.92\), this posterior is \(0.036/(0.036+0.0768)=31.9\%\): most flags are false alarms because unsupported claims are rare. That arithmetic shapes policy. Automatic deletion on every flag would remove many correct claims, while ignoring flags wastes a signal that raises risk eightfold over base rate. A second, independent check changes the picture. If numeric consistency and entailment both flag, and their errors were independent, combined false-positive rate falls toward \((1-Sp_1)(1-Sp_2)\), sharply improving precision. Independence rarely holds when both checks read the same passage, so measured joint error rates matter more than multiplying headline accuracies. Citation recall has a parallel denominator problem: covering \(95\%\) of sentences means little if the uncovered \(5\%\) contains the recommendation, date or amount on which a decision turns. Weight coverage by claim consequence, assigning higher weights to numbers, obligations and negations than to background description.</p>
+<h3 id="earnings-call-answers-under-audit">Earnings-call answers under audit</h3>
+<p>Consider a hypothetical investor-relations assistant answering questions from earnings transcripts and filings. Each answer contains eight factual claims, and traffic is 25,000 answers per month, hence 200,000 claims. Suppose \(3\%\) are unsupported before verification: 6,000 claims. A verifier with \(Se=0.88\) catches 5,280 and misses 720. At \(Sp=0.94\), it also falsely flags \(0.06\times194{,}000=11{,}640\) supported claims. If every flag triggers regeneration costing USD 0.03 in model calls, monthly regeneration spend is about USD 508, and user-visible delay affects \(8.5\%\) of claims. Sensitivity to specificity dominates: raising \(Sp\) to \(0.98\) through better passage alignment cuts false flags to 3,880 and regeneration spend to roughly USD 275, without catching one extra bad claim. Raising sensitivity to \(0.95\) instead leaves only 300 unsupported claims but barely changes flag volume. Which improvement matters depends on harm: a missed revenue figure may be costlier than delay, favouring sensitivity for numeric claims, while specificity matters for narrative claims where false deletion harms completeness. Human audit sizing follows binomial logic too. Reviewing 400 randomly sampled delivered claims and finding four unsupported gives a \(1\%\) estimate with an approximate \(95\%\) interval from \(0.3\%\) to \(2.5\%\), too wide to certify a \(0.5\%\) ceiling. Certifying rare failures needs either much larger samples or risk-stratified sampling with reweighting.</p>
+<h3 id="grounding-failures-beyond-unsupported-text">Grounding failures beyond unsupported text</h3>
+<p>A citation can support a claim literally while omitting a qualifier in the next sentence, such as a forecast caveat or an excluded subsidiary. Temporal grounding fails when last year's filing supports a present-tense statement. Entity grounding fails when two similarly named products share a passage. Comparative claims need both sides cited; one citation for the larger number does not establish the comparison. Negations are especially fragile because entailment models often treat absence of evidence as evidence of absence. Finally, retrieved text itself may be wrong, superseded or maliciously inserted, so provenance quality and document authority remain part of grounding rather than a separate concern.</p>
+<h3 id="enforcement-thresholds">Enforcement thresholds</h3>
+<ul>
+<li>If a claim contains a number, date, obligation or negation, then require both entailment support and exact entity or value matching.</li>
+<li>If verifier posterior risk for a flagged claim exceeds \(50\%\) under measured slice prevalence, then regenerate or drop it automatically.</li>
+<li>If flags are mostly false alarms in a low-prevalence slice, then route them to a second checker instead of blocking delivery.</li>
+<li>If cited evidence predates the question's effective date, then treat support as stale until a current source is found.</li>
+<li>If consequence-weighted coverage falls below \(98\%\) for regulated answers, then abstain rather than publishing partially cited prose.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2305.14627">Enabling Large Language Models to Generate Text with Citations</a></li>
+<li><a href="https://arxiv.org/abs/2309.15217">RAGAS: Automated Evaluation of Retrieval Augmented Generation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Stable evidence IDs through rerank/compression; cite per claim.</li>
@@ -589,7 +639,7 @@ metrics: citation precision (supported/total), claim coverage, abstention rate</
 <li>Abstention beats cited hallucination.</li>
 </ul></article><nav class='pager'><a href='0378-raptor-multimodal-rag-colpali-vectorless-tree-and-grep-style-search.html'>&larr; RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search</a><a class='next' href='0380-retrieval-at-scale-sharding-freshness-acls-and-deletion.html'>Retrieval at scale: sharding, freshness, ACLs and deletion &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#a-verifier-flag-is-a-bayesian-signal-not-a-verdict'>A verifier flag is a Bayesian signal, not a verdict</a><a class='toc-3' href='#earnings-call-answers-under-audit'>Earnings-call answers under audit</a><a class='toc-3' href='#grounding-failures-beyond-unsupported-text'>Grounding failures beyond unsupported text</a><a class='toc-3' href='#enforcement-thresholds'>Enforcement thresholds</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

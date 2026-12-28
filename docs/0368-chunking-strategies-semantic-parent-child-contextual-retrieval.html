@@ -4,6 +4,9 @@
 <title>Chunking strategies: semantic, parent–child, contextual retrieval · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,18 +534,29 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="chunking-strategies-semantic-parent-child-contextual-retrieval">Chunking strategies: semantic, parent–child, contextual retrieval</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Chunking strategies: semantic, parent–child, contextual retrieval</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,681 words · ~8 min read</div><article><h1 id="chunking-strategies-semantic-parent-child-contextual-retrieval">Chunking strategies: semantic, parent–child, contextual retrieval</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Chunking</strong> splits documents into retrievable units; its strategy caps retrieval quality before any model runs. <strong>Fixed-size chunking</strong> cuts by tokens/characters with overlap. <strong>Semantic chunking</strong> splits at meaning boundaries, detected by embedding similarity drops between adjacent sentences. <strong>Parent–child (small-to-big) chunking</strong> indexes small child chunks for precise matching but returns the larger parent passage for context. <strong>Contextual retrieval</strong> (Anthropic's technique) prepends a model-generated context blurb to each chunk before embedding and BM25 indexing, situating the chunk within its document. Structure-aware chunking respects headings, tables, and code blocks instead of cutting through them.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">documents          |     | chunk              |     | embed + index</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | (semantic/parent-  | --&gt; |</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">|     | child)             |     |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | documents          |     | chunk              |     | embed + index      |
 |                    | --&gt; | (semantic/parent-  | --&gt; |                    |
 |                    |     | child)             |     |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- contextual retrieval ----+</code></pre>
+         +---- contextual retrieval ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A chunk is a bet on the unit of relevance. Too large: embeddings average over multiple topics, matching blurs, and prompt space is wasted on irrelevant text. Too small: fragments lack the context to be understood or matched — "the limit is 30 days" without saying limit of what. The art is matching chunk granularity to how questions map to documents, and repairing the context that cutting destroys — parent expansion restores surrounding text at answer time, contextual prefixes restore it at index time.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -576,6 +590,28 @@ index size scales with chunk count: halving chunk size doubles vectors and inges
 <p><strong>Q: What breaks with fixed-size chunking?</strong> A: Tables, code, and arguments cut mid-unit; orphan fragments that cannot be matched or understood.</p>
 <p><strong>Q: Ingestion cost concern with contextual retrieval?</strong> A: One small-model call per chunk, reduced by prompt caching; justified for stable, high-value corpora, questionable for high-churn ones.</p>
 <p><strong>Q: How does chunking affect prompt budget?</strong> A: Returned unit size × k is context spend; parent expansion must be budgeted like any other section.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="overlap-boundaries-and-the-index-size-equation">Overlap, boundaries, and the index-size equation</h3>
+<p>For a corpus of \(T\) tokens chunked at size \(c\) with overlap \(o\), chunk count is approximately</p>
+<div class="math-display">\[N \approx \frac{T}{c - o}, \qquad \text{index bytes} \approx N \times d \times b\]</div>
+<p>for embedding dimension \(d\) and \(b\) bytes per component. Overlap is insurance against boundary cuts: a fact of length \(\ell\) tokens survives intact in some chunk with probability rising in \(o\), and once \(o \geq \ell\) it is guaranteed a home — but the premium is steep, since \(o = c/2\) doubles \(N\). Parent–child designs break the precision-versus-context tension by decoupling match unit from return unit, at the cost of storing both granularities and deduplicating parents when several children match. Contextual prefixes add a per-chunk ingestion term: total indexing cost becomes \(N \times (c_{\text{embed}} + c_{\text{context}})\), where prompt caching of the parent document can cut \(c_{\text{context}}\) dramatically because the document tokens are read once per chunk batch rather than once per chunk. Semantic chunking replaces the fixed \(c\) with a similarity threshold \(\theta\); chunk count then becomes a random variable of corpus style, which complicates capacity planning and makes \(\theta\) a per-corpus tuning parameter rather than a constant. Prompt-side, returned context is \(k \times c_{\text{returned}}\), so parent size directly taxes every query.</p>
+<h3 id="a-second-example-api-documentation-and-code-comments">A second example: API documentation and code comments</h3>
+<p>Hypothetical: a platform team indexes 2.4 million tokens of API docs plus 800,000 tokens of code comments. Fixed 400-token chunks with 80-token overlap give \(N \approx 3.2\text{M}/320 = 10{,}000\) chunks; recall@5 on developer questions is 0.72, with failures concentrated where a parameter table is severed from its heading. Structure-aware splitting that keeps each endpoint section intact, with 150-token children pointing at section parents, lifts recall to 0.85 in this illustration. Sensitivity: halving child size to 75 tokens sharpens matching slightly but doubles child count and increases duplicate-parent returns, so effective distinct evidence in top-5 falls unless deduplication collapses siblings. Adding contextual prefixes to children costs 10,000 small model calls; with document caching that is a one-off expense measured in tens of USD, but the docs regenerate nightly from source, so the bill recurs daily and the freshness window includes prefix regeneration — for this churn profile the team keeps structure-aware parent–child and skips contextual prefixes, reversing the choice a stable corpus would justify.</p>
+<h3 id="chunking-pathologies">Chunking pathologies</h3>
+<p>Tables are the canonical casualty: rows without headers are uninterpretable, and headers repeated per row-chunk fix matching while inflating size. Code chunked by tokens splits function signatures from bodies; AST-aware splitting is the structural answer. Semantic chunkers over-merge list-like content where adjacent items are similar but independently relevant, and under-merge narrative with deliberate topic shifts. Parent expansion can flood context when one huge section parents many children and several match, returning the same 3,000 tokens repeatedly. Contextual blurbs occasionally hallucinate the situating detail — wrong product version, wrong jurisdiction — and then embedding and BM25 both index the error, making the chunk confidently retrievable for the wrong question. Metadata loss is silent: chunks stripped of date or ACL labels cannot be filtered, and no downstream stage can restore that.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If documents have reliable structure (headings, sections, AST), then split on structure first and treat fixed-size as fallback for unstructured residue.</li>
+<li>If overlap \(o\) exceeds about 25% of chunk size \(c\), then justify it with boundary-failure measurements, since index size grows as \(1/(c-o)\).</li>
+<li>If returned parents would exceed roughly a third of the context budget at target \(k\), then shrink parents, reduce \(k\), or compress after retrieval.</li>
+<li>If corpus churn re-indexes more than about 10% of chunks weekly, then favour cheap chunking over per-chunk contextual generation.</li>
+<li>If eval failures show orphan fragments ("the limit is 30 days" without a subject), then add parent expansion or contextual prefixes before tuning anything else.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.anthropic.com/news/contextual-retrieval">Anthropic: introducing contextual retrieval</a></li>
+<li><a href="https://docs.llamaindex.ai/en/stable/module_guides/loading/node_parsers/">LlamaIndex node parsers documentation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Chunk = unit of relevance; too big blurs, too small orphans.</li>
@@ -586,7 +622,7 @@ index size scales with chunk count: halving chunk size doubles vectors and inges
 <li>Tune size by recall eval, not tutorial defaults.</li>
 </ul></article><nav class='pager'><a href='0367-query-transformation-rewriting-hyde-multi-query-decomposition.html'>&larr; Query transformation: rewriting, HyDE, multi-query, decomposition</a><a class='next' href='0369-reranking-and-context-compression-after-retrieval.html'>Reranking and context compression after retrieval &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#overlap-boundaries-and-the-index-size-equation'>Overlap, boundaries, and the index-size equation</a><a class='toc-3' href='#a-second-example-api-documentation-and-code-comments'>A second example: API documentation and code comments</a><a class='toc-3' href='#chunking-pathologies'>Chunking pathologies</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

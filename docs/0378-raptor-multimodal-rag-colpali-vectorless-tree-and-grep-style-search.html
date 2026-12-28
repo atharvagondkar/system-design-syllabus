@@ -4,6 +4,9 @@
 <title>RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="raptor-multimodal-rag-colpali-vectorless-tree-and-grep-style-search">RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,639 words · ~8 min read</div><article><h1 id="raptor-multimodal-rag-colpali-vectorless-tree-and-grep-style-search">RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Retrieval beyond flat text chunks. <strong>RAPTOR</strong> recursively clusters chunks and summarises them into a tree: leaf chunks, cluster summaries, summaries of summaries — retrieval can match at any level, from specific detail to corpus theme. <strong>Multimodal RAG</strong> indexes images, tables, and page layouts alongside text; <strong>ColPali</strong> embeds document page images directly with a vision-language model using ColBERT-style late interaction, skipping OCR/parsing pipelines. <strong>Vectorless / tree-based retrieval</strong> (e.g. PageIndex-style) navigates a document's table-of-contents tree with LLM reasoning instead of embeddings. <strong>Grep-style search</strong> uses exact string/regex matching over corpora or codebases — the agent-era rediscovery that lexical search over files often beats embeddings for precise lookups.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">documents/pages    |     | tree / ColPali /   |     | selected evidence</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | grep search        | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | documents/pages    |     | tree / ColPali /   |     | selected evidence  |
 |                    | --&gt; | grep search        | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- generate ----+</code></pre>
+         +---- generate ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Flat chunk retrieval assumes relevance lives in uniform text fragments. Real documents have hierarchy (sections, chapters), visual structure (tables, figures, layouts that OCR destroys), and exact identifiers (function names, error codes) that embeddings blur. Each technique here restores one lost dimension: RAPTOR restores hierarchy, ColPali restores layout, tree navigation restores document structure and reasoning, grep restores exactness. The mature system combines them behind a router rather than crowning one.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +589,30 @@ Grep: regex over files -&gt; exact matches with context; agent reads around hits
 <p><strong>Q: When does grep beat embeddings?</strong> A: Exact identifiers, code, error strings, known phrases — deterministic and instant; embeddings blur precisely these.</p>
 <p><strong>Q: Vectorless tree retrieval trade-off?</strong> A: Interpretable structure-guided navigation on long documents, paid in LLM navigation latency per query.</p>
 <p><strong>Q: How do you combine these?</strong> A: Router by question type over shared corpus, fusing evidence with citations to pages/chunks/files.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="tree-size-patch-storage-and-exact-match-cost">Tree size, patch storage and exact-match cost</h3>
+<p>RAPTOR's index size follows the branching process used to build it. With \(N\) leaf chunks, average cluster size \(b\), and depth \(D\), summary nodes number approximately</p>
+<div class="math-display">\[N_{\mathrm{summary}}\approx N\left(\frac{1}{b}+\frac{1}{b^2}+\cdots+\frac{1}{b^D}\right)
+= N\frac{1-b^{-D}}{b-1}.\]</div>
+<p>For \(N=2{,}000{,}000\) and \(b=8\), three summary levels add about \(285{,}000\) nodes, roughly \(14\%\) more vectors, before considering summarisation calls. ColPali scales by pages and patches instead. If \(P\) pages each produce \(m\) patch vectors of dimension \(d\) stored at \(s\) bytes, raw storage is \(Pmds\). Pooling patches by factor \(a\) divides that term by \(a\), but may blur small table cells. Grep has the opposite profile: scanning \(B\) bytes costs \(O(B)\) without an index, while an inverted or trigram index trades storage for sublinear candidate generation. These formulas explain why a hybrid router is an economic necessity: each mechanism's cost is driven by a different corpus variable.</p>
+<h3 id="equipment-manual-corpus-sized-three-ways">Equipment-manual corpus, sized three ways</h3>
+<p>Take a hypothetical manufacturer with 40,000 manuals averaging 120 pages: \(4.8\) million pages. At \(1{,}024\) patches per page, \(128\) dimensions and one byte per dimension after quantisation, ColPali-style storage is \(4.8\times10^6\times1{,}024\times128\approx629\) GB before index overhead. Pooling four patches into one lowers this to about \(157\) GB; pooling sixteen reaches \(39\) GB, but a wiring-diagram label occupying one patch may be averaged into its neighbours. Sensitivity to page count is linear, so adding scanned appendices that raise pages by \(25\%\) raises every storage figure by \(25\%\). A RAPTOR layer over, say, 18 million text chunks with \(b=10\) adds roughly \(2\) million summary nodes across levels, manageable beside patch storage, yet rebuilding summaries after a safety bulletin changes could touch every ancestor of edited leaves. Grep over extracted text might scan 90 GB; at an effective \(3\) GB/s per core it needs 30 core-seconds unindexed, trivial for an offline audit but too slow as an interactive path across many concurrent users. The sensible allocation is selective: page-image indexing for diagram-heavy manuals, tree summaries for thematic troubleshooting, exact search for part numbers.</p>
+<h3 id="edge-cases-that-break-each-mechanism">Edge cases that break each mechanism</h3>
+<p>Cluster summaries can merge two machines with similar names and attribute a torque value to the wrong model; leaf citations must remain reachable. Soft clustering duplicates chunks across branches, so update deletion must chase every summary containing a withdrawn instruction. Page-image retrieval struggles when the answer requires aggregating numbers across twelve pages, because late interaction ranks pages, not arithmetic. Tree navigation fails when headings are marketing labels rather than topical structure, and grep fails on hyphenated identifiers split across lines or OCR substitutions. Multilingual manuals add another twist: exact search may work for codes while semantic summaries silently favour the majority language.</p>
+<h3 id="selection-rules">Selection rules</h3>
+<ul>
+<li>If queries contain part numbers, error codes or quoted strings in over \(20\%\) of traffic, then exact search must be a first-class route, not a fallback.</li>
+<li>If pooled patch storage still exceeds the index budget by more than \(2\times\), then restrict page-image indexing to layout-critical collections.</li>
+<li>If a thematic question needs evidence from more than five documents, then prefer summary nodes before leaf chunks.</li>
+<li>If document structure has reliable headings and depth at least three, then tree navigation is admissible; otherwise use hybrid retrieval.</li>
+<li>If a summary node cannot enumerate its leaf provenance, then exclude it from safety-critical answers.</li>
+</ul>
+<p>Index maintenance deserves the same arithmetic. Rebuilding a summary tree after frequent edits can cost more than query savings, while re-embedding page images after a scanner change may shift patch distributions. Version each index artefact, compare retrieval on frozen questions, and keep rollback paths until the new representation proves itself on detail and thematic slices.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2401.18059">RAPTOR: Recursive Abstractive Processing for Tree-Organized Retrieval</a></li>
+<li><a href="https://arxiv.org/abs/2407.01449">ColPali: Efficient Document Retrieval with Vision Language Models</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>RAPTOR: cluster-summarise tree; retrieve at any abstraction level.</li>
@@ -588,7 +623,7 @@ Grep: regex over files -&gt; exact matches with context; agent reads around hits
 <li>Budget multimodal storage with pooling/quantisation.</li>
 </ul></article><nav class='pager'><a href='0377-self-rag-crag-flare-and-adaptive-rag-routing.html'>&larr; Self-RAG, CRAG, FLARE and adaptive RAG routing</a><a class='next' href='0379-citation-grounding-and-answer-verification-design.html'>Citation, grounding and answer-verification design &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#tree-size-patch-storage-and-exact-match-cost'>Tree size, patch storage and exact-match cost</a><a class='toc-3' href='#equipment-manual-corpus-sized-three-ways'>Equipment-manual corpus, sized three ways</a><a class='toc-3' href='#edge-cases-that-break-each-mechanism'>Edge cases that break each mechanism</a><a class='toc-3' href='#selection-rules'>Selection rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

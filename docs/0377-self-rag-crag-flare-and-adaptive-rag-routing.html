@@ -4,6 +4,9 @@
 <title>Self-RAG, CRAG, FLARE and adaptive RAG routing · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,28 +534,67 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="self-rag-crag-flare-and-adaptive-rag-routing">Self-RAG, CRAG, FLARE and adaptive RAG routing</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Self-RAG, CRAG, FLARE and adaptive RAG routing</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,648 words · ~8 min read</div><article><h1 id="self-rag-crag-flare-and-adaptive-rag-routing">Self-RAG, CRAG, FLARE and adaptive RAG routing</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Adaptive RAG variants that decide <em>whether and how</em> to retrieve based on the model's own assessment. <strong>Self-RAG</strong> trains the model to emit reflection tokens: whether retrieval is needed, whether retrieved passages are relevant, whether the generation is supported, and overall utility — retrieval and critique become part of generation. <strong>CRAG</strong> (Corrective RAG) evaluates retrieved documents with a lightweight evaluator; if confidence is low, it triggers corrective actions — web search, query refinement, knowledge refinement — before generating. <strong>FLARE</strong> (Forward-Looking Active Retrieval) monitors generation confidence token by token; when the model is about to produce low-probability content, it pauses, formulates a query from the upcoming sentence, retrieves, and regenerates that segment grounded. <strong>Adaptive routing</strong> is the umbrella: classify query complexity and route to no-retrieval, single retrieval, or iterative retrieval accordingly.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 236" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">query router       |     | Self-              |     | retrieve or</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | RAG/CRAG/FLARE     | --&gt; | generate</text>
+<line class="dg-arrow" x1="430" y1="142" x2="430" y2="176" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="182" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="206" text-anchor="middle">|     | check              |     |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | query router       |     | Self-              |     | retrieve or        |
 |                    | --&gt; | RAG/CRAG/FLARE     | --&gt; | generate           |
 |                    |     | check              |     |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- corrective loop ----+</code></pre>
+         +---- corrective loop ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Always-retrieve wastes cost and can hurt: irrelevant chunks distract the model on questions it already knows. Never-retrieve hallucinates on questions needing facts. The adaptive insight is that retrieval need varies per question and even per sentence — a model may know the first paragraph and need sources for the third. Self-RAG bakes the judgement into the model, CRAG bolts an evaluator onto the pipeline, FLARE watches confidence during generation. All three try to spend retrieval only where uncertainty lives.</p>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>Self-RAG:</strong> fine-tuned model generates special tokens: <code>[Retrieve]</code> or not; per passage <code>[Relevant]</code>/<code>[Irrelevant]</code>; <code>[Supported]</code>/<code>[Partially supported]</code>/<code>[No support]</code> for its own output; <code>[Utility]</code> score. Inference can segment generation, retrieve on demand, and select among candidate continuations using reflection scores. Strength: integrated judgement. Cost: requires a specially trained model; not a prompt trick on arbitrary APIs.</p>
 <p><strong>CRAG:</strong> retrieval evaluator scores document relevance/confidence into three bands: correct (proceed, with knowledge refinement — decompose documents into strips, filter irrelevant), ambiguous (combine internal + external search), incorrect (discard, fall back to web search with rewritten query). The evaluator is a small fine-tuned model; the pipeline stays modular.</p>
 <p><strong>FLARE:</strong> generate sentence by sentence; if token probabilities in a sentence fall below a threshold, treat the sentence as a query (or mask low-confidence tokens), retrieve, regenerate the sentence conditioned on evidence. Active retrieval during long-form generation.</p>
-<pre><code>Self-RAG: model emits [Retrieve]/[Relevant]/[Supported] tokens; critique inside generation
+<figure class="diagram"><svg viewBox="0 0 860 340" role="img" aria-label="How it works" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">Self-RAG: model emits [Retrieve]/[Relevant]/[Supported] tokens; critique inside generation</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="103" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="128" text-anchor="middle">CRAG: evaluator bands retrieval confidence</text>
+<line class="dg-arrow" x1="406" y1="123" x2="454" y2="123" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="98" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="119" text-anchor="middle">proceed+refine | ambiguous: add web | incorrect: web</text>
+<text class="dg-text" x="652" y="136" text-anchor="middle">search</text>
+<line class="dg-arrow" x1="430" y1="152" x2="430" y2="186" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="192" width="240" height="50" rx="10"/>
+<text class="dg-text" x="134" y="213" text-anchor="middle">FLARE: sentence confidence &lt;</text>
+<text class="dg-text" x="134" y="230" text-anchor="middle">threshold</text>
+<line class="dg-arrow" x1="258" y1="217" x2="306" y2="217" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="197" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="222" text-anchor="middle">retrieve with sentence as query</text>
+<line class="dg-arrow" x1="554" y1="217" x2="602" y2="217" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="197" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="222" text-anchor="middle">regenerate grounded</text>
+<line class="dg-arrow" x1="430" y1="246" x2="430" y2="280" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="286" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="310" text-anchor="middle">Adaptive routing: complexity classifier</text>
+<line class="dg-arrow" x1="406" y1="306" x2="454" y2="306" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="286" width="388" height="40" rx="10"/>
+<text class="dg-text" x="652" y="310" text-anchor="middle">no retrieval | single | iterative/agentic</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>Self-RAG: model emits [Retrieve]/[Relevant]/[Supported] tokens; critique inside generation
 CRAG: evaluator bands retrieval confidence -&gt; proceed+refine | ambiguous: add web | incorrect: web search
 FLARE: sentence confidence &lt; threshold -&gt; retrieve with sentence as query -&gt; regenerate grounded
-Adaptive routing: complexity classifier -&gt; no retrieval | single | iterative/agentic</code></pre>
+Adaptive routing: complexity classifier -&gt; no retrieval | single | iterative/agentic</code></pre></details></figure>
 <p><strong>Adaptive routing</strong> in production often subsumes the others pragmatically: a classifier (or heuristics + confidence signals) routes factoid/known questions to direct answer, standard questions to single-pass RAG, complex ones to iterative/agentic retrieval — measurable per route.</p>
 <h2 id="worked-example">Worked example</h2>
 <p>Hypothetical: a mixed-traffic assistant. 40% of questions are general knowledge the model answers reliably; 45% need internal documents; 15% are complex multi-hop. Always-retrieve pays retrieval+rerank on 100% and occasionally degrades general answers with irrelevant internal chunks. Adaptive routing: general → direct (with a faithfulness caveat), document → single-pass hybrid RAG, complex → agentic loop. Hypothetical blended latency falls ~35% and cost ~30%, while document-question accuracy holds because routing recall for that class is measured and tuned. CRAG-style correction on the document route: when the evaluator bands retrieval "incorrect" (say 8% of cases), fall back to broader search instead of generating from junk — converting silent wrong answers into slower right ones.</p>
@@ -579,6 +621,29 @@ Adaptive routing: complexity classifier -&gt; no retrieval | single | iterative/
 <p><strong>Q: How does FLARE decide to retrieve?</strong> A: Low token confidence in the sentence being generated triggers retrieval using that sentence as the query, then grounded regeneration.</p>
 <p><strong>Q: Practical production version?</strong> A: Adaptive routing by complexity class with per-route evals, plus CRAG-style correction when retrieval confidence is low.</p>
 <p><strong>Q: Key risk across all of them?</strong> A: Miscalibrated confidence/router errors sending fact-needing questions down no-retrieval paths.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="trigger-probability-is-a-sentence-length-effect">Trigger probability is a sentence-length effect</h3>
+<p>FLARE-style retrieval fires when the minimum token probability in a drafted sentence falls below \(\theta\). If token confidences were independent and each had probability \(r\) of dipping under that threshold, a sentence of \(L\) tokens would trigger with probability</p>
+<div class="math-display">\[P(\mathrm{retrieve}\mid L)=1-(1-r)^L.\]</div>
+<p>Independence is false for real text, yet the expression exposes a design bias: long sentences trigger more often even at equal per-token uncertainty. With \(r=0.03\), retrieval fires for \(26\%\) of 10-token sentences but \(60\%\) of 30-token sentences. Raising \(\theta\) increases \(r\); shortening the generation unit lowers \(L\). CRAG has an analogous calibration issue at document level. Let evaluator score \(s\) estimate \(P(\mathrm{usable}\mid s)\). The rational band boundary is not a round number such as \(0.5\); it is where expected loss from answering with weak evidence equals fallback search cost plus delay. Self-RAG reflection tokens move that decision inside the model, but their operating point still needs external validation because token frequency is not automatically a calibrated probability.</p>
+<h3 id="routing-a-clinical-guideline-assistant">Routing a clinical-guideline assistant</h3>
+<p>Imagine a hypothetical assistant answering 60,000 monthly questions about internal clinical guidelines. A router sends \(30\%\) directly to generation, \(55\%\) to single-pass retrieval and \(15\%\) to iterative retrieval. Hypothetical unit costs are USD 0.004, USD 0.018 and USD 0.075 respectively, giving a blended USD \(0.30(0.004)+0.55(0.018)+0.15(0.075)=0.02235\) per question, or USD 1,341 monthly. Always using iterative retrieval would cost USD 4,500, so routing saves about \(70\%\). Now vary router recall for guideline-dependent questions. If \(4\%\) of all traffic is wrongly sent direct and those answers carry a \(25\%\) unsupported-claim rate, the service creates \(60{,}000\times0.04\times0.25=600\) risky answers monthly. Halving that leakage to \(2\%\) by moving borderline cases into single-pass retrieval adds only \(1{,}200\times(0.018-0.004)=\) USD 16.80, while avoiding roughly 300 risky answers. The sensitivity reverses the usual optimisation: recall on the retrieval-needing class is worth far more than small savings from aggressive direct answering. If iterative share instead grows from \(15\%\) to \(30\%\) because thresholds are loosened, blended cost rises to USD 0.0309, a \(38\%\) increase, with no guarantee of better outcomes.</p>
+<h3 id="failure-shapes-specific-to-adaptivity">Failure shapes specific to adaptivity</h3>
+<p>A confident but obsolete memorised guideline defeats both direct routing and confidence-triggered retrieval; freshness metadata must override fluency for time-sensitive domains. CRAG's web fallback can import lower-authority material precisely when internal retrieval failed, turning an abstention into a plausible error. Evaluators trained on one specialty may label another specialty's terminology irrelevant, creating systematic under-retrieval for minority slices. FLARE can retrieve for a rare proper noun while missing a confidently stated wrong dosage, because lexical rarity and factual risk are different signals. Adaptive systems therefore need slice-level audits by specialty, language and question age, not one global trigger rate.</p>
+<h3 id="operating-rules">Operating rules</h3>
+<ul>
+<li>If a question mentions a versioned policy, dosage, date or jurisdiction, then retrieval is mandatory regardless of router confidence.</li>
+<li>If direct-route leakage on labelled guideline questions exceeds \(1\%\), then raise the retrieval threshold even when blended cost rises.</li>
+<li>If CRAG marks evidence incorrect and fallback sources lack approved authority, then abstain with a search summary instead of synthesising from the web.</li>
+<li>If FLARE triggers on more than \(45\%\) of sentences in a slice, then inspect sentence segmentation and \(\theta\) before blaming corpus quality.</li>
+<li>If a route cannot show a measured quality or cost advantage on its own slice, then merge it into the neighbouring route to reduce decision surface.</li>
+</ul>
+<p>Calibration should be refreshed whenever corpus, model or user mix changes, because yesterday's threshold encodes yesterday's uncertainty. Track trigger rate, fallback rate and unsupported-claim rate jointly; a falling trigger rate may signal better routing or silent under-retrieval. Only labelled slice outcomes can distinguish those explanations, so budget annotation for borderline routed cases.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2310.11511">Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection</a></li>
+<li><a href="https://arxiv.org/abs/2305.06983">Active Retrieval Augmented Generation</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Self-RAG: reflection tokens, fine-tuned model, critique inside generation.</li>
@@ -589,7 +654,7 @@ Adaptive routing: complexity classifier -&gt; no retrieval | single | iterative/
 <li>Spend retrieval where uncertainty lives, not uniformly.</li>
 </ul></article><nav class='pager'><a href='0376-agentic-rag-plan-search-observe-loops-with-tools-and-sources.html'>&larr; Agentic RAG: plan–search–observe loops with tools and sources</a><a class='next' href='0378-raptor-multimodal-rag-colpali-vectorless-tree-and-grep-style-search.html'>RAPTOR, multimodal RAG/ColPali, vectorless tree and grep-style search &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#trigger-probability-is-a-sentence-length-effect'>Trigger probability is a sentence-length effect</a><a class='toc-3' href='#routing-a-clinical-guideline-assistant'>Routing a clinical-guideline assistant</a><a class='toc-3' href='#failure-shapes-specific-to-adaptivity'>Failure shapes specific to adaptivity</a><a class='toc-3' href='#operating-rules'>Operating rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

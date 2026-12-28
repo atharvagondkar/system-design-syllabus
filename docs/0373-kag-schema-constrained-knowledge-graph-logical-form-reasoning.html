@@ -4,6 +4,9 @@
 <title>KAG: schema-constrained knowledge graph + logical-form reasoning · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="kag-schema-constrained-knowledge-graph-logical-form-reasoning">KAG: schema-constrained knowledge graph + logical-form reasoning</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>KAG: schema-constrained knowledge graph + logical-form reasoning</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,633 words · ~8 min read</div><article><h1 id="kag-schema-constrained-knowledge-graph-logical-form-reasoning">KAG: schema-constrained knowledge graph + logical-form reasoning</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>KAG</strong> (Knowledge Augmented Generation, from Ant Group's OpenSPG work) integrates a <strong>schema-constrained knowledge graph</strong> with LLM generation: domain knowledge is modelled with explicit types, relations, and rules in a graph; questions are decomposed into <strong>logical forms</strong> — structured reasoning steps mixing graph queries, retrieval, and computation — which are executed against the graph and document store, with results assembled into the answer. Where GraphRAG extracts an open graph from text, KAG starts from a designed schema for a professional domain (medicine, law, finance, e-government) where correctness and auditability outweigh open-endedness.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">question           |     | schema + logical   |     | knowledge graph</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | form               | --&gt; | query</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | question           |     | schema + logical   |     | knowledge graph    |
 |                    | --&gt; | form               | --&gt; | query              |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- reason + answer ----+</code></pre>
+         +---- reason + answer ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Professional domains have structure that free-text retrieval wastes: entities have types, relations have constraints, and questions decompose into verifiable steps ("find patients with condition X, filter by contraindication Y, check dosage rule Z"). A schema-constrained graph encodes that structure once, with domain experts, and logical-form reasoning makes each step inspectable — you can see which graph query returned what. The trade is upfront modelling cost: someone must design and maintain the schema and populate the graph, which only pays where the domain is stable and errors are expensive.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -579,6 +590,28 @@ schema constraint: every extracted fact must type-check against the domain schem
 <p><strong>Q: What is a logical form here?</strong> A: A decomposed, executable plan — graph queries, retrieval, filters, computation — whose steps can be inspected and cited.</p>
 <p><strong>Q: When is KAG worth its setup cost?</strong> A: Stable, high-stakes domains with structured knowledge and reasoning-heavy questions — medicine, law, finance, government services.</p>
 <p><strong>Q: How do graph and text stay consistent?</strong> A: Mutual indexing between graph nodes and source chunks; updates propagate to both, with provenance preserved.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="step-errors-compound-schema-coverage-caps-recall">Step errors compound; schema coverage caps recall</h3>
+<p>A logical form with \(s\) executed steps, each correct with probability \(p_i\), succeeds end-to-end with probability</p>
+<div class="math-display">\[P_{\text{form}} = \prod_{i=1}^{s} p_i\]</div>
+<p>so five steps at 0.95 each give 0.77, and a single weak step — entity linking at 0.80 — caps the whole form at 0.80 however perfect the rest. This argues for spending effort on the weakest operator, usually linking and decomposition, and for step-level validation that can retry or abstain. Schema coverage imposes a second ceiling: if the graph encodes a fraction \(\gamma\) of facts the questions need, then at best \(\gamma\) of questions are fully answerable from the graph, and the remainder must fall back to text retrieval or explicit absence. Effective accuracy is therefore bounded by roughly \(\gamma \times P_{\text{form}}\) for graph-only answering, which is why mutual indexing to source chunks is a correctness feature, not a convenience. Population cost scales with extraction volume times type-checking and review of rejects; if a fraction \(\rho\) of extracted facts fail schema validation and each needs human review at cost \(c_r\), review burden is \(\rho N c_r\), so a schema that rejects 20% of facts from a million-fact corpus creates 200,000 review items — schema design is partly queue design.</p>
+<h3 id="a-second-example-customs-and-tariff-eligibility">A second example: customs and tariff eligibility</h3>
+<p>Hypothetical: a trade-compliance assistant answers whether goods qualify for preferential tariff rates, using a schema with Product, OriginRule, Certificate, and Agreement types. Questions decompose into linking the product code, querying origin rules for the agreement, filtering by value-added threshold, and retrieving the governing legal text. On a labelled set, linking is 0.93 accurate, rule query 0.99, threshold filter 0.98, giving \(P_{\text{form}} \approx 0.90\) before generation. Sensitivity: product-code linking is the weak step; adding a clarification turn when linking confidence is low raises linking to 0.98 on resolved cases and end-to-end success to about 0.95, at the cost of one extra user interaction on 12% of queries. Coverage sensitivity cuts deeper: a new trade agreement adds rules the schema cannot express — cumulation provisions spanning three countries — so \(\gamma\) for those questions is effectively zero until the schema grows a CumulationRule type; text fallback answers meanwhile, with lower auditability explicitly flagged.</p>
+<h3 id="where-schema-constraint-hurts">Where schema constraint hurts</h3>
+<p>Over-constrained schemas reject novel-but-true facts, and if rejects are silently dropped, the graph becomes confidently incomplete — worse than an open graph that at least contains the fact. Schema evolution is a migration problem: adding a relation type is easy, splitting one into two requires re-extracting or transforming every existing edge. Logical forms can be syntactically valid and semantically wrong, executing flawlessly against the wrong entity. Rule encoding invites a false sense of completeness; eligibility rules with exceptions, transitional provisions, and case-law overrides resist clean graph encoding, and the unencoded residue is where errors concentrate. Maintenance drift between graph, rules, and text index produces answers mixing vintages — a current rule citing superseded text. Finally, expert modelling time is the scarcest input; schemas designed without the people who answer the questions encode elegant irrelevance.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If any logical-form step measures below about 0.90 accuracy, then add validation, clarification, or retry for that step before adding more steps.</li>
+<li>If schema coverage \(\gamma\) on sampled questions is below roughly 0.8, then keep text fallback prominent and label graph-absent answers as such.</li>
+<li>If extraction reject rate \(\rho\) exceeds about 5%, then review whether the schema or the extractor is wrong; do not silently drop rejects.</li>
+<li>If the domain's rules change faster than schema migrations can ship, then prefer open-graph or text approaches with lighter structure.</li>
+<li>If wrong answers carry regulatory cost, then require step-level citations and explicit-absence responses over fluent completion.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2409.13731">KAG: boosting LLMs in professional domains via knowledge augmented generation</a></li>
+<li><a href="https://github.com/OpenSPG/openspg">OpenSPG knowledge graph engine</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>KAG = schema-constrained KG + logical-form reasoning + text retrieval.</li>
@@ -589,7 +622,7 @@ schema constraint: every extracted fact must type-check against the domain schem
 <li>Maintenance: graph, rules, and text update together.</li>
 </ul></article><nav class='pager'><a href='0372-lightrag-hipporag-and-graph-retrieval-variants.html'>&larr; LightRAG, HippoRAG and graph-retrieval variants</a><a class='next' href='0374-cag-cache-augmented-generation-preloaded-kv-cache-vs-rag.html'>CAG: cache-augmented generation — preloaded KV cache vs RAG &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#step-errors-compound-schema-coverage-caps-recall'>Step errors compound; schema coverage caps recall</a><a class='toc-3' href='#a-second-example-customs-and-tariff-eligibility'>A second example: customs and tariff eligibility</a><a class='toc-3' href='#where-schema-constraint-hurts'>Where schema constraint hurts</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

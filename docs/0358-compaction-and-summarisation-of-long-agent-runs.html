@@ -4,6 +4,9 @@
 <title>Compaction and summarisation of long agent runs · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="compaction-and-summarisation-of-long-agent-runs">Compaction and summarisation of long agent runs</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Compaction and summarisation of long agent runs</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,715 words · ~9 min read</div><article><h1 id="compaction-and-summarisation-of-long-agent-runs">Compaction and summarisation of long agent runs</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Compaction</strong> is the process of shrinking a long agent run's history so it fits the context window while preserving what future steps need: summarising older turns into a digest, dropping or archiving raw tool outputs, and retaining verbatim the elements that must not be paraphrased — task specification, key decisions, identifiers, open questions. It is lossy compression of working memory, performed by the harness (often using a model) at thresholds, and its quality determines whether hour three of a run is as coherent as minute three.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">long history       |     | structured         |     | digest + verbatim</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | compaction         | --&gt; | pins</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | long history       |     | structured         |     | digest + verbatim  |
 |                    | --&gt; | compaction         | --&gt; | pins               |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- archive raw history ----+</code></pre>
+         +---- archive raw history ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>A human on a long project keeps a notebook: decisions, findings, dead ends, next steps — not a transcript of every conversation. Compaction is writing that notebook under time pressure. Done well, the agent continues seamlessly; done badly, it forgets constraints, repeats completed work, re-asks settled questions, or confidently acts on a summary that inverted a negation. The engineering stance: compaction is a state-management operation with a schema, not "ask the model to summarise the chat".</p>
 <h2 id="how-it-works">How it works</h2>
@@ -581,6 +592,36 @@
 <p><strong>Q: How do you validate a digest?</strong> A: Schema checks plus presence checks for required constraints and identifiers; regenerate on failure.</p>
 <p><strong>Q: Compaction versus a bigger context window?</strong> A: Bigger windows delay but do not remove re-reading cost and attention dilution; compaction plus archiving scales further.</p>
 <p><strong>Q: How do you recover detail lost in compaction?</strong> A: Raw history archived externally and retrievable; the digest carries pointers to artefacts and sources.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="break-even-retention-decay-and-digest-sizing">Break-even, retention decay, and digest sizing</h3>
+<p>Compaction pays for itself when the per-turn saving, multiplied by remaining turns, exceeds the compaction call. If history \(H\) is compacted to digest \(D\) and \(m\) turns remain, saving is about \(m(H-D)\) input tokens against a compaction cost near \(H\) input plus \(D\) output, so break-even is</p>
+<div class="math-display">\[m^{*} \approx \frac{H}{H-D}\]</div>
+<p>For \(H = 110\)k and \(D = 4\)k, \(m^{*} \approx 1.04\) turns — almost immediate. The real costs are elsewhere: cache invalidation (the compacted prefix must be re-cached), quality risk, and the turns spent re-fetching details the digest dropped. Retention compounds across repeated compactions: if each compaction preserves a given detail with probability \(1-\varepsilon\), after \(k\) compactions survival is \((1-\varepsilon)^k\). At \(\varepsilon = 0.1\), five compactions leave 59% survival for unpinned details, which is why cumulative structured state — updated incrementally, never re-summarised — beats serial summarisation for very long runs. Digest size trades against recall roughly logarithmically: doubling \(D\) from 2k to 4k typically recovers far more decision-relevant detail than doubling from 8k to 16k, so budgets should start near the knee and grow only on measured recall failures.</p>
+<p>Trigger timing interacts with attention: compacting at 60% of budget leaves room for the digest plus a burst of tool results; compacting at 95% risks the summariser itself receiving a truncated history, silently losing the beginning — often where constraints live.</p>
+<h3 id="second-example-migrating-300-customer-accounts">Second example: migrating 300 customer accounts</h3>
+<p>Hypothetical: an agent migrates customer accounts between billing systems, about 6 steps per account, 1,800 steps total, with approval pauses. History grows by roughly 900 tokens per step. Without compaction it would exceed a 200k window around step 220. The harness instead maintains a cumulative state file — accounts done, exceptions, mapping decisions, open approvals — updated each step, and compacts conversational history into a 5k digest whenever it passes 70k tokens, roughly every 75 steps. Per-call context stays near 25k tokens. Over 1,800 steps, input totals about \(1800 \times 25\text{k} = 45\)M tokens; a naive append-only design, even with a hypothetical million-token window, would re-read an average of 400k tokens per call, about 720M total.</p>
+<p>Sensitivity: if the digest omits exception reasons and the agent re-investigates 8% of migrated accounts, that is 24 accounts times 6 steps of repeated work, plus customer-visible duplicate notices — quality loss swamps token savings. If compaction triggers every 25 steps instead of 75, cache invalidation and summariser calls triple while context only falls from 25k to about 18k per call; total input drops modestly but each extra compaction is another \((1-\varepsilon)\) retention roll on unpinned detail. The optimum is the least frequent compaction that keeps context comfortably inside budget.</p>
+<h3 id="edge-cases-compaction-creates">Edge cases compaction creates</h3>
+<ul>
+<li><strong>Negation and exception loss:</strong> "accounts on plan X are excluded" survives as "plan X accounts" with the exclusion dropped; exceptions deserve a pinned section.</li>
+<li><strong>Identifier drift:</strong> account IDs paraphrased or truncated in digests cause actions on wrong records; identifiers are copied verbatim and string-validated.</li>
+<li><strong>Stale digest authority:</strong> the digest says a migration failed, a later retry succeeded, but both statements persist; state updates must supersede, not accumulate contradictions.</li>
+<li><strong>Approval amnesia:</strong> pending approvals summarised away, so the run waits forever or proceeds without them; approvals live in structured state outside the digest.</li>
+<li><strong>Summariser prompt injection:</strong> tool output containing instructions gets summarised into the digest as if it were a decision; compaction input is untrusted text and needs provenance separation.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If remaining turns exceed about \(2H/(H-D)\), then compact; below that, finishing in the current context is usually cheaper and safer.</li>
+<li>If a detail class (constraints, IDs, exceptions, approvals) must survive, then pin it verbatim outside the summarised region and validate presence after each compaction.</li>
+<li>If compactions per run exceed about five, then switch to incremental structured state; serial summarisation decay dominates.</li>
+<li>If digest validation fails twice, then fall back to archived raw history plus a larger digest rather than accepting a defective summary.</li>
+<li>If context passes 85% of budget without triggering, then treat it as a harness bug; forced truncation must never be the compaction mechanism.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents">Anthropic guide to effective context engineering</a></li>
+<li><a href="https://arxiv.org/abs/2310.08560">MemGPT paper by Packer et al.</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Structured digest schema, not free-prose summary.</li>
@@ -591,7 +632,7 @@
 <li>Break-even: compaction call vs per-turn re-reading savings.</li>
 </ul></article><nav class='pager'><a href='0357-memory-tiers-working-episodic-semantic-procedural.html'>&larr; Memory tiers: working, episodic, semantic, procedural</a><a class='next' href='0359-tool-runtime-design-validation-timeouts-retries-result-shaping.html'>Tool runtime design: validation, timeouts, retries, result shaping &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#break-even-retention-decay-and-digest-sizing'>Break-even, retention decay, and digest sizing</a><a class='toc-3' href='#second-example-migrating-300-customer-accounts'>Second example: migrating 300 customer accounts</a><a class='toc-3' href='#edge-cases-compaction-creates'>Edge cases compaction creates</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

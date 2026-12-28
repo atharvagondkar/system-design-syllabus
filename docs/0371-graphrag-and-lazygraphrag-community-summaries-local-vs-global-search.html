@@ -4,6 +4,9 @@
 <title>GraphRAG and LazyGraphRAG: community summaries, local vs global search · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="graphrag-and-lazygraphrag-community-summaries-local-vs-global-search">GraphRAG and LazyGraphRAG: community summaries, local vs global search</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>GraphRAG and LazyGraphRAG: community summaries, local vs global search</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,674 words · ~8 min read</div><article><h1 id="graphrag-and-lazygraphrag-community-summaries-local-vs-global-search">GraphRAG and LazyGraphRAG: community summaries, local vs global search</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>GraphRAG</strong> (Microsoft Research) builds a knowledge graph from a corpus — entities, relationships, and claims extracted by an LLM — detects communities of densely connected entities (Leiden algorithm), and pre-generates summaries for each community at multiple hierarchy levels. Queries are answered in two modes: <strong>local search</strong> explores the neighbourhood of specific entities for detail questions; <strong>global search</strong> map-reduces over community summaries to answer corpus-wide synthesis questions ("what are the main themes across all reports?"). <strong>LazyGraphRAG</strong> defers the expensive LLM work: it builds the graph structure cheaply with NLP extraction, and only summarises relevant subgraphs at query time, trading query latency for dramatically lower indexing cost.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">documents          |     | entities +         |     | local/global</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | communities        | --&gt; | search</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | documents          |     | entities +         |     | local/global       |
 |                    | --&gt; | communities        | --&gt; | search             |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- community summaries ----+</code></pre>
+         +---- community summaries ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Vector RAG retrieves chunks that resemble the question; it cannot answer questions whose answer is spread across the whole corpus with no single chunk containing it — "summarise the main risks mentioned across 5,000 incident reports" retrieves 5 chunks and hallucinates representativeness. GraphRAG's bet: precompute the corpus's structure and community-level summaries so global questions become map-reduce over summaries, while local questions traverse entity relationships that chunk similarity misses ("how is supplier X connected to the outage?"). The cost is indexing: LLM extraction over every chunk is expensive, which is exactly what LazyGraphRAG attacks.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +589,28 @@ Lazy: cheap graph at index; LLM summarisation only over query-relevant subgraph<
 <p><strong>Q: What does LazyGraphRAG change?</strong> A: Defers LLM summarisation to query time over the relevant subgraph; indexing becomes cheap NLP extraction, shifting cost to queries.</p>
 <p><strong>Q: When does GraphRAG lose?</strong> A: High-churn corpora, mostly factoid queries, tight indexing budgets — vector/hybrid RAG wins on cost.</p>
 <p><strong>Q: How do you keep graph answers auditable?</strong> A: Provenance from entities/claims/summaries back to source chunks, cited in answers.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="break-even-between-precomputed-summaries-and-lazy-work">Break-even between precomputed summaries and lazy work</h3>
+<p>GraphRAG front-loads cost; LazyGraphRAG pays per query. Let indexing cost be \(I_G\) for full GraphRAG and \(I_L\) for the lazy variant, with per-query costs \(q_G\) and \(q_L\) for a given query class, and let the corpus be reindexed \(r\) times over the planning horizon while serving \(Q\) queries. Total costs are</p>
+<div class="math-display">\[C_G = r I_G + Q q_G, \qquad C_L = r I_L + Q q_L, \qquad Q^{*} = \frac{r (I_G - I_L)}{q_L - q_G}\]</div>
+<p>where \(Q^{*}\) is the query volume at which precomputation breaks even, assuming \(q_L &gt; q_G\) for that class. Microsoft's reported figures — lazy indexing near vector-RAG cost and a small fraction of full GraphRAG's — make \(I_G - I_L\) large, so \(Q^{*}\) is high unless global queries are frequent and reindexing rare. Churn enters through \(r\): a corpus refreshed weekly multiplies the indexing term 52 times a year, while a static archive pays it once. Global search cost itself scales with community count at the chosen hierarchy level: map-reduce over \(C\) summaries in batches of \(B\) needs about \(C/B\) map calls plus reduction, so choosing a coarser level (fewer, larger communities) cuts query cost while coarsening thematic resolution — a resolution-versus-price dial with no free setting.</p>
+<h3 id="a-second-example-pharmaceutical-safety-signal-review">A second example: pharmaceutical safety-signal review</h3>
+<p>Hypothetical: a pharmacovigilance team holds 25,000 adverse-event narratives and asks weekly global questions ("which organ systems dominate reports for drug class X this quarter?") plus daily local ones about specific products. Full GraphRAG indexing over roughly 200,000 chunks, at a hypothetical USD 0.01 extraction cost per chunk, is about USD 2,000 per rebuild; quarterly rebuilds cost USD 8,000 a year. Global queries map-reduce over 400 community summaries, perhaps USD 6 each; at 50 global queries a year that is USD 300 — indexing dominates utterly. Sensitivity: if narratives arrive daily and regulators require fresh summaries, \(r\) jumps and full GraphRAG becomes untenable, while LazyGraphRAG's cheap noun-phrase graph plus query-time summarisation of relevant subgraphs fits the churn. Conversely, if the same archive is frozen for a litigation hold and global questions arrive 20 times a day, \(Q\) grows until precomputed summaries win on both cost and latency. The decision flips on \(r\) and \(Q\), not on model quality.</p>
+<h3 id="graph-specific-failure-edges">Graph-specific failure edges</h3>
+<p>Entity extraction errors compound structurally: a hallucinated relationship creates edges that pull unrelated communities together, and Leiden clustering then summarises the contamination as if it were a theme. Entity resolution failures split one drug into three nodes under variant names, fragmenting its community and understating its signal in global answers. Community summaries freeze a point-in-time interpretation; incremental document additions without re-clustering leave summaries describing a corpus that no longer exists, and answers rarely disclose the vintage. Local search can over-traverse: expanding two hops from a hub entity floods context with weakly related claims, crowding out the specific evidence asked for. Provenance is fragile because summaries paraphrase; tracing a global claim back to source narratives requires stored claim-level links, not just community membership. Lazy variants trade these for query-time risks: relevance-test budgets that are too small prune the subgraph before the connecting entity appears.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(Q\) over the horizon is below break-even \(Q^{*}\) for global queries, then prefer lazy or vector approaches over full precomputation.</li>
+<li>If corpus churn forces reindexing more often than roughly monthly, then require lazy indexing or incremental update paths before adopting GraphRAG.</li>
+<li>If global questions are under about 5% of traffic, then route them to a batch synthesis process rather than maintaining community summaries for all queries.</li>
+<li>If entity-resolution precision on sampled extractions is below roughly 90%, then fix extraction before trusting community-level answers.</li>
+<li>If answers must be auditable to source text, then require claim-level provenance links from summaries; community membership alone is insufficient.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2404.16130">From local to global: a Graph RAG approach to query-focused summarization</a></li>
+<li><a href="https://www.microsoft.com/en-us/research/blog/lazygraphrag-setting-a-new-standard-for-quality-and-cost/">Microsoft Research: LazyGraphRAG</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>GraphRAG: LLM-extracted graph + Leiden communities + community summaries.</li>
@@ -588,7 +621,7 @@ Lazy: cheap graph at index; LLM summarisation only over query-relevant subgraph<
 <li>Justify with real global/relational query share.</li>
 </ul></article><nav class='pager'><a href='0370-ann-index-internals-for-rag-hnsw-ivf-pq-and-vector-quantisation.html'>&larr; ANN index internals for RAG: HNSW, IVF, PQ and vector quantisation</a><a class='next' href='0372-lightrag-hipporag-and-graph-retrieval-variants.html'>LightRAG, HippoRAG and graph-retrieval variants &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#break-even-between-precomputed-summaries-and-lazy-work'>Break-even between precomputed summaries and lazy work</a><a class='toc-3' href='#a-second-example-pharmaceutical-safety-signal-review'>A second example: pharmaceutical safety-signal review</a><a class='toc-3' href='#graph-specific-failure-edges'>Graph-specific failure edges</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

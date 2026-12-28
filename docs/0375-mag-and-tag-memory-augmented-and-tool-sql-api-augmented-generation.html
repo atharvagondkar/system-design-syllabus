@@ -4,6 +4,9 @@
 <title>MAG and TAG: memory-augmented and tool/SQL/API-augmented generation · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,25 +534,72 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="mag-and-tag-memory-augmented-and-tool-sql-api-augmented-generation">MAG and TAG: memory-augmented and tool/SQL/API-augmented generation</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>MAG and TAG: memory-augmented and tool/SQL/API-augmented generation</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,607 words · ~8 min read</div><article><h1 id="mag-and-tag-memory-augmented-and-tool-sql-api-augmented-generation">MAG and TAG: memory-augmented and tool/SQL/API-augmented generation</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>MAG</strong> (Memory-Augmented Generation) and <strong>TAG</strong> (Tool-Augmented / Table-Augmented Generation in different literatures; here tool/SQL/API-augmented generation) name two directions beyond document RAG. MAG grounds generation in a persistent <strong>memory</strong> — episodic/semantic stores of prior interactions and facts — retrieved and injected at query time. TAG grounds generation in <strong>structured computation</strong>: the model writes SQL, calls APIs, or invokes tools to fetch exact values from databases and services, instead of retrieving text that mentions approximate values. Both recognise that many questions are not answered by passages: they are answered by remembering, or by computing.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">query              |     | memory / tool /    |     | evidence</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | SQL (MAG/TAG)      | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | query              |     | memory / tool /    |     | evidence           |
 |                    | --&gt; | SQL (MAG/TAG)      | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- generate ----+</code></pre>
+         +---- generate ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>"How many orders did we ship last Tuesday, and how does that compare with what you told me last week?" needs a database query and a memory, not a document chunk. RAG over text would retrieve reports that mention shipping and improvise numbers. The taxonomy lesson: match the grounding source to the question type — documents for knowledge, memory for continuity, tools/SQL for exact structured facts, computation for arithmetic. Systems that force every question through text retrieval hallucinate precisely where exactness was available.</p>
 <h2 id="how-it-works">How it works</h2>
 <p><strong>MAG mechanics:</strong> memory write path extracts episodes/facts from interactions into stores with provenance and timestamps; read path retrieves relevant memories for the current query (similarity + recency + entity match) and injects them labelled as memory, distinct from retrieved documents. Update/conflict rules decide when new facts supersede old. The generation prompt distinguishes "remembered" from "retrieved" from "computed" so answers can attribute correctly.</p>
 <p><strong>TAG mechanics:</strong> schema-aware text-to-SQL (tables, columns, joins, example queries provided), SQL validation (read-only, row limits, tenant filters injected), execution in a sandbox with timeouts, result shaping back into context; or API tool calls with typed parameters. The model plans the query, the database computes the answer; the model verbalises with the exact result. Self-correction loop: execution errors returned for query repair, bounded attempts.</p>
-<pre><code>router: question type -&gt; documents (RAG) | memory (MAG) | SQL/API (TAG) | computation | combination
+<figure class="diagram"><svg viewBox="0 0 860 300" role="img" aria-label="How it works" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="19" width="388" height="40" rx="10"/>
+<text class="dg-text" x="208" y="44" text-anchor="middle">router: question type</text>
+<line class="dg-arrow" x1="406" y1="39" x2="454" y2="39" marker-end="url(#ah)"/>
+<rect class="dg-node" x="458" y="14" width="388" height="50" rx="10"/>
+<text class="dg-text" x="652" y="35" text-anchor="middle">documents (RAG) | memory (MAG) | SQL/API (TAG) |</text>
+<text class="dg-text" x="652" y="52" text-anchor="middle">computation | combination</text>
+<line class="dg-arrow" x1="430" y1="68" x2="430" y2="102" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="116" width="122" height="50" rx="10"/>
+<text class="dg-text" x="75" y="138" text-anchor="middle">TAG: schema +</text>
+<text class="dg-text" x="75" y="154" text-anchor="middle">question</text>
+<line class="dg-arrow" x1="140" y1="142" x2="188" y2="142" marker-end="url(#ah)"/>
+<rect class="dg-node" x="192" y="122" width="122" height="40" rx="10"/>
+<text class="dg-text" x="252" y="146" text-anchor="middle">SQL</text>
+<line class="dg-arrow" x1="317" y1="142" x2="365" y2="142" marker-end="url(#ah)"/>
+<rect class="dg-node" x="369" y="108" width="122" height="67" rx="10"/>
+<text class="dg-text" x="430" y="129" text-anchor="middle">validate (read-</text>
+<text class="dg-text" x="430" y="146" text-anchor="middle">only, ACL,</text>
+<text class="dg-text" x="430" y="163" text-anchor="middle">LIMIT)</text>
+<line class="dg-arrow" x1="495" y1="142" x2="543" y2="142" marker-end="url(#ah)"/>
+<rect class="dg-node" x="547" y="122" width="122" height="40" rx="10"/>
+<text class="dg-text" x="608" y="146" text-anchor="middle">execute</text>
+<line class="dg-arrow" x1="672" y1="142" x2="720" y2="142" marker-end="url(#ah)"/>
+<rect class="dg-node" x="724" y="116" width="122" height="50" rx="10"/>
+<text class="dg-text" x="785" y="138" text-anchor="middle">verbalise exact</text>
+<text class="dg-text" x="785" y="154" text-anchor="middle">result</text>
+<line class="dg-arrow" x1="430" y1="179" x2="430" y2="213" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="232" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="257" text-anchor="middle">MAG: query</text>
+<line class="dg-arrow" x1="258" y1="252" x2="306" y2="252" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="219" width="240" height="67" rx="10"/>
+<text class="dg-text" x="430" y="240" text-anchor="middle">retrieve memories</text>
+<text class="dg-text" x="430" y="257" text-anchor="middle">(relevance+recency, labelled,</text>
+<text class="dg-text" x="430" y="274" text-anchor="middle">dated)</text>
+<line class="dg-arrow" x1="554" y1="252" x2="602" y2="252" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="232" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="257" text-anchor="middle">generate with attribution</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>router: question type -&gt; documents (RAG) | memory (MAG) | SQL/API (TAG) | computation | combination
 TAG: schema + question -&gt; SQL -&gt; validate (read-only, ACL, LIMIT) -&gt; execute -&gt; verbalise exact result
-MAG: query -&gt; retrieve memories (relevance+recency, labelled, dated) -&gt; generate with attribution</code></pre>
+MAG: query -&gt; retrieve memories (relevance+recency, labelled, dated) -&gt; generate with attribution</code></pre></details></figure>
 <p><strong>Routing</strong> is the system design core: a classifier or the model itself decides grounding sources per question, often combining them — memory for user context, SQL for numbers, documents for policy text. Guardrails differ per source: SQL needs injection/ACL safety, memory needs privacy/poisoning controls, documents need freshness/ACL filtering.</p>
 <h2 id="worked-example">Worked example</h2>
 <p>Hypothetical: an operations copilot. Question: "Are we above the error budget you flagged yesterday?" Routing decomposes: MAG retrieves yesterday's flagged budget and context (memory, dated); TAG queries the metrics warehouse for current error rate via validated SQL; RAG retrieves the error-budget policy definition. Answer: "Yesterday's flag was 0.8% against a 1.0% budget (memory, 12 May); current 24h rate is 1.13% (warehouse query, exact); policy defines breach as two consecutive days above budget (policy doc §3) — so today is day one above." Each clause attributes to its source type. A text-only RAG system would have retrieved an old report and guessed the current rate. Hypothetical, but this composition is the production pattern.</p>
@@ -576,6 +626,28 @@ MAG: query -&gt; retrieve memories (relevance+recency, labelled, dated) -&gt; ge
 <p><strong>Q: MAG versus conversation history?</strong> A: History is raw recent turns; memory is extracted, dated, retrievable facts/episodes across sessions with update rules.</p>
 <p><strong>Q: How does routing work?</strong> A: Classify question type (knowledge, continuity, exact data, computation) and compose sources; label each in the prompt for attribution.</p>
 <p><strong>Q: Biggest MAG risk?</strong> A: Poisoned or stale memory persisting across sessions; provenance, trust levels, and supersession rules.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="routing-accuracy-bounds-the-whole-composition">Routing accuracy bounds the whole composition</h3>
+<p>When a router sends each question to grounding sources, end-to-end correctness factorises as</p>
+<div class="math-display">\[P_{\text{correct}} \approx \sum_{\text{classes}} w_j \, P(\text{route correctly} \mid j) \, P(\text{answer} \mid \text{correct source}, j)\]</div>
+<p>so a router that misroutes 15% of numeric questions to document RAG caps those questions at RAG's improvisation accuracy however good the SQL path is. TAG has its own compounding: text-to-SQL must pick the right tables, joins, filters, and aggregation; with per-element accuracy near 0.95 across five elements, exact-query success is about 0.77, which is why execution feedback and self-repair loops matter — a failed or empty result is a detectable signal, unlike a fluent wrong number. Scan cost is the capacity term: an unindexed aggregation over \(R\) rows costs \(O(R)\) per question, so TAG endpoints need the same query governance as analyst SQL — read-only replicas, timeouts, row limits, and preferably pre-aggregated semantic-layer metrics. MAG's governing quantity is memory precision: if retrieved memories are relevant and current with probability \(\pi\), injecting \(m\) memories adds signal roughly proportional to \(\pi m\) and distraction proportional to \((1-\pi)m\), so indiscriminate memory stuffing eventually nets negative.</p>
+<h3 id="a-second-example-retail-inventory-and-customer-preferences">A second example: retail inventory and customer preferences</h3>
+<p>Hypothetical: a retail copilot answers store managers. "How many units of SKU 4417 are in the Leeds store, and did we already promise any to the customer who emailed yesterday?" decomposes into TAG for live inventory, MAG for yesterday's promise, and possibly RAG for the returns policy. The SQL path returns an exact count from the inventory system in 300 ms; the memory path retrieves a dated note that 12 units were reserved. Sensitivity: if the router sends the inventory half to document RAG, it retrieves yesterday's stock report and answers a stale count with confidence — the single most damaging error class. If memory retrieval precision \(\pi\) drops because the store's notes include many similar reservations, injecting the top five memories confuses which customer was promised what; restricting to entity-matched, dated memories with supersession (a later cancellation overriding the reservation) restores precision. Scan sensitivity appears at peak: manager questions hitting the transactional inventory table during trading hours contend with point-of-sale writes, so routing TAG reads to a replica with a stated freshness lag trades seconds of staleness for isolation.</p>
+<h3 id="composition-hazards">Composition hazards</h3>
+<p>Attribution collapse is the signature failure: an answer blending a remembered figure, a queried figure, and a document figure without labels cannot be audited, and users trust the blend as if uniformly exact. SQL generation can produce valid-but-wrong queries — correct syntax, wrong join grain — returning plausible numbers that pass validation; result-shape checks and known-answer tests are the countermeasure. Memory poisoning persists: a malicious or mistaken memory written once influences every future session until superseded, unlike a bad retrieval that affects one answer. Privacy boundaries blur when memories extracted from one user's interactions surface in another's, or when SQL tenant predicates are generated by the model instead of injected by the system. API tools add side-effect risk when a read-intended question triggers a write-capable endpoint. Finally, semantic-layer drift — metric definitions changing in the warehouse — silently changes TAG answers while documents still describe the old definition.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If a question asks for counts, aggregates, or current state, then route to TAG against the system of record; never let document RAG improvise numbers.</li>
+<li>If router accuracy per class is below about 90%, then improve routing or compose sources defensively before optimising individual paths.</li>
+<li>If generated SQL touches production tables, then enforce read-only roles, injected tenant predicates, timeouts, and replica reads by construction, not by prompt.</li>
+<li>If memory precision \(\pi\) on sampled retrievals is below roughly 0.7, then tighten entity matching and dating before injecting more memories.</li>
+<li>If an answer mixes source types, then label each figure's source and timestamp; unlabelled blends are treated as defects.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2408.14717">Table-augmented generation for question answering over databases</a></li>
+<li><a href="https://arxiv.org/abs/2310.08560">MemGPT: towards LLMs as operating systems</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Match grounding to question: documents, memory, SQL/API, computation.</li>
@@ -586,7 +658,7 @@ MAG: query -&gt; retrieve memories (relevance+recency, labelled, dated) -&gt; ge
 <li>Guardrails are source-specific: injection, privacy, freshness.</li>
 </ul></article><nav class='pager'><a href='0374-cag-cache-augmented-generation-preloaded-kv-cache-vs-rag.html'>&larr; CAG: cache-augmented generation — preloaded KV cache vs RAG</a><a class='next' href='0376-agentic-rag-plan-search-observe-loops-with-tools-and-sources.html'>Agentic RAG: plan–search–observe loops with tools and sources &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#routing-accuracy-bounds-the-whole-composition'>Routing accuracy bounds the whole composition</a><a class='toc-3' href='#a-second-example-retail-inventory-and-customer-preferences'>A second example: retail inventory and customer preferences</a><a class='toc-3' href='#composition-hazards'>Composition hazards</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

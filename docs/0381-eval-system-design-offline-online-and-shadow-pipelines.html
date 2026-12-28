@@ -4,6 +4,9 @@
 <title>Eval system design: offline, online and shadow pipelines · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,24 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="eval-system-design-offline-online-and-shadow-pipelines">Eval system design: offline, online and shadow pipelines</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Eval system design: offline, online and shadow pipelines</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,718 words · ~9 min read</div><article><h1 id="eval-system-design-offline-online-and-shadow-pipelines">Eval system design: offline, online and shadow pipelines</h1>
 <h2 id="definition">Definition</h2>
 <p>An eval system is the pipeline that measures whether an AI feature meets quality, safety, latency and cost targets before and after release. Offline evaluation runs a candidate prompt, model or harness against a fixed dataset with known expected behaviour. Online evaluation scores live production traffic, usually sampled, against rubrics, user signals or delayed outcomes. Shadow evaluation sends a copy of live inputs to a candidate that users never see, so its outputs can be compared with the incumbent on identical requests. The three modes answer different questions: offline asks "did we regress on known cases?", shadow asks "how would the candidate behave on today's real distribution?", online asks "are users actually getting good outcomes now?"</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">datasets/traces    |     | offline + online   |     | shadow pipeline</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | eval               | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | datasets/traces    |     | offline + online   |     | shadow pipeline    |
 |                    | --&gt; | eval               | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- gate / rollback ----+</code></pre>
+         +---- gate / rollback ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Treat evals as a data pipeline, not a notebook. Inputs arrive from datasets and production traces; graders transform them into scores; scores aggregate into release decisions and alerts. Like any pipeline it needs sampling policy, schema versioning, idempotent reruns, backpressure when graders are slow, and a cost budget per run. A single accuracy number without slice breakdowns, sample size and grader identity is operationally useless.</p>
 <h2 id="how-it-works-formal-theory">How it works / Formal theory</h2>
@@ -553,7 +564,7 @@ SE = sqrt(p_hat * (1 - p_hat) / n)
 <p>Sampling online traffic must be stratified, not uniform: oversample rare but high-risk slices (refunds, medical terms, non-English, long contexts) and reweight when reporting population estimates. Deterministic graders run on 100% of traffic cheaply; judge graders run on a sample sized by the detection target. To detect a drop from 92% to 90% pass rate with 80% power you need roughly 3,200 graded samples per arm — that number, multiplied by judge cost, sets the sampling rate.</p>
 <p>Shadow mode needs traffic mirroring with PII handling, side-effect suppression (candidate tool calls must be stubbed or read-only), and a divergence report: agreement rate, cases where candidate wins/loses per judge, latency and token deltas.</p>
 <h2 id="worked-example">Worked example</h2>
-<p>Hypothetical: a support copilot handles 200,000 conversations/day. Offline suite: 1,200 golden cases, run on every prompt change; candidate pass rate 91.2% vs incumbent 90.4%, paired bootstrap CI for the difference [+0.1, +1.5] points — a real but small gain. Shadow: 5% of live traffic (10,000/day) mirrored for 3 days; judge prefers candidate in 54% of disagreements, but candidate p95 latency is 6.8s vs 4.9s and tokens/task up 18%. Online after a 10% canary: thumbs-down rate 2.1% vs 2.3% control, escalation rate unchanged. Decision: ship with a latency fix queued, because quality gain is consistent across all three modes while cost/latency regressions are bounded and monitored. Total eval spend: offline runs $40/day, shadow judging 30,000 cases at $0.01 = $300, online judging 2% sample = $40/day.</p>
+<p>Hypothetical: a support copilot handles 200,000 conversations/day. Offline suite: 1,200 golden cases, run on every prompt change; candidate pass rate 91.2% vs incumbent 90.4%, paired bootstrap CI for the difference [+0.1, +1.5] points — a real but small gain. Shadow: 5% of live traffic (10,000/day) mirrored for 3 days; judge prefers candidate in 54% of disagreements, but candidate p95 latency is 6.8s vs 4.9s and tokens/task up 18%. Online after a 10% canary: thumbs-down rate 2.1% vs 2.3% control, escalation rate unchanged. Decision: ship with a latency fix queued, because quality gain is consistent across all three modes while cost/latency regressions are bounded and monitored. Total eval spend: offline runs $40/day, shadow judging 30,000 cases at $0.01 = \(300, online judging 2% sample =\)40/day.</p>
 <h2 id="comparisons-trade-offs">Comparisons &amp; trade-offs</h2>
 <div class='table-wrap'><table><thead><tr><th>Mode</th><th>Distribution</th><th>Ground truth</th><th>Latency of signal</th><th>Main risk</th></tr></thead><tbody>
 <tr><td>Offline</td><td>Frozen, curated</td><td>Known labels</td><td>Minutes</td><td>Stale, unrepresentative</td></tr>
@@ -576,6 +587,29 @@ SE = sqrt(p_hat * (1 - p_hat) / n)
 <p><strong>Q: How do you eval a non-deterministic agent?</strong> A: Run k trials per case and report pass@k and pass^k (all k succeed); the gap measures reliability, which matters more than best-case success.</p>
 <p><strong>Q: What do you do when evals pass but complaints rise?</strong> A: Assume distribution shift or a missing slice; mine complaints into new golden cases, check online slice metrics, and add the failure class to shadow divergence review.</p>
 <p><strong>Q: Cost of evals is exploding?</strong> A: Tier graders — deterministic first, small judge for screening, large judge only on disagreements and high-risk slices; cache graded outputs by content hash.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="paired-variance-is-the-real-sample-size-lever">Paired variance is the real sample-size lever</h3>
+<p>For two systems scored on the same cases, define \(d_i\in\{-1,0,1\}\) as candidate minus incumbent outcome. The estimated difference is \(\bar d\), with standard error approximately \(\sqrt{\mathrm{Var}(d)/n}\). When systems agree on most cases, \(\mathrm{Var}(d)\) is driven by discordant pairs. If discordance is \(q=0.08\) and the true difference is small, \(\mathrm{Var}(d)\approx q\), so</p>
+<div class="math-display">\[SE(\bar d)\approx\sqrt{\frac{0.08}{n}}.\]</div>
+<p>At \(n=2{,}000\), \(SE\approx0.63\) percentage points; at \(n=500\), it doubles to \(1.26\) points. This explains why shadow traffic on identical inputs can detect effects that a larger unpaired online sample cannot, provided graders are stable. Online sequential monitoring introduces a different derivation: repeatedly checking a fixed-horizon \(p&lt;0.05\) rule inflates false alarms. Alpha-spending or always-valid confidence sequences allocate error budget across looks, trading slightly wider intervals for the freedom to monitor continuously. Capacity also couples modes together. Shadow mirroring duplicates inference, so a candidate with \(1.4\times\) token use mirrored at \(10\%\) of traffic adds about \(14\%\) to serving token load before judging begins. Eval design is therefore partly a load-shedding problem: sampling rate, grader tier and mirror fraction must fit inside production headroom.</p>
+<h3 id="code-review-assistant-across-three-modes">Code-review assistant across three modes</h3>
+<p>Suppose a hypothetical code-review assistant handles 90,000 pull requests monthly. Offline, 1,800 labelled reviews show candidate acceptance improving from \(71.0\%\) to \(73.2\%\), with \(9\%\) discordant cases. The paired standard error is about \(\sqrt{0.09/1800}=0.71\) points, so the \(2.2\)-point gain has an approximate \(95\%\) interval of \(0.8\) to \(3.6\) points. Shadow mode mirrors \(6\%\) of live pull requests for two weeks, roughly 2,520 cases, but only \(55\%\) have a clear maintainer outcome within the observation window, leaving about 1,386 usable labels and widening uncertainty despite larger raw volume. Sensitivity to label delay is decisive: extending the window to capture \(80\%\) outcomes raises usable cases to about 2,016 and cuts standard error by roughly \(17\%\), at the cost of slower decisions. Online canary at \(5\%\) exposure then measures comment dismissal and time-to-merge, outcomes shadow cannot observe because maintainers never saw candidate comments. If dismissal rises from \(18\%\) to \(20\%\) on 4,500 canary reviews, the unpaired standard error of the difference is near \(1.1\) points, so the signal is suggestive rather than conclusive. The correct response is to extend canary or enrich labels, not to declare victory from offline data alone.</p>
+<h3 id="blind-spots-by-mode">Blind spots by mode</h3>
+<p>Offline suites reward behaviours represented in fixtures, such as small diffs, while production contains generated files, binary changes and monorepo-scale patches. Shadow evaluation cannot measure user adaptation: developers may write worse descriptions if they expect the assistant to compensate. Online metrics confound quality with exposure, because senior reviewers may receive harder pull requests and dismiss more comments regardless of candidate. Grader prompts can leak into candidate prompts during development, inflating agreement. Delayed outcomes create censoring bias when fast-merged changes are labelled sooner than contentious ones. Each mode needs a named blind spot and a compensating check, rather than a generic claim of triangulation.</p>
+<h3 id="promotion-rules">Promotion rules</h3>
+<ul>
+<li>If the paired offline interval includes a regression worse than one point, then shadow volume must increase before any canary.</li>
+<li>If usable shadow labels fall below \(60\%\) of mirrored cases, then fix outcome capture before interpreting candidate differences.</li>
+<li>If mirrored candidate load would consume over half of production token headroom, then reduce mirror fraction and stratify by risk.</li>
+<li>If online dismissal worsens by more than two points with an interval excluding zero, then halt rollout even when offline scores improve.</li>
+<li>If graders, datasets or prompts change mid-comparison, then restart the affected comparison under a new run identity.</li>
+</ul>
+<p>Run identity should bind dataset, candidate, grader and environment versions into one immutable key. Without that binding, teams compare numbers produced by different rulers and argue about phantom regressions. Result stores should retain per-case outputs, not only aggregates, because slice discovery and paired analysis both depend on case-level joins long after the run finishes.</p>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2211.09110">Holistic Evaluation of Language Models</a></li>
+<li><a href="https://github.com/openai/evals">OpenAI Evals framework</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Offline = regression on known cases; shadow = candidate on live inputs, no user impact; online = real outcomes.</li>
@@ -585,7 +619,7 @@ SE = sqrt(p_hat * (1 - p_hat) / n)
 <li>Suppress side effects in shadow; mirror with PII controls.</li>
 </ul></article><nav class='pager'><a href='0380-retrieval-at-scale-sharding-freshness-acls-and-deletion.html'>&larr; Retrieval at scale: sharding, freshness, ACLs and deletion</a><a class='next' href='0382-golden-datasets-construction-coverage-contamination-refresh.html'>Golden datasets: construction, coverage, contamination, refresh &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works-formal-theory'>How it works / Formal theory</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#paired-variance-is-the-real-sample-size-lever'>Paired variance is the real sample-size lever</a><a class='toc-3' href='#code-review-assistant-across-three-modes'>Code-review assistant across three modes</a><a class='toc-3' href='#blind-spots-by-mode'>Blind spots by mode</a><a class='toc-3' href='#promotion-rules'>Promotion rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

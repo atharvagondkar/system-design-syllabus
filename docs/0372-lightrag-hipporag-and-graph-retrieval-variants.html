@@ -4,6 +4,9 @@
 <title>LightRAG, HippoRAG and graph-retrieval variants · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="lightrag-hipporag-and-graph-retrieval-variants">LightRAG, HippoRAG and graph-retrieval variants</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>LightRAG, HippoRAG and graph-retrieval variants</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,617 words · ~8 min read</div><article><h1 id="lightrag-hipporag-and-graph-retrieval-variants">LightRAG, HippoRAG and graph-retrieval variants</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P2</blockquote>
 <h2 id="definition">Definition</h2>
 <p>Graph-retrieval variants that trade GraphRAG's heavy indexing for lighter structures. <strong>LightRAG</strong> builds a graph of entities and relationships with keyword-based dual-level retrieval: low-level (specific entities) and high-level (themes/concepts) queries traverse the graph, and incremental updates merge new documents without full reindexing. <strong>HippoRAG</strong> mimics hippocampal memory indexing: an LLM extracts triples into a knowledge graph, and retrieval runs <strong>Personalized PageRank</strong> seeded from query entities, spreading activation across the graph to find associated passages — designed for multi-hop questions. Related variants (GraphRAG derivatives, path-based and subgraph retrievers) share the theme: use graph structure to retrieve connected evidence that pure similarity misses.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">documents/graph    |     | LightRAG/HippoRAG  |     | ranked context</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | retrieval          | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | documents/graph    |     | LightRAG/HippoRAG  |     | ranked context     |
 |                    | --&gt; | retrieval          | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- generate ----+</code></pre>
+         +---- generate ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Multi-hop questions fail in vector RAG because the second hop's evidence does not resemble the question — it resembles the first hop's answer. Graph traversal fixes this structurally: from entity A, follow edges to B, then to the passages about B. HippoRAG's PageRank formulation is elegant because association strength decays with graph distance, mirroring how memory cues activate related material. LightRAG's angle is operational: GraphRAG's community summarisation is expensive and update-hostile, so keep the graph, drop the heavy precomputation, and retrieve by traversing from extracted keywords.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -577,6 +588,28 @@ both: LLM extraction at index time is the main cost; traversal at query time is 
 <p><strong>Q: LightRAG versus GraphRAG operationally?</strong> A: LightRAG skips community summarisation, retrieves by keyword-driven graph expansion, and merges updates incrementally — cheaper to run and update.</p>
 <p><strong>Q: What is the main cost in all graph variants?</strong> A: LLM extraction at indexing, plus entity resolution quality control.</p>
 <p><strong>Q: Graph or hybrid vector retrieval?</strong> A: Usually both: fuse graph-retrieved evidence with BM25/dense results, with fallback when the graph has no path.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="restart-probability-controls-how-far-association-spreads">Restart probability controls how far association spreads</h3>
+<p>HippoRAG's Personalized PageRank solves</p>
+<div class="math-display">\[\mathbf{r} = \alpha \mathbf{s} + (1-\alpha) P^{\top} \mathbf{r}\]</div>
+<p>where \(\mathbf{s}\) is the seed distribution over query entities, \(P\) the row-normalised adjacency, and \(\alpha\) the restart probability. Expanding the recursion, a node at graph distance \(h\) from a seed receives weight scaling like \((1-\alpha)^h\) times path probabilities, so \(\alpha\) sets an effective horizon: \(\alpha = 0.5\) halves weight per hop, favouring one- and two-hop evidence; \(\alpha = 0.15\) lets activation wander four or five hops, catching longer chains but inviting hub drift. Degree normalisation in \(P\) is the counterweight — a hub with 10,000 neighbours passes only \(1/10{,}000\) of its activation along each edge, yet it also collects activation from everywhere, so popular entities still accumulate mass. LightRAG's dual-level retrieval has a different governing quantity: keyword extraction recall. If low-level keyword extraction misses the key entity with probability \(\epsilon\), graph expansion starts from the wrong neighbourhood entirely, and no traversal depth repairs it; high-level keywords are more forgiving because themes match many nodes. Both systems share an indexing cost term proportional to chunks times extraction cost, \(I = N_{\text{chunks}} c_{\text{extract}}\), which incremental merging reduces only for the changed fraction.</p>
+<h3 id="a-second-example-supply-chain-dependency-questions">A second example: supply-chain dependency questions</h3>
+<p>Hypothetical: a manufacturer graphs 300,000 supplier documents; questions like "which finished products depend on the resin plant that had the March fire?" need two or three hops. Vector retrieval recall@10 for the final-hop evidence is 0.38, because product documents never mention the plant. HippoRAG-style PPR seeded at the plant entity, with \(\alpha = 0.4\), lifts final-hop recall to about 0.74 in this illustration. Sensitivity: dropping \(\alpha\) to 0.1 spreads activation into generic hub nodes — the parent conglomerate, common chemicals — and precision@10 falls by a third as unrelated products flood in; raising \(\alpha\) to 0.7 confines activation to immediate neighbours and recall slides back toward 0.5, missing third-hop products. LightRAG on the same corpus answers "main concentration risks across suppliers" via high-level keywords without community summaries, and nightly document arrivals merge incrementally; but when a supplier is acquired and renamed, stale edges under the old name keep answering as if nothing changed until edge invalidation runs.</p>
+<h3 id="variant-specific-traps">Variant-specific traps</h3>
+<p>Open information extraction produces triples of uneven granularity — "supplies", "is supplier of", "provides components to" as distinct predicates — fragmenting paths that should connect. Synonym nodes split activation mass, so neither copy ranks highly. PPR scores favour densely connected regions, biasing retrieval toward well-documented entities and against the obscure supplier that actually matters. LightRAG's keyword step is a single point of failure for entity-heavy questions, and its graph descriptions, generated at indexing, go stale as documents change. Incremental updates in both systems handle additions gracefully and deletions badly: removed facts persist as edges until explicit invalidation. Benchmark transfer is the meta-trap — multi-hop QA gains measured on Wikipedia-style graphs shrink when production graphs are noisier, sparser, and dominated by factoid questions that never needed traversal.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If measured multi-hop questions are under roughly 10% of traffic, then fuse graph retrieval as a supplement, not the primary path.</li>
+<li>If two-hop evidence recall is the goal, then start \(\alpha\) near 0.4–0.5 and tune on labelled hop-distance slices.</li>
+<li>If hub entities dominate PPR rankings, then apply degree-aware damping or seed weighting before increasing traversal depth.</li>
+<li>If keyword or entity extraction recall is below about 85% on samples, then fix extraction first; traversal cannot recover missing anchors.</li>
+<li>If documents are deleted or facts superseded regularly, then implement edge invalidation with timestamps, not just incremental addition.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2410.05779">LightRAG: simple and fast retrieval-augmented generation</a></li>
+<li><a href="https://arxiv.org/abs/2405.14831">HippoRAG: neurobiologically inspired long-term memory for large language models</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>LightRAG: dual-level keywords → graph expansion; incremental updates; no community summaries.</li>
@@ -587,7 +620,7 @@ both: LLM extraction at index time is the main cost; traversal at query time is 
 <li>Justify by measured multi-hop query share.</li>
 </ul></article><nav class='pager'><a href='0371-graphrag-and-lazygraphrag-community-summaries-local-vs-global-search.html'>&larr; GraphRAG and LazyGraphRAG: community summaries, local vs global search</a><a class='next' href='0373-kag-schema-constrained-knowledge-graph-logical-form-reasoning.html'>KAG: schema-constrained knowledge graph + logical-form reasoning &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#restart-probability-controls-how-far-association-spreads'>Restart probability controls how far association spreads</a><a class='toc-3' href='#a-second-example-supply-chain-dependency-questions'>A second example: supply-chain dependency questions</a><a class='toc-3' href='#variant-specific-traps'>Variant-specific traps</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

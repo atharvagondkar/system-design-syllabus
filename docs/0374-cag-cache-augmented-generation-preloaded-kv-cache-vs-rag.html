@@ -4,6 +4,9 @@
 <title>CAG: cache-augmented generation — preloaded KV cache vs RAG · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,16 +534,30 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="cag-cache-augmented-generation-preloaded-kv-cache-vs-rag">CAG: cache-augmented generation — preloaded KV cache vs RAG</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>CAG: cache-augmented generation — preloaded KV cache vs RAG</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,678 words · ~8 min read</div><article><h1 id="cag-cache-augmented-generation-preloaded-kv-cache-vs-rag">CAG: cache-augmented generation — preloaded KV cache vs RAG</h1>
 <blockquote>17.4 The RAG family: types &amp; when each wins · Priority P1</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Cache-Augmented Generation (CAG)</strong> preloads a corpus into the model's <strong>KV cache</strong> — the key/value tensors computed when the model processes input tokens — so questions are answered against that cached context without retrieval. The corpus is processed once, its KV cache stored (and possibly reused across sessions/requests), and each query appends only the question, attending over the preloaded knowledge. It is the extreme of long-context: instead of retrieving relevant chunks per query, keep everything in context, but avoid recomputing the corpus prefix on every request by caching its KV state.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="134" y="38" text-anchor="middle">corpus (preloaded)</text>
+<line class="dg-arrow" x1="258" y1="34" x2="306" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="310" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">KV cache (CAG)</text>
+<line class="dg-arrow" x1="554" y1="34" x2="602" y2="34" marker-end="url(#ah)"/>
+<rect class="dg-node" x="606" y="14" width="240" height="40" rx="10"/>
+<text class="dg-text" x="726" y="38" text-anchor="middle">generate</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">vs RAG retrieval</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | corpus (preloaded) | --&gt; | KV cache (CAG)     | --&gt; | generate           |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- vs RAG retrieval ----+</code></pre>
+         +---- vs RAG retrieval ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>RAG exists because context was small and recomputation expensive. As windows grew to hundreds of thousands or millions of tokens, a bounded corpus — a product manual, a codebase, a contract set — can simply live in context, eliminating retrieval misses entirely: the model sees everything, including the chunk retrieval would have ranked 51st. CAG's insight is economic: prefill cost for a large corpus is paid once and cached, so per-query cost approaches question-plus-generation. The constraints are equally clear: the corpus must fit, KV cache memory is large, and any corpus change invalidates the cache.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -578,6 +595,28 @@ cache invalidation: any corpus edit -&gt; recompute affected prefix (append-only
 <p><strong>Q: How does CAG relate to prefix caching?</strong> A: It is prefix caching with a corpus-sized shared prefix; serving stacks reuse the KV state across requests.</p>
 <p><strong>Q: Freshness strategy?</strong> A: Append-only extensions where possible; scheduled rebuilds for edits; version the cache with the corpus release.</p>
 <p><strong>Q: Can CAG and RAG combine?</strong> A: Yes — preload stable core knowledge in cache, retrieve volatile or huge tail content per query.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="decode-cost-not-prefill-is-the-recurring-bill">Decode cost, not prefill, is the recurring bill</h3>
+<p>CAG discussions emphasise amortised prefill, but every generated token attends over the whole cached corpus. With corpus length \(L\) tokens, question \(q\), and answer \(a\), per-query attention work scales as</p>
+<div class="math-display">\[W_{\text{CAG}} \approx a (L + q) + \text{prefill}(q), \qquad W_{\text{RAG}} \approx a (k c + q) + \text{prefill}(k c)\]</div>
+<p>for \(k\) retrieved chunks of \(c\) tokens. When \(L = 400{,}000\) and \(kc = 4{,}000\), decode attention per token is roughly a hundredfold larger under CAG; KV-cache reads from memory bandwidth, not arithmetic, usually bind first, so tokens-per-second falls accordingly. KV memory sets the other wall: bytes per token \(= \text{layers} \times \text{kv\_heads} \times \text{head\_dim} \times 2 \times b\). A model with 80 layers, 8 KV heads, head dim 128, fp16 storage gives \(80 \times 8 \times 128 \times 2 \times 2 \approx 328\) KB per token; a 400k-token corpus then needs about 131 GB of KV cache — beyond one GPU, forcing fp8 quantisation (about 65 GB), tensor-parallel sharding, or CPU-tiered cache with slower decode. Edit position matters too: changing token position \(x\) in the corpus invalidates cache from \(x\) onward, so an edit at 10% depth costs 90% of a rebuild, while appends cost almost nothing.</p>
+<h3 id="a-second-example-per-client-contract-review">A second example: per-client contract review</h3>
+<p>Hypothetical: a law firm preloads each client's contract set, averaging 180,000 tokens, and lawyers ask about 40 questions per client per week. Prefill amortisation is excellent: one 180k prefill serves 40 questions. The binding constraints are elsewhere. Holding caches for 60 active clients at roughly 59 GB each in fp16 is impossible; fp8 halves that to about 30 GB per client, still forcing an eviction policy where only a handful of client caches stay resident and others reload from CPU RAM or disk, adding tens of seconds on first question after eviction. Sensitivity: if questions per client fall to 4 per week, prefill amortisation weakens and RAG over the same contracts — indexing once, retrieving per question — wins on cost while losing some cross-clause synthesis quality. If contracts are amended mid-matter with edits early in the corpus, cache invalidation repeatedly destroys the amortisation; structuring the preload so volatile documents sit at the end converts most edits into cheap suffix recomputes.</p>
+<h3 id="cag-specific-hazards">CAG-specific hazards</h3>
+<p>Lost-in-the-middle dilution grows with \(L\): visibility is not attention, and facts buried mid-corpus are recalled less reliably than identical facts near the edges, so corpus ordering becomes a quality lever. Citation weakness is structural — without chunk boundaries and IDs woven into the preload, answers cannot point to sources, failing audit needs. Cache sharing across tenants is a confidentiality hazard if prefix-cache reuse crosses trust boundaries; salting or isolation per tenant is required. Model or tokenizer upgrades invalidate every cache simultaneously, creating a rebuild thundering herd. Quantised KV caches trade recall subtly: fp8 or int8 KV can degrade exact-number recall in long corpora, which matters precisely in contract and financial settings. Finally, a stale cache answers with full confidence from superseded text, and nothing in the generation signals the vintage unless version markers are preloaded and cited.</p>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If \(L\) exceeds roughly 50 times the RAG context \(kc\) and decode latency matters, then measure tokens-per-second at full \(L\) before committing to CAG.</li>
+<li>If KV bytes for the corpus exceed about half of available accelerator memory, then quantise KV, shard, or shrink the preload to a stable core plus retrieval.</li>
+<li>If edits land early in the corpus more than rarely, then order volatile material last or choose RAG; invalidation will eat the amortisation.</li>
+<li>If per-tenant corpora multiply caches beyond resident capacity, then design eviction and reload latency explicitly, or share only the common prefix.</li>
+<li>If citations are mandatory, then embed section markers in the preload and verify citation accuracy, or stay with chunk-based retrieval.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://arxiv.org/abs/2412.15605">Don't do RAG: when cache-augmented generation is all you need</a></li>
+<li><a href="https://docs.vllm.ai/en/v0.34.0/features/automatic_prefix_caching/">vLLM automatic prefix caching</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>CAG: corpus prefilled once into KV cache; queries attend over everything.</li>
@@ -588,7 +627,7 @@ cache invalidation: any corpus edit -&gt; recompute affected prefix (append-only
 <li>Hybrid: cached core + retrieved tail.</li>
 </ul></article><nav class='pager'><a href='0373-kag-schema-constrained-knowledge-graph-logical-form-reasoning.html'>&larr; KAG: schema-constrained knowledge graph + logical-form reasoning</a><a class='next' href='0375-mag-and-tag-memory-augmented-and-tool-sql-api-augmented-generation.html'>MAG and TAG: memory-augmented and tool/SQL/API-augmented generation &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#decode-cost-not-prefill-is-the-recurring-bill'>Decode cost, not prefill, is the recurring bill</a><a class='toc-3' href='#a-second-example-per-client-contract-review'>A second example: per-client contract review</a><a class='toc-3' href='#cag-specific-hazards'>CAG-specific hazards</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">

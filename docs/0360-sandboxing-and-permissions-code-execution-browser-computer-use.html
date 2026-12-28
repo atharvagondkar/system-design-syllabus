@@ -4,6 +4,9 @@
 <title>Sandboxing and permissions: code execution, browser/computer use · System Design Syllabus</title>
 <meta name="description" content="System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.">
 <link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'}catch(e){}</script>
 </head><body data-prefix="">
 <header class="topbar">
@@ -531,17 +534,25 @@
 </ul></details></nav>
 <div class="side-foot"><button id="expandAll">Expand all</button><button id="collapseAll">Collapse all</button></div>
 </aside>
-<main><article><h1 id="sandboxing-and-permissions-code-execution-browser-computer-use">Sandboxing and permissions: code execution, browser/computer use</h1>
+<main><div id="progress"></div><nav class="crumbs"><a href="index.html">Home</a> &rsaquo; 17 · Latest AI systems design &rsaquo; <span>Sandboxing and permissions: code execution, browser/computer use</span></nav><div class='page-meta'>17 · Latest AI systems design · 1,690 words · ~8 min read</div><article><h1 id="sandboxing-and-permissions-code-execution-browser-computer-use">Sandboxing and permissions: code execution, browser/computer use</h1>
 <blockquote>17.3 Agent harness, context &amp; memory engineering · Priority P0</blockquote>
 <h2 id="definition">Definition</h2>
 <p><strong>Sandboxing</strong> confines agent-executed code, browsing, and computer use to an isolated environment where mistakes or malice cannot harm production systems, other tenants, or the host: restricted filesystem, network egress controls, resource limits, and disposable state. <strong>Permissions</strong> are the complementary policy layer deciding what the agent may attempt at all — which tools, which data, which actions need human approval. Sandboxing assumes the agent <em>will</em> eventually run something harmful, whether through error, prompt injection, or a compromised tool, and bounds the blast radius.</p>
 <h2 id="diagram">Diagram</h2>
-<pre><code>+--------------------+     +--------------------+     +--------------------+
+<figure class="diagram"><svg viewBox="0 0 860 152" role="img" aria-label="Diagram" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead"/></marker></defs>
+<rect class="dg-node" x="14" y="14" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="38" text-anchor="middle">agent code/browser |     | sandbox +          |     | filesystem/network</text>
+<line class="dg-arrow" x1="430" y1="58" x2="430" y2="92" marker-end="url(#ah)"/>
+<rect class="dg-node" x="14" y="98" width="832" height="40" rx="10"/>
+<text class="dg-text" x="430" y="122" text-anchor="middle">| --&gt; | permissions        | --&gt; |</text>
+</svg>
+<details class="diagram-src"><summary>Text version</summary><pre><code>+--------------------+     +--------------------+     +--------------------+
 | agent code/browser |     | sandbox +          |     | filesystem/network |
 |                    | --&gt; | permissions        | --&gt; |                    |
 +--------------------+     +--------------------+     +--------------------+
          ^                                                     |
-         +---- audit + kill switch ----+</code></pre>
+         +---- audit + kill switch ----+</code></pre></details></figure>
 <h2 id="intuition">Intuition</h2>
 <p>Giving an agent code execution without a sandbox is giving an intern root on production because they seemed trustworthy. The model is persuadable by design — it follows instructions in context, including instructions planted in web pages, documents, and tool outputs. So the security model cannot be "the model will refuse"; it must be "even if the model complies with the attacker's instruction, the environment cannot reach anything valuable". Permissions reduce what can be attempted; sandboxing bounds what an attempt can achieve. You need both.</p>
 <h2 id="how-it-works">How it works</h2>
@@ -580,6 +591,36 @@ blast radius = what sandbox can reach x what credentials it holds (keep both min
 <p><strong>Q: What network policy?</strong> A: Default-deny egress, allowlist per task, block metadata endpoints, proxy and log everything.</p>
 <p><strong>Q: How do approvals and sandboxing interact?</strong> A: Sandbox makes exploration safe; approvals gate irreversible commitments outside the sandbox — sends, payments, deploys, deletions.</p>
 <p><strong>Q: How are secrets handled?</strong> A: Never resident in the sandbox; short-lived, narrowly scoped tokens injected per authorised tool call by the runtime.</p>
+<h2 id="deep-dive-derivations-edge-cases-and-decision-rules">Deep dive — derivations, edge cases and decision rules</h2>
+<h3 id="expected-loss-capacity-packing-and-approval-queues">Expected loss, capacity packing, and approval queues</h3>
+<p>Sandbox design is expected-loss arithmetic. If an agent session has probability \(p\) of attempting a harmful action (error or injection), and the sandbox limits damage to \(D\) when it succeeds, expected loss per session is roughly</p>
+<div class="math-display">\[E[\text{loss}] \approx p \times P(\text{escape or reach}) \times D\]</div>
+<p>with each control acting on a different factor. Permissions reduce \(p\) for whole action classes; isolation reduces the reach term; removing resident credentials reduces \(D\) by orders of magnitude, so credential hygiene dominates exotic isolation. Capacity packing: a 64 GB host with sessions capped at 4 GB fits at most 16 concurrent sessions by memory, but at 700 MB median use, caps waste capacity unless overcommit with pressure-based eviction is accepted. Startup latency amortises similarly: a 300 ms microVM boot is irrelevant in a 60-second analysis session and decisive in a 2-second snippet runner, where pre-warmed pools convert boot cost into idle capacity cost.</p>
+<p>Approval gates form a queue. If gated actions arrive at rate \(\lambda\) per hour and reviewers clear \(\mu\) per hour, utilisation \(\rho = \lambda/\mu\) must stay below 1, and waiting grows sharply as \(\rho\) approaches 1. Gating everything is not safer if the queue teaches reviewers to approve reflexively; measured reviewer catch rate is part of the control.</p>
+<h3 id="second-example-browser-agent-for-travel-research">Second example: browser agent for travel research</h3>
+<p>Hypothetical: a browser agent researches flights and hotels for employees, 800 sessions a day, in isolated browser profiles with egress allowlisted to travel sites and the corporate booking tool. It may search and compare freely, but purchase requires approval, and payment credentials are injected by the booking tool only after approval, never visible to the browser. Suppose injection attempts appear in 0.3% of sessions (about 2.4 a day) via poisoned listings urging the agent to book through an external site or reveal traveller details. Egress policy blocks the external booking domain, the profile holds no personal sessions or saved cards, and traveller details are supplied per task with only the fields needed. Expected successful exfiltrations are near zero structurally, not because the model reliably refuses.</p>
+<p>Sensitivity: widen egress to the open web "for better prices" and the same 2.4 daily attempts gain a reachable destination; even a 10% success rate means roughly 7 successful diversions a month. Tighten approvals so every search over a price threshold needs review, and if that gates 300 actions a day against reviewer capacity of 240, the queue grows unboundedly and travellers bypass the tool. Gate only the purchase step — about 90 approvals a day — and utilisation stays near 0.4 with review quality intact. Control placement determines both safety and adoption.</p>
+<h3 id="edge-cases-isolation-must-survive">Edge cases isolation must survive</h3>
+<ul>
+<li><strong>Tool-path escape:</strong> code execution is sandboxed, but a file-download tool writes outside the workspace; every execution and write path needs the same confinement.</li>
+<li><strong>DNS exfiltration:</strong> egress allowlists checked by hostname can be bypassed via DNS tunnelling or redirects to attacker domains; resolve, pin, and re-check on redirect.</li>
+<li><strong>Resource exhaustion as denial of service:</strong> a session fills disk with logs or spawns processes to the cap, starving neighbours; per-session quotas on all dimensions, enforced by the kernel.</li>
+<li><strong>Screenshot injection:</strong> computer-use agents read pixels containing instructions; treat screen content as untrusted input with the same status as web text.</li>
+<li><strong>Snapshot contamination:</strong> pre-warmed sandbox images containing cached credentials or prior tenant data; build images from clean bases and scrub between sessions.</li>
+</ul>
+<h3 id="decision-rules">Decision rules</h3>
+<ul>
+<li>If code is arbitrary and tenants are mutually untrusted, then use microVM-grade isolation; containers alone leave a shared-kernel escape class.</li>
+<li>If a credential is not needed inside the sandbox, then it must not exist there; inject short-lived scoped tokens per authorised call.</li>
+<li>If egress destinations cannot be enumerated, then proxy and log all egress and treat the session as high-risk with tighter resource and data limits.</li>
+<li>If approval utilisation \(\rho\) exceeds about 0.7 sustained, then narrow gating to irreversible actions or add reviewers; queue pressure destroys review quality.</li>
+<li>If startup latency exceeds 10% of median session duration, then pre-warm pools, but only from scrubbed images with no resident secrets.</li>
+</ul>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><a href="https://firecracker-microvm.github.io/">Firecracker — Secure and fast microVMs</a></li>
+<li><a href="https://gvisor.dev/docs/">gVisor documentation — Application kernel for containers</a></li>
+</ul>
 <h2 id="cheat-sheet">Cheat sheet</h2>
 <ul>
 <li>Assume compliance with injected instructions; bound blast radius structurally.</li>
@@ -590,7 +631,7 @@ blast radius = what sandbox can reach x what credentials it holds (keep both min
 <li>Approvals for irreversible actions; audit everything.</li>
 </ul></article><nav class='pager'><a href='0359-tool-runtime-design-validation-timeouts-retries-result-shaping.html'>&larr; Tool runtime design: validation, timeouts, retries, result shaping</a><a class='next' href='0361-subagents-skills-plugins-and-hooks-in-the-harness.html'>Subagents, skills, plugins and hooks in the harness &rarr;</a></nav>
 <footer>Study notes. Hypothetical numbers are labelled; reported vs practice-style questions are tagged. Not affiliated with any employer.</footer></main>
-<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
+<aside id="toc"><div class="toc-title">On this page</div><a class='toc-2' href='#definition'>Definition</a><a class='toc-2' href='#diagram'>Diagram</a><a class='toc-2' href='#intuition'>Intuition</a><a class='toc-2' href='#how-it-works'>How it works</a><a class='toc-2' href='#worked-example'>Worked example</a><a class='toc-2' href='#comparisons-trade-offs'>Comparisons &amp; trade-offs</a><a class='toc-2' href='#failure-modes-traps'>Failure modes &amp; traps</a><a class='toc-2' href='#interview-follow-ups'>Interview follow-ups</a><a class='toc-2' href='#deep-dive-derivations-edge-cases-and-decision-rules'>Deep dive — derivations, edge cases and decision rules</a><a class='toc-3' href='#expected-loss-capacity-packing-and-approval-queues'>Expected loss, capacity packing, and approval queues</a><a class='toc-3' href='#second-example-browser-agent-for-travel-research'>Second example: browser agent for travel research</a><a class='toc-3' href='#edge-cases-isolation-must-survive'>Edge cases isolation must survive</a><a class='toc-3' href='#decision-rules'>Decision rules</a><a class='toc-3' href='#sources'>Sources</a><a class='toc-2' href='#cheat-sheet'>Cheat sheet</a></aside>
 </div>
 <div id="searchOverlay" hidden><div class="search-box">
 <input id="searchInput" type="text" placeholder="Search every page..." autocomplete="off">
