@@ -7,7 +7,7 @@ order: 0
 
 System design syllabus: distributed systems, data, reliability, AI systems design (MCP/A2A, multi-agent, RAG, evals, serving) and cloud architecture.
 
-**508 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
+**510 pages.** Use the sidebar to browse by section, `Ctrl+K` (or `/`) to search everything, and the theme button for light/dark. Select any text for copy / explain actions.
 
 ## Sections
 
@@ -27,7 +27,7 @@ System design syllabus: distributed systems, data, reliability, AI systems desig
 - **14 · Data engineering for systems** — 14 pages
 - **15 · AI/ML system design** — 24 pages
 - **16 · Case playbooks & pattern recognition** — 20 pages
-- **17 · Latest AI systems design** — 113 pages
+- **17 · Latest AI systems design** — 115 pages
 - **18 · Cloud deployment architecture: AWS · GCP · Azure** — 55 pages
 - **19 · Frontend & client system design (new)** — 2 pages
 
@@ -55,3 +55,11 @@ Creators worth following for interview prep and study, with profile and represen
 
 Creators from these sweeps are in the [creators directory](creators-directory.html).
 <!-- seed10-11-bumped -->
+
+## New — agent harness components (Dec 2026)
+
+- [Policy placement architecture: trusted policy plane, tighten-only repo config, fail-closed enforcement](0508-policy-placement-architecture-trusted-policy-plane-tighten-only-repo-config-fail-closed-en.html)
+- [Sandbox, approval and permission planes: separating boundary, judgement and rules at system scale](0509-sandbox-approval-and-permission-planes-separating-boundary-judgement-and-rules-at-system-s.html)
+
+Creators from this sweep are in the [creators directory](creators-directory.html).
+<!-- harness-components-bumped -->

@@ -9,7 +9,7 @@ LinkedIn creators worth following for interview preparation and study, researche
 
 > Honesty notes: profile links are given only where the exact profile URL appeared in a source; otherwise only the verified post link is shown and no profile URL was guessed from a post slug. `reported` means the author claims a question was asked — that claim is the author's, not independently verified. `curated` is the author's own list/framework; `practice` is a mock or worked example. Company attributions are author claims. Dates are search-index labels from 2026-12-28 unless a publish date was shown. Questions are paraphrased, not copied; nothing here is leaked material, and no creator is affiliated with this site.
 
-**67 creators** in this directory.
+**69 creators** in this directory.
 
 ## Seed authors first
 
@@ -168,3 +168,12 @@ Added 2026-12-29 from the harness-anatomy sweep (seed author Cal ALE) and the AI
   [Representative post: Closing gap between AI controls and governance](https://www.linkedin.com/posts/markesbernard_this-is-a-strong-technical-view-of-the-agentic-activity-7511669922507186176-j2hn) · System Design · study · study; post opened and verified, 35,577 followers shown
 - **ByteMonk** — YouTube system-design/AI architecture explainers (secondary reconstruction tier). Claude's Internal Architecture Revealed: agent loop, tools, hooks, memory compaction, CLAUDE.md, skills, sub-agents — reconstructed after Anthropic source-map exposure; verify vs official docs, do not teach as primary.
   [Representative post: Claude's Internal Architecture Revealed | How AI Agents Actually Work](https://www.youtube.com/watch?v=szaszUEmjfU) · System Design · study · study; explainer channel, sponsored segments present in other videos per descriptions
+
+## Dec 2026 agent-harness-components creators (2 new)
+
+Added 2026-12-29 from the agent-harness-components sweep (seed author Sarveshwaran Rajagopal). Profile URLs are shown only where verified in a source; otherwise only verified post links are given and no profile URL was guessed from a post slug. Follower counts are as shown on opened public pages (crawl 2026-12-28 UTC); post claims and study counts are author-reported unless stated. Questions derived from these sources are practice-style, not claimed as asked anywhere.
+
+- **Hamza Abili** — OS-level sandboxing for coding agents and policy placement. Built an OpenCode sandbox plugin (Bubblewrap/Seatbelt, default-deny network, synthetic HOME, fail-closed) after finding no OS-level shell sandbox; key lesson: policy must live outside the workspace and repo config can only tighten. Boundaries stated honestly (shell only; file-tool guard is policy, not a kernel boundary). 2,971 followers shown on opened page.
+  [Representative post: OpenCode sandbox plugin (2026-12-18)](https://www.linkedin.com/posts/hamzaabili_github-hamza-abiliopencode-sandbox-opencode-activity-7539606075746983937-Fezl) · System Design · study · study; post opened and verified
+- **Kian Boon Teng** — Enterprise governed autonomy for agents: checkpoints, recovery, grading, approval. Event stream plus checkpoints, recovery, outcome rubrics/grader agents and human approval; deployment questions on access, approval, reconstruction, resume, grading and memory vs policy. References Anthropic/LangGraph/NIST in the post as reported.
+  [Representative post: Enterprise governed autonomy (2026-05-16)](https://www.linkedin.com/posts/kian-boon-teng-7aa84933_artificialintelligence-ai-enterpriseai-activity-7461337707206688769-lA8p) · System Design · study · study; post opened and verified
