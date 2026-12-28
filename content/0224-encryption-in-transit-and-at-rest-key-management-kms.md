@@ -68,6 +68,24 @@ Key hierarchy design should separate duties: security teams own KMS policy, appl
 
 **Q4. How does crypto-shredding help erasure?** Deleting a tenant's key renders all their ciphertext, including backups, unrecoverable without hunting every copy.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Nonce budgets and KMS call arithmetic.** AES-GCM fails catastrophically on nonce reuse under one key: two ciphertexts with the same nonce leak the XOR of plaintexts and enable authentication-key recovery. With random 96-bit nonces, collision probability after $n$ messages is about $n^2 / 2^{97}$ by the birthday bound; NIST guidance caps random-nonce use around $2^{32}$ messages per key, where collision risk is roughly $2^{-33}$. Envelope encryption makes this manageable by scoping keys narrowly — a per-tenant or per-dataset DEK encrypting far fewer than $2^{32}$ objects never approaches the bound, while one global key encrypting every field of every row might. The KMS side has its own arithmetic: if every request called the KMS to unwrap a DEK, at $\lambda = 20{,}000$ requests/second you would need 20,000 decrypt calls/second, hitting quotas and adding milliseconds each. Caching unwrapped DEKs in memory for a TTL $\tau$ reduces KMS load to roughly $\frac{\text{distinct DEKs}}{\tau}$:
+
+$$P(\text{nonce collision}) \approx \frac{n^2}{2^{97}}, \qquad \lambda_{\text{KMS}} \approx \frac{D}{\tau}$$
+
+With $D = 5{,}000$ tenant DEKs cached for $\tau = 300$ s, KMS traffic is about 17 calls/second — three orders of magnitude less — at the price that a compromised host holds plaintext DEKs for up to $\tau$, and key revocation takes up to $\tau$ to bite. TLS has a parallel budget: a full TLS 1.3 handshake is one round trip, session resumption zero, so connection pooling and resumption usually matter more to latency than cipher choice.
+
+**Second example (hypothetical).** A hypothetical HR platform serves 900 tenants, each with a per-tenant DEK, encrypting about 40 million documents total. The busiest tenant writes 2 million documents yearly, far below nonce limits even with random nonces. DEK caching at 5-minute TTL across 30 application hosts yields worst-case KMS unwrap traffic around $900 \times 30 / 300 = 90$ calls/second if every host touches every tenant, and far less with tenant-affinity routing. Sensitivity check: doubling tenants to 1,800 doubles KMS calls to about 180/second, still within typical quotas but worth an alert threshold; halving cache TTL to 150 seconds also doubles KMS load while halving the revocation-lag window — the trade is explicit and tunable. If instead one global DEK encrypted all 40 million documents with per-field nonces across, say, 20 fields, $n$ approaches $8 \times 10^8$, nearing $2^{32}$ and forcing a rekey programme; granularity bought safety for free.
+
+**Edge cases beyond the usual list.** Virtual-machine snapshot rollback or forked processes can repeat RNG state and thus nonces, defeating random-nonce assumptions; counter-based nonces with durable state or AES-GCM-SIV mitigate this. KMS key deletion usually has a mandatory waiting period, so crypto-shredding is scheduled, not instant, and the pending-deletion window must appear in erasure SLAs. KMS unavailability becomes application unavailability for cold starts and cache misses, so DEK cache behaviour during a KMS outage is an availability design decision. Certificate transparency logs publish your internal hostnames if you use public CAs for them. Downgrade attacks target protocol negotiation and cipher selection at the edges you forgot — old load balancers, partner integrations, database connections without TLS verification (`sslmode=prefer` silently falling back to plaintext).
+
+**Decision rules.** If a key encrypts high volumes, then scope keys per tenant or dataset and count messages per key, because nonce-collision risk is a function of volume under one key. If KMS latency or quotas bind, then cache DEKs with a TTL chosen from your revocation-lag tolerance, because that TTL *is* your revocation lag. If data must be erasable including backups, then use per-subject or per-tenant keys, because deletion by key destruction is the only tractable path. If a connection cannot verify certificates, then treat it as plaintext in your threat model, because unverified TLS stops only passive listeners.
+
+### Sources
+- [AWS KMS developer guide: envelope encryption](https://docs.aws.amazon.com/kms/latest/developerguide/overview.html)
+- [RFC 8446: Transport Layer Security 1.3](https://www.rfc-editor.org/rfc/rfc8446.html)
+
 ## Cheat sheet
 
 - TLS 1.2+/1.3 in transit, HSTS, automated certs, expiry monitoring.

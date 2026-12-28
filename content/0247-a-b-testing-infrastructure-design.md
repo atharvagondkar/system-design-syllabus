@@ -68,6 +68,24 @@ Hypothetical: testing a new checkout layout, baseline conversion 8%, traffic 100
 
 **Q: User-level or tenant-level randomisation for B2B?** A: Tenant, if the feature is experienced or configured per tenant; user-level assignment contaminates arms within a tenant. The cost is fewer units and cluster-aware analysis.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Where the sample-size formula comes from, and what bends it.** For a binary metric with baseline rate $p$, the difference in proportions between two arms of size $n$ has variance about $2p(1-p)/n$. Requiring the minimum detectable effect $\delta$ to exceed $(z_{\alpha/2} + z_{\beta})$ standard errors gives
+
+$$n \approx \frac{(z_{\alpha/2} + z_{\beta})^2 \cdot 2p(1-p)}{\delta^2}$$
+
+and with $\alpha = 0.05$, power 80%, the constants collapse to the familiar $n \approx 16 p(1-p)/\delta^2$ per arm. Two corrections matter in real infrastructure. First, CUPED-style covariate adjustment multiplies the required $n$ by $(1 - \rho^2)$ where $\rho$ is the correlation between pre-experiment and in-experiment behaviour; $\rho = 0.6$ cuts sample needs by 36%, which is often worth more than a week of extra runtime. Second, cluster randomisation inflates variance by the design effect $1 + (m-1)\,\mathrm{ICC}$, where $m$ is cluster size and ICC the intra-cluster correlation. Randomising tenants with 50 users each and a modest ICC of 0.02 already doubles effective variance, so naive user-level power maths overstates precision by about a factor of two. Ratio metrics (revenue per session) need the delta method rather than treating numerator and denominator as fixed, another place naive pipelines understate uncertainty.
+
+**Second example (hypothetical).** A signup flow converts at $p = 4\%$; product wants to detect a 5% relative lift, $\delta = 0.2$ percentage points. Required sample per arm is $16 \times 0.04 \times 0.96 / 0.002^2 = 153{,}600$. At 30,000 eligible users/day split evenly, that is about 10.2 days — call it two full weeks for weekly seasonality. Sensitivity: halve the MDE to 2.5% relative and $n$ quadruples to roughly 614,000 per arm, over 40 days, which usually kills the experiment's value; the honest options are a bigger MDE, a higher-traffic surface, or variance reduction. With CUPED at $\rho = 0.6$, $n$ falls to about 98,000 per arm and runtime to roughly 6.5 days, still rounded up to a full week. If the same test is randomised by tenant with the design effect above, effective $n$ doubles again and the CUPED gain is consumed entirely — unit choice can matter more than statistics cleverness.
+
+**Edge cases beyond the usual list.** Interference breaks the independence assumption: a treatment that changes marketplace prices or social feeds affects control users, biasing estimates toward zero or beyond. Post-randomisation eligibility filtering (analysing only users who reached a page the treatment itself influences) introduces selection bias that no sample size fixes. Bot and crawler traffic concentrated in one arm mimics an effect. Carryover in crossover-style designs contaminates later periods. Multiple treatment arms compared against one control inflate false positives unless corrected. Long-running tests accumulate population drift as new users differ from the original cohort, so the estimand quietly changes mid-experiment.
+
+**Decision rules.** If required runtime exceeds about four weeks, then renegotiate MDE, surface, or variance reduction before launching, because stale experiments answer questions nobody still asks. If the randomisation unit is a cluster, then power the test with the design effect, because user-count maths will promise precision you do not have. If stakeholders will peek daily, then use sequential boundaries from the start, because fixed-horizon p-values under peeking are invalid. If SRM fires, then stop and debug assignment before interpreting anything, because a broken instrument produces confident nonsense.
+
+### Sources
+- [Kohavi et al.: Online Controlled Experiments at Large Scale](https://exp-platform.com/Documents/2013%20controlledExperimentsAtScale.pdf)
+- [Google Research: Overlapping Experiment Infrastructure](https://research.google/pubs/overlapping-experiment-infrastructure-more-better-faster-experimentation/)
+
 ## Cheat sheet
 - Sticky hash bucketing; layers prevent experiment interference; unit matches contamination structure.
 - Log exposure at encounter, not assignment; guardrails + SRM check on every experiment.

@@ -70,6 +70,24 @@ Access reviews close the governance loop: managers periodically re-certify team 
 
 **Q4. Why centralise policy?** Consistent enforcement, testable rules, decision logs, and one place to audit — scattered checks are where gaps hide.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Combinatorics of role explosion.** RBAC fails arithmetically before it fails conceptually. If permission depends on $d$ independent dimensions with $n_1, n_2, \ldots, n_d$ values — team, region, seniority, product line — encoding them as roles needs up to $\prod_i n_i$ roles, while encoding them as attributes needs $\sum_i n_i$ attribute values plus one policy. With 12 teams, 6 regions, and 4 seniority bands, roles multiply to 288 combinations; attributes sum to 22 values. The same arithmetic governs evaluation cost in relationship models: a check traversing group nesting of depth $h$ with branching factor $b$ touches up to $b^h$ tuples in the worst case, which is why Zanzibar-style systems cache, bound rewrite depth, and materialise large group memberships rather than traversing naively. Policy evaluation latency also belongs in the request budget: if authorisation adds $p$ milliseconds and a request fans out to $k$ checked objects (a list page of 50 documents), naive per-object checks cost $50p$ serially, so list endpoints need either batched checks or permission-filtered queries — and the filtering must happen before pagination, or page sizes and counts leak the existence of hidden items:
+
+$$\text{roles}_{\text{encoded}} = \prod_{i=1}^{d} n_i \qquad \text{vs.} \qquad \text{attributes} = \sum_{i=1}^{d} n_i$$
+
+Freshness has a similar budget: revocation lag equals cache TTL plus token lifetime plus replication delay, and that sum, not any single component, is the number to compare against the requirement.
+
+**Second example (hypothetical).** A hypothetical university system has 60,000 students, 4,000 staff, 900 courses, and rules like "teaching assistants may grade only their section's submissions, never their own coursework, during the marking window." Pure RBAC would need a role per course-section per term: 900 courses averaging 3 sections gives 2,700 roles recreated each term, with assignment churn to match. The layered model keeps 6 coarse roles, attributes for section, term, and marking-window dates, and a relationship check for submission ownership. Sensitivity check: doubling sections per course to 6 doubles RBAC roles to 5,400 and doubles assignment operations, while the attribute model changes one attribute value per assistant. Halving the marking window, conversely, costs the attribute model a date change and costs RBAC a mass role revocation at a fixed hour. Dimensions that change frequently belong in attributes precisely because their churn multiplies under roles.
+
+**Edge cases beyond the usual list.** Cyclic group membership (A in B, B in A) makes naive traversal loop; engines need visited-set or depth bounds. Stale attributes are quieter than stale roles: an HR feed that lags a department transfer keeps ABAC granting the old department's data. Segregation-of-duties violations can arise dynamically — a user who legitimately holds two roles must still not approve their own request — which no static role assignment can express. Break-glass elevation that never expires becomes standing admin. "Who can access X?" reverse queries are easy in RBAC, hard in ABAC, and need index support in ReBAC, so audit requirements should shape the model early. Orphaned tuples after object deletion can resurrect access if IDs are reused.
+
+**Decision rules.** If a rule mentions a specific object, owner, or sharing relationship, then model it as ABAC or ReBAC, because roles cannot name objects. If auditors must enumerate who holds a capability, then keep a role layer, because reverse queries over policies are painful. If revocation must bite in seconds, then bound cache TTL plus token life to seconds and test the sum, because each layer individually "fast" can still compose slowly. If tenant isolation is required, then check tenant before any policy evaluation, because a policy bug must not become a cross-tenant breach.
+
+### Sources
+- [Zanzibar: Google's Consistent, Global Authorization System](https://research.google/pubs/zanzibar-googles-consistent-global-authorization-system/)
+- [NIST Role Based Access Control project](https://csrc.nist.gov/projects/role-based-access-control)
+
 ## Cheat sheet
 
 - RBAC: user→roles→permissions, coarse and auditable.

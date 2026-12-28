@@ -70,6 +70,24 @@ Defence telemetry needs its own pipeline: login attempt logs with outcome, risk 
 
 **Q4. What makes recovery flows safe?** Single-use short-lived hashed tokens, no password invalidation until use, rate limits, and notifications to the account holder.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Guessing budgets.** Auth defence is applied probability. A six-digit MFA code has $10^6$ possibilities; allowing $k$ attempts per code gives success probability $k/10^6$ per code, so $k=5$ yields $5 \times 10^{-6}$ — but if codes regenerate every 30 seconds and attempts are not capped across regenerations, an attacker making $r$ attempts/second accumulates success probability over time $T$ of roughly $1 - e^{-rT/10^6}$. At $r = 100$/second sustained for a day, that exponent is $8.64$, meaning near-certain success; the cap must bind to the account and time window, not to each code instance. Credential stuffing obeys a different equation: expected takeovers equal attempts times password-reuse rate times the fraction without MFA:
+
+$$E[\text{takeovers}] = A \cdot \rho_{\text{reuse}} \cdot (1 - f_{\text{MFA}}) \cdot (1 - f_{\text{screened}})$$
+
+With $A = 10^7$ stuffed pairs, reuse $\rho = 0.005$ for the targeted service, and no other controls, expect about 50,000 valid passwords — the attack succeeds by arithmetic, not cleverness, which is why breached-password screening (raising $f_{\text{screened}}$) and MFA coverage are multiplicative defences while per-IP limits merely reshape $A$'s distribution. Token-bucket design follows the same logic: a bucket refilling at rate $r$ with burst $b$ bounds sustained attempts per identity to $r$, so choosing $r$ is choosing the attacker's guessing budget per day, and it should be set from the equations above rather than copied from a blog post.
+
+**Second example (hypothetical).** A hypothetical airline loyalty programme with 9 million accounts sees 300,000 login attempts/hour baseline. Attackers spray 4 common passwords across accounts from 60,000 residential IPs, 5 attempts per IP per hour: per-IP limits set at 20/hour never trigger, and per-account limits see at most 4 failures. If 0.3% of accounts use one of those passwords, expected compromises are about 27,000 accounts unless common-password bans and breached-corpus screening already forced changes. Global velocity detection — total failures tripling while success rate halves — plus device-fingerprint challenges on the spray pattern cut effective attempts by, say, 90%, reducing expected compromises to about 2,700, and MFA on point-redemption blocks the monetisation step. Sensitivity check: doubling the spray to 8 passwords roughly doubles expected compromises (the password distribution's head is fat), while halving challenge friction so only half the spray is challenged leaves about 13,500 — detection coverage matters more than challenge strength once triggered.
+
+**Edge cases beyond the usual list.** IPv6 gives attackers effectively unlimited source addresses within a /64, so limits must aggregate by prefix and ASN, not single addresses. Carrier-grade NAT and corporate egress concentrate thousands of legitimate users behind one IP, so aggressive per-IP blocking punishes exactly your best customers. Low-and-slow attacks spread attempts over weeks to stay under velocity windows, requiring long-retention attempt analytics. Password-reset email bombing turns your infrastructure into a harassment tool and can bury a genuine reset; cap resets per account and per requester. CAPTCHA challenges exclude some users with disabilities, so accessible alternatives are a correctness requirement, not polish. Hash-cost timing differences between existing and non-existing accounts reintroduce enumeration through response latency.
+
+**Decision rules.** If attempts concentrate on few accounts, then apply per-account progressive delay, because that is brute force. If attempts spread thinly across many accounts, then use global velocity and fingerprint challenges, because per-account limits will never engage. If a password appears in breach corpora, then force reset at next successful login, because reuse arithmetic guarantees eventual stuffing success. If lockout is proposed, then prefer delay plus step-up verification, because hard lockout hands attackers a denial-of-service lever against named victims.
+
+### Sources
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)
+- [NIST SP 800-63B: rate limiting and throttling](https://pages.nist.gov/800-63-3/sp800-63b.html)
+
 ## Cheat sheet
 
 - Limit by account + IP + device + global velocity; graduate friction.

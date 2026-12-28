@@ -68,6 +68,24 @@ Read replicas complicate failover choices: promoting the most current replica ma
 
 **Q4. How do you size pools?** From database capacity divided across instances with headroom, not from per-instance convenience; total connections are a global budget.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Connection storms are arithmetic, not bad luck. If $I$ application instances each hold a pool of $P$ connections, the database faces up to $IP$ connection attempts when the primary moves, and each attempt costs TCP setup, TLS handshake, authentication and backend process or thread creation. If the new primary can complete $r$ authentications per second without saturating CPU, the storm drains in $IP/r$ seconds — during which health checks may fail and trigger another failover, resetting the clock. A proxy collapses $IP$ client connections into $B$ backend connections, so the database sees $B$ setups and the queue forms at the proxy, where queueing is cheap and observable. Pool sizing has a second derivation: by Little's law, connections needed equal query rate times query duration, so a tier running 20,000 queries/s at 5 ms needs only about 100 concurrently busy connections; pools of thousands mostly hold idle connections that become storm fuel. Retry behaviour multiplies load: with retry probability and synchronised timers, offered load during recovery can reach several times normal, so jittered exponential backoff is load shedding in time rather than in count.
+
+$$Storm = I \times P, \qquad T_{drain}=\frac{IP}{r}, \qquad Connections_{busy}=\lambda_{query}\times W_{query}$$
+
+Fencing matters as much as speed: the old primary must be prevented from accepting writes after promotion, by epoch checks, network isolation or storage fencing, or the system gains two primaries and a reconciliation problem worse than the outage.
+
+**Second example (hypothetical).** A fleet of 250 instances with pool 30 presents 7,500 potential connections to a primary that can authenticate 300/s under load, so an unproxied failover needs about 25 s just for connection setup, with CPU spent on handshakes instead of queries. With a proxy holding 400 backend connections, setup is under 2 s and clients see queued latency rather than errors. Sensitivity: if instance count doubles to 500 through autoscaling while pool size stays 30, the unproxied storm doubles to 15,000 and drain time to about 50 s, even though query load may be unchanged — pool size must shrink as fleet size grows to keep $IP$ constant. If query duration halves through an index fix, busy connections halve, and pools can be cut aggressively with no throughput loss.
+
+Edge cases beyond synchronised retries and cold caches: DNS-based redirection where clients cache the old primary's address beyond TTL; prepared statements and session state that break when a proxy reassigns backend connections mid-session; failover during a long-running transaction whose outcome is ambiguous, forcing application-level reconciliation; replica promotion choosing the most current replica, which may be the one serving critical reads, so promotion creates a read outage; and connection limits hit not at the database but at NAT gateways or load balancers counting flows. Also, automated failover tuned for speed can promote on a transient network blip, paying storm costs for a non-event — detection thresholds are part of storm prevention.
+
+Decision rules: if $IP$ exceeds what the database can authenticate within the failover budget, then insert a proxy or shrink pools because the storm, not promotion, will dominate RTO. If query duration is milliseconds, then size pools from Little's law with modest headroom because large pools buy nothing but storm size. If writes are non-idempotent, then require idempotency keys before enabling automatic retry, because unknown commit outcomes will otherwise duplicate effects. If failover is automated, then require fencing and a minimum time between promotions because flapping multiplies storms. If the standby's caches are cold, then warm it or shed read load during promotion, because a cold primary at full load behaves like a smaller database.
+
+### Sources
+- [PostgreSQL Documentation — High Availability, Load Balancing, and Replication](https://www.postgresql.org/docs/current/high-availability.html)
+- [PgBouncer — Configuration](https://www.pgbouncer.org/config.html)
+
 ## Cheat sheet
 
 - Storm size = instances × pool size; budget connections globally.

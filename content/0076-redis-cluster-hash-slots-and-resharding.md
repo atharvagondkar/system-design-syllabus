@@ -87,6 +87,23 @@ Sentinel gives HA for a single-primary dataset that fits one node; Cluster adds 
 
 Add nodes, reshard slots gradually with throttling, monitor per-node latency/memory skew, verify client redirection handling, and keep replicas balanced across AZs.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The fixed slot count is a compromise between balance granularity and gossip cost. With $S = 16{,}384$ slots shared among $N$ primaries, the finest rebalancing step is one slot, so the best achievable balance has residual imbalance of order $N/S$ of total data; at $N = 100$ primaries each holds about 164 slots and moving one slot shifts roughly 0.6% of a node's data, while at $N = 1{,}000$ each holds about 16 slots and a single slot is over 6% of a node, making fine balance impossible. Slot assignment is also the unit of failure detection and failover: a replica promotes for a whole slot range, so data at risk from asynchronous replication is the write volume of those slots during the replication lag window. Key-to-slot mapping via CRC16 is uniform only if key names are varied; the effective load of a slot is the sum of its keys' popularity, so slot count balance does not guarantee load balance under Zipfian access — a slot containing several hot keys stays hot however evenly slots are counted.
+
+$$\text{slots per primary} \approx \frac{16{,}384}{N}, \qquad \text{rebalance granularity} \approx \frac{N}{16{,}384}, \qquad \text{slot load} = \sum_{k \in slot} \lambda_k$$
+
+Hypothetical second example: a cluster of 9 primaries holds 270 GB, about 30 GB and 1,820 slots each, and one primary runs at 85% CPU while peers sit near 45% because several hot keys hash into its slots. Sensitivity analysis shows why generic resharding disappoints: moving 300 slots away cuts its memory by about 5 GB but, if the hot keys remain, CPU barely moves; the correct move is identifying the specific hot slots and migrating those, or replicating the hot keys themselves. Contrast growth-driven resharding: adding 3 primaries means each existing node sheds about a quarter of its slots, roughly 7.5 GB per node, and at a throttled 40 MB/s migration rate that is about three minutes of key transfer per source, during which ASK redirects add a round trip for migrating keys. If values are large, migration time scales with bytes; if keys are tiny and numerous, per-key MIGRATE overhead dominates and batching matters more than bandwidth.
+
+Edge cases concentrate on clients and topology. A client with a stale slot map after failover receives MOVED errors; well-behaved clients refresh and retry, but retry without backoff during a partition turns redirection into a self-inflicted load spike. Hash tags that embed a low-cardinality field, such as a country code, collapse a large fraction of the keyspace into a few slots, silently defeating sharding while slot counts look balanced. Resharding a slot containing a very large value can block migration and spike latency on both source and target. Minority partitions raise the classic trade-off: a primary cut off from the majority may keep accepting writes until it notices, and those writes are lost when the partition heals and the promoted replica wins. Announced-address misconfiguration in containers makes nodes redirect clients to unreachable IPs, an outage that looks like a cluster failure but is pure configuration.
+
+Decision rules: keep primaries in the range where slots per node stay in the hundreds — roughly 10 to 100 primaries for most workloads — and treat hundreds of primaries as a signal to reconsider key design or use a proxy tier. Monitor load skew per node and per slot, not just slot counts; investigate max-to-mean CPU above about 1.5. Throttle resharding so migration traffic stays a small fraction of node bandwidth, reshard during low-traffic windows, and verify client MOVED/ASK handling in staging before any production move. Use hash tags only at entity granularity, and audit the largest tags by memory and ops. Place replicas in different availability zones from primaries, and state explicitly in design docs that failover may lose the last replication-lag window of acknowledged writes; if that is unacceptable, Redis Cluster is the wrong store for that data.
+
+### Sources
+
+- [Redis documentation](https://redis.io/docs/latest/)
+- [Amazon ElastiCache](https://aws.amazon.com/elasticache/)
+
 ## Cheat sheet
 
 - 16,384 slots; slot = CRC16(key) mod 16384; slots are the migration unit.

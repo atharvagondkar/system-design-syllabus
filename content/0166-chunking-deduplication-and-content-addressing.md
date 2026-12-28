@@ -59,6 +59,35 @@ Packing matters at the storage layer: millions of individual chunk objects in ob
 **Q3: How do you pick average chunk size?** Balance dedupe ratio against index size and request count; ~256 KB–1 MB suits backups, larger for VM images, smaller for source code.
 **Q4: Dedupe with end-to-end encryption?** Per-user keys kill cross-user dedupe (privacy win). Convergent encryption restores it but leaks file equality and enables confirmation attacks.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Chunk-size distribution and the dedupe/metadata frontier
+
+Content-defined chunking declares a boundary when a rolling hash over a window of $w$ bytes matches a mask of $b$ bits, so chunk sizes follow a geometric distribution with mean near $2^b$ bytes — but the distribution is wide: about 37% of chunks exceed the mean, and without min/max clamps the tail produces both tiny chunks that waste index entries and huge chunks that dedupe poorly. Clamping to $[2^{b-2}, 2^{b+2}]$ is typical.
+
+$$\text{index bytes} = \frac{eD}{\bar{C}}, \qquad \text{overhead fraction} = \frac{e}{\bar{C}}$$
+
+The index cost derivation is unforgiving: for data $D$ and mean chunk $\bar{C}$, entries number $D/\bar{C}$, and at $e$ bytes per entry the index is $eD/\bar{C}$, i.e. an overhead fraction $e/\bar{C}$. With $e \approx 100$ bytes, 64 KB chunks cost 0.15% overhead in index bytes but $16$ million lookups per terabyte during backup, while 4 MB chunks cost almost nothing in index yet miss dedupe whenever edits are smaller than the chunk. The optimum sits where marginal dedupe saving equals marginal index and request cost, which empirically lands at 256 KB–1 MB for documents and backups, larger for VM images whose internal alignment already repeats at block granularity.
+
+Shift resilience can be quantified: after a 1-byte insertion, CDC boundaries resynchronise once the rolling window contains only post-insertion bytes and a boundary pattern recurs, expected within about one mean chunk. Fixed chunking never resynchronises.
+
+### Second worked example (hypothetical)
+
+Hypothetical: a game studio versions 2 TB of build artifacts weekly, where each build changes about 3% of bytes, mostly in large texture files with small edits scattered inside. Whole-file storage of 52 weekly builds is 104 TB. With CDC at 1 MB mean chunks, the first build stores 2 TB; each subsequent build adds roughly the changed chunks — if edits touch 3% of bytes but invalidate about 5% of chunks, each build adds about 100 GB, so a year totals near $2 + 51 \times 0.1 \approx 7.1$ TB, a 15× saving. Sensitivity to chunk size: at 256 KB mean, changed-chunk fraction falls toward 3.5%, annual total near 5.6 TB, but chunk count quadruples to about 8 million per build manifest set and index lookups during ingest quadruple; at 4 MB mean, invalidation rises toward 9% and the year costs about 11 TB. If the studio instead stored builds as fixed 4 MB blocks, a single inserted byte early in a 10 GB texture archive would invalidate every following block and that week's increment could exceed 500 GB. The chosen design uses 512 KB CDC, packs chunks into 256 MB pack files, and compacts packs whose dead fraction exceeds 50%, accepting rewrite cost only where reclamation is large.
+
+### Edge cases and failure analysis
+
+Hash choice is a security decision: SHA-1 collisions are practical, so content addressing for adversarial inputs needs SHA-256 or BLAKE3, and systems that truncated hashes for index size must handle the birthday bound — $2^{64}$ chunks is unreachable, but a 64-bit truncated hash collides near $2^{32}$ chunks, which large backup systems genuinely approach. Garbage collection races are the classic data-loss path: a chunk uploaded but not yet referenced by a committed manifest looks dead to a mark-and-sweep collector, so grace periods longer than maximum upload duration, or refcounts updated transactionally with manifest commit, are mandatory. Dedupe across tenants leaks existence: instant upload completion reveals that someone else stores the same file, a confirmation attack that per-tenant encryption or dedupe domains mitigate. Manifests are the single point of catastrophic loss — chunks without manifests are noise — so manifests get stronger durability and versioning than chunk data.
+
+### Decision rules
+
+Pick mean chunk size so index overhead stays under about 1% of stored bytes while edits of interest span at least a few chunks. Use CDC whenever insertions or deletions occur inside files; fixed chunking only for naturally aligned block data. Cap delta-chain depth (Git-style, around 50) to bound reconstruction. Set GC grace periods above worst-case upload-plus-commit time. Never dedupe across trust boundaries without pricing the existence leak, and store manifests with replication or versioning beyond chunk durability.
+
+### Sources
+
+- [Git internals: Git objects](https://git-scm.com/book/en/v2/Git-Internals-Git-Objects)
+- [IPFS documentation](https://docs.ipfs.tech/)
+
 ## Cheat sheet
 - Chunk ID = hash of content; identical chunks deduplicate by name.
 - CDC boundary: rolling hash matches mask; avg size ≈ 2^mask_bits.

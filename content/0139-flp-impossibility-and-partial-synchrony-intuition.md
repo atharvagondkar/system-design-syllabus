@@ -76,7 +76,26 @@ FLP also informs how to read vendor claims. A system promising consensus with bo
 
 For interviews, FLP is best deployed as a precision tool: state the model, state what is impossible, then name the assumption your design adds to escape it. That sequence shows theoretical grounding without derailing the practical design discussion into impossibility pessimism.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+FLP's proof is a bivalence argument. A configuration is bivalent if both decision values remain reachable from it, univalent if only one does. The proof shows an initial bivalent configuration exists (otherwise neighbouring initial configurations differing in one process's input would force a decision that a crash of that process makes indistinguishable), and then that from any bivalent configuration, the adversary — controlling message delivery order — can schedule steps to reach another bivalent configuration, postponing decision forever. The engine of the argument is indistinguishability: delaying one message makes a slow process look crashed, and any step the protocol takes to decide can be deferred by delaying the critical message. Formally, in a fully asynchronous model with even one crash fault, no deterministic protocol satisfies agreement, validity, and termination simultaneously.
+
+The impossibility can be stated compactly as the unsatisfiability of all three properties at once in the asynchronous model:
+
+$$\text{Agreement} \;\land\; \text{Validity} \;\land\; \text{Termination} \quad \text{is impossible with } f \ge 1 \text{ crash faults, deterministically.}$$
+
+Partial synchrony restores termination by adding a timing assumption that safety never relies on: there exists a global stabilisation time (GST) after which message delays are bounded by some $\Delta$, possibly unknown. Protocols then guarantee safety at all times and liveness after GST, with progress latency governed by timeout settings relative to $\Delta$. Randomisation is the other escape: coin flips make indefinite bivalence a probability-zero event, at the cost of unbounded worst-case rounds. Failure detectors formalise the same intuition — an eventually perfect detector, accurate after some point, is sufficient for consensus, and real detectors approximate it with timeouts and suspicion levels.
+
+**Second worked example (hypothetical).** A five-node Raft cluster uses randomised election timeouts uniform in $[150, 300]$ ms. When a leader dies, followers' timers expire at scattered times; the probability that two followers start elections within the same $10$ ms window — risking a split vote — is roughly the chance their timeouts land within $10$ ms of each other. For two uniform draws over a $150$ ms range, $P(|X - Y| < 10\text{ ms}) \approx 1 - (140/150)^2 \approx 13\%$, and with four followers the chance some pair collides is higher, yet split votes merely cost one extra timeout period because re-randomisation decorrelates the next round; expected elections to get a leader stay close to $1$. Sensitivity: narrowing the timeout range to $[150, 160]$ ms makes collisions near-certain and the cluster livelocks through repeated split votes — a self-inflicted FLP-like non-termination despite a healthy network. Widening to $[150, 600]$ ms reduces collisions but stretches worst-case failover toward $600$ ms plus replication time. The design variable is thus a probability distribution over recovery latency, chosen against measured message-delay percentiles, not a single "correct" timeout.
+
+Edge cases: clock-based leases that assume bounded drift reintroduce timing into safety, violating the FLP-derived rule that correctness must survive arbitrary delay; fencing tokens restore safety by moving the check to the resource. Asymmetric partitions — A hears B but not vice versa — break naive failure detectors while quorums still protect safety. Protocols proven under partial synchrony can still stall indefinitely if GST never effectively arrives, for example under sustained congestion where delays exceed every timeout; availability budgets should state the assumed delay bound. Deterministic protocols with leader leases for reads trade exactly this safety margin for latency and must bound clock drift explicitly.
+
+Decision rules: audit every place correctness depends on a timeout, lease, or clock bound; each such place needs fencing, quorum intersection, or a written bounded-drift assumption with monitoring. Set election timeouts from measured p99.9 message delay with a randomised spread at least as wide as the base timeout, and alert on term churn (many elections without commits) as the operational signature of liveness failure. When evaluating vendor claims of bounded-latency consensus under arbitrary failures, ask which assumption — partial synchrony, randomisation, or weaker agreement — makes the claim possible; FLP says one of them must be present.
+
+### Sources
+
+- [Raft consensus site and paper](https://raft.github.io/)
+- [Paxos Made Simple (Lamport)](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf)## Cheat sheet
 
 - FLP: async + 1 crash ⇒ no deterministic consensus with guaranteed termination.
 - Safety can hold always; liveness needs partial synchrony/failure detectors/randomness.

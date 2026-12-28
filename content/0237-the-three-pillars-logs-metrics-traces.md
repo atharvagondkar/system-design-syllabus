@@ -61,6 +61,24 @@ Hypothetical: checkout p99 latency jumps from 400 ms to 2.5 s at 14:03. Metric a
 
 **Q: A fourth pillar?** A: Continuous profiling is the usual candidate — sampled stack traces showing where CPU/memory goes in production — complementing traces, which show where wall-clock time goes across services.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Each pillar has a different cost exponent.** Metrics cost scales with series count times samples retained: $C_m \propto S \cdot (R / \Delta)$ for retention $R$ and scrape interval $\Delta$, independent of request volume — doubling traffic costs nothing extra, which is why metrics are the only pillar safe to alert on at fleet scale. Logs scale with event volume: $C_l \propto r \cdot b \cdot R$ for request rate $r$ and bytes per line $b$, so a retry storm multiplies log cost at exactly the moment the system is failing. Traces scale with sampled spans: $C_t \propto r \cdot s \cdot q \cdot R$ for spans per trace $s$ and sampling fraction $q$. Detection latency has a matching derivation. A burn-rate alert over window $W$ with scrape interval $\Delta$ cannot fire faster than roughly $\Delta$ plus evaluation delay, and its statistical noise falls as $1/\sqrt{rW}$; at low request rates, short windows are noise, so alert windows must lengthen as $r$ falls, trading detection speed for false-page rate. Histogram percentile error is bounded by bucket width at that percentile, so buckets must be dense near the SLO threshold and can be sparse elsewhere:
+
+$$\hat{p}_{99} \in [b_k, b_{k+1}] \quad \text{where} \quad F(b_k) \le 0.99 \le F(b_{k+1})$$
+
+meaning a bucket spanning 400 ms to 1 s around a 500 ms SLO makes the alert itself undecidable.
+
+**Hypothetical second example.** Consider a hypothetical video-upload service handling 900 uploads per second across 40 microservices. Metrics: 25,000 series scraped every 15 seconds give about 144 million samples per day, cheap and flat. Logs: 6 lines per upload at 700 bytes is roughly 326 GB per day before replication, dominating the observability bill. Traces: 14 spans per upload at 5% sampling is 630 spans per second, modest. Sensitivity check: if a client bug doubles retries, log volume doubles to about 652 GB per day and trace volume doubles too, while metric cost is unchanged — so during the incident the log pipeline, not the service, may saturate first and drop the error lines needed for diagnosis. Halving the scrape interval to 7.5 seconds doubles metric samples for at most 7.5 seconds faster detection, a poor trade compared with spending the same budget on tail-based trace retention.
+
+**Edge cases beyond the usual list.** Retention mismatch breaks pivots: metrics kept for a year pointing via exemplars to traces kept for three days produce dead links during post-incident review. Counter resets on deploy make naive rate calculations spike unless the query language handles resets. Log pipelines under backpressure typically drop or sample indiscriminately, so the surviving logs during an outage are a biased sample of the least interesting events. Schema drift — one team renaming `error_code` to `err_code` — silently empties dashboards without any error. Clock skew across hosts reorders log lines from different services, making cause appear to follow effect. Finally, exemplars and trace attributes can carry tenant identifiers into metric backends with weaker access control than the log store, creating a privacy leak through the correlation mechanism itself.
+
+**Decision rules.** If a question is asked continuously and must page a human, then answer it with metrics, because their cost is independent of request volume and their noise is predictable. If a question concerns one specific request or customer, then answer it with traces and logs keyed by identifiers, because pre-aggregation has already destroyed that information. If log volume scales with retries, then cap per-request log lines and sample successes before errors, because the pipeline must survive the incident it exists to explain. If an SLO threshold falls inside a wide histogram bucket, then re-bucket around the threshold before trusting the alert, because percentile error is bounded by bucket width. If retention differs across pillars, then align exemplar and trace retention with the incident-review horizon, because correlation links that expire early are decoration.
+
+### Sources
+- [OpenTelemetry documentation: Signals](https://opentelemetry.io/docs/concepts/signals/)
+- [W3C Trace Context Recommendation](https://www.w3.org/TR/trace-context/)
+
 ## Cheat sheet
 - Metrics alert, traces localise, logs explain; correlation IDs (trace_id, exemplars) connect them.
 - Counters/gauges/histograms; never average latency — histogram buckets preserve percentiles.

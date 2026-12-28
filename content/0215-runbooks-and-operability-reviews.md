@@ -68,6 +68,24 @@ Runbook coverage should be measured against pages actually received: every alert
 
 **Q4. When should a runbook become automation?** When it recurs and steps are deterministic; add guardrails, audit logs, and a kill switch, keeping humans for judgement.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Runbooks reduce mean time to recovery by attacking its diagnostic component. Decompose MTTR into detection, diagnosis, mitigation and verification; alerts and automation compress detection, but diagnosis is where variance lives, because it depends on who is on call and what they remember. A runbook converts diagnosis from recall into recognition: ranked likely causes with discriminating checks, each check chosen for information gain per minute. Formally, if causes have prior probabilities $p_i$ and a check costs $t$ minutes, order checks by expected time saved — test the cause that is both likely and cheap to confirm or refute first, which is why good runbooks start with two or three dashboard glances rather than deep dives. Operability reviews apply the same logic before launch: the cost of adding a dashboard, a kill switch or a rollback path is small during development and large during an incident, so the review is an options purchase. Coverage can be quantified: fraction of pages in the last quarter whose alert linked a runbook that was used and worked, and fraction of runbooks exercised in game days within their review period. A runbook nobody has run is a hypothesis; its steps have an unknown error rate, and under incident stress the responder will follow it literally, including its mistakes.
+
+$$MTTR = T_{detect}+T_{diagnose}+T_{mitigate}+T_{verify}, \qquad Coverage=\frac{\text{pages with working runbook}}{\text{total pages}}$$
+
+Automation of a runbook step is justified when the step is frequent, deterministic and reversible; automating a rare, ambiguous step removes the human judgement that was the safety mechanism.
+
+**Second example (hypothetical).** A team receives 40 pages a quarter with median MTTR of 55 minutes, of which diagnosis averages 30. After linking runbooks with ranked causes and exact commands, diagnosis falls to 12 minutes and median MTTR to 37, saving about 12 engineer-hours a quarter plus the user impact of 18 fewer degraded minutes per incident. Sensitivity: if page volume halves because alert tuning improves, runbook maintenance cost per page doubles, and the right move is to keep runbooks only for high-severity alerts while automating or deleting the rest. If a new service launches without operability review and doubles page volume, MTTR gains are swamped — review gates protect the runbook investment by controlling page inflow.
+
+Edge cases beyond stale links and vague steps: runbooks that assume permissions the on-call role does not have, discovered mid-incident; mitigation steps that work but destroy evidence needed for post-incident analysis; escalation paths naming a team that was reorganised away; runbooks for alerts whose underlying system was replaced, still firing from legacy monitors; and game days that rehearse only the happy path, never the branch where the first mitigation fails. A subtle one is runbook-induced tunnel vision: a confident, well-formatted runbook can anchor responders on the listed causes while the real cause is novel, so every runbook needs an explicit exit — if checks do not match, stop and escalate rather than forcing the script.
+
+Decision rules: if an alert pages a human, then it links a runbook or it is demoted to a ticket, because paging without guidance spends sleep for no recovery benefit. If a mitigation is counterintuitive, then the runbook states what not to do and why, because instinct under stress follows the intuitive path. If a runbook step is dangerous or irreversible, then it carries preconditions and a verification step, because speed without checks converts incidents into data loss. If a service cannot show dashboards, rollback and on-call ownership, then operability review blocks launch, because those gaps are cheapest to fix before users depend on it. If the same runbook is used three times for the same cause, then automate the fix or eliminate the cause, because repeated manual recovery is a defect with a procedure attached.
+
+### Sources
+- [Google SRE Workbook — On-Call](https://sre.google/workbook/on-call/)
+- [Google SRE Workbook — Incident Response](https://sre.google/workbook/incident-response/)
+
 ## Cheat sheet
 
 - Alert → runbook → confirm → mitigate → verify → escalate.

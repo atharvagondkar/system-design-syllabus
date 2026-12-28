@@ -84,6 +84,23 @@ Hypothetical: 60 application instances each handle 2,000 requests/sec, and every
 
 **Q: Why not cache everything locally and skip Redis?** A: Memory duplication, incoherence, cold starts, and no shared view; large or per-user datasets and anything needing cross-instance consistency still need the shared tier.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Local caching trades coherence for the elimination of network and serialisation cost, and both sides can be quantified. With $N$ instances each holding a copy with TTL $T$, a value that changes once is stale somewhere for up to $T$ seconds, and the expected number of stale reads after a change is roughly $\lambda T / 2$ if instances expire uniformly, for aggregate read rate $\lambda$ — staleness cost scales with traffic, not just time. Fleet-wide origin load for a hot key falls to about $N/T$ refreshes per second, so doubling instances doubles refresh load while doubling TTL halves it; the design variable is the ratio $N/T$ against origin capacity. Pub/sub invalidation changes the bound from $T$ to message propagation delay, but only for instances that receive the message: with per-instance delivery probability $q$, the expected number of instances left stale until TTL is $N(1-q)$, which is why the TTL backstop is a correctness mechanism, not belt-and-braces. Memory duplication is the third term: the same working set of size $W$ costs $NW$ across the fleet, competing with application heap on every instance.
+
+$$\text{refresh load} \approx \frac{N}{T}, \qquad E[\text{stale reads}] \approx \frac{\lambda T}{2}, \qquad E[\text{instances stale after pub/sub}] = N(1-q)$$
+
+Hypothetical second example: a pricing service runs 120 instances, each reading a tax-rate table 400 times/s, with a 20 s local TTL. Aggregate reads are 48,000/s served from heap; refresh load on Redis is about $120/20 = 6$ reads/s, negligible. Sensitivity: if a tax change must be visible within 2 s for compliance, TTL alone fails regardless of load, and pub/sub invalidation with a 20 s backstop is required; if delivery reliability is 99% per instance, about one instance on average still serves the old rate for up to 20 s, which may or may not be acceptable and must be decided explicitly. Scaling the fleet to 600 instances during a sale raises refresh load to 30/s — still trivial — but if TTL were cut to 1 s to chase freshness, refresh load becomes 600/s and every instance's cache is perpetually near expiry, eroding the hit ratio the local tier exists to provide. Freshness bought purely by shrinking TTL has diminishing returns and rising cost.
+
+Edge cases are dominated by lifecycle and mutation. Rolling deploys create a cohort of cold instances whose misses concentrate on the shared tier; if the whole fleet turns over in minutes, the shared tier sees a refill wave proportional to fleet size. Autoscaling has the same effect during traffic spikes, precisely when headroom is scarcest. Cached mutable objects corrupt silently: one request appending to a cached list changes what every later request in that process sees, with no error anywhere. Negative entries cached locally can hide a newly created entity on some instances while others see it, producing heisenbug reports that depend on load-balancer luck. Clock differences between instances make TTL expiry ragged, which is usually harmless but breaks reasoning that assumes a single expiry instant. Finally, local caches hide shared-tier outages until entries expire, then reveal them all at once as a synchronised miss wave.
+
+Decision rules: cache locally only data whose staleness budget is stated in seconds and whose size fits a bounded heap fraction, typically 5–15% with a hard entry cap. Choose TTL from the staleness budget first, then verify $N/T$ refresh load against shared-tier capacity; if it does not fit, add pub/sub invalidation or refresh-ahead rather than accepting silent staleness. Require immutable values or defensive copies, per-key load coalescing, and metrics on hit ratio, evictions and load latency per instance. Keep per-user, fast-changing or must-agree data out of the local tier entirely. During deploys, stagger instance replacement and consider warming critical keys before shifting traffic, so cold-start refill never coincides with peak load.
+
+### Sources
+
+- [Caffeine cache library](https://github.com/ben-manes/caffeine)
+- [Redis documentation](https://redis.io/docs/latest/)
+
 ## Cheat sheet
 
 - Local = fastest read, weakest coherence; staleness budget is the design knob.

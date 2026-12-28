@@ -87,6 +87,25 @@ Serve stale if available, else propagate a retryable error with backoff; never c
 
 No — first reads still miss. Warming jobs or traffic ramping handle cold start; refresh-ahead only maintains warmth once established.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Refresh-ahead is a bet on future reads, and its economics can be stated precisely. A key read at rate $r$ with TTL $T$ and refresh window $W$ triggers an access-driven refresh with probability $1 - e^{-rW}$, the chance at least one read lands in the window. For $rW \gg 1$ refresh is almost certain and expiry misses vanish; for $rW \ll 1$ most entries expire unrefreshed and refresh-ahead adds nothing over plain TTL. Wasted refreshes occur when a refresh happens but no read follows before the next expiry, with probability roughly $e^{-rT}$ for Poisson reads, so waste is negligible for hot keys and dominant for cold ones, which is why access-driven triggering matters. Read-through changes who executes the load but not the miss mathematics: steady origin load per key remains about $1/T$ with coalescing, while loader concurrency must satisfy Little's law, threads $\ge$ miss rate $\times$ load latency, or the loader pool itself becomes the queue that stampedes wait behind. A bounded loader pool with rejection is thus part of correct read-through design, not an implementation detail.
+
+$$
+P(\text{refresh triggered}) = 1 - e^{-rW}, \qquad P(\text{wasted refresh}) \approx e^{-rT}, \qquad \text{loader threads} \ge \lambda_{miss} \cdot L_{load}
+$$
+
+Hypothetical sensitivity example, distinct from the feature-flag service above: a weather API caches forecasts for $50{,}000$ locations, TTL $T = 600$ s, refresh window $W = 120$ s. The top $1{,}000$ locations are read $r = 2$ times/s each, so $rW = 240$ and refresh is certain, origin load is $1000/600 \approx 1.7$ fetches/s, and users never wait for a forecast fetch. The long tail is read once per hour, $rT \approx 0.17$, so hit ratio is poor and refresh-ahead rarely triggers; caching those locations at all is questionable. Sensitivity: halving TTL to $300$ s for fresher storm data doubles hot-key origin load to about $3.3$/s, still trivial, while widening $W$ to $300$ s barely changes hot-key behaviour but increases wasted refreshes among mid-tier locations read every few minutes. Loader sizing: if a provider outage makes $L_{load}$ jump from $200$ ms to $5$ s while miss rate is $100$/s, required loader concurrency jumps from $20$ to $500$ threads; without a cap and stale-serving fallback, the cache tier exhausts threads and converts a provider outage into a full API outage.
+
+Edge cases: refresh storms synchronise when many keys share TTL and window, for example after a deploy warms the cache; jitter must apply to the refresh trigger as well as expiry. A loader that captures request context, such as user locale or authorisation, poisons the shared entry for other readers; loaders must be pure functions of the key. Refresh-ahead can mask origin failure by perpetually serving stale data if failed refreshes silently extend life; cap total stale age separately from TTL. Read-through caches holding database credentials widen blast radius and connection-pool accounting: every cache node with a loader is another database client. Negative loading, where the loader returns not-found, needs its own short TTL distinct from positive entries.
+
+Decision rules: enable refresh-ahead only for key classes with measured $rW \ge 5$, giving trigger probability above $99\%$, and set $W$ between $10\%$ and $25\%$ of TTL. Cap loader concurrency at a computed bound, $\lambda_{miss} \cdot L_{load,p95}$ times $2$, with stale-serving or fast failure beyond it. Bound total stale age during refresh failures to a stated multiple, such as $3T$, after which errors surface. Jitter TTL and refresh windows by $\pm 15\%$ whenever keys are warmed in bulk. Choose read-through when access is uniform entity-by-ID and one loader can serve all callers; choose cache-aside when loading needs request context or multi-source assembly, and review loader credentials as production database access.
+
+### Sources
+
+- [RFC 5861: HTTP Cache-Control extensions for stale content](https://www.rfc-editor.org/rfc/rfc5861)
+- [Caffeine cache library](https://github.com/ben-manes/caffeine)
+
 ## Cheat sheet
 
 - Read-through: cache owns loading via loader; app just asks.

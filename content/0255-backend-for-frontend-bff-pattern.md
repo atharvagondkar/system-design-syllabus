@@ -56,6 +56,24 @@ Hypothetical: a retail mobile app home screen needs user summary, cart count, re
 
 **Q: When is a BFF overkill?** A: One client type, simple CRUD, small team — a well-designed single API suffices. BFFs pay when client needs genuinely diverge.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Fan-out tail derivation.** A BFF that composes $k$ downstream calls in parallel inherits the maximum of $k$ latency draws, not the average. If each call independently exceeds a deadline $t$ with probability $p$, the probability that at least one exceeds it is:
+
+$$P(\text{slow composition}) = 1-(1-p)^k \approx kp \quad \text{for small } p$$
+
+So a screen composed from 10 services each with a 1% chance of exceeding 300 ms has roughly a 9.6% chance that some fragment is slow, even though every individual service looks healthy at p99. This is the mathematical case for per-fragment deadlines and partial rendering: waiting for all fragments converts each dependency's p99 into the screen's p90. Payload shaping has a parallel calculation. If general APIs return $B$ bytes and the shaped response is $b$, transfer time saved on a link of bandwidth $W$ is $(B-b)/W$, which dominates on slow mobile links but is negligible on datacentre links, telling you where shaping effort pays. Caching interacts too: per-user shaped fragments may be uncacheable at the edge, while shared fragments composed into the same response inherit the shortest TTL, so fragment-level cache keys often beat whole-response caching. Independence is also optimistic: a shared downstream database or a congested zone correlates fragment latencies, so measured composition tails are usually worse than $kp$ predicts, and the formula should be treated as a lower bound when setting deadlines.
+
+**Second example (hypothetical).** A TV app's home screen needs 8 fragments; each downstream call has p50 40 ms and a 2% chance of exceeding the 250 ms fragment deadline. The chance at least one fragment misses the deadline is $1-0.98^8 \approx 14.9\%$, so about one in seven screen loads would wait or degrade. With partial rendering, those loads show seven rows immediately and fill the eighth. Sensitivity check: if fragment count doubles to 16, the miss probability rises to about 27.6%, nearly doubling degraded loads; if each service halves its slow probability to 1%, the 8-fragment miss rate falls to about 7.7%. Adding fragments is therefore a reliability decision, not only a product decision, and each new row should carry a degradation design. If instead the deadline doubles to 500 ms and slow probability falls to 0.5% per fragment, degraded loads drop to roughly 3.9%, at the cost of slower worst-case screens.
+
+**Edge cases beyond the usual list.** A BFF can become an authorisation bypass if it aggregates data from services that each assumed another layer checked per-object permissions; composition must re-check or propagate scoped credentials. Persisted GraphQL queries from old app versions pin resolver behaviour long after fields are deprecated. BFF-level retries multiply downstream load when clients also retry, creating retry amplification across two layers. Image and media URLs shaped for one client's CDN signing scheme break when reused by another client. A/B test assignment done in the BFF but bucketed by device can disagree with assignment in domain services, corrupting experiment analysis. BFF logs capturing full composed payloads concentrate personal data from many services into one high-value store. A BFF that formats currency or dates for display can silently break clients that parse those strings back into values.
+
+**Decision rules.** If $kp$ for a screen exceeds your degraded-load budget, then set fragment deadlines with partial results because the maximum of many draws, not the mean, sets user latency. If one client needs data shaped very differently and releases on its own cadence, then give it a BFF because coupling it to a shared API taxes every other client. If three BFFs compose the same fragments identically, then extract a shared composition service because drift is already costing more than the abstraction. If a rule determines money, eligibility, or permissions, then keep it in the domain service because duplicated BFF logic will diverge. If clients are few and payloads already fit, then skip the BFF because an extra hop without shaping value only adds tail latency. If a fragment is personalised, then cache it separately from shared fragments because mixing them destroys edge cacheability.
+
+### Sources
+- [Microsoft Azure Architecture: Backends for Frontends](https://learn.microsoft.com/en-us/azure/architecture/patterns/backends-for-frontends)
+- [GraphQL: Introduction](https://graphql.org/learn/)
+
 ## Cheat sheet
 - One backend per client type: aggregate, shape, degrade partially, version with the client.
 - Parallel fan-out with deadlines; p99 is the max of downstream draws — design partial results.

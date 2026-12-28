@@ -69,6 +69,29 @@ Experiment selection should follow incident history and architectural change: th
 
 **Q4. What is the deliverable of a game day?** Falsified or confirmed hypotheses plus owned, dated fixes — and rehearsed incident roles, not just technical findings.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A chaos experiment is a statistical claim, and sizing it is a power calculation. To detect that an injected fault moves an error rate from baseline $p_0$ to $p_1$, the observation window needs enough events that sampling noise $\sqrt{p(1-p)/N}$ is smaller than the effect $|p_1-p_0|$. For rare errors this is brutal: distinguishing 0.1% from 0.2% errors needs on the order of tens of thousands of requests in each condition, so a five-minute experiment on a low-traffic service proves little either way. Blast radius has the complementary equation: expected user harm is roughly traffic share exposed times duration times excess error rate, and that product should be budgeted against the error budget before the experiment starts. If an experiment may burn at most, say, 5% of monthly budget in the worst case, that bound determines combinations of exposure and duration. Abort triggers convert the bound from hope to mechanism, but only if the abort signal is faster than the harm: an alert evaluating over ten minutes cannot protect a two-minute experiment.
+
+$$
+N \gtrsim \frac{p(1-p)}{(p_1-p_0)^2}, \qquad
+harm \approx share \times duration \times \Delta e \times \lambda, \qquad
+burn_{exp} \le budget\ allowance
+$$
+
+Steady-state metrics should be user-facing ratios, because internal metrics can look calm while users suffer, or alarming while users are fine. Control versus experimental comparison matters when traffic is non-stationary: running the fault on one AZ while another serves as control separates the fault's effect from the lunch peak arriving mid-experiment. Without that, teams attribute ordinary variation to the fault or, worse, miss real damage hidden by falling traffic.
+
+**Second hypothetical example.** Hypothetical: a search service handles 5,000 requests/s with baseline error rate 0.05%. A game day kills one of four AZs, exposing roughly 25% of traffic to rebalancing for 20 minutes. If the hypothesis fails and errors rise to 1% on the affected share, excess failures are about $0.25 \times 5000 \times 1200 \times 0.0095 \approx 14{,}250$ requests. Against a monthly budget at 99.95% SLO — about $5000 \times 2.6\text{M s} \times 0.0005 \approx 6.5$ million — that is roughly 0.2% of budget, cheap insurance. Sensitivity: if exposure doubles to 50% and duration doubles to 40 minutes, worst-case harm quadruples to about 57,000 failures, still small here, but on a service with one-tenth the traffic the same experiment yields too few events to measure the effect precisely. Halving duration to 10 minutes halves harm but may end before autoscaling and connection draining finish, testing only the transient.
+
+Further edge cases: experiments interacting with real incidents, where the correct move is immediate abort and the team must not debate attribution; fault injection that leaves residue, such as clock skew, filled disks, or revoked credentials not restored; chaos tooling with broader permissions than the team realises, able to affect shared infrastructure; and experiments on stateful systems where killing a node triggers expensive rebalancing that outlasts the experiment window. Organisational edge cases matter too: support teams not briefed will escalate experiment symptoms as incidents, and customers with contractual error credits may need exclusion. A subtler failure is hypothesis gaming — defining steady state so loosely that nothing can falsify it, producing comforting green reports.
+
+Decision rules: if the measurable effect is smaller than sampling noise at your traffic level, then lengthen the window, increase exposure, or choose a louder metric, because an underpowered experiment teaches nothing. If worst-case burn exceeds the agreed budget allowance, then shrink blast radius or duration before running, because learning must be bought within budget. If abort automation is slower than harm accumulation, then add a human kill switch with authority to stop without discussion. If the same hypothesis passes repeatedly, then escalate fault severity or combine faults, because confidence should be spent on harder questions. If findings lack owners and deadlines, then stop running new experiments until fixes land, because documented fragility without repair is theatre.
+
+### Sources
+
+- [Principles of Chaos Engineering](https://principlesofchaos.org/)
+- [AWS Fault Injection Service user guide](https://docs.aws.amazon.com/fis/latest/userguide/what-is.html)
+
 ## Cheat sheet
 
 - Experiment = hypothesis + fault + blast radius + abort + observation.

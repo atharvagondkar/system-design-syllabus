@@ -78,6 +78,27 @@ Producer configuration beyond acks decides behaviour under stress: delivery.time
 
 Rack awareness completes the durability picture: replicas placed across racks or availability zones ensure one facility failure shrinks ISR by at most one for RF=3, keeping min.insync.replicas=2 satisfiable. Without rack awareness, a single rack loss can take two replicas and halt acks=all writes cluster-wide.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The high watermark is the mechanism that makes acks meaningful: $\mathrm{HW} = \min_{i \in \mathrm{ISR}} \mathrm{LEO}_i$, the minimum log-end offset across in-sync replicas, and consumers may only read up to HW. An `acks=all` produce returns once all ISR members have appended, so its latency is set by the slowest ISR follower — leader append time plus the maximum follower fetch-and-append delay — not the average. This is why one lagging follower inflates produce p99 for the whole partition until it falls out of the ISR after `replica.lag.time.max.ms`. Durability and availability under `min.insync.replicas` $= m$ with replication factor $r$ can be stated exactly: acknowledged writes survive any $m - 1$ replica losses, and writes are accepted only while at least $m$ replicas are in sync. If each replica is independently available with probability $p$, write availability is $P(\text{at least } m \text{ of } r \text{ up})$, which trades directly against the loss guarantee. The idempotent producer closes the retry hole: the broker tracks producer ID and per-partition sequence, rejecting duplicates within its window, so a retried batch after a lost ack is appended once:
+
+$$
+\mathrm{HW} = \min_{i \in \mathrm{ISR}} \mathrm{LEO}_i, \qquad
+\text{survives } m-1 \text{ losses}, \qquad
+A_{\text{write}} = \sum_{k=m}^{r} \binom{r}{k} p^k (1-p)^{r-k}
+$$
+
+Second worked example (hypothetical): an orders topic, $r = 3$ across three zones, $m = 2$, `acks=all`, replica availability $p = 0.99$ each. Write availability is $P(k \geq 2) = 3(0.99)^2(0.01) + (0.99)^3 \approx 0.9997$, and acknowledged writes survive one zone loss. Raising $m$ to 3 makes durability survive two losses but availability drops to $(0.99)^3 \approx 0.970$ — nearly 3% of the time writes are rejected, a terrible trade for most systems. Lowering $m$ to 1 keeps `acks=all` latency but acknowledges single-copy writes whenever the ISR shrinks, so the loss window becomes the replication lag at the moment of leader death. Latency sensitivity: intra-zone follower round trips of 1–2 ms give produce p99 around 10–20 ms with batching; stretching replicas across regions with 70 ms round trips pushes `acks=all` latency past 140 ms at p99, which is why cross-region durability is usually asynchronous replication between clusters rather than a stretched ISR. If one follower's disk degrades and its fetch lag grows to 25 seconds against a 30-second `replica.lag.time.max.ms`, it stays in the ISR and every `acks=all` produce waits on it or times out — a slow replica is worse than a dead one until it is expelled.
+
+Edge cases: unclean leader election after total ISR loss restores availability by electing a stale replica, silently discarding acknowledged writes and diverging consumer offsets; the data loss is bounded by how far that replica lagged, which nobody measures during the incident. Producer retries without idempotence duplicate and, with multiple in-flight requests, reorder batches. `delivery.timeout.ms` shorter than a broker failover turns a survivable election into producer errors that applications may drop. Transactions add a further subtlety: aborted transaction markers and `read_committed` consumers mean HW advancement and visibility are not the same thing. Finally, ISR membership is time-based, not offset-based in modern Kafka, so a follower can be in-sync by recency while still missing the last batches — `acks=all` waiting for it is exactly what covers that gap.
+
+Decision rules: default to $r = 3$, $m = 2$, `acks=all`, idempotence on, unclean leader election off; deviate only with a written loss budget. Use `acks=1` or $m = 1$ only for data whose loss is cheaper than write rejection, and say so in the topic's documentation. Alert on ISR shrink events and under-replicated partitions within minutes, because $m = 2$ with ISR already at 2 means the next failure stops writes. Set `replica.lag.time.max.ms` low enough (commonly 10–30 s) that a sick follower leaves the ISR before it destroys produce latency, and set producer `delivery.timeout.ms` comfortably above leader-election time, typically at least 60–120 s for durable topics. Load-test broker kills in staging and verify zero acknowledged loss; durability settings that have never been failure-tested are hypotheses.
+
+### Sources
+
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [Apache Kafka introduction](https://kafka.apache.org/intro)
+
 ## Cheat sheet
 
 - acks=all waits for ISR, not all replicas; pair with min.insync.replicas=2, RF=3.

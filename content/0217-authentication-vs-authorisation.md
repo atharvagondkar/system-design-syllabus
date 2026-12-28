@@ -70,6 +70,24 @@ Authentication strength and authorisation scope should also be reviewed together
 
 **Q4. Why step-up authentication?** Sensitive actions deserve higher assurance than browsing; re-verify with MFA before payout changes, exports, or privilege grants.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Coverage arithmetic.** Authentication strength and authorisation coverage multiply, they do not substitute. Let $a$ be the probability an attacker obtains any valid low-privilege account (self-registration often makes $a \approx 1$), let $c$ be the fraction of object-access paths that enforce a per-object check, and let $N$ be the number of reachable objects. If unprotected paths expose objects uniformly, expected exposed objects are roughly:
+
+$$E[\text{exposed}] \approx a \cdot (1-c) \cdot N$$
+
+The derivation is deliberately brutal: with $N=2{,}000{,}000$ records and an apparently excellent $c=0.999$, about $2{,}000$ records remain reachable, because the missing 0.1% is usually one forgotten export, search, or bulk endpoint rather than a random slice. Coverage must therefore be measured over *paths* (REST, GraphQL fields, batch jobs, signed URLs, websocket subscriptions, admin impersonation), not over lines of policy code. Assurance composes similarly: if a session was authenticated at level $L_1$ (password) and an action needs $L_2$ (hardware-backed MFA), no amount of authorisation correctness repairs the gap, because the principal itself may be the attacker. Conversely step-up cannot fix a missing ownership check; the legitimate-but-curious user passes every factor. This is why the two checks answer different predicates — $\text{authN}: \text{principal} = p$ versus $\text{authZ}: (p, \text{action}, \text{object}, \text{context}) \in \text{allow}$ — and why conflating them in one boolean `isLoggedIn` destroys information the second predicate needs, such as authentication age, factor type, and delegation chain.
+
+**Second example (hypothetical).** A hypothetical invoicing SaaS has 40,000 tenants, 3.2 million invoices, and 140 API routes. An audit finds per-object checks on 139 routes; the missing one is a PDF-export route accepting sequential invoice IDs. Here $1-c = 1/140 \approx 0.007$, yet the exposed set is not 0.7% of invoices — the export route can enumerate all 3.2 million, so $E[\text{exposed}]$ approaches $N$ for a patient attacker at, say, 20 requests/second, i.e. full enumeration in about 44 hours, or under 3 hours at 300 requests/second across distributed IPs. Sensitivity check: halving the rate limit to 10 requests/second only doubles enumeration time to roughly 89 hours; it does not change the outcome class. Doubling check coverage by fixing that single route, by contrast, collapses exposure to near zero. The lesson is that sensitivity to $c$ near 1 is discontinuous when one path is a bulk oracle, while sensitivity to throttling is merely linear — spend on the check, use throttling as detection.
+
+**Edge cases beyond the usual list.** Time-of-check/time-of-use races let a user pass a check, lose membership mid-request, and still complete a long export started earlier; bind authorisation to the data snapshot or re-check at commit. Search indexes leak through counts and snippets even when document fetch is protected, so filters must be pushed into the query, not applied to the result page. Negative authorisation (explicit bans, legal holds) must override group-derived allows, or a removed-but-still-in-a-group user retains access. Confused-deputy flows arise when a background worker runs with service privileges on user-supplied IDs. Finally, error semantics matter: distinguishing 403 from 404 confirms existence, which is itself information for sensitive object types.
+
+**Decision rules.** If an endpoint accepts an object identifier, then enforce ownership or relationship at the data-access layer, because route-level checks are forgotten exactly once. If the action moves money, exports bulk data, or changes credentials, then require step-up authentication *and* a fresh authorisation decision, because session age and cached roles are both stale evidence. If a check cannot be evaluated (policy service down, attribute missing), then deny for writes and sensitive reads, because fail-open converts an outage into a breach. If support or admin impersonation exists, then scope it, time-box it, and log actor-versus-owner separately, because otherwise forensics cannot attribute actions.
+
+### Sources
+- [OWASP Top 10: Broken Access Control](https://owasp.org/Top10/A01_2021-Broken_Access_Control/)
+- [NIST SP 800-63B: Authentication and Lifecycle Management](https://pages.nist.gov/800-63-3/sp800-63b.html)
+
 ## Cheat sheet
 
 - Authenticate who; authorise what, per request, per object, server-side.

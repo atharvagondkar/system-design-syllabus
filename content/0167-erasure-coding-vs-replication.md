@@ -61,6 +61,35 @@ A useful mental model is mean time to data loss: it rises steeply with the numbe
 **Q3: What is the main EC operational risk?** Repair traffic amplification and time-to-repair; mitigate with LRCs, repair prioritisation, and bandwidth headroom.
 **Q4: When would you switch a dataset from replication to EC?** As it cools and becomes immutable: age-based tiering from replicated hot tier to EC cold tier.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Durability as a race between failure and repair
+
+The durability of an RS$(k,m)$ stripe is governed less by $m$ alone than by how quickly lost fragments are rebuilt. Model node failures as Poisson with rate $\lambda$ per node and repair of a lost fragment taking mean time $T_r$. Data loss needs $m+1$ failures within one stripe before repair restores redundancy; roughly, the annual loss probability per stripe scales as $\binom{k+m}{m+1} (\lambda T_r)^{m+1}$-ish terms, which is why halving repair time can beat adding a parity fragment: $T_r$ enters raised to the power $m+1$.
+
+$$P_{\text{loss}} \propto \binom{k+m}{m+1} (\lambda T_r)^{m+1}, \qquad \text{overhead} = \frac{k+m}{k}$$
+
+Replication obeys the same shape with $N-1$ in the exponent but repairs by copying one fragment, so its $T_r$ is smaller for equal bandwidth. This is the quantitative core of the trade-off: EC buys a larger exponent cheaply in capacity, but its repair reads $k$ fragments per lost fragment, inflating $T_r$ under bandwidth contention exactly when many stripes need repair after a node or rack loss.
+
+Placement converts nominal $m$ into effective $m$. If fragments share failure domains, the tolerable number of domain failures is what counts: RS$(10,4)$ spread as 7+7 across two zones tolerates one zone loss only if the surviving 7 fragments still number at least $k=10$ — they do not, so that layout loses data on a single zone failure despite $m=4$.
+
+### Second worked example (hypothetical)
+
+Hypothetical: an analytics platform stores 600 TB of immutable columnar files, read in large scans, written once. Three-way replication needs 1,800 TB raw. RS$(12,4)$ needs $600 \times 16/12 = 800$ TB and tolerates any 4 fragment losses; RS$(6,3)$ needs 900 TB and tolerates 3. At a hypothetical \$15/TB-month fully loaded, RS$(12,4)$ saves about \$15,000/month against replication. Now price repair: losing a node with 40 TB of fragments requires reading $12 \times 40 = 480$ TB for RS$(12,4)$ versus 40 TB for replication. With 20 GB/s of aggregate repair bandwidth reserved, EC repair takes about 6.7 hours; replication about 33 minutes. Sensitivity: if foreground scans leave only 5 GB/s, EC repair stretches to roughly 27 hours, during which a second node failure is plausible across a large fleet and the stripe margin thins to $m=2$ for affected stripes. RS$(6,3)$ halves repair reads to 240 TB while costing 100 TB more capacity — about \$1,500/month to halve the vulnerability window. Many operators pick exactly that middle point, or add local parity, because the durability equation rewards repair speed exponentially.
+
+### Edge cases and failure analysis
+
+Degraded reads are the user-visible failure: with one fragment missing, every read of that stripe fans out to $k$ nodes and reconstructs, so tail latency becomes the $k$-th order statistic of node latencies and a single slow node stalls the stripe; hedged requests and reading data fragments preferentially mitigate this. Small objects break EC economics because minimum fragment sizes and per-fragment metadata dominate; production systems pack small objects into larger blobs before encoding, adding a compaction layer. Partial updates force read-modify-write of parity — updating one data fragment requires recomputing $m$ parities, reading old data and parity first — so mutable workloads either replicate or use log-structured layouts that only ever write full stripes. Correlated failure through shared firmware, power, or a bad deploy invalidates independence assumptions in every durability formula; the defence is domain-aware placement plus scrubbing that detects silent corruption via checksums before it combines with node loss.
+
+### Decision rules
+
+Use EC when objects or packed blobs exceed a few megabytes, are immutable or append-only, and capacity cost dominates. Keep $k$ moderate — 6 to 12 — unless repair bandwidth is provably abundant, because repair reads scale with $k$. Guarantee no failure domain holds more than $m$ fragments of a stripe. Budget repair bandwidth explicitly and alert on time-to-repair, not just fragment counts. Replicate hot, small, or frequently updated data, and tier to EC as data cools and freezes.
+
+### Sources
+
+- [Ceph documentation](https://docs.ceph.com/)
+- [Apache Hadoop documentation](https://hadoop.apache.org/docs/stable/)
+
 ## Cheat sheet
 - EC overhead (k+m)/k; tolerates m losses; any k fragments rebuild.
 - RS(10,4): 1.4× overhead, 4 failures. 3× replication: 3×, 2 failures.

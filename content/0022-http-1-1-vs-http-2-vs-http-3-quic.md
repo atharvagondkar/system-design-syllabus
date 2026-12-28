@@ -96,6 +96,42 @@ A: Per-stream windows stop one stream starving others; connection window bounds 
 
 Operational details differentiate the versions in production. HTTP/2's single connection per origin concentrates TLS and flow-control state, so proxies must handle stream resets, priority churn and flow-control window tuning; badly tuned windows throttle large downloads despite fast links. HTTP/3 shifts CPU cost: QUIC encryption and ACK processing in user space can consume more CPU per byte than kernel TCP with offloads, though hardware and kernel improvements keep narrowing the gap; at CDN scale this is a real fleet-sizing input. Observability also changes — encrypted QUIC headers limit passive network measurement, pushing diagnostics to endpoints and qlog-style tooling. For API design, semantics are unchanged across versions: methods, status codes and caching headers mean the same thing, which is precisely why the transport can evolve underneath. In interviews, the crisp summary is that HTTP/2 multiplexed requests, HTTP/3 multiplexed loss recovery, and the benefits concentrate where networks are lossy and round trips are long.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Round trips, not bytes, set the floor
+
+A useful model for page or API latency separates setup round trips, request round trips, and transfer time. For $n$ objects of total size $S$ over bandwidth $B$ with round-trip time $R$,
+
+$$
+T \approx T_{\text{setup}} + kR + \frac{S}{B}
+$$
+
+where $k$ counts sequential request rounds. HTTP/1.1 attacks neither term well: $k$ is roughly $\lceil n / c \rceil$ for $c$ parallel connections (about six per host in browsers), and every request repeats headers, inflating $S$. If average header size is $h$ and compression is absent, header bytes alone are $n h$; with 2 KiB of cookies and $n = 60$ that is 120 KiB before any payload. HTTP/2 reduces $k$ toward one by multiplexing streams and shrinks $h$ through HPACK's dynamic table, where a repeated header costs an index of a byte or two instead of its full text. The catch is that HTTP/2 streams share one TCP byte stream, so the loss behaviour of the connection, not the stream, sets the tail. With packet loss probability $p$ and $m$ packets in flight, the probability that some loss stalls all streams in that window is $1-(1-p)^m$; at $p = 0.02$ and $m = 50$ this exceeds 63%, so stalls are routine, not exceptional, on such a path.
+
+HTTP/3 moves stream multiplexing into QUIC, where each stream has its own flow control and loss recovery: a lost packet delays only the stream(s) whose data it carried. QUIC also folds the TLS 1.3 handshake into the transport handshake, so setup drops from two round trips (TCP plus TLS) to one, and zero with session resumption tickets. Connection IDs decouple the connection from the IP address, so switching networks keeps streams alive. QUIC's costs move elsewhere: user-space implementations burn more CPU per byte than kernel TCP with offloads, and some middleboxes throttle UDP, forcing fallback.
+
+### Second worked example (hypothetical): sensitivity to RTT and loss
+
+Hypothetical: an API client fetches 24 small resources, each 8 KiB, over a 20 Mbit/s link. Transfer time is $24 \times 8 \times 8 / 20{,}000 \approx 77$ ms regardless of protocol. At $R = 80$ ms, HTTP/1.1 with six connections needs four request rounds after a two-round setup: roughly $2R + 4R + 77 \approx 557$ ms. HTTP/2 needs setup plus about one round: $2R + R + 77 \approx 317$ ms. HTTP/3 with resumption needs about one round total: $R + 77 \approx 157$ ms. Now vary the inputs. Halving $R$ to 40 ms compresses the gaps (HTTP/1.1 about 317 ms, HTTP/3 about 117 ms); on a datacentre path with $R = 1$ ms all three sit near the 77 ms transfer floor and protocol choice barely matters. Adding 2% loss instead hurts HTTP/2 disproportionately, because each loss freezes every stream for at least a retransmission round trip, while HTTP/3 freezes only affected streams and HTTP/1.1's six connections lose only one lane at a time. Sensitivity conclusion: HTTP/3's advantage grows with $R$ and $p$; it is a last-mile optimisation, not a datacentre one.
+
+### Edge cases and failure analysis
+
+Flow-control windows are the silent HTTP/2/3 throttle: a stream window smaller than the bandwidth-delay product caps that stream's throughput at $\text{window}/R$, exactly as with TCP, and default windows (often 64 KiB initially) are far below the BDP of a fast long path, so large downloads crawl until windows auto-tune. Long-lived multiplexed connections also break load-balancer assumptions: one connection pins to one backend, so deploys and autoscaling leave old backends hot and new ones idle unless clients cap connection age or servers send GOAWAY to drain. Prioritisation failures show up as a large low-priority download starving small critical requests sharing the connection. For HTTP/3 specifically, 0-RTT early data is replayable, so non-idempotent requests must not ride it; UDP blocking requires racing or fallback logic; and encrypted transport headers remove passive measurement that network teams may depend on.
+
+### Decision rules
+
+- Serve HTTP/3 at the edge when clients are mobile or intercontinental ($R$ above roughly 50 ms or measurable loss); expect little inside one datacentre.
+- Keep HTTP/2 for internal service traffic, but cap connection lifetime and balance at layer 7 so fleets rebalance during deploys.
+- Tune stream and connection flow-control windows to at least the path BDP for bulk-transfer endpoints; verify with a single-stream download test.
+- Never send non-idempotent requests as 0-RTT early data; restrict early data to safe, replayable requests.
+- Retire domain sharding, spriting and bundling-for-connections once HTTP/2 is on; they now hurt prioritisation and compression.
+- Always keep a TCP fallback path for HTTP/3 and measure fallback rate, since some networks degrade UDP.
+
+### Sources
+
+- [RFC 9114: HTTP/3](https://www.rfc-editor.org/rfc/rfc9114)
+- [RFC 9000: QUIC, A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000)
+
 ## Cheat sheet
 
 - H1.1: 1 req/conn, text headers; H2: multiplexed streams + HPACK over TCP.

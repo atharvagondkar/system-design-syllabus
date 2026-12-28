@@ -58,6 +58,24 @@ Hypothetical: an e-commerce platform decomposes into Catalogue, Pricing, Orders,
 
 **Q: Boundary turns out wrong. Now what?** A: Measure the pain (change coupling, cross-service transactions), then merge or split services incrementally — strangler-style — rather than big-bang redesign. Modular monolith boundaries are cheaper to redraw, hence starting there.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Measuring boundary quality: change coupling and aggregate contention.** Boundaries are hypotheses, and two measurements test them. The first is change coupling: over a quarter, let $F$ be the set of features or fixes, and count how many required changes in more than one context. If a fraction $\phi$ of changes cross a boundary, that boundary is taxing $\phi$ of all work with coordination, contract versioning, and multi-service testing; a healthy boundary keeps $\phi$ low for the pairs it separates, and a rising $\phi$ between two contexts is evidence they should merge or the seam should move. The second measurement is aggregate contention. An aggregate serialises writers to protect its invariants; with write arrival rate $\lambda$ and transaction hold time $h$, utilisation is $\rho = \lambda h$, and queueing delay inflates by roughly $1/(1-\rho)$ as $\rho$ approaches 1:
+
+$$\rho = \lambda h, \qquad \text{delay factor} \approx \frac{1}{1-\rho}$$
+
+An aggregate that is too large (one inventory record per warehouse, one account aggregate for a whole tenant) pushes $\lambda$ up until contention, not CPU, is the throughput ceiling. Boundary design is thus squeezed from both sides: too coarse and contention plus change coupling rise; too fine and cross-aggregate eventual consistency and chatty integration rise. The optimum sits where invariants are just inside and contention is just tolerable.
+
+**Second example (hypothetical).** A ticketing platform models each event's seat inventory as one aggregate. A popular on-sale draws 2,000 reservation attempts per minute against one event, $\lambda \approx 33$/s, with transaction hold time $h = 25$ ms, giving $\rho = 33 \times 0.025 \approx 0.83$ and delay inflation around sixfold — buyers queue behind lock waits while servers idle. Sensitivity: halving hold time to about 12 ms (shorter transaction, less work under lock) drops $\rho$ to roughly 0.4 and delay inflation to under twofold, often cheaper than re-modelling. Splitting inventory by seating section into 10 aggregates divides $\lambda$ per aggregate by ten, $\rho \approx 0.08$, but a purchase spanning sections now needs cross-aggregate coordination. Doubling on-sale demand instead pushes $\rho$ past 1, where the queue grows without bound and timeouts, not fairness, decide who gets seats — the signal to add a waiting-room or pre-allocation design rather than bigger hardware.
+
+**Edge cases beyond the usual list.** Reporting and analytics queries legitimately span contexts; forcing them through service APIs creates chatty, slow joins, so a read model or warehouse fed by events is part of boundary design, not a violation of it. Reference data (countries, currencies, tax tables) tempts shared-kernel sprawl until half the model is shared. Regulatory boundaries — payment card data, health records — can force a context split that domain logic alone would not choose. Anti-corruption layers lose information in translation, and the lost fields surface months later as reconciliation bugs. Temporal coupling hides in batch windows: two contexts that only interact nightly still share a failure mode at 2 a.m. Event ordering across aggregates is not guaranteed, so consumers must tolerate out-of-order facts with version checks.
+
+**Decision rules.** If a large fraction of changes touches two contexts together, then merge them or move the seam, because measured change coupling outranks diagram elegance. If an aggregate's $\rho = \lambda h$ at peak exceeds roughly 0.7, then shrink the aggregate or shorten hold time, because contention delay is about to dominate. If an invariant must hold transactionally, then keep it inside one aggregate even at some contention cost, because eventual consistency cannot enforce it. If integration with a legacy or partner model is unavoidable, then build an anti-corruption layer, because importing foreign concepts contaminates your language permanently.
+
+### Sources
+- [Martin Fowler: Bounded Context](https://martinfowler.com/bliki/BoundedContext.html)
+- [Martin Fowler: DDD Aggregate](https://martinfowler.com/bliki/DDD_Aggregate.html)
+
 ## Cheat sheet
 - Bounded contexts: one model/language per boundary; 'customer' differs by context legitimately.
 - Aggregates = transactional consistency boundary; one transaction, one aggregate; events between.

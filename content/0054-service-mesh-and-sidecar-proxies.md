@@ -87,6 +87,41 @@ Sidecars isolate per pod but cost RAM/CPU per pod; ambient shares node-level pro
 
 A bad global policy or control-plane bug can affect all service communication. Mitigate with staged config rollout, policy testing in CI, and keeping the data plane running on last-known config if the control plane dies.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism and capacity derivation
+
+Mesh overhead compounds along the call graph, so derive it per user request, not per hop. If a request traverses $H$ service hops and each hop passes through two sidecars (source and destination) each adding processing latency $s$ and CPU cost, added latency is about $2Hs$ and added CPU is $2H$ times the per-proxy cost of TLS, policy checks, and telemetry emission. Latency percentiles compound worse than means: if each sidecar adds a p99 spike independently with small probability, the chance that at least one of $2H$ proxies spikes on a given request grows toward $1-(1-p)^{2H}$, so deep call graphs feel mesh tail latency even when median overhead looks trivial. Memory overhead is simpler and often decisive: fleet RAM consumed by sidecars is pod count times per-sidecar resident memory, and because requests (not usage) determine scheduling, an over-provisioned sidecar request strands node capacity even if the proxy idles.
+
+The control plane has its own scaling law. Configuration state — endpoints, clusters, routes, policies — grows with services and instances, and naive full-mesh distribution pushes every service's endpoints to every proxy, making total pushed state grow roughly as the product of proxies and endpoints. Scoping (only send a proxy the upstreams its workload actually calls) converts that product into something closer to the call graph's edge count. Certificate issuance is another rate: with short-lived workload certificates, the control plane signs pod-count certificates per rotation interval, so rotation period and fleet size jointly set signing load and the blast radius of a control-plane outage — proxies keep working on last-known config and unexpired certificates, which means the mesh degrades on a timer set by certificate lifetime.
+
+$$
+\Delta L \approx 2Hs, \qquad M_{\text{fleet}} = P \times m_{\text{sidecar}}, \qquad \sum_{\text{hops}} (\text{attempts} \times T_{\text{attempt}}) \leq T_{\text{deadline}}
+$$
+
+Retry and timeout policy in the mesh obeys a budget equation: the sum over hops of (attempts $\times$ per-attempt timeout) along the critical path must fit inside the caller's deadline, or the mesh will diligently retry work whose answer can no longer be used.
+
+### Second worked example (hypothetical sensitivity analysis)
+
+Hypothetical: 3,000 pods run sidecars requesting 256 MiB each, reserving about 768 GiB fleet-wide; measured resident use is 90 MiB, so roughly 500 GiB is stranded by requests alone — capacity that could run hundreds of application pods. Right-sizing requests to 128 MiB halves the reservation with no behaviour change. Latency sensitivity: with $H = 6$ hops and $s = 0.7$ ms median per sidecar, median added latency is about $2 \times 6 \times 0.7 \approx 8.4$ ms, acceptable inside a 300 ms budget; but if one hop's sidecar is CPU-throttled by a tight limit, its $s$ can jump to 10 ms under load, and that single hop adds 20 ms while dashboards blame the destination service. Ambient mode changes the memory term fundamentally — per-node proxies amortise over all pods on the node — while keeping the per-hop latency term similar, which is why the sidecar-versus-ambient decision is mostly a memory and isolation decision, not a latency one.
+
+### Edge cases and failure analysis
+
+Traffic that bypasses the sidecar breaks every guarantee silently: jobs that start before the proxy is ready, UDP and DNS paths that interception rules miss, and pods using host networking all communicate outside policy. Certificate expiry is the mesh's scheduled outage — if the control plane is down longer than certificate lifetime, mTLS begins failing fleet-wide, so expiry must be alarmed as a countdown, not discovered as errors. Version skew during upgrades means proxies of two generations must interoperate; a policy feature understood by only one generation can blackhole traffic for upgraded pods. Finally, mesh-wide policy is a fleet-wide blast radius: an authorisation policy typo can deny a critical path everywhere at once, which is why policy needs staged rollout by namespace with automatic rollback, exactly like code.
+
+### Decision rules and thresholds
+
+- Adopt when uniformity needs (mTLS coverage, policy, telemetry) across many services outweigh a measured per-hop tax; pilot on one namespace and publish the tax numbers.
+- Budget sidecar requests from measured resident memory plus headroom, and alert on CPU throttling of proxies separately from applications.
+- Scope configuration distribution to actual call-graph edges once fleet size makes full-mesh pushes visible in control-plane CPU.
+- Set retry/timeout policy so worst-case attempts along any path fit the end-to-end deadline; default mesh retries off for non-idempotent routes.
+- Alarm on certificate time-to-expiry and control-plane config staleness as first-class SLOs.
+
+### Sources
+
+- [Istio: What is Istio?](https://istio.io/latest/docs/concepts/what-is-istio/)
+- [SPIFFE: Overview](https://spiffe.io/docs/latest/spiffe-about/overview/)
+
 ## Cheat sheet
 
 - Mesh = sidecar/node proxies + control plane for mTLS, traffic policy, telemetry.

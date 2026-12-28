@@ -80,6 +80,33 @@ Hypothetical: infrastructure metrics for 10,000 hosts, 100 metrics per host, scr
 
 **Q: Metrics vs logs vs traces storage?** A: Metrics are numeric series for alerting/aggregation; high-cardinality detail belongs in logs/traces with different stores and sampling.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism: compression arithmetic and rollup algebra
+
+Gorilla-style encoding exploits two regularities. Timestamps at a fixed scrape interval have constant first differences, so delta-of-delta is zero and encodes in a single control bit; jitter of a few seconds costs a handful of bits instead. Float values are XORed with the previous value: slowly changing gauges share exponent and high mantissa bits, so the XOR has long leading/trailing zero runs and only the meaningful middle bits are stored, often 10–20 bits per point. Rollups are only sound for aggregates forming a commutative monoid: sum, count, min and max combine associatively, so hourly rollups built from minute rollups equal rollups built from raw points. Averages do not combine without counts, and percentiles do not combine at all — hence histograms with fixed buckets, where bucket counts add exactly and quantile error is bounded by bucket width. Storage scales as $\text{series}\times\text{points/sec}\times\text{retention}\times\text{bytes/point}$, and every factor is a design lever.
+
+$$
+\bar{x}=\frac{\sum x_i}{n}\ \text{(store }\textstyle\sum x_i, n\text{)},\qquad S \approx C \cdot \frac{T}{\Delta}\cdot b,\quad b\approx 1\text{–}2\ \text{bytes/point}
+$$
+
+### Second worked example (hypothetical): smart-meter sensitivity
+
+Hypothetical: 5 million smart meters report power draw every minute — 5 million series if meter ID is a tag, about $83{,}000$ points/sec. Raw retention of 90 days is $5\text{M}\times1{,}440\times90 \approx 648$ billion points; at 1.5 bytes/point that is roughly 970 GB compressed, feasible but the 5-million-series index is the real burden, and per-meter queries are rare (billing disputes). A tiered design keeps raw 14 days ($\approx 150$ GB), 15-minute rollups (sum/count/min/max) for 13 months, and hourly rollups for 5 years: rollup volume per series falls from 1,440 to 96 to 24 points/day, so the 13-month tier is about $5\text{M}\times96\times395\times1.5\text{B}\approx 284$ GB. Sensitivity: if meters move to 10-second reporting for grid balancing, ingest jumps $6\times$ to $500{,}000$ points/sec and raw 14 days alone approaches 900 GB, while the rollup tiers barely change — the correct response is shortening raw retention to 48 hours, not shrinking rollups, because billing and capacity questions never need 10-second data older than days. Conversely, tagging by tariff-plan-plus-region instead of meter ID for grid dashboards collapses series from 5 million to a few hundred, at the cost of losing per-meter drill-down in the metrics store (kept in the billing system instead).
+
+### Edge cases and failure analysis
+
+Late and out-of-order points arriving after a rollup window closes force either recomputation of that bucket or permanently wrong aggregates; define a lateness grace (for example 10 minutes) and route later data to a correction path. Counter resets and wrapping (32-bit counters overflow at 4.29 billion) corrupt naive rate calculations unless reset-aware functions are used. Cardinality spikes are often accidental: a deploy that adds `pod_name` or a version string with a build hash as a label can multiply series overnight and OOM the ingester before dashboards notice. Downsampling destroys spike visibility — a 30-second saturation event averaged into a 5-minute bucket may vanish — so alerting must run on raw or max-preserving rollups, not averages. Clock skew across sources makes cross-series alignment (ratio of two metrics) quietly wrong even when each series looks fine.
+
+### Decision rules and thresholds
+
+Budget cardinality explicitly: if projected series exceed roughly 1–10 million per node (engine-dependent), remove tags before adding hardware. Keep raw retention only as long as debugging/alerting needs — days, not months — and let rollups carry history; if raw storage exceeds about half the total, tiers are misbalanced. Store sum+count+min+max in every rollup and fixed-bucket histograms wherever p95/p99 will be asked later; never store bare averages or precomputed percentiles. Alert on raw or max rollups, dashboard on averages. Enforce a label allowlist in CI/review so new high-cardinality tags cannot ship silently.
+
+### Sources
+
+- [Prometheus documentation](https://prometheus.io/docs/introduction/overview/)
+- [InfluxDB documentation](https://docs.influxdata.com/influxdb/)
+
 ## Cheat sheet
 
 - Append-heavy, time-partitioned, columnar; ~1–2 bytes/point compressed.

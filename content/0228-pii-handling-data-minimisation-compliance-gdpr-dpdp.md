@@ -69,6 +69,24 @@ Privacy engineering metrics make the programme manageable: percentage of data st
 
 **Q4. Why tokenise analytics data?** Analysis proceeds on pseudonymous data while direct identifiers stay in a controlled vault, shrinking breach and access scope.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Exposure integrals and re-identification.** Privacy risk accumulates like interest: roughly proportional to records held, fields per record, sensitivity weight, and retention time. A useful mental model is exposure $E \approx \sum_{\text{fields}} N \cdot s_f \cdot T_f$, where $N$ is people affected, $s_f$ a sensitivity weight, and $T_f$ retention. Minimisation attacks every term — fewer fields, coarser values (lower $s_f$), shorter $T_f$ — and because the terms multiply, halving retention and dropping half the fields quarters exposure, while encryption alone changes none of them if keys and access remain broad. Re-identification risk is combinatorial: quasi-identifiers such as postcode, birth date, and gender partition a population into equivalence classes; $k$-anonymity requires each class to hold at least $k$ people, so re-identification probability for a targeted record is at most $1/k$:
+
+$$E \approx \sum_f N \cdot s_f \cdot T_f, \qquad P(\text{re-identify}) \le \frac{1}{k}$$
+
+With $k = 5$, an attacker matching quasi-identifiers still faces at least 5 candidates; but uniqueness grows fast as fields are added, since each additional attribute subdivides classes, which is why "anonymised" datasets with many columns routinely fail. Erasure completeness has its own product form: if data lives in $m$ systems each with deletion reliability $q$, the probability every copy is gone is $q^m$ — at $q = 0.99$ and $m = 20$ systems, only about 82% — so inventories and automated propagation, not effort, determine compliance.
+
+**Second example (hypothetical).** A hypothetical travel app holds 4 million users, storing precise location history indefinitely, passport numbers for bookings, and support attachments. An audit proposes: precise location deleted after 30 days (city-level kept 13 months), passport numbers tokenised with access only at booking time, attachments auto-deleted after 90 days. Location exposure falls by the retention ratio: from, say, 5 years average accumulation to 30 days is a 60-fold reduction in $T_f$ for the most sensitive field. Erasure requests currently touch 14 systems manually at maybe 95% reliability each, giving $0.95^{14} \approx 49\%$ complete erasure — a coin flip — versus an automated pipeline at 99.5% per system giving about 93%, with the remainder caught by verification scans. Sensitivity check: doubling user count to 8 million doubles $N$ and thus breach exposure linearly, but halving retention again quarters nothing — it halves — while removing passport storage entirely (collecting at booking, discarding after) eliminates that field's term completely. Field elimination beats retention tuning because it zeroes a product term.
+
+**Edge cases beyond the usual list.** Inferred data — churn scores, health inferences, embeddings that memorise training text — can be personal data even though the user never supplied it, and erasure must reach feature stores and model artefacts. Legal holds and tax-retention duties conflict with erasure requests, requiring documented restriction rather than deletion, with access narrowed meanwhile. Pseudonymised data remains personal data under GDPR if re-identification is reasonably possible; only robust anonymisation exits scope, a higher bar than most teams assume. Children's data and deceased persons' data follow divergent rules across jurisdictions, complicating a single global pipeline. Screenshots, tickets, and chat transcripts copy PII outside every inventory. Consent withdrawal must propagate to processors and downstream recipients, not just flip a flag in the primary database.
+
+**Decision rules.** If a field has no named purpose and owner, then do not collect it, because unowned fields never get deleted. If analytics needs behaviour but not identity, then tokenise identifiers into a separate vault, because breach impact follows joinability. If erasure must reach backups, then encrypt per user or per tenant and crypto-shred, because row-hunting in snapshots does not scale. If a new purpose touches existing data, then require a fresh lawful-basis and impact assessment before building, because purpose creep is where compliance and trust fail together.
+
+### Sources
+- [GDPR Article 5: principles relating to processing of personal data](https://gdpr-info.eu/art-5-gdpr/)
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework)
+
 ## Cheat sheet
 
 - Inventory first: what PII, where, purpose, retention, processors.

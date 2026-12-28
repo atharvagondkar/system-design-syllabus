@@ -78,6 +78,33 @@ Hypothetical: a support-knowledge RAG system, 2 million chunks, 768-dim embeddin
 
 **Q: Dedicated vector DB or pgvector?** A: pgvector when corpus is modest and transactional co-location helps; dedicated/sharded systems when scale, latency, or filter complexity outgrow the relational node.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism: distance concentration and graph navigability
+
+In high dimensions, pairwise distances concentrate: for random unit vectors in $d$ dimensions, cosine similarities cluster near 0 with standard deviation about $1/\sqrt{d}$, so at $d=768$ almost all pairs score within $\pm 0.07$ of zero and the nearest neighbour is only marginally closer than the median — exact indexes based on spatial partitioning (k-d trees) degenerate toward linear scan. HNSW sidesteps this by making search a greedy walk on a proximity graph: each node links to $M$ neighbours chosen with a diversity heuristic (prefer neighbours in different directions over the $M$ closest), which keeps the graph navigable so greedy descent reaches the query's region in roughly $O(\log N)$ hops. Layer assignment is exponential, $P(\text{level}\ge \ell)=e^{-\ell/m_L}$, giving sparse upper layers that act as express lanes. IVF instead quantises the space: with `nlist` cells, probing `nprobe` of them scans a fraction $\text{nprobe}/\text{nlist}$ of the corpus, so recall is governed by how often true neighbours fall outside probed cells — a boundary effect that worsens as cells shrink.
+
+$$
+\sigma_{\cos}\approx \frac{1}{\sqrt{d}},\qquad P(\text{level}\ge\ell)=e^{-\ell/m_L},\qquad \text{IVF scanned fraction}\approx\frac{\text{nprobe}}{\text{nlist}}
+$$
+
+### Second worked example (hypothetical): image deduplication sensitivity
+
+Hypothetical: a photo platform deduplicates 300 million images embedded at 512 dimensions, checking each upload (2,000/sec) against the corpus for near-duplicates at cosine $\ge 0.97$. Raw vectors are $300\text{M}\times512\times4\text{B}=614$ GB — too much RAM for float32 HNSW once graph links ($M=16$, roughly 128+ bytes/vector) add $\approx 40$ GB. Scalar quantisation to int8 cuts vectors to 154 GB with typically small recall loss at this threshold, and product quantisation to 64 bytes/vector reaches 19 GB but risks blurring the sharp 0.97 boundary, where a $\pm0.01$ score error flips accept/reject decisions. Sensitivity to threshold matters more than index choice: at 0.97 the true duplicate rate might be 0.1% of uploads, but loosening to 0.92 could match 3% (same scene, different shot), overwhelming human review. The design therefore uses ANN only for candidate generation — retrieve top 20 by quantised index, then rescore those 20 against exact float vectors fetched from SSD/object storage — so quantisation error affects recall of candidates, not the final threshold decision. Raising `efSearch` from 64 to 256 roughly quadruples distance computations per query; at 2,000 queries/sec that is the difference between about 2 and 8 CPU cores devoted to traversal, worth paying only if measured recall@20 at 64 falls below target.
+
+### Edge cases and failure analysis
+
+Deleted vectors linger as tombstones in HNSW graphs; heavy churn (say 10% daily replacement) degrades navigability as paths route through dead nodes, until a rebuild restores recall — monitor recall on a probe set, not just latency. Distribution shift is subtler: if a new embedding model version embeds queries slightly differently, similarities compress and thresholds calibrated on the old model silently misfire. Filtered search with a selective predicate (one tenant = 0.01% of vectors) can return empty results under post-filtering even with `efSearch` in the hundreds, because the graph walk never enters the tenant's region. Adversarial or degenerate inputs — all-zero vectors, duplicated vectors — create hubs that dominate neighbour lists and distort traversal. Finally, recall measured on random queries overstates recall on hard queries near cluster boundaries, exactly where duplicates and RAG edge cases live.
+
+### Decision rules and thresholds
+
+Below roughly 100k–1M vectors, brute-force exact search (especially GPU/BLAS batched) is simpler and often fast enough; adopt ANN when exact scan latency or cost measurably breaks budget. Target recall@k of 0.95–0.99 for RAG, but near 0.999 candidate recall for dedup/compliance where a miss is a policy failure. Use $M=16$–$32$ and tune `efSearch` upward until recall plateaus on sampled exact ground truth; if doubling `efSearch` gains under 0.001 recall, stop. Choose IVF-PQ when corpus memory exceeds available RAM by $4\times$ or more; choose HNSW when p95 latency under ~50 ms and frequent inserts dominate. Always rescore with exact vectors when a hard similarity threshold decides an outcome.
+
+### Sources
+
+- [HNSW paper (Malkov & Yashunin)](https://arxiv.org/abs/1603.09320)
+- [FAISS](https://github.com/facebookresearch/faiss)
+
 ## Cheat sheet
 
 - ANN trades recall for speed; measure recall@k, tune efSearch/nprobe.

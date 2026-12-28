@@ -79,6 +79,27 @@ Hypothetical: a reporting query aggregates 50 million orders over 3 minutes whil
 
 **Q: MVCC vs locking — when prefer locking?** A: When invariants span rows and must be enforced by serialising access (or use SSI); MVCC alone gives snapshot reads, not serializability.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Visibility is a predicate over transaction IDs. Let a version $v$ have creator $x_{\min}(v)$ and deleter/updater $x_{\max}(v)$, and let reader $R$ have snapshot consisting of a horizon $H_R$ (the next transaction ID at snapshot time) and a set $A_R$ of transactions active at that moment. Version $v$ is visible to $R$ iff $x_{\min}(v)$ committed, $x_{\min}(v) < H_R$, $x_{\min}(v) \notin A_R$, and either $x_{\max}(v)$ is unset/aborted or $x_{\max}(v)$ committed after the snapshot (or is in $A_R$). Every MVCC read is this predicate evaluated along a version chain, which is why commit-status lookups and hint bits exist: without caching "transaction $x$ committed" in the tuple header, each visibility check would consult the commit log. The garbage-collection horizon is the minimum over active snapshots, $H_{\min}=\min_R H_R$; any version superseded by a transaction older than $H_{\min}$ and invisible to all active snapshots is reclaimable, and nothing newer is. Bloat growth is therefore an integral: dead versions accumulate at the update rate $u$ (versions/sec) for as long as the oldest snapshot pins them, giving pinned dead versions $\approx u \times \text{age of oldest snapshot}$.
+
+$$
+\text{visible}_R(v) \iff x_{\min}(v)\ \text{committed before snapshot}_R \ \wedge\ x_{\max}(v)\ \text{not committed before snapshot}_R, \qquad \text{pinned} \approx u \cdot t_{\text{oldest}}
+$$
+
+Update mechanics set the constant factor. A Postgres non-HOT update writes a new heap tuple plus new entries in every index, so a table with $k$ indexes pays roughly $k+1$ insertions per update; a HOT update (indexed columns unchanged, space on the same page) pays one heap tuple and no index work, which is why fill factor below 100 on update-heavy tables is a performance feature, not wasted space. InnoDB instead updates in place and writes the before-image to undo, so its version chain lives in undo segments and read cost grows with chain length for old snapshots.
+
+**Second worked example (hypothetical).** Imagine a hypothetical feature-flag and pricing service: a `prices` table of 2 million SKUs receives 5,000 price updates/sec during a sale event, while a pricing-audit transaction runs a 10-minute consistency scan. Pinned dead versions $\approx 5{,}000 \times 600 = 3$ million superseded tuples that vacuum cannot reclaim until the audit ends — 1.5$\times$ the live table size in dead weight, and index scans must skip dead entries pointing at them. If each tuple is $\approx 120$ bytes, that is $\approx 360$ MB of bloat from one audit run; harmless once, but if audits run back-to-back continuously, the horizon never advances and bloat becomes steady-state, roughly doubling table size and halving effective cache. Sensitivity: shortening the audit to 60 seconds by scanning a replica instead cuts pinned versions to 300,000 ($\approx 36$ MB), a 10$\times$ improvement from moving the reader, not from tuning vacuum. Conversely, if update rate rises to 50,000/sec, even a 60-second snapshot pins 3 million versions — at that point the design answer is partitioning hot SKUs, batching price updates, or accepting replica lag for audits. The arithmetic $u \cdot t_{\text{oldest}}$ tells you which lever matters before you touch any knob.
+
+Edge cases: idle-in-transaction sessions are the classic horizon pinners — a connection that ran one `SELECT` and sat idle holds a snapshot indefinitely, and prepared transactions pin the horizon even with no session attached. Replication slots and hot-standby feedback trade primary bloat against replica query cancellations. Transaction-ID wraparound is the extreme form of horizon failure: with 32-bit IDs and aggressive update rates, vacuum must freeze old tuples before IDs wrap, and anti-wraparound vacuum ignores throttling, causing I/O storms. Snapshot-too-old settings can deliberately error long queries to protect the horizon. Finally, MVCC does not make reads free: a snapshot far behind the present follows long version chains (InnoDB) or skips many dead tuples (Postgres), so "readers never block" is true while "old readers are fast" is not.
+
+Decision rules: monitor oldest-snapshot age and dead-tuple ratio per table; alert when $u \cdot t_{\text{oldest}}$ projects bloat beyond roughly 20–30% of live size. Set statement and idle-in-transaction timeouts on OLTP paths (seconds to a few minutes) so horizons cannot pin silently. Run long analytics on replicas or snapshots/exports, not the primary. Tune autovacuum per hot table (lower scale factor) rather than globally, and keep fill factor around 70–90 where HOT updates matter. Treat wraparound headroom (`age(datfrozenxid)`) as an availability metric with alerts well before forced vacuum, not as trivia.
+
+### Sources
+
+- [PostgreSQL MVCC introduction](https://www.postgresql.org/docs/current/mvcc-intro.html)
+- [PostgreSQL routine vacuuming](https://www.postgresql.org/docs/current/routine-vacuuming.html)
+
 ## Cheat sheet
 
 - Versions + snapshots: readers see as-of state, writers create new versions.

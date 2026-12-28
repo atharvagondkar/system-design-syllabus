@@ -73,6 +73,27 @@ Hypothetical: a Cassandra-like cluster, 10 TB per node, replication factor 3. A 
 
 Repair operations deserve the same engineering as backups: scheduled, monitored, alerted when overdue, and tested by deliberately diverging a replica and verifying convergence. Modern Cassandra incremental repair and sub-range repair exist because naive full repair at petabyte scale never finishes. Track repair duration, bytes streamed, and time since last successful repair per node as SLOs. An unrepaired cluster is quietly accumulating divergence that converts the next failure from an availability event into a data-loss event, and the conversion is invisible until it happens.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A Merkle tree trades comparison bandwidth against false-positive streaming, and the leaf bucket size is where that trade is set. Suppose a token range holds $K$ keys grouped into buckets of $b$ keys, giving $L = K/b$ leaves and tree depth $d = \lceil \log_2 L \rceil$. If $m$ keys diverge and are scattered uniformly, the expected number of dirty buckets is $L\left(1 - e^{-mb/K}\right)$, which is roughly $m$ when $mb \ll K$ but saturates at $L$ once divergence is dense. Comparison traffic is proportional to dirty buckets times depth, while streamed data is proportional to dirty buckets times $b$, because a bucket whose hash differs is reconciled as a unit even if only one key inside it changed. Total repair cost therefore has two opposing terms:
+
+$$
+C(b) \;\approx\; \underbrace{m \log_2\!\left(\frac{K}{b}\right) \cdot h}_{\text{hash exchange}} \;+\; \underbrace{m\, b \cdot s}_{\text{streamed bytes}}
+$$
+
+where $h$ is hash size and $s$ is average row size. Differentiating shows the optimum sits where marginal hash savings equal marginal streaming waste; in practice streaming dominates because $s \gg h$, which pushes toward small buckets, until tree-building disk I/O — reading every SSTable to hash it — becomes the binding cost instead. Read repair has a complementary derivation: if a key is read at rate $\lambda$ and each quorum read touches the stale replica with probability $q$, the expected time to heal that key is $1/(\lambda q)$, which diverges as $\lambda \to 0$. That single formula is the whole case for scheduled anti-entropy: healing time for cold keys is unbounded under read repair alone.
+
+Second worked example (hypothetical): a range holds $K = 200$ million keys, average row 800 bytes, and 5,000 keys diverged during a network partition. With $b = 1{,}024$, there are about 195,000 leaves, depth 18, and roughly 5,000 dirty buckets, so hash exchange is near $5{,}000 \times 18 \times 32$ bytes $\approx 2.9$ MB — trivial. But streaming ships whole buckets: $5{,}000 \times 1{,}024 \times 800 \approx 4.1$ GB to move 4 MB of genuinely divergent data, a thousand-fold amplification. Shrinking $b$ to 16 cuts streaming to about 64 MB while hash traffic rises only to roughly $5{,}000 \times 24 \times 32 \approx 3.8$ MB. Sensitivity flips when divergence is clustered rather than scattered: if the 5,000 keys sit in 50 adjacent buckets, large buckets stream almost no waste and small buckets merely add tree-build cost. So bucket size should be tuned to expected divergence geometry — scattered missed writes favour fine leaves; a node that was down for hours, missing a contiguous time slice of every range, does not.
+
+Edge cases are where repair quietly fails. Writes landing during repair mean the two trees are snapshots of different instants, so a root mismatch may reflect in-flight mutations rather than true divergence; incremental repair and repaired-at marking exist to bound this. A tombstone that has been purged on one replica but not another makes hashes differ forever until grace-period rules resolve it, and repairing after `gc_grace_seconds` has elapsed on the purged side resurrects deleted rows. Hash collisions are negligible with 128-bit-plus hashes, but truncated hashes for bandwidth reintroduce a real, if small, false-convergence probability. Finally, comparing trees built over different schema or compaction states produces permanent mismatch noise that masks genuine divergence.
+
+Decision rules: set repair interval below half the tombstone grace period, so one missed or failed cycle still leaves margin — with the common 10-day grace, repair at least every 5 days, and alert when time since last successful repair exceeds 70% of grace. Choose bucket sizes so expected streaming amplification stays under roughly $10\times$ the divergent bytes; if a repair streams more than about 25% of range size, full streaming or node replacement is usually cheaper than Merkle reconciliation. Throttle repair so foreground p99 latency degrades by no more than an agreed budget, commonly 10–20%, and stagger ranges so no two replicas of the same range repair simultaneously. If read-repair writes exceed a few percent of read volume, treat it as a divergence alarm rather than background noise.
+
+### Sources
+
+- [Apache Cassandra documentation](https://cassandra.apache.org/doc/latest/)
+- [Dynamo: Amazon's Highly Available Key-value Store (SOSP 2007)](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf)
+
 ## Cheat sheet
 
 - Anti-entropy bounds divergence; read repair heals hot data opportunistically.

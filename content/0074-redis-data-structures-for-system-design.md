@@ -90,6 +90,23 @@ SET key token NX PX ttl; release via Lua comparing token; use fencing tokens dow
 
 Big O(N) commands, huge values, fork during persistence, and slow Lua scripts. Use SCAN family, bound ranges, monitor slowlog and latency doctor.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Each Redis structure is a bet on which operation must be atomic and what its complexity may depend on. Sorted sets maintain a hash table plus a skiplist, so membership is $O(1)$ while rank and range operations cost $O(\log N + M)$ for $M$ returned members; that is why fetching the top 50 stays cheap as membership grows, but returning 500,000 members is expensive regardless of $N$. HyperLogLog replaces exact counting with register maxima: with $2^p$ registers the relative standard error is about $1.04/\sqrt{2^p}$, and Redis's fixed configuration yields roughly 0.81% error in 12 KB, independent of cardinality — the derivation explains both the magic and the floor: error cannot be tuned down without more registers. Bitmaps trade the opposite way, costing exactly one bit per possible ID whether or not that user exists, so they win when ID space is dense and lose when IDs are sparse 64-bit values. Streams separate appending from consumption: consumer groups track a last-delivered ID plus a pending-entries list, giving at-least-once delivery whose redelivery cost depends on how promptly consumers acknowledge.
+
+$$\sigma_{HLL} \approx \frac{1.04}{\sqrt{2^p}}, \qquad \text{bitmap bytes} = \frac{\text{ID space}}{8}, \qquad \text{sorted-set range} = O(\log N + M)$$
+
+Hypothetical second example: a music service tracks listening streaks and a weekly chart. Exact daily listeners per artist as sets would cost, hypothetically, 40 bytes per member; an artist with 8 million daily listeners needs about 320 MB for one day, and a thousand such artists is untenable. HyperLogLog per artist per day costs 12 KB, so a thousand artists cost 12 MB, with counts accurate to about $\pm 0.81\%$ — fine for charts, wrong for royalty payouts. Sensitivity flips the choice at small scale: an indie artist with 500 listeners costs about 20 KB as an exact set, comparable to the HyperLogLog, while also answering membership questions the sketch cannot. The chart itself is a sorted set updated 30,000 times/s; each update is $O(\log N)$, trivial, but a naive full-chart export returning all members nightly is an $O(N)$ blocking operation that should be paged with range scans in batches.
+
+Edge cases are mostly complexity and encoding cliffs. Small hashes and lists use compact listpack encoding until entry-count or value-size thresholds are crossed, after which memory per element jumps; a session hash that grows past the threshold can double its footprint overnight as fields are added. `HGETALL` on a hash with a million fields, `SMEMBERS` on a huge set, or a Lua script looping over a large structure blocks the single-threaded executor for every client, turning one structure choice into a fleet-wide latency incident. Sorted-set scores are double-precision floats, so integer counters above $2^{53}$ lose exactness and timestamps-as-scores need care with ties. Stream trimming by length can delete entries a slow consumer group has not yet read, silently breaking at-least-once expectations. Hash tags force co-location for multi-key atomicity but concentrate a whale tenant's structures onto one slot.
+
+Decision rules: choose the structure by the atomic operation, not the storage shape — if the design needs rank, use a sorted set; membership plus algebra, a set; approximate cardinality only, HyperLogLog; dense-ID cohorts, bitmaps. Require any command returning unbounded results to be replaced by a bounded range or scan with batch sizes in the hundreds. Budget memory from measured per-element cost at production cardinality, and re-measure after encoding thresholds. Use Lua or Functions only for short check-and-set logic, keeping script runtime well under a millisecond. If a structure's single-key size would exceed roughly 100 MB or its update rate a quarter of node capacity, shard it by tenant, region or time bucket before launch rather than after the first hot-key incident.
+
+### Sources
+
+- [Redis documentation](https://redis.io/docs/latest/)
+- [Redis commands](https://redis.io/commands/)
+
 ## Cheat sheet
 
 - Pick the structure that makes the operation atomic and O(1)/O(log N).

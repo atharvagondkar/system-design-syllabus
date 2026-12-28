@@ -81,6 +81,23 @@ Suppose a product page receives 40,000 reads/sec, each rendering a 20 KB seriali
 
 **Q: Can Redis replace your database for sessions?** A: Often yes, with AOF persistence, replicas, and memory headroom, because session loss is tolerable and access is by key; it is a poor fit for relational queries, joins, or data that must never be evicted.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The core trade-off can be derived from where work happens per request. For an opaque blob of size $s$, both systems move $s$ bytes over the network per read, so throughput is bounded by bandwidth and per-request overhead; Memcached's multi-threaded workers parallelise that overhead across cores, giving higher simple-operation throughput per node. For a partial update to one field of a large object, the blob model must read, modify and rewrite all $s$ bytes and risks lost updates between concurrent writers, while a Redis hash updates one field in $O(1)$ server-side. The crossover is therefore about access shape, not raw speed: as the ratio of touched bytes to stored bytes falls, server-side structures win by roughly that ratio in bandwidth and by eliminating read-modify-write races. Memory efficiency differs similarly. Memcached slab classes quantise allocations, so expected internal waste depends on how value sizes distribute within classes; Redis pays per-key overhead plus allocator fragmentation but stores small structures compactly. Neither dominates universally — the value-size distribution decides.
+
+$$\text{blob update cost} = O(s) \text{ bytes moved}, \qquad \text{field update cost} = O(1), \qquad \text{advantage} \approx \frac{s}{\text{bytes touched}}$$
+
+Hypothetical second example: a session service stores 2 million sessions of 1.5 KB each, updated on roughly every request to refresh a last-seen timestamp, at 35,000 requests/s. As blobs, each update rewrites 1.5 KB, about 52 MB/s of write traffic plus read-modify-write races when parallel requests share a session. As Redis hashes, updating one field moves tens of bytes and is atomic. Sensitivity reverses for a contrasting workload: rendered article pages of 60 KB read 80,000 times/s and never partially updated move 4.8 GB/s either way, so bandwidth and multi-threaded blob serving dominate, and Memcached's simplicity plus lack of persistence is a virtue because the database remains the source of truth. A mixed estate is therefore rational: blobs where $s$ is fetched whole, structures where fields mutate. The mistake is forcing one system to serve both shapes and paying the wrong cost on each.
+
+Edge cases hide in limits and failure semantics. Memcached's default 1 MB item limit silently rejects larger values unless reconfigured, so a growing serialised object can start failing writes while reads keep missing. Redis values can be far larger, which invites big-key pathologies that block the executor and saturate one node's network. Memcached node loss is a clean miss storm for its share of keys; Redis replica promotion preserves most data but introduces a window where acknowledged writes may vanish and clients must rediscover the topology. Eviction semantics differ under pressure: slab-class LRU can evict hot items in a contended size class while memory sits idle in other classes, whereas Redis approximated LFU evicts by sampled popularity across the keyspace. Operationally, Redis persistence creates an expectation of durability that must be engineered and tested; Memcached's total-loss-on-restart is at least impossible to misunderstand.
+
+Decision rules: choose Memcached when values are fetched whole, exceed a few KB, change rarely, and total cache loss is merely a performance event — especially at very high read rates where per-node multi-threaded throughput reduces fleet size. Choose Redis when any of these hold: field-level updates, atomic counters or rate limits, rankings, queues with acknowledgements, pub/sub invalidation, or a requirement that restart not empty the store. Quantify before deciding: measure value-size distribution, read-to-write ratio, and touched-bytes ratio from production traces; if partial updates exceed roughly 10% of writes on objects larger than a few KB, structures usually win. Whichever is chosen, budget for TTL jitter, request coalescing and a cold-cache plan, because neither system protects the origin from a synchronised miss storm by itself.
+
+### Sources
+
+- [Memcached](https://memcached.org/)
+- [Redis documentation](https://redis.io/docs/latest/)
+
 ## Cheat sheet
 
 - Memcached: multi-threaded, slab allocator, blobs only, no persistence/replication, client-side hashing.

@@ -86,6 +86,25 @@ Tag/surrogate-key purging for related objects, short TTLs with stale-while-reval
 
 For the miss stream at realistic worst-case hit ratio, including a cold-cache or purge event — not for average hit ratio. Shield and collapsing determine how bad that worst case is.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Cache hierarchy design is governed by how hit ratios compound and by which requests remain. If the edge serves fraction $h_e$ of requests and the shield serves fraction $h_s$ of edge misses, origin request rate is the user rate multiplied by $(1-h_e)(1-h_s)$. The multiplication is powerful but asymmetric: improving edge hit ratio from 90% to 95% halves edge misses, while the same absolute improvement at the shield applies only to the already-filtered stream. Byte hit ratio must be tracked separately from request hit ratio, because a small number of large objects can dominate egress cost while barely affecting request counts, and vice versa for tiny API responses. Object popularity usually follows a skewed distribution, so a modest edge cache captures most requests; the long tail is exactly what the shield exists to aggregate across PoPs.
+
+$$\lambda_{origin} = \lambda_{user}(1-h_e)(1-h_s), \qquad \text{origin egress} \approx \text{user egress} \times (1 - h_{bytes})$$
+
+Request collapsing changes the origin's view of a miss storm. Without collapsing, an object expiring while $k$ edge PoPs hold it can generate up to $k$ near-simultaneous origin fetches; with collapsing at the shield, those become one fetch and $k-1$ waiters. The waiters trade latency for origin protection, so collapsing windows and stale-while-revalidate policies decide whether users wait, receive slightly stale content, or trigger duplicate fetches. Cache-key design is the other multiplier: every unnecessary varying header or cookie fragment splits one logical object into many cached variants, dividing effective hit ratio. A key that varies on a session cookie can reduce a shared asset's hit ratio to near zero while every dashboard still shows the object as cacheable.
+
+**Hypothetical sensitivity analysis.** Suppose user traffic is 800,000 requests per second, edge hit ratio is 92%, and shield hit ratio on misses is 75%, so origin sees $800{,}000 \times 0.08 \times 0.25 = 16{,}000$ requests per second. A deploy that accidentally adds a per-user query parameter to asset URLs drops edge hit ratio to 70%; origin load becomes $800{,}000 \times 0.30 \times 0.25 = 60{,}000$ requests per second, nearly four times higher with no change in user traffic. If the shield is bypassed during the same incident, origin load reaches 240,000 requests per second and a fleet provisioned for 20,000 collapses, which is why origin capacity should be planned against a degraded hit-ratio scenario rather than the average. Sensitivity to TTL runs through popularity: doubling TTL for a stable asset mainly helps long-tail objects at small PoPs, while for a rapidly changing object it mostly increases staleness and purge dependence.
+
+Edge cases include personalised content cached under a shared key, which is a data-leak incident rather than a performance bug; origin servers reachable directly, bypassing shield protection; purge storms that evict popular objects everywhere at once; and negative caching of error responses that keeps serving failures after the origin recovers. Geographic placement has its own tail: more PoPs reduce user latency but fragment caches, so hit ratio per PoP falls unless the shield tier compensates. TLS termination at the edge, HTTP/3, and connection reuse to origin help even uncacheable traffic, but they make the CDN part of the trusted path for private data.
+
+Decision rules: provision origin for a stated worst-case hit ratio, including cold-cache and purge events, and protect it with shield-only access and request collapsing. Audit cache keys so they vary only on inputs that change the response, and strip cookies for shared assets. Track request and byte hit ratios per content class, alerting on the class whose hit ratio moves, not only on the aggregate. Use versioned URLs for immutable assets, tag-based purging for related objects, and stale-while-revalidate or stale-if-error where bounded staleness beats origin load. Choose PoP count and shield topology together, since edge proximity without aggregation merely relocates the miss storm.
+
+### Sources
+
+- [RFC 9111: HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111)
+- [Cloudflare Tiered Cache documentation](https://developers.cloudflare.com/cache/how-to/tiered-cache/)
+
 ## Cheat sheet
 
 - Edge = latency, shield = hit ratio + origin protection, origin = truth.

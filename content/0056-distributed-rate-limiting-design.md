@@ -87,6 +87,41 @@ Bounded by sync interval × aggregate rate and instance skew. With 1 s sync and 
 
 Chaos-test store unavailability and instance isolation, measuring over-admission against the bound you designed for, and verify fail-open/closed behaviour per route.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism and capacity derivation
+
+Distributed limiting is a trade between coordination cost and over-admission error, and both sides can be quantified. With centralised counting, every request pays one atomic operation on shared state: store load equals request rate $R$, added latency is one round trip, and error is zero — but a single hot key serialises on one shard, so per-key throughput is capped by single-shard operation rate regardless of cluster size. With token leasing, instances borrow batches of $B$ tokens; central operations fall to about $R/B$, and the worst-case over-admission at any instant is bounded by tokens leased but not yet spent or expired:
+
+$$
+\text{central ops} \approx \frac{R}{B}, \qquad \text{over-admission} \leq N \times B,
+$$
+
+where $N$ is the number of instances holding leases for that key. The product of the two quantities is roughly invariant — halving store load by doubling $B$ doubles worst-case overshoot — so $B$ should be chosen from the error budget, not from store convenience. With periodic-sync local buckets (each instance enforces locally and exchanges counts every $\Delta$ seconds), overshoot during one interval is bounded by aggregate local burst capacity, and fairness error appears when traffic is skewed: an instance receiving fraction $f_i$ of a tenant's traffic but holding $1/N$ of the quota throttles that tenant early by a factor of about $N f_i$. Leasing fixes the skew problem because instances that need tokens borrow more; static splits do not.
+
+Availability also multiplies. A centralised check in series with the request path caps path availability at the store's availability unless failure policy intervenes: fail-open converts store outages into unbounded admission (bounded only by backend concurrency limits), fail-closed converts them into total rejection. A middle path — fall back to a conservative local bucket during store outage — bounds both error types, at the cost of implementing two limiters.
+
+### Second worked example (hypothetical sensitivity analysis)
+
+Hypothetical: 80 gateway instances serve a tenant limited to 5,000 requests/s, burst 10,000. Centralised counting costs 5,000 atomic ops/s on one key — fine for a modern store, but the same tenant's key is a hot shard if the limit later rises to 200,000/s. Leasing with $B = 50$: central ops drop to about 100/s, worst-case over-admission is $80 \times 50 = 4{,}000$ tokens, i.e. 40% of burst or 0.8 s of sustained quota — acceptable for overload protection, questionable for billing. Sensitivity: $B = 10$ cuts overshoot to 800 tokens (8% of burst) while central ops rise to 500/s, still trivial; $B = 500$ makes central ops negligible but overshoot 40,000 tokens, four times the entire burst allowance, at which point the limiter is decorative during partitions. The right $B$ scales with the tenant's limit: leasing error should be a small fraction of burst, so $B \approx 0.01 \times \text{burst} / N$ is a sane starting rule, with a floor of 1 that pushes small tenants back toward centralised counting where their op rate is cheap anyway. Adaptive batching — larger leases for hotter keys — follows directly from this arithmetic.
+
+### Edge cases and failure analysis
+
+Partitions are the defining edge case: during a network split, each side spends its leases and possibly borrows from a replica, so over-admission is bounded by outstanding leases only if borrowing stops when the store is unreachable; an implementation that mints local tokens on store timeout has no bound at all. Store failover that loses recent counter state resets budgets — an attacker who can trigger failovers gets fresh quota, and even benign failovers cause a visible admission surge. Key-cardinality attacks apply per-IP or per-device limits to millions of fresh keys, exhausting store memory; TTLs and admission caps on new keys are required. Clock skew across instances corrupts refill calculations in shared buckets unless the store's clock is authoritative inside the atomic script.
+
+### Decision rules and thresholds
+
+- Classify each limit by purpose: billing-grade quotas get centralised counting; overload protection gets leasing with an explicit overshoot budget.
+- Choose lease batch $B$ so $N \times B$ stays under roughly 5–10% of the burst allowance; revisit when instance count changes materially.
+- Decide fail-open, fail-closed, or local-fallback per route in advance, and game-day the store outage.
+- Shard or lease around hot keys before a single tenant can saturate one store shard; monitor per-key op rate, not just cluster totals.
+- Bound key cardinality with TTLs and new-key admission control, and make the store clock authoritative for refill.
+
+### Sources
+
+- [Envoy: Global Rate Limiting](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/other_features/global_rate_limiting.html)
+- [Redis: Token Bucket Rate Limiter](https://redis.io/docs/latest/develop/use-cases/rate-limiter/java-lettuce/)
+
 ## Cheat sheet
 
 - Exact central counting costs latency, store load, and a hard dependency.

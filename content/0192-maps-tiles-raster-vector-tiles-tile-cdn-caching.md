@@ -66,6 +66,24 @@ Hypothetical: a delivery app serves 5 million map sessions/day, each fetching 60
 
 **Q4. How much storage does the pyramid need?** Sum populated tiles per zoom times average bytes; mid zooms dominate count, high zooms dominate if pre-rendered, which is why high zooms are usually on-demand or overzoomed.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Tile economics follow from the pyramid's growth rate and the cache's hit ratio acting together. Zoom $z$ contains $4^z$ tiles, so each additional zoom quadruples the addressable set, but requests concentrate on populated places and mid zooms, meaning the working set is far smaller than the pyramid. If requests arrive at rate $\lambda$ with hit ratio $h$, origin load is $\lambda(1-h)$, and the sensitivity is brutal near high hit ratios: improving $h$ from 0.95 to 0.96 cuts origin load by a fifth, while dropping from 0.95 to 0.90 doubles it. Storage obeys the populated-tile sum: if fraction $f_z$ of zoom-$z$ tiles are populated and average tile size is $b_z$, storage is $\sum_z f_z 4^z b_z$, dominated by the deepest pre-rendered zoom because $4^z$ outgrows any plausible decline in $f_z$:
+
+$$\text{origin load} = \lambda (1-h), \qquad \text{storage} = \sum_z f_z \, 4^z \, b_z, \qquad \text{tiles}(z) = 4^z$$
+
+Viewport geometry sets per-session demand: a $W \times H$ viewport with tile size $t$ pixels needs about $(W/t + 1)(H/t + 1)$ tiles including partial edge tiles, so moving from 256 to 512 pixel tiles roughly quarters tile count while each tile carries about four times the pixels — request count falls, bytes stay similar, and cache granularity coarsens, which can lower hit ratio for panning users who re-fetch large tiles for small movements.
+
+**Second hypothetical example.** Consider a property-search map with 1.8 million sessions per day, each fetching 45 tiles, for 81 million tile requests daily, averaging about 940 per second and peaking near 3,400 per second. At a 94% hit ratio, origin sees roughly 200 requests per second at peak; at 30 KB per vector tile, CDN egress is about 2.4 TB per day. Pre-rendering zooms 0–15 for populated areas at, say, 60 million tiles averaging 25 KB needs about 1.5 TB of object storage. Sensitivity check: if hit ratio halves its miss rate improvement in reverse — falling from 94% to 88% because a client release adds a cache-busting parameter — origin peak load doubles to about 400 requests per second with no change in user traffic, which is why hit ratio is monitored as a capacity metric; if instead sessions double to 3.6 million daily, request rate doubles but origin load grows less than proportionally if the same cities dominate, because the working set saturates and hit ratio rises with popularity.
+
+Edge cases include label and geometry seams where features crossing tile boundaries are clipped without buffer, producing cut-off road casings and missing labels that only appear at specific zooms. Overzooming a parent tile magnifies raster pixels or vector geometry beyond its designed detail, so roads look thick and labels sparse — acceptable for sparse regions, jarring if applied to a city by a misconfigured maximum zoom. Style changes invalidate raster tiles globally while vector tiles survive, but a vector style referencing a renamed layer breaks rendering just as completely, with errors visible only client-side. Tile coordinates at the antimeridian wrap in $x$ but not $y$, and clients that request out-of-range $y$ near the poles generate origin 404s that pollute cache metrics. Finally, personalised overlays — a user's saved places — must never be baked into shared tiles, or one user's data leaks into another's cached map.
+
+Decision rules: if origin load spikes without traffic growth, then audit cache keys and hit ratio first, because $\lambda(1-h)$ doubles on small hit-ratio losses. If multiple styles or locales are required, then choose vector tiles, because raster multiplies storage and render pipelines per variant. If high zooms are requested rarely and sparsely, then render on demand with overzoom fallback, because pre-rendering $4^z$ tiles for empty land buys storage nobody reads. If map data updates frequently in small areas, then version tile paths by release, because purging individual tiles across all zooms containing a changed feature is error-prone and slow.
+
+### Sources
+- [OpenStreetMap Wiki: Slippy map tilenames](https://wiki.openstreetmap.org/wiki/Slippy_map_tilenames)
+- [Mapbox Vector Tile specification](https://raw.githubusercontent.com/mapbox/vector-tile-spec/master/2.1/README.md)
+
 ## Cheat sheet
 
 - Zoom z has 4^z tiles; each level quadruples count. Web Mercator, 256 or 512 px tiles.

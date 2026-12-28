@@ -79,6 +79,27 @@ For recurring schedules, store the schedule definition and last/next fire times 
 
 Timer firing storms deserve planning: millions of timers set for the same moment (midnight expiries, campaign launches) should be jittered or rate-limited at firing time so downstream systems are not overwhelmed by perfectly punctual scheduling. Precision is a budget to spend where it matters.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A timing wheel achieves $O(1)$ insert and cancel by hashing each timer into a bucket: with tick duration $\Delta$ and $W$ buckets, the wheel covers a horizon $H = W\Delta$; timers beyond the horizon go to a higher-level wheel with coarser ticks, so a hierarchy of $L$ levels covers $\Delta \cdot W^L$ with $O(L)$ insert. Firing precision is bounded by $\Delta$, and per-tick work is proportional to timers expiring that tick, not total timers — the crucial contrast with polling. A database scheduler polling every $\Delta$ seconds pays an index range scan per poll; cost per poll is roughly proportional to due timers plus index descent, but $n$ scheduler instances polling independently multiply that by $n$ and contend on the same hot index pages at the due-time frontier. Atomic claiming with `SKIP LOCKED` converts contention into skipped rows, at the price of each claimer scanning past locked rows. The claim rate needed is set by peak due rate $\lambda_d$, and batch claiming of size $B$ amortises transaction overhead: claim transactions per second are $\lambda_d / B$, while worst-case added latency is the time to work through a claimed batch. Storage for $M$ timers is $M$ times row-plus-index size, which at hundreds of millions of timers dominates design:
+
+$$
+H = \Delta \cdot W^{L}, \qquad
+\text{claim txn/s} = \frac{\lambda_d}{B}, \qquad
+\text{jitter} \in [0, \Delta] \text{ for poll interval } \Delta
+$$
+
+Second worked example (hypothetical): a subscription product schedules trial-expiry and dunning timers, 2 million new timers/day with delays from 1 hour to 30 days, so steady-state pending timers approach $2\text{M} \times \sim15$ days average $\approx 30$ million. At roughly 200 bytes per row plus index, that is about 6 GB — comfortable in one partitioned table. Peak due rate is spiky: trials started during a campaign expire together, reaching 5,000 due/sec for ten minutes. With batch claiming $B = 500$, that is 10 claim transactions/sec — trivial — but if each claimed timer triggers a payment attempt against a gateway limited to 500 requests/sec, firing punctually creates a ten-minute overload; the scheduler must rate-limit firing, deliberately trading punctuality for downstream safety. Sensitivity to poll interval: $\Delta = 1$ s gives mean lateness 0.5 s and 86,400 polls/day per instance; $\Delta = 10$ s cuts poll load tenfold with mean lateness 5 s, irrelevant for dunning. The expensive direction is precision nobody needs: sub-second firing for 30-million timers forces timing wheels in memory with replication, a completely different system.
+
+Edge cases: the cancel-versus-fire race — a user pays at the exact moment the expiry timer is claimed — is resolved only by state checks inside the handler under the same transaction or version check as payment. DST fall-back makes a local time occur twice; storing schedules as UTC instants plus a timezone rule for recurrence, and defining which occurrence fires, prevents double billing. Clock skew between scheduler instances shifts firing by the skew amount; NTP discipline to within tens of milliseconds is enough for second-level precision but must be monitored. A scheduler outage longer than the delay of short timers creates a catch-up storm on recovery unless firing is rate-limited and stale timers (expiry checks whose moment has long passed) are recognised as state checks rather than actions. Recurring jobs need an explicit missed-run policy per job, because catch-up-all on a per-minute job after a day down means 1,440 firings.
+
+Decision rules: match mechanism to precision — minute-level managed schedulers or cron for coarse schedules, 1–10 s polling over an indexed store for second-level, timing wheels only when sub-second precision and millions of timers coincide. Partition the timer store by due-time bucket (hour or day) once pending timers exceed roughly 50–100 million, so old partitions drop instead of being vacuumed row by row. Claim in batches sized so claim transactions stay under a few hundred per second, and cap firing rate at the downstream system's safe throughput with jitter spread over at least the expected storm window. Alert on scheduler lag — now minus oldest unclaimed due time — with a threshold tied to your lateness SLO, and treat lag growth, not timer count, as the scaling signal. Every handler must be idempotent and state-checking; assume double-fire will eventually happen.
+
+### Sources
+
+- [PostgreSQL SELECT documentation (SKIP LOCKED)](https://www.postgresql.org/docs/current/sql-select.html)
+- [Redis sorted sets documentation](https://redis.io/docs/latest/develop/data-types/sorted-sets/)
+
 ## Cheat sheet
 
 - Durable timer store + atomic claiming + idempotent, state-checking handlers.

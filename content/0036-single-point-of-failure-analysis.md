@@ -105,6 +105,27 @@ A: Fencing/quorum so old primary cannot accept writes after promotion.
 
 Human and process single points of failure complete the analysis. One engineer who alone understands the billing system, credentials held by one person, a runbook that exists only in a chat thread, a deploy pipeline only one team can unblock — each can extend an outage as surely as a single database. Mitigations are organisational redundancy: shared on-call rotations, documented and rehearsed runbooks, break-glass access procedures, and blameless postmortems that distribute knowledge. Change itself is a leading outage cause, so progressive delivery — canaries, feature flags, automatic rollback on error-budget burn — reduces the blast radius of the most frequent failure trigger. Dependency on a single cloud region or provider is the largest-scale version of the same question, answered by error budget and regulatory needs rather than fashion. Including one process SPOF and one change-management control in an interview answer rounds out the purely technical redundancy story and reflects how availability is actually achieved in operating organisations.
 
+## Deep dive — derivations, edge cases and decision rules
+
+SPOF analysis is graph theory applied to operations: model the request path as components in series and parallel, where series availability multiplies and parallel redundancy combines through failure probabilities. For components with availabilities $A_i$ in series, $A_{\text{sys}}=\prod_i A_i$, so the system is strictly worse than its weakest element; adding a 99.9% dependency to a 99.99% system yields about 99.89%, and the new dependency, not the core, owns the error budget. Redundancy only helps when failures are independent: with common-cause failure probability $\gamma$ (shared AZ, shared deploy, shared credential, shared DNS), a replicated pair's availability is capped near
+
+$$A_{\text{pair}} \approx 1-\gamma-(1-\gamma)(1-A)^2$$
+
+so duplicating a component inside one failure domain buys far less than the naive $1-(1-A)^2$. This is why analysis hunts shared fate — one cloud account, one certificate expiry, one config push, one on-call human — as aggressively as single boxes. Mean time to repair enters symmetrically: $A=\text{MTBF}/(\text{MTBF}+\text{MTTR})$, so halving detection-plus-failover time often buys more nines than halving failure frequency, which is the quantitative case for automated failover over merely redundant hardware.
+
+**Second worked example (hypothetical).** A checkout path chains DNS at 99.99%, a single load balancer at 99.95%, an app fleet at 99.99%, a primary database with manual failover at 99.9%, and a payment provider at 99.95%. Composite availability is $0.9999\times0.9995\times0.9999\times0.999\times0.9995\approx99.73\%$, about 23.6 hours down per year, dominated by the database term. Sensitivity: automating database failover to reach 99.99% lifts the composite to about 99.82%; then the load balancer and payment provider dominate, and further database work is wasted until those are addressed — the analysis must be re-run after each fix because the binding constraint moves. If the app fleet and database share one AZ with $\gamma$ corresponding to 99.95% AZ availability, no amount of in-AZ replication pushes the system past roughly that ceiling.
+
+Edge cases are organisational and temporal: backups that have never been restored are a SPOF disguised as insurance; replicas that cannot be promoted because they lag, lack credentials, or run incompatible versions fail at the moment of need; failover that requires DNS TTL expiry converts a 60-second detection into a 10-minute outage for cached clients; a single third-party API without a circuit breaker or degraded mode makes their incident yours; one person holding production credentials, or one CI system able to deploy everywhere simultaneously, couples failures across supposedly independent tiers. Split-brain after failover — old primary still accepting writes — turns an availability event into a data-loss event without fencing.
+
+Decision rules: enumerate every box and arrow on the request path plus deploy, config, identity and DNS paths; for each, write the minute-by-minute failure story at peak load; quantify with the series product and identify the dominant term; fix that term with redundancy across failure domains and automated, rehearsed failover; verify by game days that kill the component in production-like conditions; and consciously accept remaining SPOFs only with quantified downtime and a named owner. Redundancy without tested failover should be scored as no redundancy.
+
+The analysis should extend to time-based single points: certificate expiry, domain renewal, licence servers and scheduled jobs that only one node runs. Dependency mapping from real traffic, rather than architecture diagrams, routinely reveals forgotten cron hosts, admin panels and third-party webhooks on critical paths. Cost-benefit framing keeps the exercise honest — a SPOF whose failure costs an hour of degraded service yearly may be rationally accepted, while one risking data loss justifies expensive redundancy. Record accepted risks with review dates so acceptance does not become amnesia.
+
+### Sources
+
+- Google SRE Book: https://sre.google/sre-book/table-of-contents/
+- AWS Well-Architected reliability pillar: https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html
+
 ## Cheat sheet
 
 - Hunt layer by layer: DNS, LB, AZ, DB, cache, queue, deps, process.

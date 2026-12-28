@@ -96,6 +96,42 @@ A: Propagation: ~5 µs/km fibre; intercontinental RTT 100–200 ms regardless of
 
 Measurement methodology can manufacture false conclusions about all three quantities. Throughput measured with closed-loop load generators (fixed concurrency) understates queueing collapse, because clients slow down as latency rises; open-loop generators that offer load at a fixed rate reveal true saturation behaviour. Latency measured server-side excludes network and client render, flattering the numbers users experience. Bandwidth measured as link capacity ignores protocol overhead, retransmissions and the fact that egress pricing, not capacity, is usually the binding constraint. Coordinated omission is the subtle trap: a load generator that waits for responses before sending more requests fails to record the requests that would have queued during a stall, hiding tail latency precisely when it matters. Naming these pitfalls — open versus closed loop, measurement point, coordinated omission — demonstrates performance-engineering maturity beyond reciting definitions, and interviewers at infrastructure-heavy companies probe exactly there.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Three quantities, three different bottlenecks
+
+Latency, throughput, and bandwidth are linked by accounting identities but limited by different physics. Latency decomposes into propagation, transmission, processing, and queueing:
+
+$$
+L = L_{\text{prop}} + \frac{S}{B} + L_{\text{proc}} + L_{\text{queue}}
+$$
+
+where $S$ is payload size and $B$ is link bandwidth. Propagation is bounded by light speed in fibre, roughly 5 microseconds per kilometre, so a 10,000 km path imposes about 50 ms one-way before any equipment is involved; no fleet size negotiates with that term. Throughput for a closed system with concurrency $C$ and mean latency $L$ obeys $X = C / L$ by Little's Law, which is why a single sequential client on an 80 ms path caps at 12.5 requests per second however fast the server is, and why raising concurrency raises throughput without touching latency. Bandwidth demand is throughput times payload, $B_{\text{needed}} = X \times S$, and it is priced and provisioned separately from request rate: a low-QPS video service can saturate links while a high-QPS metadata service barely registers on them.
+
+Queueing is the coupling term that makes the three quantities fight. As utilisation $\rho$ approaches one, queueing delay grows roughly as $\rho/(1-\rho)$ times service time in simple models, so the last increments of throughput are bought with disproportionate latency. Batching trades in the opposite direction: waiting to accumulate $n$ items amortises per-request overhead and improves compression, raising throughput and effective bandwidth, while adding up to the batching interval to every item's latency. Compression itself is a three-way trade — CPU latency spent to reduce $S/B$ transmission time and bandwidth cost — worthwhile exactly when links, not processors, are the constraint.
+
+### Second worked example (hypothetical): sensitivity of a sync service
+
+Hypothetical: a photo-sync client uploads 200 photos of 3 MB each over a 25 Mbit/s uplink with 60 ms RTT. Pure transmission time is $200 \times 3 \times 8 / 25 = 192$ seconds; bandwidth is the binding constraint and protocol cleverness cannot beat it. If uploads are strictly sequential with one request per photo, round trips add $200 \times 0.06 = 12$ seconds, a 6% tax. Shrink the payload instead — thumbnails of 60 KB for a preview sync — and transmission falls to about 3.8 seconds while sequential round trips still cost 12 seconds, so latency now dominates and parallelism or batching is the fix: eight concurrent uploads cut round-trip exposure to roughly 1.5 seconds. Sensitivity runs both ways: doubling bandwidth halves the first scenario and barely helps the second; halving RTT does the reverse. The diagnostic rule follows directly — measure which term of the latency decomposition dominates before choosing an intervention, because bandwidth purchases, concurrency changes, and edge placement each attack exactly one term.
+
+### Edge cases and failure analysis
+
+Measurement artefacts routinely invert conclusions. Closed-loop load generators fix concurrency, so as latency rises they offer less load and report a flattering throughput ceiling; open-loop generators offering a fixed rate reveal queueing collapse. Coordinated omission is the subtler version: a client that waits for each response before sending the next never records the requests that would have queued during a stall, so tail latency vanishes from the data precisely when it matters. Server-side latency measurement excludes network and client rendering, understating user-perceived latency by the full propagation term. Bandwidth figures mislead when they quote link capacity rather than achieved goodput after protocol overhead, retransmissions, and competing traffic, and egress pricing often binds before capacity does. Finally, averages corrupt all three quantities: mean latency hides the tail, peak throughput without a latency bound is achievable by any system with an unbounded queue, and average bandwidth hides the burst that saturates a link for the seconds users notice.
+
+### Decision rules
+
+- Diagnose before scaling: if servers are idle and users wait, it is latency (hops, RTT, sequential calls); if queues grow, it is throughput; if links saturate or egress bills spike, it is bandwidth.
+- Quote throughput only at a stated latency SLO and utilisation; a QPS number without those is marketing, not engineering.
+- Attack propagation with placement (edge, regions) and hop reduction; attack transmission with compression, pagination, and smaller payloads; attack queueing with headroom.
+- Run latency-sensitive tiers at roughly 50–70% peak utilisation so queueing delay stays a small multiple of service time.
+- Batch only where the added waiting time fits the latency budget; never batch interactive paths to chase throughput.
+- Measure latency at the client or edge with percentiles, and load-test open-loop to avoid coordinated omission.
+
+### Sources
+
+- [Dean and Barroso, The Tail at Scale, Communications of the ACM (2013)](https://doi.org/10.1145/2408776.2408794)
+- [Little, A Proof for the Queuing Formula L = λW, Operations Research (1961)](https://doi.org/10.1287/opre.9.3.383)
+
 ## Cheat sheet
 
 - Latency = time/op (percentiles); throughput = ops/s at stated latency; bandwidth = bytes/s.

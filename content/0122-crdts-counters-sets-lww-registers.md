@@ -72,7 +72,34 @@ Hypothetical: a like counter replicated in three regions as a PN-Counter. Region
 
 Production CRDT adoption is strongest where offline-first or multi-region active-active writes are core requirements: collaborative editors (Automerge, Yjs), active-active databases (Redis Enterprise, Riak data types), and mobile sync layers. The operational questions to ask are how metadata is compacted, what happens after a replica is offline for weeks, and which invariants the application still enforces elsewhere. A CRDT design review that cannot state its tombstone garbage-collection rule and its invariant boundary is incomplete, however elegant the merge functions look.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+### Convergence as a lattice join
+
+A state-based CRDT is a join-semilattice: a set of states with a partial order $\sqsubseteq$ ("has seen no more than") and a merge operator $\sqcup$ returning the least upper bound. Convergence follows from three algebraic properties alone. Commutativity, $x \sqcup y = y \sqcup x$, makes merge order irrelevant; associativity makes grouping irrelevant; idempotence, $x \sqcup x = x$, makes duplicate delivery harmless. Because merge only ever moves a replica upward in the lattice, and every update also moves it upward, two replicas that have exchanged all updates must sit at the same least upper bound — there is no other candidate. For a G-Counter with per-replica slots, the order is component-wise: $A \sqsubseteq B$ iff $A[i] \le B[i]$ for every replica $i$, and the join is component-wise maximum. The value $\sum_i M[i]$ is then monotone, which is precisely the property a grow-only counter needs and precisely what a PN-Counter sacrifices by subtracting a second monotone counter.
+
+$$
+M = A \sqcup B, \qquad M[i] = \max(A[i], B[i]), \qquad \text{value}(M) = \sum_i M[i], \qquad x \sqcup y = y \sqcup x,\;\; x \sqcup x = x
+$$
+
+The OR-Set shows the same pattern with tags: each add of element $x$ creates a unique tag, the state is a set of (element, tag) pairs plus tombstoned tags, and merge is set union. Remove deletes only tags the remover had observed, so a concurrent add carries a tag the remove never saw and survives.
+
+### Second worked example (hypothetical): cart OR-Set under partition
+
+Hypothetical: a shopping cart is an OR-Set replicated between a phone, a tablet, and a server. The cart holds items $\{a, b\}$ with tags $a_1, b_1$. The phone goes offline; on the phone the user removes $b$ (tombstoning $b_1$) and adds $c$ (tag $c_1$). Simultaneously, on the tablet, the user removes $a$ (tombstoning $a_1$) and re-adds $b$ after noticing it, creating tag $b_2$. Neither side sees the other's edits. On reconnection, union merge yields live tags $\{b_2, c_1\}$: $a$ is gone because its only tag was tombstoned and no concurrent add existed; $b$ is present because $b_2$ was concurrent with the phone's remove; $c$ is present. Sensitivity: if the tablet had merely kept $b$ without re-adding, $b$ would be absent after merge, since the phone's remove observed $b_1$. If instead the cart used an LWW register per item with the phone's clock 90 seconds fast, the phone's removal of $b$ would beat the tablet's genuinely later re-add, and the item would silently vanish.
+
+### Edge cases and failure analysis
+
+The classic failure is invariant violation despite convergence: two regions each sell the final unit of inventory because a PN-Counter cannot enforce $\text{value} \ge 0$ without coordination; escrow designs pre-allocate decrement rights per replica to restore the bound. Replica identity churn is a second trap: if every phone install mints a new counter slot, a G-Counter accumulates millions of slots, and merge payloads grow linearly in slot count. Tombstone resurrection is third: collecting a tombstone before a long-offline replica returns lets its stale add reappear, because nothing records that the tag was deleted.
+
+### Decision rules
+
+Choose a CRDT when updates commute by design and availability during partition is worth more than invariant enforcement: counters, sets, flags, collaborative text. Reject it, or pair it with escrow/reservation, when a global invariant such as non-negative inventory, unique usernames, or a spending cap must hold at all times. Budget metadata explicitly: if expected lifetime operations exceed roughly 100 times live elements, require a causal-stability garbage-collection mechanism before adopting OR-Set or sequence types. Cap replica identities to a small server set (tens, not millions) for slot-based counters, aggregating device increments at an edge tier. Treat LWW registers as acceptable only when losing a concurrent write is a product decision with a measured loss rate, and require clock-skew monitoring (alert beyond, say, 1 second) wherever LWW decides outcomes.
+
+### Sources
+
+- [CRDT research and implementations hub](https://crdt.tech/)
+- [Automerge, a production CRDT library for collaborative documents](https://automerge.org/)## Cheat sheet
 
 - Convergence from commutative, associative, idempotent merge (join-semilattice).
 - G-Counter: per-replica slots, max-merge, sum. OR-Set: tags, add-wins.

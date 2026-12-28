@@ -70,6 +70,24 @@ Token lifetimes and scope design carry the same least-privilege discipline as an
 
 **Q4. What do scopes and audience each bound?** Scopes bound permitted actions; audience binds which API may accept the token — both limit leaked-token blast radius.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Why PKCE and short codes work.** The authorization code is a bearer artefact briefly exposed through redirects, browser history, and logs, so its security rests on lifetime, single use, and binding. PKCE binds it to a secret: the client sends $\text{code\_challenge} = \text{BASE64URL}(\text{SHA256}(\text{code\_verifier}))$ and later proves possession of the verifier. A verifier of 43–128 characters from a 66-character alphabet carries at least $43 \log_2 66 \approx 260$ bits before hashing, so an interceptor who steals the code faces a preimage problem, not a guessing problem:
+
+$$P(\text{forge verifier}) \approx \frac{q}{2^{256}} \quad \text{for } q \text{ offline hash attempts}$$
+
+Even $q = 10^{18}$ attempts leaves success probability near $10^{-59}$. Contrast the code itself: if it were only, say, 8 decimal digits with a 10-minute life and no rate limit, $10^8$ possibilities is brute-forceable; real codes are long, single-use, and expire in about a minute, making online guessing negligible and replay detectable. Scope and audience bound the other dimension: expected damage from a leaked access token scales with $\text{scope breadth} \times \text{remaining lifetime} \times \text{number of accepting APIs}$, so audience restriction divides the last term to one API and short lifetimes shrink the middle term. OIDC's `nonce` and `state` close distinct holes — `state` binds the response to the browser session that started the flow (login CSRF), `nonce` binds the ID token to the authentication request (replay/substitution) — and omitting either leaves a hole the other cannot cover.
+
+**Second example (hypothetical).** A hypothetical account-aggregation app reads bank balances via OAuth with a read-only scope, 10-minute access tokens, and rotating refresh tokens. Suppose 500,000 users connect, each refreshing every 10 minutes while active, but only 5% are active in a given hour: refresh load is about $25{,}000/600 \approx 42$ requests/second, trivial. If an access token leaks from a log, worst-case exposure is 10 minutes of read-only balance access for one user at one audience. Sensitivity check: extending access-token life to 24 hours cuts refresh traffic 144-fold — saving almost nothing, since 42/second was already negligible — while multiplying worst-case leak exposure 144-fold to a full day. Halving scope from read-write to read-only, by contrast, removes the catastrophic tail entirely. The arithmetic consistently favours short lifetimes and narrow scopes because refresh infrastructure is cheap relative to breach impact.
+
+**Edge cases beyond the usual list.** Mix-up attacks exploit clients talking to multiple authorisation servers, tricking them into sending a code to the wrong issuer; issuer identification in the response and strict per-issuer configuration prevent it. Consent phishing needs no technical flaw: a malicious app with a plausible name requests broad scopes and users approve, so verified-app programmes and scope warnings matter. Token substitution occurs when an attacker injects their own ID token into a victim's session, binding the victim's account to the attacker's identity at a relying party. Device-flow phishing social-engineers users into entering attacker-generated codes. Pushed authorization requests (PAR) and sender-constrained tokens (DPoP, mTLS-bound) harden the request and token-binding layers respectively when assurance demands rise.
+
+**Decision rules.** If the client cannot keep a secret (mobile, SPA, desktop), then use authorization code with PKCE and no client secret, because embedded secrets are extractable. If there is no user, then use client credentials with mTLS or signed assertions, because a shared secret alone is the weakest client authentication. If you need login, then validate an OIDC ID token's issuer, audience, expiry, and nonce, because an access token proves delegation, not identity. If a token can move money or change recovery settings, then sender-constrain it, because bearer tokens make any leak instantly usable.
+
+### Sources
+- [RFC 7636: Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636.html)
+- [OpenID Connect Core 1.0 specification](https://openid.net/specs/openid-connect-core-1_0.html)
+
 ## Cheat sheet
 
 - Authorization code + PKCE for user apps; client credentials for services; device flow for TVs/CLIs.

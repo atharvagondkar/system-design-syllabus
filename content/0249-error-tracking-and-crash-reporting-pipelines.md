@@ -62,6 +62,22 @@ Hypothetical: a mobile release ships a crash on app startup for one Android OEM'
 
 **Q: Regression detection mechanics?** A: Issue resolved at release X, events reappear in later release → regression alert to the resolver/owner with the reintroducing release identified from first-seen-in-version data.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Sampling estimators and the difference between events and users.** Under spike sampling, the pipeline stores each event with probability $s$ and must still report truthful impact. The natural estimator of total events from $m$ stored events is $\hat{N} = m/s$, with relative standard error approximately $\sqrt{(1-s)/(Ns)}$: precision depends on stored count, not on how violent the storm was. Distinct-user impact is harder, because sampling events thins each user's events unevenly; a user with one crash is kept with probability $s$, a crash-looping user with 100 events is kept almost surely, so sampled data over-represents loopers in user counts unless the SDK deduplicates per user or sampling is keyed by user ID. Crash-free rate has its own arithmetic: if $U$ users are active and $C$ crash at least once, the rate is $1 - C/U$, and its sensitivity to a bug affecting a device segment of share $w$ with crash probability $d$ is a drop of $w d$ — small segments with total breakage barely move the headline number. Grouping quality can be framed as precision and recall over event pairs: over-merging raises recall and destroys precision, and the cost asymmetry (a hidden new bug versus inbox noise) should decide where on that curve to sit:
+
+$$\hat{N} = \frac{m}{s}, \qquad \text{crash-free} = 1 - \frac{C}{U}, \qquad \Delta\text{crash-free} \approx -w d$$
+
+**Second example (hypothetical).** A backend service normally sends 3,000 error events/minute; a bad deploy pushes it to 240,000/minute. Spike protection samples at $s = 1/40$ above quota, storing about 6,000/minute. Over a 20-minute incident, stored events are roughly 120,000 and $\hat{N} = 4.8$ million with relative error near $\sqrt{1/120{,}000} \approx 0.3\%$ — counts stay trustworthy while ingest cost is bounded. The grouped issue shows one fingerprint dominating, first seen in the new release, affecting an estimated 38,000 distinct users. Sensitivity: if sampling were ten times more aggressive ($s = 1/400$), stored events fall to 12,000 and count error rises only to about 0.9%, still fine for impact, but rare secondary fingerprints — the second bug hiding behind the first — may be sampled away entirely. Halving the storm duration halves stored samples and barely changes precision, which is why sampling beats dropping: dropping the tail of a storm destroys the recovery signal.
+
+**Edge cases beyond the usual list.** Fingerprint churn after a refactor or minifier change splits one long-standing issue into a "new" issue, firing new-issue alerts and resetting trend history. Symbolication with mismatched build IDs produces confidently wrong stacks. Breadcrumb ring buffers overwrite the early actions that caused the crash with later noise. Offline mobile queues upload days later with old timestamps, making a fixed bug look regressed. Scrubbing rules that strip variable parts of messages can accidentally merge distinct errors whose only difference was the scrubbed field. Release-adoption bias means early adopters (newer devices, one platform) dominate a new version's crash data, so segment comparisons mislead until rollout widens.
+
+**Decision rules.** If event volume spikes orders of magnitude above baseline, then sample with preserved counts rather than dropping, because impact estimation must survive the storm. If a segment is small but strategically important, then alert on segment-level crash-free rate, because the global rate dilutes total breakage by segment share $w$. If grouping precision is in doubt, then inspect stack diversity inside top issues before trusting counts, because over-merge hides new bugs inside known noise. If symbols or source maps for a release are missing, then block or slow the rollout, because unsymbolicated crashes during a spike are undebuggable when it matters most.
+
+### Sources
+- [Sentry documentation: Issues](https://docs.sentry.io/product/issues/)
+- [Firebase Crashlytics documentation](https://firebase.google.com/docs/crashlytics)
+
 ## Cheat sheet
 - Group by fingerprint (type + normalised in-app frames); one issue, count, trend, user impact.
 - Symbolicate per release (source maps/dSYM); tag every event with release/environment.

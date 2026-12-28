@@ -88,6 +88,25 @@ Client-certificate identity, end-to-end encryption guarantees, and sometimes SNI
 
 Typically sub-millisecond to a few milliseconds added when pooled connections are reused; dominated by TLS handshake if backend connections churn. Measure it, and keep pools warm with enough idle connections.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The capacity difference between the layers can be derived from where per-connection and per-request costs land. An L4 forwarder spends roughly constant work per packet or per flow: a hash or table lookup, address rewriting or encapsulation, and checksum handling. Its cost therefore scales with packets per second and new flows per second, and it can be pushed into kernel fast paths or dedicated hardware. An L7 proxy additionally terminates TLS, parses headers, applies policy, selects a backend per request, and copies bodies between two connection legs. Its CPU per request is closer to a small application server than to a router, and its memory scales with concurrent streams and buffered bytes. The benefit bought with that CPU is decision quality: routing can use the request itself, and balancing granularity drops from the connection to the request.
+
+$$\text{L7 cores} \approx \frac{\lambda_{req} \times c_{parse+policy} + \lambda_{conn} \times c_{TLS}}{1 - u_{target}}$$
+
+Connection arithmetic cuts the other way. With $C$ client connections spread over $B$ backends at L4, each backend holds about $C/B$ sockets and inherits whatever load those particular clients generate; variance in per-connection demand becomes variance in backend load, and no rebalancing occurs until connections close. At L7, client connections terminate at the proxy tier and backend connections are pooled, so backend socket count depends on concurrency and pool configuration rather than on the raw client count. That pooling is also a risk concentrator: a proxy that multiplexes many clients onto few backend connections must handle head-of-line effects, per-request timeouts, and fair queueing itself, or one slow response stream can stall unrelated requests sharing the connection.
+
+**Hypothetical sensitivity analysis.** Take 60,000 long-lived HTTP/2 client connections, each averaging 2 requests per second, spread over 30 backends. Average load is 4,000 requests per second per backend, which sounds comfortable. But if the busiest 1% of connections generate 30% of requests, random connection placement gives each backend a different share of those heavy connections; a backend unlucky enough to hold twice the average heavy-connection load can saturate while fleet utilisation sits near 55%. Moving to per-request L7 balancing fixes the placement problem, at a hypothetical cost of 0.15 ms of proxy CPU per request: at 120,000 requests per second that is 18 core-seconds per second, or roughly 24 cores at 75% target utilisation, before TLS handshakes. If connection churn rises to 20,000 new TLS connections per second and full handshakes dominate, the proxy tier must scale on handshake rate instead, and session resumption rate becomes the sensitivity that matters. The same fleet behind L4 passthrough avoids that proxy CPU but pays in imbalance and in losing header-based routing.
+
+Edge cases follow from visibility. L4 cannot retry a failed request, shed load by API key, or route a canary by header, because it never sees the request; L7 cannot transparently carry protocols it does not parse, and terminating TLS breaks end-to-end client-certificate identity unless identity is re-asserted in a trustworthy header. Source-IP preservation differs: NAT-based L4 hides the client unless direct server return or the PROXY protocol is used, while L7 forwarding headers are spoofable if the edge does not strip client-supplied values. UDP and QUIC add flow-migration questions at L4, and WebSocket upgrades convert an L7-balanced request into a pinned connection, quietly reverting the balancing unit.
+
+Decision rules: choose L4 when the protocol is not HTTP, when end-to-end encryption or client certificates must reach the backend, or when packet rate dwarfs request intelligence needs. Choose L7 when routing, policy, or per-request balance is the requirement, and budget proxy CPU from measured per-request and per-handshake costs rather than from bandwidth alone. Stack them when both sets of requirements appear, with anycast L4 absorbing reachability and volumetric attacks in front of an L7 fleet. Whichever layer is chosen, verify where TLS terminates, how client identity is conveyed, and what the balancing unit is for the longest-lived connection type in the system.
+
+### Sources
+
+- [AWS Network Load Balancer introduction](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/introduction.html)
+- [AWS Application Load Balancer introduction](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/introduction.html)
+
 ## Cheat sheet
 
 - L4: IP/port forwarding, any protocol, connection-pinned, TLS passthrough.

@@ -88,6 +88,25 @@ With r equal regions, survivors must absorb r/(r−1) load; for 3 regions that i
 
 Poorly — BGP announcements are coarse (prepends, communities) and provider-dependent. Use DNS weights or L7 routing for controlled percentage shifts, anycast for reachability.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Anycast and DNS steering differ in where the decision is cached. Anycast makes the decision in the routing system: each PoP announces the same prefix, and BGP path selection — local preference, AS-path length, and provider policy — picks one announcement per source network. That decision is re-evaluated continuously, so withdrawal of a sick PoP's announcement shifts traffic as routes reconverge, with no client cooperation. DNS steering makes the decision in a resolver cache: the authoritative answer is reused until its TTL expires, so failover speed is bounded below by remaining TTL across thousands of independent caches, some of which clamp or ignore TTLs. Formally, anycast failover time is a routing-convergence quantity, while DNS failover time is a cache-expiry quantity, and the two have very different tails.
+
+$$T_{anycast} \approx T_{BGP\ converge}, \qquad T_{DNS} \ge \text{remaining TTL} + T_{health\ detect}$$
+
+Capacity planning for either mechanism is governed by survivor arithmetic. With $r$ equal sites each at utilisation $u$, losing one site raises survivor utilisation to $u \cdot r/(r-1)$ if traffic redistributes evenly. The redistribution is rarely even: anycast catchment areas shift according to topology, so the nearest surviving PoP may absorb far more than its equal share, and DNS weights approximate rather than guarantee proportions because resolver populations are lumpy. A single large resolver can represent a substantial fraction of users, making DNS-based shifting coarse-grained. The safe utilisation ceiling is therefore set by the worst plausible catchment shift, not by the equal-share formula alone.
+
+**Hypothetical sensitivity analysis.** Suppose four regions run at 62% utilisation behind DNS steering with a 60-second TTL. Losing one region raises equal-share survivor utilisation to about $62\% \times 4/3 \approx 83\%$, already in the range where queueing delay climbs steeply. If catchment lumpiness sends 40% of the failed region's traffic to one survivor instead of a third, that survivor reaches roughly $62\% + 0.4 \times 62\% \approx 87\%$ before retries. Sensitivity to TTL is linear in user impact: at 30,000 requests per second into the failed region, each extra 30 seconds of stale DNS answers misdirects up to 900,000 requests, mitigated only by client retry to an alternate endpoint. Cutting TTL from 300 to 30 seconds reduces that exposure tenfold while increasing authoritative query load roughly tenfold, which is usually cheap relative to the incident cost. Anycast sensitivity is different: failover is fast, but a mid-connection catchment shift resets TCP flows, so the cost appears as reconnect load proportional to active connections rather than as misdirected new requests.
+
+Edge cases include BGP policy sending users to a topologically near but geographically distant PoP, route leaks or hijacks diverting an anycast prefix, and health-based withdrawal flapping, which repeatedly shifts catchments and resets connections. DNS steering fails differently: EDNS Client Subnet may be absent, so the authoritative server locates the resolver rather than the user; split-horizon and corporate resolvers add further distortion; and health checks that test only the front door keep steering users into a region whose data tier is down. Data-residency and compliance constraints can forbid the nearest site entirely, which BGP cannot express and DNS policy can.
+
+Decision rules: use anycast for reachability, DDoS dispersion, and UDP or migration-capable protocols at the edge; use DNS or client-side steering where policy, weights, residency, or application health must influence placement; layer them when both needs exist. Set failover TTLs from an explicit misdirected-request budget, and keep steady-state regional utilisation below the survivor ceiling implied by $r/(r-1)$ with margin for catchment lumpiness. Rehearse site withdrawal and measure actual traffic redistribution per site, because the observed catchment matrix, not the intended one, determines whether failover is survivable.
+
+### Sources
+
+- [RFC 4786: Operation of Anycast Services](https://www.rfc-editor.org/rfc/rfc4786)
+- [Amazon Route 53 routing policies](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/routing-policy.html)
+
 ## Cheat sheet
 
 - Anycast: same IP everywhere, BGP picks PoP; fast failover, no app awareness.

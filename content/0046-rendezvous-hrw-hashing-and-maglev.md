@@ -85,6 +85,25 @@ Rank all nodes by score for the key and take the top R distinct nodes (respectin
 
 The same backend set and health state, so tables are identical; Google disseminates this via a controller. Transient disagreement causes some flows to remap, which TCP tolerates by reconnecting.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Rendezvous hashing's minimal-disruption property is a symmetry argument. For a fixed key, the scores $h(\text{key}, \text{node})$ across $n$ nodes are independent draws, so each node is equally likely to hold the maximum and wins about $1/n$ of keys. When a node is removed, only keys it was winning need a new owner, and the runner-up is already determined by the remaining scores; when a node is added, it wins exactly those keys where its draw beats all incumbents, again about $1/(n+1)$ of the keyspace. No other key moves, which is the strongest disruption guarantee available, and it holds without any ring structure. Weighted HRW preserves the argument through an exponential race: transforming a uniform draw $u$ to $-\ln(u)/w$ makes the minimum arrive first with probability proportional to weight $w$, so capacity shares are exact in expectation while removal still only affects the departed node's keys.
+
+$$P(\text{node } i \text{ wins}) = \frac{w_i}{\sum_j w_j}, \qquad \text{score}_i = \frac{-\ln(u_i)}{w_i}$$
+
+Maglev trades per-key computation for a precomputed table. Each backend derives an offset and skip from its name hash, generating a permutation of the $M$ table slots; backends claim slots in round-robin order of preference until the table fills, giving each about $M/n$ entries. Lookup is then one hash of the flow tuple modulo $M$ and one array read, which is why Maglev suits packet forwarding at line rate. The prime table size, 65,537 in the original design, ensures the skip sequence cycles through all slots rather than a divisor subset. Disruption on backend removal is near-minimal but not identical to HRW's guarantee: entries owned by surviving backends mostly stay put, yet the refill process can shift some entries, so a small extra fraction of flows remap beyond the departed backend's share.
+
+**Hypothetical sensitivity analysis.** Take a flow-balancing tier with 300 backends and 150,000 new flows per second arriving at each balancer. HRW requires $300 \times 150{,}000 = 45$ million hash evaluations per second per balancer, which at a hypothetical 20 ns per short hash is about 0.9 core-seconds per second — feasible but no longer free, and it grows linearly if the backend count reaches thousands. Maglev's cost is instead paid on membership change: rebuilding a 65,537-entry table is trivial compute, but every balancer must rebuild identically and atomically enough that flows do not flap between table versions. Sensitivity to table size runs the other way: with $M=65{,}537$ and $n=300$, each backend holds about 218 entries, so share quantisation error is under half a percent; with $n=5{,}000$ backends each holds about 13 entries and quantisation alone can skew shares by several percent, arguing for a larger table. HRW has no such quantisation, which matters when backend counts are large relative to any practical table.
+
+Edge cases are mostly about agreement and hash quality. HRW clients with different backend lists compute different winners, so membership dissemination is part of correctness, and a node that is down but still listed keeps winning keys that then fail. Correlated scores — for example hashing only the node name plus a low-entropy key with a weak combiner — destroy the independence the symmetry argument assumes. Maglev balancers with divergent health views build different tables and send the same flow to different backends, resetting TCP connections; the design therefore needs a controller or gossip layer that converges health state quickly, plus tolerance for the transient disagreement window. Neither scheme fixes a hot key: one flow or one key still lands on one backend, so elephant flows need splitting, bounded loads, or application-level sharding.
+
+Decision rules: choose HRW when backend counts are in the tens to low hundreds, weights matter, or top-$R$ replica selection is needed, and cache assignments if lookup rate is high. Choose Maglev-style tables when lookup is on a packet fast path, backend counts are large but membership changes are comparatively rare, and identical table construction can be guaranteed. In both cases, measure remapping during a real backend removal against the $1/n$ expectation, verify balance with production key entropy rather than synthetic sequential keys, and decide explicitly how stale membership views are detected and bounded.
+
+### Sources
+
+- [Maglev: A Fast and Reliable Software Network Load Balancer (NSDI 2016)](https://www.usenix.org/conference/nsdi16/technical-sessions/presentation/eisenbud)
+- [Envoy load balancing architecture overview](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancing)
+
 ## Cheat sheet
 
 - HRW: argmax hash(key,node); O(n) lookup, native weights, ~1/n remapping.

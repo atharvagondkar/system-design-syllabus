@@ -58,6 +58,24 @@ Hypothetical: search API p99 is 1.8 s against a 600 ms SLO. Aggregated span stat
 
 **Q: How do you control tracing cost during a traffic spike?** A: Rate-based/adaptive sampling with a spans-per-second budget, tail policies that still prioritise errors, and collector backpressure that sheds baseline traces before error traces.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Sampling probability and trace completeness.** Head-based sampling at fraction $q$ captures at least one of $n$ rare error traces with probability $1 - (1-q)^n$. For a bug affecting 20 requests per day and $q = 0.01$, capture probability is only about 18% per day, so most days produce zero evidence — the arithmetic behind "we could not reproduce it from traces". Tail-based sampling inverts this by deciding after the fact, but its cost is collector memory: buffering spans for a decision window $D$ seconds at span arrival rate $r_s$ with mean span size $b$ requires:
+
+$$M \approx r_s \cdot D \cdot b$$
+
+before indexing overhead, and all spans of a trace must land on the same collector, forcing load-balancing by trace ID and making hot traces a partitioning problem. Completeness is multiplicative too: if each of $h$ hops propagates context correctly with probability $p_h$, the fraction of end-to-end traces is $\prod p_h$; ten hops at 98% each yield only 82% complete traces, and the missing 18% are biased toward the newest or least-instrumented services — often the ones under investigation. Span-count growth matters similarly: fan-out to $k$ shards per request multiplies span volume by $k$ even when request rate is flat, so a sharding change is a tracing-cost change.
+
+**Hypothetical second example.** Consider a hypothetical payments API at 8,000 requests per second, averaging 11 spans per trace of about 800 bytes. Unsampled volume is 88,000 spans per second, roughly 6 TB per day. Tail-based sampling with a 30-second decision window must buffer $88{,}000 \times 30 \times 800 \approx 2.1$ GB of raw spans per collector shard, before overhead — feasible, but only with trace-ID-consistent routing. Keeping all errors (0.3% of traces), all traces slower than 1 second (0.8%), and a 0.2% baseline retains about 1.3% of traces, around 80 GB per day. Sensitivity check: doubling the decision window to 60 seconds to catch slower async completions doubles buffer memory and delays error visibility by up to a minute, while halving the error rate (a successful reliability programme) barely reduces retained volume because the slow-trace policy dominates — sampling budgets must be set per policy, not as one global percentage.
+
+**Edge cases beyond the usual list.** The sampled flag is client-controlled: a malicious or buggy client can set it on every request and force 100% retention, a cost-amplification attack that rate-based caps at the collector must override. Baggage accumulates across hops and can exceed header size limits, causing downstream proxies to reject requests for reasons unrelated to tracing intent. All-zero or malformed trace IDs from non-compliant clients collapse unrelated requests into one giant trace. Span attribute truncation silently drops the very field (a long SQL statement, a feature-flag set) needed for diagnosis. Batch consumers creating one span with thousands of links produce traces that no waterfall UI can render. Finally, retries create sibling spans that look like independent work unless attempt number is recorded, understating amplification.
+
+**Decision rules.** If the events you care about are rarer than your head-sampling rate can capture, then use tail-based or error-biased sampling, because $1-(1-q)^n$ will otherwise hide them for days. If collector memory from $r_s D b$ exceeds budget, then shorten the decision window or pre-filter at the agent, because buffering is the true cost of tail decisions. If any hop is a queue or third-party API, then verify propagation there first, because completeness is a product and one zero breaks every trace. If clients can influence the sampled flag, then enforce a server-side spans-per-second cap regardless of flags, because retention must not be attacker-controlled. If fan-out width is growing, then budget tracing by spans per second per service, because request rate alone no longer predicts volume. If baggage is proposed for a new field, then require a size and sensitivity review, because baggage is broadcast to every downstream hop.
+
+### Sources
+- [W3C Trace Context Recommendation](https://www.w3.org/TR/trace-context/)
+- [OpenTelemetry documentation: Sampling](https://opentelemetry.io/docs/concepts/sampling/)
+
 ## Cheat sheet
 - Trace = tree of spans; W3C traceparent propagates trace/span IDs; baggage sparingly, never secrets.
 - Tail-based sampling keeps errors + slow + small baseline; head sampling loses the interesting traces.

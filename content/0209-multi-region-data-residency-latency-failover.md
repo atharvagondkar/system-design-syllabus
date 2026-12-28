@@ -67,6 +67,24 @@ Hypothetical: a SaaS product serves EU and Indian users from Frankfurt and Mumba
 
 **Q4. What is RPO in async failover?** Replication lag at the moment of failure — seconds to minutes of writes that must be reconciled or accepted as lost.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Distance sets a hard floor under multi-region design. Light in fibre travels roughly 200 km per millisecond round-trip terms aside, so regions 8,000 km apart have a round-trip time near 80 ms before routing and processing; no engineering removes this. A synchronous cross-region commit therefore costs at least one such RTT, and a transaction doing $k$ sequential cross-region round trips costs $k$ RTTs, which is why chatty protocols that are fine across AZs collapse across regions. Asynchronous replication trades that latency for a recovery point objective equal to replication lag, and lag itself obeys a queueing relation: if writes arrive at rate $\lambda_w$ and the replication link drains at $\mu_r$, lag grows whenever $\lambda_w>\mu_r$ during bursts, so RPO must be specified at peak write rate, not average. Failover time decomposes additively — detection plus decision plus promotion plus traffic shift — and DNS-based shifting adds the resolver TTL distribution, meaning RTO is a percentile over clients, not a single number. Availability gain also saturates: two regions each at 99.9% give 99.9999% only if failures are independent and failover is perfect; with failover success probability $p$, effective availability is closer to $a + (1-a)p\,a$, so a 90%-reliable failover caps the gain well below the naive product.
+
+$$RTT_{min} \approx \frac{2d}{v_{fibre}}, \qquad A_{eff} \approx a + (1-a)\,p\,a$$
+
+Residency adds a constraint satisfaction layer on top: the set of legal failover targets is the intersection of regions that are technically ready and jurisdictionally permitted, and that intersection can be empty for a given data class.
+
+**Second example (hypothetical).** A health-records platform runs primary in one EU region with asynchronous standby in a second EU region 1,200 km away, RTT about 14 ms, replication lag 3 s at peak, and DNS TTL 60 s. Expected RPO is roughly 3 s of writes; RTO is detection 60 s plus promotion 90 s plus TTL tail, so most clients shift within about 4 minutes. Sensitivity: if write volume doubles during a vaccination campaign and replication bandwidth is fixed, lag can grow from 3 s to minutes, silently degrading RPO while dashboards still show replication as healthy — alert on lag seconds, not link status. If TTL were halved to 30 s, RTO improves modestly but DNS query volume doubles and some resolvers ignore TTL anyway, so the tail is set by client behaviour you do not control.
+
+Edge cases beyond residency leakage into logs and backups: split-brain during a network partition where both regions accept writes and reconciliation has no correct answer for balances; failover triggered by a monitoring fault rather than a real regional loss, causing an unnecessary promotion with data loss; certificates, secrets and third-party allowlists that exist in the primary but not the standby; and data-residency rules that permit storage abroad but not processing, which invalidates a standby that runs analytics. Failback is its own edge case: after hours in the standby, reverse replication volume may exceed the window in which the primary can catch up without throttling production.
+
+Decision rules: if write latency budget is below one cross-region RTT, then use asynchronous replication or home-region pinning because synchronous commit is physically excluded. If RPO must be near zero for a data class, then keep that class single-region multi-AZ or pay for synchronous replication to a nearby region, because async lag at peak will violate it. If failover has not been rehearsed end to end, then assume $p$ is low and invest in rehearsal before a second standby, because untested failover dominates the availability equation. If residency restricts processing, then choose standby regions inside the jurisdiction even at higher latency, because legal unavailability is still unavailability. If users are globally distributed but data is partitionable by tenant, then prefer home-region active-active over global active-active, because single-writer-per-tenant removes conflict resolution from the critical path.
+
+### Sources
+- [AWS Prescriptive Guidance — Multi-Region Architecture](https://docs.aws.amazon.com/prescriptive-guidance/latest/security-reference-architecture/multi-region-architecture.html)
+- [Amazon Route 53 — DNS Failover](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-failover.html)
+
 ## Cheat sheet
 
 - Cross-region RTT 30–150 ms ⇒ async replication, designed consistency compromises.

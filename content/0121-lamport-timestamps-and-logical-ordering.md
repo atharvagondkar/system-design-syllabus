@@ -76,7 +76,34 @@ Hypothetical: services P1, P2, P3. P1 sends at C=1. P2 receives (C was 0) → ma
 
 One more production echo: database change-data-capture streams, event logs and replication protocols all assign monotone sequence numbers per stream, and consumers use them for ordering, deduplication and resume positions. Those sequence numbers are Lamport-style logical time scoped to one stream. The moment multiple streams must be merged, the single-counter trick stops being sufficient and systems reach for hybrid clocks, vector metadata, or a single sequencing bottleneck. Recognising which regime a design is in — one stream or many — prevents a whole class of ordering bugs.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+### Why the update rule is forced
+
+Let $C_i$ be process $i$'s counter and $L(e)$ the timestamp assigned to event $e$. Two constraints must hold simultaneously: program order requires $L$ to increase along each process, and message order requires a receive event to exceed its send. The receive rule is not an arbitrary convention; it is the pointwise smallest update satisfying both. If the receiver's counter before receipt is $c$ and the message carries $t$, the receive event must receive a value strictly greater than $c$ (its own past) and strictly greater than $t$ (the sender's past), so the minimum feasible integer is $\max(c,t)+1$. Any smaller choice violates one constraint, and any larger choice wastes ordering information by inflating the counter without recording extra causality. Induction over a causal chain $e_1 \rightarrow e_2 \rightarrow \cdots \rightarrow e_k$ then gives strict increase at every hop, whether the hop is local or a message, which proves $a \rightarrow b \Rightarrow L(a) < L(b)$. The converse fails constructively: two processes that never communicate can assign any relative values, so timestamp order carries no evidence about causation between them.
+
+$$
+L(\text{receive}) = \max(C_{\text{local}},\, t_{\text{msg}}) + 1, \qquad a \rightarrow b \;\Rightarrow\; L(a) < L(b), \qquad L(a) < L(b) \;\not\Rightarrow\; a \rightarrow b
+$$
+
+The total order obtained by sorting on $(L, \text{process id})$ is one linear extension of the partial order. Algorithms such as Lamport's mutual exclusion are correct for *any* such extension, which is exactly why they work; algorithms that interpret the extension as discovered truth, such as last-write-wins conflict resolution, are wrong for the same reason.
+
+### Second worked example (hypothetical): counter inflation under a hot sender
+
+Hypothetical: a telemetry gateway $G$ emits 50,000 events per second while 200 edge collectors each emit 10 events per second and periodically send summaries to $G$. After one hour $G$'s counter is near $1.8 \times 10^8$, while a collector that has only exchanged a few messages sits near $3.6 \times 10^4$. When $G$ broadcasts a configuration message stamped $1.8 \times 10^8$, every collector jumps its counter to that value on receipt, even though almost none of $G$'s events causally precede the collector's own work. The damage is not correctness of causal order but interpretability and headroom: with a 32-bit counter, $G$ at 50,000 events/sec exhausts $2^{32}$ in about 23.9 hours, and once collectors adopt $G$'s inflated values they inherit that deadline. Switching to 64-bit counters pushes exhaustion to roughly $5.8$ million years at the same rate, which is why counter width, not algorithm choice, is the operative fix. A hybrid logical clock would instead keep the physical component near wall time and use the logical part only to break ties within the same millisecond, avoiding magnitude capture by the busiest process.
+
+### Edge cases and failure analysis
+
+Counter reset is the sharpest edge case: a process that restarts with $C=0$ and the same identity can emit timestamps smaller than its own pre-crash events, breaking program order as observed by peers. The fix is to persist the counter, or to pair it with an incarnation number so timestamps compare lexicographically as $(\text{incarnation}, C)$.
+
+### Decision rules
+
+Use plain Lamport timestamps when one causality-respecting order suffices and concurrency detection is unnecessary: mutual exclusion, snapshot markers, single-stream sequencing. Require 64-bit counters whenever the event rate exceeds about 1,000/sec, since 32-bit space then lasts under 50 days even before inflation from peers. Add an incarnation or epoch component whenever processes restart with stable identities. Move to vector clocks the moment the question becomes "did these two writes conflict?", and to hybrid logical clocks when timestamps must also serve TTLs, range scans, or human debugging within a bounded skew such as 500 ms. Never use Lamport order to discard a concurrent write; if discarding is the policy, name it explicitly as arbitrary-winner resolution and measure how often the discarded write was concurrent rather than causally superseded.
+
+### Sources
+
+- [Lamport, "Time, Clocks, and the Ordering of Events in a Distributed System"](https://lamport.azurewebsites.net/pubs/time-clocks.pdf)
+- [ACM record for the same paper (DOI 10.1145/359545.359563)](https://dl.acm.org/doi/10.1145/359545.359563)## Cheat sheet
 
 - Increment locally; on receive `C = max(C, t) + 1`.
 - `a → b ⇒ L(a) < L(b)`; converse false.

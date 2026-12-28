@@ -69,6 +69,25 @@ Scaling signals need protection against their own feedback loops: a metric that 
 
 **Q4. What bounds autoscaling benefit?** Downstream capacity — database, quotas, connection limits — plus provisioning lag and warm-up time.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Autoscaling is a control loop with delay, and delay plus gain produces oscillation. Total lag $L$ is metric scrape interval plus evaluation period plus provisioning plus boot plus warm-up; during $L$, demand keeps moving. If demand grows at rate $g$ requests/s per second, the fleet must already hold spare capacity of roughly $gL$ requests/s or latency absorbs the difference. That is the derivation behind pre-scaling: required headroom is not a fixed percentage but the integral of growth over the reaction time. For a target-tracking policy holding per-instance load at $x^*$, desired instances follow $N=\lceil \lambda/x^*\rceil$, but $\lambda$ is measured on the current fleet, so after scale-out the same total load spread over more instances drops the metric and can trigger immediate scale-in unless stabilisation windows exceed $L$. A useful stability condition is that the scale-in cooldown be several times $L$, while scale-out may react within one evaluation period, because the costs are asymmetric: surplus instances cost money linearly, deficit instances cost latency through the $1/(1-\rho)$ queueing curve.
+
+$$H_{required} \approx gL, \qquad N(t+L) \ge \frac{\lambda(t)+gL}{\mu \rho_{max}}$$
+
+Predictive scaling replaces $gL$ estimation with a forecast $\hat{\lambda}(t+L)$; its value is exactly the reduction in $H$ it permits, and its risk is forecast bias on the days that matter most — launches and incidents are precisely the non-seasonal days.
+
+**Second example (hypothetical).** A checkout fleet serves 6,000 rps at peak, growing at 300 rps per minute during a flash sale, with $L=6$ minutes from metric to warm instance. Required spare capacity is $300\times 6=1{,}800$ rps, i.e. 30% headroom at the moment the sale starts, or pre-scaling 1,800 rps worth of instances ten minutes ahead. Sensitivity: if warm-up doubles $L$ to 12 minutes because caches must fill, required headroom doubles to 3,600 rps — reducing warm-up time is then worth as much as any forecast model. If growth halves to 150 rps/minute, reactive scaling with 15% headroom suffices and predictive scaling adds little. Note the asymmetry: halving $L$ and halving $g$ are interchangeable in the formula, so engineering effort should go to whichever is cheaper to halve.
+
+Failure modes beyond flapping and cold starts: metric dilution, where adding instances lowers per-instance CPU while total queueing is unchanged, causing premature scale-in; scaling on a signal the fleet itself generates, such as retry-driven request rate, which turns an outage into a scale-out storm against a sick dependency; heterogeneous instance generations where new, faster instances report lower utilisation and distort target tracking; and scale-in terminating instances holding long-lived connections or in-flight jobs, converting a cost saving into client errors. Predictive models trained on last month also fail after a pricing change shifts the daily peak by two hours — the forecast is confidently wrong at exactly the wrong time.
+
+Decision rules: if $gL$ exceeds about 20% of peak, then invest in scheduled or predictive pre-scaling because reactive control cannot mathematically keep up. If the workload is queue-based, then scale on backlog age rather than depth because age maps directly to user-visible latency and is invariant to job size mix. If scale-in has ever caused errors, then lengthen stabilisation and add connection draining before tuning thresholds, because termination behaviour, not the setpoint, is the defect. If a downstream dependency saturates before the fleet does, then cap maximum instances at the dependency's safe concurrency because extra instances only convert queueing into errors. If demand is diurnal and stable within 10%, then schedule capacity and keep reactive scaling as a safety net, because a calendar is a cheaper forecaster than a model.
+ Treat scaling events themselves as telemetry: a fleet that scales out daily at the same hour is telling you the schedule is wrong, and a fleet that never scales in is telling you the minimum is set by fear rather than by the AZ-loss calculation.
+
+### Sources
+- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/)
+- [Amazon EC2 Auto Scaling — User Guide](https://docs.aws.amazon.com/autoscaling/ec2/userguide/what-is-amazon-ec2-auto-scaling.html)
+
 ## Cheat sheet
 
 - scaling_lag = metric + decision + provision + boot + warmup; plan headroom for it.

@@ -86,6 +86,25 @@ Cron jobs at midnight, certificate/token refresh at fixed expiry, connection re-
 
 Look for hot keys with aligned TTLs, graph origin request rate at fine granularity around expiry boundaries, and load-test cache-cold scenarios, not just steady state.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Treat expiry as a renewal process. A hot key read at rate $r$ with TTL $T$ and no coalescing generates origin fetches only in the miss window $w$ between expiry and repopulation; the expected herd size is approximately $r \cdot w$, and $w$ itself grows under load because origin latency rises with concurrent fetches. That positive feedback is the mathematical core of a stampede: if origin latency $L(n)$ increases with concurrency $n$, then $w \approx L(n)$ and $n \approx r \cdot L(n)$, which can have no stable fixed point once $r \cdot L'(n) > 1$. Coalescing breaks the loop by fixing $n = 1$ per coalescing domain regardless of $r$. Probabilistic early refresh attacks it differently: refresh with probability increasing as remaining TTL shrinks, for example when $-\beta \cdot \delta \cdot \ln(\text{random}) $ exceeds time-to-expiry, where $\delta$ is recompute time and $\beta$ tunes earliness, so the expected refresh happens before expiry and the miss window rarely opens. Jitter spreads $M$ keys expiring together over a window $J$, cutting peak refresh rate from roughly $M/w$ to $M/J$.
+
+$$
+n_{herd} \approx r \cdot L(n_{herd}), \qquad \text{stable only if } r \cdot L'(n) < 1; \qquad \text{peak refresh} \approx \frac{M}{J}
+$$
+
+Hypothetical sensitivity example, unlike the homepage object above: a live-sports score key is read $r = 8{,}000$ times/s, recompute takes $120$ ms unloaded, and TTL is $10$ s. Uncoalesced, the first miss window admits about $8000 \times 0.12 = 960$ concurrent recomputes; if each recompute scans a table and origin CPU saturates, latency stretches to $2$ s, admitting $16{,}000$ waiters-turned-fetchers, a textbook runaway. Per-instance coalescing across $25$ instances caps origin concurrency at $25$, keeping latency near $150$ ms. Sensitivity to TTL: shortening TTL to $2$ s for fresher scores raises steady refresh rate only from $0.1$/s to $0.5$/s per key with coalescing, trivial, but multiplies stampede opportunities fivefold without it. Sensitivity to jitter: $400{,}000$ match keys warmed at kickoff with identical $60$ s TTLs would refresh within one miss window; $\pm 20\%$ jitter spreads them over $24$ s, so peak refresh falls to about $400000/24 \approx 16{,}700$/s, still large, which argues for jitter plus a refresh rate limiter rather than jitter alone.
+
+Failure analysis: leader failure is the sharp edge. If the single-flight leader crashes or its origin call hangs, waiters need a timeout strictly below their own deadline, after which exactly a bounded few should retry as new leaders, not all of them, or the herd re-forms at the timeout instant; randomised waiter timeouts desynchronise that second herd. Coalescing across authorisation scopes or A/B variants leaks or corrupts responses, so the coalescing key must include every dimension that changes the payload. Negative results coalesce too, but caching a coalesced error for the full TTL converts a transient origin blip into a sustained outage for that key. Clock-based triggers beyond caches, such as token refresh at fixed expiry across a fleet, produce identical mathematics with $r$ equal to fleet size.
+
+Decision rules: enable coalescing for any key whose $r \cdot L$ could exceed $20$ concurrent origin fetches, i.e. whenever read rate times recompute latency is non-trivial. Set waiter timeout to at most half the request deadline and jitter it by $\pm 25\%$. Jitter every bulk-set TTL by at least $\pm 10\%$, and $\pm 20\%$ when more than $10{,}000$ keys are warmed together. Serve stale for up to a stated bound, such as $30$ s for scores or $5$ minutes for configuration, while one refresh proceeds; beyond that bound fail rather than silently serve ancient data. Alarm on origin concurrency per key and on refresh rate, not only on total origin QPS, because herds are per-key events. Load-test the cold-cache and mass-expiry case at $2\times$ expected peak before launch.
+
+### Sources
+
+- [RFC 5861: HTTP Cache-Control extensions for stale content](https://www.rfc-editor.org/rfc/rfc5861)
+- [Go singleflight package](https://pkg.go.dev/golang.org/x/sync/singleflight)
+
 ## Cheat sheet
 
 - Herds are synchronisation failures, not volume failures.

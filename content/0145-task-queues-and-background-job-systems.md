@@ -78,6 +78,29 @@ Capacity planning for task queues means modelling drain time after outages, not 
 
 Dead-job handling needs an owner and a cadence: a daily review of dead jobs by type, alerting thresholds on dead-job rate, and tooling to inspect payloads and requeue after fixes. Without that loop, dead-letter queues become write-only archives and recurring job failures stay invisible until customer impact accumulates.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Worker-pool sizing is Little's law applied per job class: required concurrency $C = \lambda \bar{t}$, arrival rate times mean execution time, divided by target utilisation $\rho$. The catch is that $\bar{t}$ hides variance — a class mixing 50 ms jobs with 60-second jobs has a mean that sizes the pool for neither, and head-of-line blocking means the long tail sets queue latency for everyone sharing the pool. Retry policy has its own arithmetic. If each attempt fails with probability $p$ and retries are unbounded, offered load multiplies by $1/(1-p)$; during a downstream outage $p \to 1$ and retries become a self-inflicted denial of service unless backoff stretches attempts over time. With exponential backoff base $b$ and cap $B$, the total retry window for $n$ attempts is $\sum_{i=0}^{n-1} \min(B, b \cdot 2^i)$, and that window — not the attempt count — should be matched to how long the dependency is plausibly down. Drain time after an outage is backlog divided by spare capacity:
+
+$$
+C = \frac{\lambda \, \bar{t}}{\rho}, \qquad
+\text{retry load multiplier} = \frac{1}{1-p}, \qquad
+T_{\text{drain}} = \frac{\text{backlog}}{\mu - \lambda}
+$$
+
+where $\mu$ is maximum service rate. Note $T_{\text{drain}}$ explodes as $\mu \to \lambda$: a pool sized exactly for steady state never catches up.
+
+Second worked example (hypothetical): a data-export feature receives 40 jobs/minute, each running 3 minutes of CPU and writing to object storage. Concurrency needed is $40 \times 3 = 120$ worker slots at $\rho = 1$, so 170 slots at $\rho = 0.7$. Sensitivity is brutal in $\bar{t}$: if a new export format doubles runtime to 6 minutes, the same pool saturates, queue age grows at 20 jobs/minute, and within an hour the oldest job waits over 30 minutes. Now add failure: the storage endpoint errors for 20 minutes, $p \approx 1$, and 800 jobs accumulate. With backoff base 30 s doubling to a 10-minute cap over 8 attempts, attempts spread across roughly 45 minutes, so recovery does not face 800 simultaneous retries; without jitter, jobs enqueued in the same second retry in lockstep waves. If the pool can run 60 jobs/minute against 40 arriving, spare capacity is 20/minute and the 800-job backlog drains in 40 minutes — a number product should know before promising export SLAs. If instead exports shared a pool with 200 ms password-reset jobs, those resets would queue behind 3-minute exports, converting a bulk backlog into an authentication outage.
+
+Edge cases: a worker killed mid-job after performing the side effect but before acking causes re-execution, so side effects need idempotency keys at the target system, not just job-level dedupe. Payloads referencing rows that are deleted before execution must fail cleanly as non-retryable, not retry to the cap. Rolling deploys mean old workers receive new payload versions and vice versa; tolerant deserialisation with defaulted fields is mandatory. Autoscaling on queue depth alone lags: by the time new workers boot, a short spike may be over, while a sustained backlog needs depth-plus-age signals. Cron-triggered bulk enqueueing (midnight reports for every tenant) creates a self-made thundering herd that jittered scheduling avoids.
+
+Decision rules: split pools when job classes differ in p99 runtime by more than about $10\times$ or in latency SLO by more than $5\times$; use priorities only within a class. Size pools for $\rho \approx 0.6$–$0.75$ at peak so drain capacity exists, and cap concurrency by the tightest downstream limit (database connections, third-party rate limit) even if workers are idle. Set retry windows to cover plausible dependency outages — commonly 30 minutes to a few hours total — with full jitter, and stop retrying non-transient errors (validation, not-found) immediately. Budget retries to at most roughly 10–20% of a dependency's request capacity during incidents. Alert on oldest-job age against SLO, and page when projected drain time exceeds the SLO window, not when depth crosses an arbitrary count.
+
+### Sources
+
+- [Celery documentation](https://docs.celeryq.dev/en/stable/)
+- [Temporal documentation](https://docs.temporal.io/)
+
 ## Cheat sheet
 
 - Async execution: enqueue fast, workers absorb spikes, retries hide failures.

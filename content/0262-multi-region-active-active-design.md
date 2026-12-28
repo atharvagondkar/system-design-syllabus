@@ -59,6 +59,24 @@ Hypothetical: a collaboration product serves users in North America, Europe, and
 
 **Q: Partition between regions — what happens?** A: Pre-decided per data type: continue available with divergence and reconciliation, or refuse writes to preserve consistency. The worst outcome is deciding during the incident.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Capacity, lag, and conflict probability.** Active-active capacity must survive losing a region: with $N$ regions sharing peak load $L$ evenly, each region must be provisioned for at least $L/(N-1)$ so survivors absorb the loss, meaning total provisioned capacity is $NL/(N-1)$ and the overhead factor is $N/(N-1)$ — double for two regions, 1.5 times for three, 1.33 for four. Replication lag follows queueing on the inter-region link: if write rate $\lambda$ approaches replication bandwidth $\mu$ in operations per second, lag grows as utilisation $\rho=\lambda/\mu$ approaches 1, and a burst of writes creates a backlog that drains at $\mu-\lambda$. Conflict probability for multi-writer data can be estimated: if an entity receives writes at rate $r$ across regions and replication delay is $d$, the chance a second write lands within the vulnerable window is roughly $1-e^{-rd}\approx rd$ for small $rd$. Entities with high $r$ therefore need home-region ownership or consensus, while rarely written entities tolerate last-writer-wins.
+
+$$\text{capacity per region}\ge\frac{L}{N-1} \qquad P(\text{conflict})\approx r d$$
+
+Read-your-writes adds a session constraint: a user whose write replicated with lag $d$ must be routed to the write region, or given a version token, for at least $d$ seconds, coupling routing to data state.
+
+**Second example (hypothetical).** A fitness app runs active-active in 3 regions with global peak 90,000 requests per second, 30,000 per region normally. Each region is provisioned for 45,000 so two survivors can carry 90,000, an overhead factor of 1.5. Profile updates arrive per user at most once per hour, so $r\approx0.00028$ per second and with $d=0.8$ seconds conflict probability per update is about 0.02%, acceptable for last-writer-wins. Sensitivity check: if regions drop from three to two, per-region provisioning must rise to the full 90,000, doubling total capacity cost; if replication delay doubles to 1.6 seconds during link congestion, conflict probability and read-your-writes pinning windows both double. If a viral challenge makes one leaderboard entity receive 50 writes per second, $rd\approx40$, so conflicts are certain and that entity needs a single-writer design or a counter CRDT, not LWW.
+
+**Edge cases beyond the usual list.** Global load balancer health checks can flap a region in and out, causing traffic oscillation worse than a clean withdrawal. Schema changes must roll region by region with compatibility windows, or replication breaks mid-deploy. Unique ID generation without coordination can collide across regions if it embeds timestamps and local counters. Rate limits enforced per region let users multiply their allowance by switching regions. A region that is partitioned but still serving writes creates divergence that reconciliation tooling must merge, including deletes that need tombstones retained longer than the partition. Certificate expiry or DNS misconfiguration in one region can mimic region failure and trigger unnecessary traffic shifts. Backups taken per region at different times cannot be combined into a globally consistent restore point without coordination.
+
+**Decision rules.** If $N=2$ and capacity cost matters, then question active-active because survivor provisioning doubles capacity. If entity write rate times replication delay is not far below one, then assign a home region or use consensus because conflicts will be routine, not rare. If users must read their own writes immediately, then pin sessions or use consistency tokens because lag makes global reads stale. If data is partitionable by tenant or geography, then partition it because avoiding cross-region writes beats resolving their conflicts. If region evacuation has never been drilled, then treat availability claims as unproven because routing, quotas, and lag surprises appear only under real shifts. If latency targets are already met from one region, then stay active-passive because active-active complexity buys nothing.
+
+### Sources
+- [Amazon DynamoDB Global Tables](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html)
+- [Google Cloud Spanner: TrueTime and external consistency](https://cloud.google.com/spanner/docs/true-time-external-consistency)
+
 ## Cheat sheet
 - All regions live; routing by geo/health; the hard problem is data, not traffic.
 - Single-writer home region per entity/tenant avoids conflicts; CRDT/LWW only where merge is safe.

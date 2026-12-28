@@ -92,6 +92,42 @@ A: Smaller heaps, concurrent collectors, allocation reduction, or hedge across i
 
 Percentile-based alerting needs care to avoid noise and blindness. Alerting on p99 over short windows fires on tiny samples; burn-rate alerts over multiple windows (fast burn over an hour, slow burn over days) balance detection speed against false alarms. Segmenting percentiles by endpoint, region, client version and tenant tier prevents aggregate health from hiding a broken subpopulation — a p99 that is fine globally can be catastrophic for one region. Histograms with sensible bucket boundaries around the SLO threshold give accurate percentile estimates where decisions are made; exponential buckets waste resolution far from the target. Exemplars linking histogram buckets to trace IDs turn a percentile spike into a debuggable request. Finally, tail latency work should be prioritised by user impact: p99 on checkout outweighs p99 on an admin report, and error budgets per operation encode that priority so optimisation effort follows revenue and trust rather than whichever graph looks ugliest.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Percentiles are order statistics, with sample-size consequences
+
+A percentile is defined through the cumulative distribution: p99 latency is the value $x$ such that $P(L \le x) = 0.99$. Estimating it from samples has a hard statistical floor — to observe the slowest 1% at all you need hundreds of samples, and to estimate p99.9 with any stability you need tens of thousands, because the expected number of samples beyond p99.9 in $n$ observations is $n/1000$. A service at 50 QPS generates 3,000 samples per minute, so its per-minute p99 rests on about 30 samples and its p99.9 on about 3; alerting on that p99.9 is alerting on noise. This is why percentile SLOs specify both a threshold and a window, and why burn-rate alerting over multiple windows beats threshold alerts on short-window percentiles.
+
+Fan-out amplification follows from independence: if a request waits on $n$ parallel calls each exceeding latency $t$ with probability $q$, then
+
+$$
+P(\text{any call} > t) = 1 - (1-q)^n \approx nq \quad \text{for small } nq
+$$
+
+The approximation exposes the design lever: page-level tail probability is roughly the product of fan-out and per-call tail probability, so halving either halves the user's exposure. Hedging attacks $q$ directly: issuing a duplicate request after a delay set near p95 and taking the first response converts the tail probability to roughly the probability that both copies are slow, at a load cost near the fraction of requests that cross the hedge delay. Percentiles of sums behave counter-intuitively: the p99 of a sum of independent latencies is generally less than the sum of p99s, because independent tails rarely coincide, but shared causes — a slow availability zone, a contended lock, a GC pause on a shared host — correlate the tails and push the sum toward the pessimistic bound. Aggregation must therefore merge histograms, never average percentiles: averaging per-instance p99s weights a idle instance equally with a saturated one and discards the distribution shape entirely.
+
+### Second worked example (hypothetical): sensitivity to fan-out and hedging
+
+Hypothetical: a search page fans out to 40 shards, each with p50 8 ms and p99 120 ms. The probability at least one shard exceeds 120 ms is $1 - 0.99^{40} \approx 33\%$, so a third of searches wait beyond the component p99 even though every shard individually meets its target. Cutting fan-out to 10 shards through better partitioning drops that to about 9.6%. Hedging instead — duplicating shard requests still outstanding at 30 ms, roughly p95 — adds about 5% extra load while making a 120 ms outcome require both copies to be slow, with probability near $0.01^2$ per shard under independence, collapsing page-level exposure to well under 1%. Sensitivity to correlation is the caveat: if slowness comes from a shared network path, both copies stall together and hedging buys load without relief, which is why hedges should target different replicas in different failure domains.
+
+### Edge cases and failure analysis
+
+Segmentation failures hide tails inside healthy aggregates: a global p99 can look fine while one region, one client version, or one tenant tier suffers catastrophically, because percentiles over a mixture are dominated by the largest subpopulation. Always segment by endpoint, region, and client before declaring the tail healthy. Retry policies manufacture tail load: retrying the slowest 1% of requests against an already struggling dependency adds load exactly where the system is weakest, and without deadlines and retry budgets this becomes metastable failure. Queueing near saturation fattens the tail before it moves the median, so p50 stability during an incident is not reassurance. Histogram bucket choice silently caps accuracy: buckets far from the SLO threshold interpolate percentiles poorly where decisions are made, so place bucket boundaries densely around the threshold. Finally, optimising server p99 while network and rendering dominate user p99 is effort on the wrong term.
+
+### Decision rules
+
+- Set latency SLOs as percentile plus threshold plus window (for example 99% under 300 ms over 30 days), measured at the edge or client.
+- Never average or sum percentiles across instances or services; merge histograms or t-digests, then compute.
+- Budget fan-out explicitly: if $nq$ at your target percentile exceeds your error budget, reduce fan-out, hedge, cache, or render partially.
+- Hedge only idempotent reads, after a delay near p95, to a different failure domain, with a global hedge budget capping extra load.
+- Refuse to alert on percentiles whose window contains too few samples beyond the percentile; widen the window or lower the percentile.
+- Segment percentiles by region, endpoint, and client version before concluding the tail is healthy.
+
+### Sources
+
+- [Dean and Barroso, The Tail at Scale, Communications of the ACM (2013)](https://doi.org/10.1145/2408776.2408794)
+- [Prometheus documentation: Histograms and summaries](https://prometheus.io/docs/practices/histograms/)
+
 ## Cheat sheet
 
 - p50 typical, p99 tail; at 100k QPS p99 = 1,000 slow req/s.

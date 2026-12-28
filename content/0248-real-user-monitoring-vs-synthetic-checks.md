@@ -58,6 +58,24 @@ Hypothetical: after a frontend release, synthetic checks stay green (p50 LCP 1.4
 
 **Q: Privacy constraints on RUM?** A: Collect timings, not content; anonymise IPs, avoid user IDs or hash them, respect consent, set short retention. Design the schema so it cannot leak form data or URLs with tokens.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Detection latency, false pages, and segment sample sizes.** Synthetic alerting is a sequential decision problem. With probe interval $I$, a requirement of $k$ consecutive failures, and failures confirmed across regions, worst-case detection time is roughly $kI$ plus probe execution and notification delay, while the false-page probability per probe cycle falls as $q^k$ if a healthy probe fails spuriously with probability $q$ and failures are independent. That independence assumption is the weak point: a shared DNS or CDN fault fails all regions together, so multi-region voting protects against local probe noise, not against common-mode paths — which, to be fair, are often real user impact anyway. RUM has the mirror problem: estimating a segment's p75 needs enough sessions in that segment. For a quantile at level $\tau$, estimation variance scales as $\tau(1-\tau) / (n f(x_\tau)^2)$ where $f$ is the density at the quantile; practically, segments with under a few hundred sessions per reporting window produce p75 values that jump around by hundreds of milliseconds week to week. Sampling RUM at rate $s$ divides $n$ by $1/s$, so aggressive sampling silently destroys exactly the small-segment visibility RUM exists to provide:
+
+$$n_{\text{segment}} = N \cdot s \cdot w_{\text{segment}}$$
+
+with $w$ the segment's share of sessions. Design sampling per segment (keep 100% of errors and rare segments, sample the abundant ones), not uniformly.
+
+**Second example (hypothetical).** A retailer runs synthetic checkout journeys every 60 seconds from 5 regions, paging when at least 3 regions fail twice consecutively. A total outage is detected in about 2–3 minutes. If each probe has a spurious failure probability of 1%, two consecutive failures in one region occur with probability $10^{-4}$ per cycle, and requiring 3 regions makes false pages rare — unless the spurious cause is shared, such as the synthetic account's password expiring, which fails everywhere at once. On the RUM side, the site sees 400,000 sessions/day; a segment of mid-range Android users in one country is 0.3% of traffic, 1,200 sessions/day. At 10% uniform sampling that is 120 beacons/day, far too few for a stable daily p75. Sensitivity: halving the probe interval to 30 seconds cuts detection to about 1–1.5 minutes but doubles probe cost and load on checkout, including synthetic orders to clean up. Raising RUM sampling for the small segment to 100% while keeping 5% elsewhere costs little total volume and turns its p75 into a usable signal.
+
+**Edge cases beyond the usual list.** Consent refusal and ad-blockers bias RUM toward users who accept tracking, who are not a random sample of devices or regions. Synthetic journeys that create real orders, emails, or payments pollute downstream systems and can trigger fraud controls that then block the probes. Warm-cache probes measure a CDN path first-time users never get; cold-cache profiles are needed for landing-page truth. RUM beacons lost when users close tabs mid-load censor exactly the slowest experiences, biasing LCP optimistic. Third-party tags can dominate INP while being invisible to synthetics that block third parties for determinism. Certificate and DNS synthetics pass while an expired intermediate or misconfigured TLS for older clients breaks a device segment only RUM sees.
+
+**Decision rules.** If the question is "is it down right now", then page from synthetics plus server SLO burn, because both are traffic-independent. If the question is "which users suffer", then segment RUM by device, geography, and release before averaging, because aggregates hide the affected cohort. If a segment's sampled $n$ is under a few hundred per window, then raise its sampling rate or lengthen the window, because its p75 is noise. If synthetics are green and RUM is red, then believe both and hunt the segment or path difference, because they measure different populations by design.
+
+### Sources
+- [web.dev: Web Vitals](https://web.dev/articles/vitals)
+- [web.dev: Defining Core Web Vitals thresholds](https://web.dev/articles/defining-core-web-vitals-thresholds)
+
 ## Cheat sheet
 - RUM = real experience (Web Vitals p75: LCP ≤2.5s, INP ≤200ms, CLS ≤0.1), segmented by device/geo/version.
 - Synthetics = controlled probes/journeys, traffic-independent, fast paging, clean regression checks.

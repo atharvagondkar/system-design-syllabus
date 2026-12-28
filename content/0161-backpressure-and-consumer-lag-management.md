@@ -59,6 +59,35 @@ Hypothetical: a notifications topic receives 15,000 messages/sec across 30 parti
 **Q3: Consumers at partition limit and still behind. Options?** Optimise processing, batch downstream calls, increase partitions (accepting remapping), split traffic by priority, or shed load at producers.
 **Q4: Why is lag time better than lag count for SLOs?** It maps directly to user-visible staleness and stays meaningful across rate changes.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Demand signalling as a control loop
+
+Backpressure is best modelled not as a queue size but as a feedback controller. Let $\lambda(t)$ be the admitted produce rate, $\mu(t)$ the completion rate, and $Q(t)$ the backlog. Then $\frac{dQ}{dt} = \lambda(t) - \mu(t)$ whenever $Q(t) > 0$, and stability over any long window requires $\bar{\lambda} \le \bar{\mu}$; no buffer, however large, changes that inequality, it only changes how long a violation takes to become visible.
+
+$$\frac{dQ}{dt} = \lambda(t) - \mu(t), \qquad L = \lambda W_q, \qquad \text{throughput} \le \frac{W}{RTT}$$
+
+Credit-based protocols make the controller explicit: a subscriber grants $c$ credits, the publisher may send at most $c$ items, and each completion returns credit, so in-flight work is bounded by $c$ and the publisher's rate is throttled to the subscriber's completion rate automatically. The sizing question is how much credit to grant. If round-trip signalling delay is $d$ seconds and the consumer completes $\mu$ items per second, then credits below $\mu d$ starve the consumer while it waits for replenishment, while credits far above $\mu d$ merely relocate the queue to the consumer's memory.
+
+Little's Law ties the observable together: mean backlog $L = \lambda W_q$, where $W_q$ is mean waiting time, so lag time is not a derived nicety but the quantity users feel. Scale on lag time and its derivative: if $\frac{d}{dt}(\text{lag time}) > 0$ sustained over several minutes, capacity is below arrival rate and adding buffer only postpones the decision.
+
+### Second worked example (hypothetical)
+
+Hypothetical: a fleet-telemetry pipeline ingests 60,000 messages/sec across 60 partitions, and each consumer instance sustains 2,500/sec, so 24 instances balance load exactly and 30 give 25% headroom. A firmware rollout makes 5% of messages carry a diagnostic payload that takes 40× longer to parse. Effective per-instance throughput falls: mean service time rises by a factor $0.95 + 0.05 \times 40 = 2.95$, so capacity per instance drops to roughly 850/sec and the fleet of 30 manages only about 25,400/sec. Backlog grows at about 34,600/sec; after 15 minutes lag is roughly 31 million messages, and lag time at the degraded completion rate exceeds 20 minutes and climbing. The corrective move is not more consumers — the 60-partition ceiling caps useful instances at 60, and even that only reaches about 51,000/sec while hammering the downstream time-series store. Splitting diagnostic payloads onto a separate topic at ingest restores the main path to near 2,500/sec per instance, and the diagnostic topic can lag safely because nobody alerts on it in real time.
+
+### Edge cases and failure analysis
+
+Rebalances create phantom lag: during a consumer-group rebalance, consumption pauses while production continues, so lag spikes that drain on their own; alerting without a rebalance grace period trains operators to ignore alerts. Partition skew is subtler — aggregate lag can look healthy while one hot partition holds 90% of the backlog, and adding consumers does nothing because that partition already has an owner. Per-partition lag time, and especially its maximum, is the honest signal. Committed-offset lag also understates true staleness when consumers fetch eagerly into local buffers: the broker thinks messages are consumed, but they sit in heap, and a crash replays them, so end-to-end event-time age should be sampled from message timestamps, not offsets alone.
+
+### Decision rules
+
+Alert when lag time exceeds half the freshness SLO for 5 minutes, and page when its derivative stays positive after one scale-out step. Keep utilisation $\rho = \lambda / \mu_{\max}$ below about 0.7 in steady state, because queueing delay grows roughly as $\rho/(1-\rho)$ and a system at 0.95 has no room to drain after an incident. Size retention to at least the worst credible consumer outage plus drain time, not to average lag. Grant credits or fetch batches near $\mu d$ plus a small margin, and cap in-memory buffering at a few seconds of throughput. If capacity at the partition ceiling still cannot exceed produce rate by 20%, shed or defer the lowest-value traffic class rather than letting lag choose victims arbitrarily.
+
+### Sources
+
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [RFC 9113: HTTP/2](https://datatracker.ietf.org/doc/html/rfc9113)
+
 ## Cheat sheet
 - Lag time = lag messages / consumption rate; alert on time.
 - Drain time = backlog / (capacity − produce rate); if capacity ≤ produce rate, it never drains.

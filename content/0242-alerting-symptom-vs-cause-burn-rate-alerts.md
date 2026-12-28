@@ -66,6 +66,24 @@ Hypothetical: payments API, SLO 99.95% success over 30 days → budget 0.05% err
 
 **Q: Latency SLO alerting mechanics?** A: Define good events (requests under threshold), compute the ratio from histograms, and apply identical burn-rate windows to the latency budget.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Detection time and budget spent before the page.** A burn-rate alert is a trade between detection speed and false pages, and the trade can be derived. For an SLO window of length $W$ (say 30 days) and a sustained burn rate $b$, the fraction of the total error budget consumed after time $t$ is $b t / W$. A page threshold of $b = 14.4$ evaluated over one hour therefore corresponds to spending $14.4 \times 1 / 720 = 2\%$ of the monthly budget within that hour — that is the real meaning of the canonical number. The short confirmation window exists for a statistical reason: an error ratio estimated from $n$ requests has standard error roughly $\sqrt{p(1-p)/n}$, so at low traffic a handful of errors produces a huge apparent burn. Formally, the observed ratio $\hat{p}$ over a window with $n$ requests should only page when $\hat{p}$ exceeds the budget ratio $p_0 = 1 - \mathrm{SLO}$ by a margin large compared with that standard error:
+
+$$b = \frac{\hat{p}}{p_0}, \qquad \sigma_{\hat{p}} \approx \sqrt{\frac{\hat{p}(1-\hat{p})}{n}}$$
+
+This is why the same thresholds cannot be copied between a service handling 10 requests/s and one handling 10,000: the low-traffic service needs longer windows or count-based floors (for example, at least 20 errors) before its burn estimate means anything.
+
+**Second example (hypothetical).** Consider a search API with a 99.9% SLO ($p_0 = 0.001$) handling 300 requests/s at peak and 40 requests/s overnight. A bad config push raises the error ratio to 2%, a burn of $0.02/0.001 = 20$. At peak, the 5-minute window contains 90,000 requests and about 1,800 errors, so the estimate is precise and the page fires quickly, having spent roughly $20 \times (10/43{,}200) \approx 0.46\%$ of the monthly budget. Overnight, the same 2% over 5 minutes is 12,000 requests and 240 errors — still statistically solid. Sensitivity: halve overnight traffic again to 20 requests/s and a milder fault at 0.4% errors (burn 4) yields only about 24 errors in 5 minutes, where Poisson noise is $\sqrt{24} \approx 5$, a 20% relative error; the alert still works but threshold crossings get ragged. Tighten the SLO to 99.95% instead and every burn doubles for the same error ratio, so yesterday's ticket-level leak becomes a page — SLO changes must ship with alert retuning, not after it.
+
+**Edge cases beyond the usual list.** Retries can game the denominator: if clients retry failed requests and each attempt counts as an event, good events inflate and burn is understated precisely during outages. Partial regional failures dilute global burn — one region at 30% errors may be 3% globally — so burn should be computed per region for user-facing SLOs. Planned maintenance and load tests burn budget legitimately and need exclusion windows that are themselves audited, or they become a hiding place. Metrics pipeline delay shifts every window: a 10-minute ingestion lag turns a 5-minute confirmation window into archaeology. Finally, dependency-caused burn pages the victim service; without dependency attribution in the alert payload, the wrong team gets woken.
+
+**Decision rules.** If time-to-budget-exhaustion at current burn is under about two days, then page, because human response time must fit inside the remaining budget. If traffic is so low that the short window holds fewer than a few hundred requests, then lengthen windows or add an error-count floor, because ratio estimates are noise-dominated. If a cause-based signal (disk, certificate, quota) predicts impact sooner than symptoms will show it, then alert on the cause at ticket severity with a forecast horizon, because symptom alerting would fire too late. If an alert's precision over a quarter is below roughly one actionable page in three, then demote or delete it, because fatigue costs more reliability than the alert buys.
+
+### Sources
+- [Google SRE Workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
+- [Google SRE Book: Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/)
+
 ## Cheat sheet
 - Page on symptoms/SLO burn, ticket on slow burn and causes; causes live on dashboards.
 - `burn = error ratio / (1 − SLO)`; 99.9% SLO, 1% errors → burn 10, budget gone in 3 days.

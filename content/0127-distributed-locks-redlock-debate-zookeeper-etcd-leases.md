@@ -74,7 +74,32 @@ Hypothetical: a nightly billing job must run once; lock TTL 30 seconds, renewed 
 
 When a lock is unavoidable, document its class (efficiency or correctness), TTL, renewal mechanism, fencing-token check, and the behaviour when acquisition fails — queue, skip, or error. Load-test the contention path: a popular lock with naive retry creates a thundering herd against the coordination service. Fairness also matters for queued locks; ZooKeeper sequential nodes and etcd election recipes provide ordering that simple spin-retry locks do not, preventing starvation of unlucky contenders.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+### The timing inequality every lease lock must satisfy
+
+A lease-based lock is safe for correctness only while a timing inequality holds. Let the lock TTL be $T$, the holder's worst pause (GC, VM stall, scheduling delay) be $p$, clock skew between holder and lock service be $s$, and the time to complete the protected write after waking be $w$. The holder must finish, or reliably discover it has lost the lock, before another holder can act: roughly $p + s + w < T$ measured from the last successful renewal. None of $p$, $s$, or $w$ has a hard bound in general-purpose systems — pauses of tens of seconds occur in production JVMs and virtualised hosts — so the inequality is probabilistic, not guaranteed. Redlock's validity calculation makes the same admission formally: validity $= T - \text{elapsed acquisition time} - \text{drift allowance}$, where the drift allowance assumes bounded clock drift rates. Fencing removes the inequality from the safety argument entirely: the resource accepts a write only if its token exceeds every token seen before, so a holder that wakes after any pause, however long, is rejected by comparison rather than by timing.
+
+$$
+\text{lease safety: } p + s + w < T, \qquad \text{Redlock validity} = T - t_{\text{acquire}} - d_{\text{drift}}, \qquad \text{fencing: accept} \iff f > f_{\max}
+$$
+
+### Second worked example (hypothetical): choosing TTL for a report generator
+
+Hypothetical: a report generator must run once per hour; a run takes 4 minutes, and duplicate runs waste compute but also overwrite the same output file, so the lock is correctness-flavoured for the file write. Option A: Redis lock, TTL 30 seconds, renewed every 10 seconds. Measured p99.9 GC pause on the fleet is 2 seconds, but the observed maximum over a year is 48 seconds during a host migration. That single event exceeds the 30-second TTL: a second instance acquires the lock, both write the file, and the slower finisher wins regardless of data freshness. Option B: etcd lease, TTL 30 seconds, same renewal, but the file write goes through a metadata service that records the lease revision as a fencing token and rejects writes with older revisions. The 48-second pause now causes a rejected write and a retry, not corruption. Sensitivity: raising TTL to 120 seconds in option A covers the observed 48-second pause but delays failover after a genuine crash to up to 2 minutes and still offers no bound against a 3-minute stall; the probability of corruption falls, never to zero. Option B's cost is one metadata check per write — negligible at hourly cadence — and dependence on etcd availability for lock acquisition.
+
+### Edge cases and failure analysis
+
+Renewal-thread starvation is a self-inflicted edge: if the renewal runs in the same thread pool as the protected work, a CPU-saturated holder stops renewing precisely when it is most active, expiring its own lock mid-operation. Clock jumps break Redlock's drift assumption directly: an NTP step of several seconds on one Redis instance can expire locks early or extend them, and the majority argument does not cover correlated time faults. Releasing without token comparison deletes a successor's lock, converting one holder's expiry into two concurrent holders.
+
+### Decision rules
+
+Classify every lock before choosing technology: efficiency locks (duplicate work is merely wasteful) may use single-Redis or Redlock; correctness locks (duplicate execution corrupts state) require consensus-backed leases plus fencing checked at the resource, or a redesign that removes the lock. Prefer unique constraints, idempotency keys, compare-and-swap, or single-consumer queues whenever they express the requirement directly. Set TTL from measured pause data: at least 10 times p99.9 pause for efficiency locks, with renewal at $T/3$ on a dedicated thread, and alert when renewals fail. Never let TTL tuning substitute for fencing on a correctness lock — if the resource cannot check a token, route writes through a component that can, or accept and document the corruption probability. Verify release paths compare tokens atomically (Lua script or transaction). Load-test contention: if more than about 50 contenders spin on one lock, switch to a queued recipe with backoff and jitter.
+
+### Sources
+
+- [Redis distributed locks documentation](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/)
+- [etcd documentation (leases and concurrency recipes)](https://etcd.io/docs/)## Cheat sheet
 
 - Efficiency lock (avoid duplicate work) ≠ correctness lock (protect invariant).
 - Paused holders wake up dangerous; expiry does not stop them.

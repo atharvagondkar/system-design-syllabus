@@ -67,6 +67,29 @@ Hypothetical: a city graph has 800,000 nodes and 2 million directed edges. Plain
 
 **Q4. What data quality issue hurts most?** Sparse or mis-matched probe data on minor roads; mitigate with historical priors, sample-count weighting, and smoothing across adjacent segments and time buckets.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A useful way to size a routing fleet is to separate query cost from traffic-update cost, because they scale with different variables. Let query rate be $\lambda_q$, mean CPU per query $c_q$, and target utilisation $\rho$; the cores needed are roughly $\lambda_q c_q / \rho$, before redundancy. Contraction hierarchies shrink $c_q$ by replacing a search over much of the graph with bidirectional search over upward edges, but they move work offline into preprocessing and into metric customisation whenever edge weights change. Traffic ingestion scales instead with probe rate and segment count: if $P$ probes report every $\Delta$ seconds, map matching and aggregation must absorb $P/\Delta$ points per second regardless of how few route queries arrive. ETA quality is governed by a third quantity, effective sample size per segment and time bucket. If segment $e$ has $n_e$ recent traversals with speed variance $\sigma_e^2$, the standard error of its mean speed falls only as $\sigma_e/\sqrt{n_e}$, so doubling confidence needs four times the probes. Blending live speed $v_{live}$ with historical prior $v_{hist}$ using weight $w=n_e/(n_e+k)$ makes that explicit: sparse segments stay near history, busy arterials follow live conditions.
+
+$$
+T = \sum_{e \in path} \frac{\ell_e}{v_e(t_e)}, \qquad
+\hat{v}_e = \frac{n_e}{n_e+k} v_{live,e} + \frac{k}{n_e+k} v_{hist,e}, \qquad
+cores \approx \frac{\lambda_q c_q}{\rho}
+$$
+
+Time dependence adds a subtlety: $t_e$ is the predicted entry time to each edge, not departure time, so a long trip crosses several traffic buckets. Under the FIFO property, departing later never arrives earlier, which preserves label-setting search; models with waiting allowed at nodes, signal platoons, or ferry-like schedules can violate naive versions and need explicit waiting edges. Turn costs similarly turn nodes into expanded states, because arriving from the north and turning left may cost far more than going straight.
+
+**Second hypothetical example.** Hypothetical: a delivery platform issues 350 route queries per second at lunch peak, each CH query costing 4 ms of CPU, with target utilisation 0.6. Required cores are $350 \times 0.004 / 0.6 \approx 2.3$, so four cores across two hosts give headroom and failure tolerance. Its ETA for a 14 km trip uses six segments; one 3 km arterial has only $n_e=2$ probes showing 18 km/h against a 36 km/h prior, with $k=8$, giving $\hat{v}=0.2(18)+0.8(36)=32.4$ km/h rather than a panicky 18. Sensitivity: if query rate doubles to 700/s, cores rise linearly to about 4.7, so the four-core fleet saturates; if probe count on that arterial rises to $n_e=32$, weight becomes 0.8 and estimated speed drops to 21.6 km/h, adding roughly 2.8 minutes on that segment alone. Query capacity is linear, but ETA belief is nonlinear in evidence.
+
+Edge cases beyond the usual list include: origin or destination inside a pedestrianised area, where snapping to the nearest drivable edge creates a phantom access leg; routes crossing time zones or daylight-saving boundaries, where bucket lookup must use absolute time; electric vehicles, where fastest path may be infeasible without charging and energy becomes a second resource constraint; and closures reported by users with wrong directionality, closing both carriageways when only one is blocked. Probe fleets also bias speeds: taxis and couriers drive differently from commuters, and a segment covered only by buses inherits dwell time at stops. Finally, identical ETAs recomputed every few seconds can oscillate between two near-equal routes, making navigation instructions flip even though both paths are fine.
+
+Decision rules: if queries exceed a few hundred per second on a city graph, then choose CH or multi-level Dijkstra because per-query CPU dominates fleet cost. If traffic weights change every minute, then choose customisable CH or MLD because topology preprocessing can be reused while metrics update cheaply. If $n_e$ is below roughly $k$, then trust the historical prior and widen the displayed ETA range, because live data is anecdote rather than measurement. If two routes differ by under about 3% in predicted time, then prefer the one with lower variance or fewer turns, because the point estimate cannot justify the riskier path. If the vehicle has hard constraints, then filter edges before search rather than penalising them, because a soft penalty can still route a truck under a low bridge when alternatives are slow.
+
+### Sources
+
+- [OSRM routing engine](https://github.com/Project-OSRM/osrm-backend)
+- [OpenStreetMap routing wiki](https://wiki.openstreetmap.org/wiki/Routing)
+
 ## Cheat sheet
 
 - Graph: intersections = nodes, segments = directed edges with time-dependent speeds.

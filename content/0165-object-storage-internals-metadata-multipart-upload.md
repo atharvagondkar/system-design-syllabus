@@ -58,6 +58,33 @@ Hypothetical: a 2 GB file uploads from a client with 50 Mbps effective bandwidth
 **Q3: Object appears partially uploaded to readers — possible?** No: multipart completion is atomic; readers see the old object or the new one. Single PUT is likewise atomic.
 **Q4: How do you verify upload integrity?** Per-part checksums (CRC32C/SHA256) validated by the service, plus whole-object checksum where supported; do not rely on multipart ETag.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Part sizing as an optimisation problem
+
+Multipart upload has two failure costs pulling part size in opposite directions. Request overhead grows as object size divided by part size: for object $S$ and part $P$, there are $S/P$ requests, each with fixed latency and signing cost. Retry cost grows with $P$: a failed part retransmits $P$ bytes. If per-connection failure probability over one part's transfer is $q$, expected retransmitted bytes are roughly $qS$ regardless of $P$ in the simplest model, but the variance and the tail are what users feel — one failed 512 MB part on a 10 Mbps link is a 7-minute setback, while a failed 8 MB part is 6 seconds. $$P \approx \text{throughput} \times 15\ \text{s}, \qquad P \ge \frac{S}{10{,}000}, \qquad \text{parts} = \frac{S}{P}$$
+
+Parallelism $n$ should satisfy $n \times \text{per-stream throughput} \approx \text{link throughput}$ with a small margin; beyond that, extra streams add contention and memory pressure — each in-flight part buffers up to $P$ bytes unless the client streams from disk — without adding speed.
+
+Metadata scaling has its own arithmetic. Every part upload, completion, and head request hits the metadata service, so a workload uploading $10^6$ objects/day in 100 parts each generates $10^8$ metadata operations daily, about 1,160/sec average and several times that at peak, before reads. Key design determines how that load spreads: metadata partitions keyed by prefix range concentrate sequential keys (timestamps, incrementing IDs) onto one partition, while hash-partitioned indexes spread them but sacrifice efficient prefix listing.
+
+### Second worked example (hypothetical)
+
+Hypothetical: a film-production backup moves 75 GB camera cards to object storage over a location link measured at 300 Mbps with frequent drops. Choosing $P = 64$ MB gives about 1,200 parts; each part takes roughly 1.7 seconds at full rate single-stream, so 6 parallel streams saturate the link with headroom and a failed part costs under 2 seconds of retransmission. Expected completion is $75 \times 8 / 0.3 \approx 2{,}000$ seconds, about 33 minutes, versus a single PUT that restarts on every drop — if drops arrive as a Poisson process every 20 minutes, single-PUT success probability per attempt is $e^{-33/20} \approx 19\%$, and expected time balloons past 2.5 hours. Sensitivity: at 30 Mbps instead of 300, the same 64 MB part takes 17 seconds, still acceptable, but 512 MB parts would take 2.3 minutes each and a drop near a part's end wastes real time; adaptive sizing that re-measures throughput and shrinks parts on slow links wins. The application records the upload ID and completed part ETags in its database, so a laptop reboot resumes by listing parts server-side rather than trusting client state, and a lifecycle rule aborts uploads idle for 48 hours so abandoned cards do not bill as invisible storage.
+
+### Edge cases and failure analysis
+
+Completing with a part list that omits a part silently produces a truncated object — the service assembles exactly what you list — so the application must verify total size and, where available, the whole-object checksum before marking the upload ready. Two clients completing the same upload concurrently can race; one wins and the other errors, and idempotency tokens or a state check in the application database should decide which. Presigned part URLs expire independently, so a long upload needs URL refresh logic rather than one batch signed at the start. Versioning plus multipart interact awkwardly: completing over an existing key creates a new version, and aborting an upload never touches prior versions, which surprises cleanup scripts.
+
+### Decision rules
+
+Use multipart above roughly 100 MB or whenever resume matters, whichever comes first. Size parts for 5–30 seconds of transfer at measured throughput, respecting $P \ge S/10{,}000$. Cap parallelism at the point aggregate throughput plateaus, typically 4–16 streams. Always set a lifecycle abort for incomplete uploads, 1–7 days depending on client behaviour. Verify size and checksum server-side before publishing, and never treat the multipart ETag as a content hash.
+
+### Sources
+
+- [Amazon S3 documentation](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html)
+- [Google Cloud Storage documentation](https://cloud.google.com/storage/docs)
+
 ## Cheat sheet
 - Multipart: create → upload parts (≥5 MB, ≤10,000) → complete (atomic) or abort.
 - Part size must scale: 5 TB object needs ≥512 MB parts.

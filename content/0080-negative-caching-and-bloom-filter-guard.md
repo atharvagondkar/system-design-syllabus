@@ -79,6 +79,23 @@ Hypothetical: a URL-shortener resolves 30,000 redirects/sec; legitimate codes hi
 
 **Q: What TTL for negative entries?** A: Short — tens of seconds to a few minutes — balancing database protection against hiding newly created entities; always invalidate explicitly on creation.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The Bloom guard's mathematics follows from bit occupancy. Inserting $n$ keys with $k$ hash functions into $m$ bits leaves a given bit unset with probability approximately $e^{-kn/m}$, so a non-member passes only if all $k$ of its bits happen to be set, giving false-positive rate $p \approx (1 - e^{-kn/m})^k$. Minimising over $k$ yields $k = (m/n)\ln 2$ and the compact result $p \approx 0.6185^{m/n}$: each additional bit per key multiplies the false-positive rate by about 0.62, so going from 8 to 16 bits per key cuts false positives roughly fiftyfold. The same derivation shows the saturation cliff — as $n$ grows beyond design capacity at fixed $m$, occupancy rises and $p$ climbs superlinearly, so a filter sized exactly for today's key count is already degrading. Negative caching obeys a different equation: it converts repeated misses for the same key into hits, so its benefit depends on repeat rate within the negative TTL, while its cost is the stale-absence window, expected to hide a newly created entity for half the TTL on average if creation is uniform in time and no invalidation occurs.
+
+$$p \approx \left(1 - e^{-kn/m}\right)^k, \qquad k_{opt} = \frac{m}{n}\ln 2, \qquad p_{min} \approx 0.6185^{m/n}$$
+
+Hypothetical second example: an API-key lookup service holds 60 million valid keys and faces credential-stuffing probes at 45,000/s, almost all invalid. A Bloom filter at 12 bits per key needs $60 \times 10^6 \times 12 / 8 = 90$ MB and yields $p \approx 0.6185^{12} \approx 0.3\%$, so about 135 probes/s reach the database — trivially absorbed and negative-cached. Sensitivity: shrinking to 8 bits per key saves 30 MB but raises false positives to about 2.1%, roughly 950 database queries/s, still survivable yet seven times worse for a modest saving. Growth is the sharper risk: if valid keys double to 120 million without resizing, bits per key halves to 6 and false positives jump to about 5.6%, over 2,500 queries/s, while fill-ratio monitoring would have warned months earlier. Negative caching alone, by contrast, does almost nothing here because each probed key is distinct; it earns its place on the legitimate path, where a deleted key retried by a buggy client would otherwise cost a database query per retry.
+
+Edge cases are about synchronisation and adversarial adaptation. A filter built from a snapshot but not fed by the write path rejects new keys — false negatives the design promises never occur — so insertion must happen before or atomically with the key becoming visible, ideally via the same change stream that populates the cache. Deletions cannot be removed from a plain filter, so churn-heavy keyspaces accumulate false positives until rebuild; counting or cuckoo filters trade memory for deletability. Attackers who learn the guard exists can probe for keys that pass it, though finding false positives by brute force still costs them about $1/p$ probes per pass. Negative entries themselves are an attack surface: minting distinct missing keys fills cache memory with sentinels and evicts real data, so cap their share or keep them in a separate pool with its own eviction. Timing and response differences between definitely-absent and maybe-present paths can leak existence information where that matters.
+
+Decision rules: deploy a Bloom guard when non-existent-key traffic exceeds roughly 5–10% of origin capacity or shows enumeration patterns, and size it at 10–16 bits per key with at least twofold growth headroom. Monitor fill ratio and rebuild or swap filters before occupancy pushes projected false positives above the origin's spare capacity. Keep negative TTLs at 30–300 s, invalidate on creation, never negative-cache errors, and cap negative entries at a fixed fraction of cache memory. Treat filter synchronisation as a correctness requirement with the same rigour as the write path itself, including replay during rebuilds. If keyspace churn is high and deletions must take effect promptly, prefer a counting or cuckoo filter, or rely on negative caching with short TTLs instead of a guard that cannot forget.
+
+### Sources
+
+- [Bloom, "Space/Time Trade-offs in Hash Coding with Allowable Errors"](https://dl.acm.org/doi/10.1145/362686.362692)
+- [Redis documentation](https://redis.io/docs/latest/)
+
 ## Cheat sheet
 
 - Penetration = non-existent keys reaching DB; negative cache for repeats, bloom for random probing.

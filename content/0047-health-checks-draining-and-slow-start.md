@@ -86,6 +86,25 @@ Measure time-to-full-throughput for a cold instance under load test; set the ram
 
 Enough that draining plus warming instances do not push survivors past safe utilisation. With batches of b out of n and target utilisation u, require u × n/(n−b) to stay below your saturation threshold.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Health checking is a detection problem with two error rates. If probes run every $I$ seconds and $f$ consecutive failures eject a backend, worst-case detection time is about $fI$, and during that window the dead backend receives roughly its $1/n$ share of traffic, which must be absorbed by retries or counted as errors. Shortening $I$ or $f$ detects faster but raises false ejections, because a backend that is merely slow — garbage collection, CPU contention, a noisy neighbour — can miss probes while still serving users. The trade-off can be framed probabilistically: if a healthy-but-loaded backend fails each probe independently with probability $p$, false ejection probability per window scales as $p^f$, so raising $f$ from 2 to 3 cuts false ejections by a factor of $p$ while adding one interval of detection delay. Independence is the fragile assumption; overload makes consecutive probe failures highly correlated, which is why aggressive settings flap exactly when the fleet is stressed.
+
+$$T_{detect} \approx f \times I, \qquad P(\text{false eject}) \approx p^{f}, \qquad \text{error share} \approx \frac{T_{detect}}{n \times T_{incident}}$$
+
+Draining and slow start are capacity arithmetic over time. If a fleet of $n$ backends runs at utilisation $u$ and $b$ are draining while $b$ replacements warm at average fraction $\alpha$ of full weight, effective capacity is proportional to $n-b+\alpha b$, and survivor utilisation rises to $u \cdot n/(n-b+\alpha b)$. Because queueing delay grows nonlinearly as utilisation approaches saturation, a deploy that looks safe by average CPU can still breach latency targets. Drain duration has a similar distribution logic: to finish in-flight work without resets, the drain window should cover a high percentile of request duration, but for long-lived connections the relevant percentile may be minutes or hours, so a hard deadline with graceful close frames is a deliberate choice about which tail to sacrifice.
+
+**Hypothetical sensitivity analysis.** Consider 24 backends at 68% utilisation, deploying 4 at a time with replacements averaging half weight during a 120-second slow start. Effective capacity during the overlap is $24-4+2=22$ backend-equivalents, pushing utilisation to about $68\% \times 24/22 \approx 74\%$ — acceptable. Deploying 8 at a time instead gives $24-8+4=20$ equivalents and roughly 82% utilisation, where p99 latency in this hypothetical triples. Detection settings show a parallel sensitivity: probes every 5 seconds with $f=2$ detect a dead backend within about 10 seconds, during which at 12,000 requests per second roughly 5,000 requests are initially routed to the dead member of a 24-backend fleet; retries hide most of these from users but add load to survivors. Halving the interval to 2.5 seconds halves that exposure but doubles probe load and, if probe timeouts are tight, increases false ejections during CPU spikes. The binding constraint is usually correlated probe failure under load, not probe bandwidth.
+
+Edge cases include health endpoints that check shared dependencies and eject the entire fleet during a database blip, readiness probes that pass before caches and connection pools are warm, and endpoint-propagation delays in which the orchestrator believes a pod is removed while some balancers still route to it. Passive outlier detection has its own trap: ejecting backends for 5xx responses caused by a shared downstream failure removes capacity without removing the cause, so ejection should be capped as a fraction of the fleet. Slow start that is too slow wastes capacity during scale-out for a traffic spike; too fast recreates the cold-start collapse it exists to prevent.
+
+Decision rules: set probe interval and failure threshold from an explicit detection-time budget, and pair active probes with passive ejection capped at a maximum ejection percentage. Keep readiness shallow — process responsive and able to serve — and handle dependency health through circuit breakers and load shedding rather than fleet-wide ejection. Sequence deploys as mark unready, wait for propagation, drain to a deadline derived from request-duration percentiles, then terminate. Size deploy batches from the effective-capacity formula so survivor utilisation stays below the latency knee, and set slow-start duration from measured time-to-full-throughput of a cold instance under load test.
+
+### Sources
+
+- [Envoy outlier detection architecture overview](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier)
+- [Kubernetes pod lifecycle and probes](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
+
 ## Cheat sheet
 
 - Detection time ≈ interval × failure threshold; add passive outlier ejection.

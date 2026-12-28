@@ -69,6 +69,30 @@ Vendor management is part of the architecture: contractual SLOs with credits, st
 
 **Q4. What do you monitor per dependency?** Latency percentiles, error rate, timeout and breaker state, quota headroom, and credential/cert expiry.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Dependency analysis starts with series and parallel availability, then asks what breaks the multiplication. For synchronous dependencies with availabilities $a_i$, journey availability is at most $\prod a_i$; adding a fallback that succeeds with probability $f$ when the primary fails changes that dependency's effective availability to $a + (1-a)f$, which is why a mediocre fallback is so powerful: with $a=0.999$ and $f=0.9$, effective availability becomes 0.9999, buying a nine. Latency composes the same way: sequential calls add their distributions, so p99 of the sum is not the sum of p99s but grows with each hop, while parallel calls take the maximum, making the slowest of many dependencies the latency setter. Timeout allocation follows: given user deadline $T$, each dependency gets a slice, and slices must sum below $T$ with margin for retries, or the deadline is fiction. Quota is a hidden dependency: if a vendor allows $Q$ requests per minute and your peak needs more, effective availability at peak is capped at $Q/\lambda$ regardless of their uptime.
+
+$$
+A_{journey} \le \prod_i a_i, \qquad
+a_{eff} = a + (1-a)f, \qquad
+\sum_i timeout_i + margin \le T, \qquad
+A_{peak} \le \frac{Q}{\lambda_{peak}}
+$$
+
+Correlation defeats naive multiplication in both directions: dependencies sharing a cloud region, identity provider, or DNS fail together, so parallel redundancy across them buys less than $1-(1-a)^2$ suggests, while series estimates assuming independence may understate joint outage probability. Mapping shared substrates is therefore part of criticality analysis, not an afterthought. Wrong-data failures break the model entirely: a dependency returning stale prices with 200 OK has perfect availability and negative value, so correctness checks, sanity bounds, and reconciliation belong in the fallback design.
+
+**Second hypothetical example.** Hypothetical: a travel checkout depends synchronously on payments at 99.95%, fraud screening at 99.9%, and currency conversion at 99.9%, giving series availability about $0.9995 \times 0.999 \times 0.999 \approx 99.75\%$, roughly 108 minutes of failure per month. Caching exchange rates with a fallback succeeding 95% of the time lifts conversion's effective availability to $0.999 + 0.001 \times 0.95 = 0.99995$, and journey availability to about 99.845%. Making fraud screening asynchronous for low-risk orders, with post-hoc review, removes it from the series product for most traffic, approaching the payment-only 99.95%. Sensitivity: if payment availability halves its error rate improvement in reverse — dropping to 99.9% — it becomes the binding constraint and no fallback elsewhere recovers the journey; investment must go to a second processor. If fallback success $f$ drops to 0.5 because the cache is cold during the vendor's outage, the conversion gain halves, showing fallback readiness, not existence, is the variable.
+
+More edge cases: dependency deprecation deadlines arriving during your peak season; sandbox environments that behave unlike production, hiding rate-limit behaviour; webhook-based integrations where the vendor's retry storm after your outage floods you on recovery; data-residency or licensing terms that forbid the obvious alternate provider; and credentials rotating on the vendor's schedule, not yours. Observability can mislead when vendor status pages lag reality, so measure from your own traffic. Exit costs deserve the same analysis as entry: data export formats, historical records, and customer-facing identifiers issued by the vendor determine whether switching is a project or a hostage negotiation.
+
+Decision rules: if a dependency is optional for the journey, then load it asynchronously with silent failure, because series multiplication is self-inflicted. If a fallback exists, then test it under load regularly, because $f$ decays when unexercised. If one dependency's availability caps the journey below target, then invest there first — second provider, queue, or cache — because improving others cannot lift the product. If vendor quota is below your peak need, then negotiate, cache, or shed before launch, because peak availability is capped arithmetically. If two supposedly independent providers share a substrate, then discount the redundancy, because correlated failure removes the parallel gain.
+
+### Sources
+
+- [Microsoft Azure circuit breaker pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker)
+- [Amazon Builders Library: avoiding fallback in distributed systems](https://aws.amazon.com/builders-library/avoiding-fallback-in-distributed-systems/)
+
 ## Cheat sheet
 
 - Series availability multiplies: 5 × 99.9% ≈ 99.5%.

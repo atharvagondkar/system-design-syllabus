@@ -98,6 +98,47 @@ A: Middleboxes/NATs pass UDP; new transport protocols get blocked. UDP is the de
 
 Bufferbloat is the TCP pathology worth naming: oversized buffers in routers and endpoints let queues grow until latency reaches seconds while throughput looks healthy, destroying interactive performance on otherwise fast links. Modern congestion controls (BBR and similar) estimate bottleneck bandwidth and round-trip propagation delay directly, pacing packets to keep queues short, and active queue management (fq_codel, ECN marking) signals congestion before buffers fill. For application design the lessons are concrete: set sensible socket buffer sizes, prefer pacing over bursting large writes, and measure latency under load rather than idle ping. UDP-based protocols inherit the obligation to implement congestion control themselves; QUIC does, with per-connection controllers comparable to TCP's. Finally, MTU and fragmentation matter for UDP: datagrams larger than the path MTU fragment at IP layer, and losing one fragment loses the whole datagram, so media and QUIC implementations cap packet sizes around 1200 bytes to stay safely below typical MTUs.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### The window is the real speed limit
+
+TCP throughput is governed by two independent windows, and conflating them produces bad capacity estimates. The receiver window $rwnd$ is flow control: bytes the receiver's buffer can still accept. The congestion window $cwnd$ is the sender's estimate of what the path can carry without loss or excessive queueing. Bytes in flight may not exceed $\min(rwnd, cwnd)$, and those bytes take one round-trip time $R$ to be acknowledged and replaced, so steady-state throughput obeys
+
+$$
+T \le \frac{\min(rwnd, cwnd)}{R}, \qquad \text{BDP} = B \times R
+$$
+
+where $B$ is bottleneck bandwidth. Saturating a link therefore requires a window at least equal to the bandwidth-delay product; anything smaller leaves the pipe partly empty no matter how fast the endpoints are. This is why window scaling (the TCP option that lifts the original 64 KiB field limit) mattered: without it, a 100 ms path caps near $65536 \times 8 / 0.1 \approx 5.2$ Mbit/s. Congestion control then decides how $cwnd$ evolves. Loss-based algorithms such as CUBIC grow the window until loss, then back off multiplicatively, producing a sawtooth whose average sits below the peak. The classic Mathis result for a long-lived flow under random loss probability $p$ with segment size $MSS$ is approximately
+
+$$
+T \approx \frac{MSS}{R \sqrt{p}} \times C
+$$
+
+with $C$ near 1.2 depending on the variant. The square root is the design-relevant part: throughput collapses with the square root of loss, so a path with 1% loss is not 1% slower, it can be an order of magnitude slower than the same path lossless. BBR-style controllers instead estimate bottleneck bandwidth and minimum RTT directly and pace packets at that rate.
+
+Head-of-line blocking is also quantitative: with $n$ packets per window and independent loss probability $p$, the chance some loss stalls delivery is $1-(1-p)^n$. At $p = 0.01$ and $n = 100$ that is about 63%, so on a 1%-loss path most windows contain a stall, and every message queued behind the lost segment waits at least until fast retransmit (roughly one extra RTT after three duplicate ACKs) or the retransmission timeout if the tail of the window was lost.
+
+### Second worked example (hypothetical): sensitivity to loss and RTT
+
+Hypothetical: a backup client moves data over a 500 Mbit/s path, $MSS = 1460$ bytes. With $R = 40$ ms and $p = 10^{-4}$, the Mathis bound gives roughly $1460 \times 8 / (0.04 \times 0.01) \approx 29$ Mbit/s per flow — nowhere near the link rate. Raising loss to $p = 10^{-2}$ drops the bound to about 2.9 Mbit/s; halving RTT to 20 ms doubles both figures. The sensitivities are the lesson: throughput scales as $1/R$ and $1/\sqrt{p}$, so moving the endpoint closer (smaller $R$) or fixing a lossy hop beats buying bandwidth. Parallel flows multiply aggregate throughput roughly linearly until the bottleneck saturates, which is why transfer tools open many connections.
+
+### Edge cases and failure analysis
+
+Several failures hide inside "TCP is reliable". Reliability ends at the receiving kernel buffer, not at the application: data ACKed by TCP can still be lost if the process crashes before reading it, so durable delivery needs application acknowledgements. A half-open connection (peer rebooted, NAT mapping expired) can look healthy for hours until a write or keepalive probes it; idle connections therefore need keepalives or application heartbeats with deadlines. Zero-window probes and persist timers handle a receiver that stops reading, but a slow consumer still pins sender memory proportional to $rwnd$. On the UDP side, the dangerous edge is amplification and reflection: a small spoofed request eliciting a large response makes your service a DDoS weapon, so UDP services need response-size discipline and source validation. Fragmentation is the other trap: a datagram split into $k$ IP fragments survives with probability $(1-p)^k$, so large datagrams on lossy paths fail disproportionately; cap datagrams near 1200 bytes.
+
+### Decision rules
+
+- If a late byte is worth less than a missing byte (media, game state, telemetry), use UDP and add sequence numbers plus a jitter or staleness policy; never let retransmission delay fresh data.
+- If every byte must arrive exactly once in order, use TCP (or QUIC streams) and put idempotency above it, because transport reliability does not survive process crashes.
+- Check $\min(rwnd, cwnd) \ge B \times R$ before blaming bandwidth; on long-fat paths, enable window scaling and autotuning first.
+- Treat loss above roughly 0.1% on a bulk TCP path as a throughput incident, not noise, given the $1/\sqrt{p}$ penalty.
+- Any custom UDP protocol must implement congestion control and pacing; uncontrolled sending is both harmful and likely to be throttled.
+
+### Sources
+
+- [RFC 9293: Transmission Control Protocol](https://www.rfc-editor.org/rfc/rfc9293)
+- [RFC 768: User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768)
+
 ## Cheat sheet
 
 - TCP: reliable ordered stream, 1 RTT setup, congestion+flow control, HOL blocking.

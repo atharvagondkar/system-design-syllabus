@@ -82,6 +82,27 @@ Hypothetical: an orders table with 200 million rows, 8 KB pages, index entry ~24
 
 **Q: Why are time-ordered IDs index-friendly?** A: Inserts append at the right edge, keeping hot pages cached and avoiding random page splits that UUIDv4 keys cause.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The height derivation deserves precision because fill factor and key width move it. A page of size $P$ bytes with usable fraction $\phi$ (fill factor minus fragmentation) holding entries of $E$ bytes gives fanout $f=\lfloor \phi P / E \rfloor$. A tree of height $h$ (root to leaf) holds at most $f^{h}$ entries, so the minimum height for $N$ entries is $h=\lceil \log_f N \rceil$. The sensitivity is in $E$: because $f$ sits in the base of the logarithm, doubling key width does not double height, but it can push you across a level boundary, and every extra level is one more page touch per lookup and, worse, one more level of internal pages competing for buffer-pool space. Internal-page footprint matters for caching: level $h-1$ holds about $N/f^{2}$ pages, so the pages that must stay resident shrink by a factor of $f$ per level.
+
+$$
+h=\left\lceil \frac{\ln N}{\ln f} \right\rceil, \qquad f=\left\lfloor \frac{\phi P}{E} \right\rfloor, \qquad \text{resident internal pages}\approx \frac{N}{f^{2}}+\frac{N}{f^{3}}+\cdots
+$$
+
+Range-scan cost follows a different term: scanning $R$ consecutive entries reads about $R / (\phi P/E)$ leaf pages sequentially, which prefetching makes cheap, plus heap fetches unless the index is covering. The crossover against a sequential scan is governed by correlation: if index order matches heap order, heap fetches hit consecutive pages and index scans stay attractive to high row fractions; if uncorrelated, each entry may touch a distinct heap page and the planner rightly abandons the index once the matched fraction exceeds roughly 5–20%.
+
+**Second worked example (hypothetical).** Suppose a hypothetical telemetry table holds $N=2$ billion rows and you index $(\text{device\_id}, \text{ts})$ where device_id is a 16-byte UUID and ts is 8 bytes; with tuple overhead the entry is about $E=40$ bytes. With $P=8192$ and $\phi=0.9$, $f\approx 184$, and since $184^{4}\approx 1.1$ billion $< 2$ billion, the tree needs a fifth level. Shrinking the key by using an 8-byte surrogate device ID cuts $E$ to about 32 bytes, giving $f\approx 230$ and $230^{4}\approx 2.8$ billion — back to four levels, purely from key width. Index size is $N\cdot E/\phi \approx 2\times10^{9}\times 40/0.9 \approx 89$ GB, versus $\approx 71$ GB with the surrogate — an 18 GB saving and one fewer page touch per probe, purely from key width. A query for one device's last hour returning 3,600 entries reads $3600/184\approx 20$ leaf pages in order; if it also needs a payload column not in the index, add up to 3,600 heap fetches, which is why adding that column via `INCLUDE` (making $E$ larger but eliminating heap access) often wins despite the fatter index.
+
+Edge cases: prefix compression and deduplication (Postgres B-tree deduplication for low-cardinality keys) change effective $E$ dramatically, so measure real index size rather than trusting arithmetic. Partial indexes break the $N$ in the formula — index only pending rows and $N$ may drop by 99%. NULL-heavy columns, collation-aware ordering, and expression indexes each change which queries the tree can answer at all. Page splits under random inserts leave leaves at $\approx 69\%$ average occupancy (the classic $\ln 2$ result for random insertion into splitting pages), so $\phi$ degrades over time; right-edge appends with a lowered fill factor trade space for fewer splits. Finally, an index that fits in cache behaves like a different structure from one that does not: the same query can be 100$\times$ slower after the working set outgrows RAM, with no schema change.
+
+Decision rules: keep indexed key width small — prefer 8-byte surrogates over 16-byte UUIDs in hot composite indexes when the height calculation sits near a level boundary. Add an index only for a named query, and drop indexes whose scan count stays near zero over a full business cycle. Make the index covering when a query reads few rows but always needs the same extra columns and heap fetches dominate measured cost. Set fill factor around 70–90 for update-heavy tables to leave room for HOT updates and splits; keep 100 only for append-only, never-updated data. If a predicate matches more than roughly a fifth of the table, expect and accept a sequential scan instead of forcing the index.
+
+### Sources
+
+- [PostgreSQL B-tree indexes](https://www.postgresql.org/docs/current/btree.html)
+- [PostgreSQL index types](https://www.postgresql.org/docs/current/indexes-types.html)
+
 ## Cheat sheet
 
 - Fanout ~hundreds/page → height 3–4 for 10^8–10^10 rows; top levels always cached.

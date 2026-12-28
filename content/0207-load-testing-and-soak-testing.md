@@ -68,6 +68,25 @@ Test data management is unglamorous and decisive: production-like volumes, skew,
 
 **Q4. What does a soak test pass look like?** Flat slopes for heap, connections, FDs, and disk over the run at sustained load, with latency stable from hour one to the last.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A load test estimates the knee of the latency curve, and Little's law tells you whether the test itself is honest. With concurrency $C$, throughput $\lambda$ and mean response time $W$, $C=\lambda W$. In a closed-loop test with fixed virtual users, when the system slows, $W$ rises and $\lambda=C/W$ falls automatically — the generator politely backs off exactly when production clients would not, which is coordinated omission in algebraic form. An open-loop generator fixes $\lambda$ and lets concurrency grow, matching how real demand arrives. The same law sizes the generator: to offer 20,000 rps at 250 ms mean latency needs $20{,}000\times0.25=5{,}000$ concurrent connections, plus headroom for the latency tail; a generator capped at 2,000 connections cannot offer more than 8,000 rps at that latency no matter what the script requests. Soak testing is slope estimation: a resource growing at rate $s$ per hour exhausts headroom $H$ in $H/s$ hours, so the test must run long enough that the slope is distinguishable from noise and from periodic effects like compaction or cache TTL cycles.
+
+$$C = \lambda W, \qquad T_{exhaust} = \frac{H}{s}$$
+
+Report capacity as the largest $\lambda$ with p99 and error rate inside SLO sustained over a stated window, because a 60-second burst can be absorbed by queues and caches that a 30-minute plateau cannot.
+
+**Second example (hypothetical).** A payments API is tested open-loop at 4,000 rps; p99 holds at 300 ms to 5,200 rps, then reaches 900 ms at 5,600 rps as a thread pool saturates, so capacity at SLO is about 5,200 rps against a 3,500 rps forecast peak — a 1.49× factor. A 48-hour soak at 3,200 rps shows file descriptors growing 40/hour from unclosed sockets; with 20,000 descriptors of headroom, exhaustion arrives in 500 hours, about three weeks. Sensitivity: if the soak had run only 8 hours, growth of 320 descriptors could hide inside restart noise, so duration, not load level, was the binding choice. If per-request latency doubled, the generator would need twice the concurrency for the same rps, and an unchanged generator would silently cap offered load near 2,600 rps and report a false pass.
+
+Edge cases beyond skew and harness saturation: tests that warm caches production never warms because key cardinality is far larger live; TLS session resumption making connection cost unrealistically low; test traffic bypassing a WAF or rate limiter that production passes through; clock and timezone effects where a soak misses the nightly batch that contends for the same database; and gradual degradation modes — fragmentation, index bloat, log accumulation — whose slope only appears after several compaction cycles. Also beware the observer effect: verbose logging enabled for the test changes the system being measured, in either direction.
+
+Decision rules: if clients in production do not back off when slow, then use open-loop generation because closed-loop results will flatter latency under stress. If the question is leak detection, then run soak at moderate load for at least two full daily cycles because slope estimation needs duration more than intensity. If tested capacity is below 1.5× forecast peak, then treat the gap as a launch blocker or an explicit risk acceptance, because forecast error alone can consume a smaller margin. If the knee is set by a shared dependency, then test with that dependency at production contention, because an isolated test measures a system that does not exist. If a release changes per-request cost, then gate it on a short capacity regression test at fixed rps, because comparing p99 at equal offered load catches bloat that unit tests cannot.
+ Archive the traffic model, data volumes and generator configuration with the results, because a capacity number without its conditions cannot be compared against next quarter's test, and apparent regressions are often just changed test conditions wearing a disguise.
+
+### Sources
+- [Grafana k6 — Load Testing](https://grafana.com/docs/k6/latest/testing-guides/test-types/load-testing/)
+- [Google SRE Book — Testing for Reliability](https://sre.google/sre-book/testing-reliability/)
+
 ## Cheat sheet
 
 - Capacity quoted at latency SLO knee, never at collapse.

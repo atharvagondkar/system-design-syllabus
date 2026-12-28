@@ -59,6 +59,24 @@ Hypothetical: a B2B SaaS grows from 200 to 20,000 tenants; top 20 tenants produc
 
 **Q: Per-tenant customisation without silos?** A: Configuration and feature flags per tenant in the pooled model; code-level customisation is what forces silos, so resist it until pricing justifies the tier.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Pooling economics and noisy-neighbour probability.** Pooling saves money because tenant peaks do not coincide: if each of $n$ tenants has mean load $m$ and standard deviation $\sigma$, pooled capacity for a given headroom factor scales as $nm+z\sigma\sqrt{n}$, while siloed capacity scales as $n(m+z\sigma)$, so the multiplexing gain grows with $\sqrt{n}$. The same statistics govern noisy neighbours: if each tenant independently has probability $q$ of a pathological burst in a given hour, the probability that at least one pooled tenant bursts is $1-(1-q)^n$, approaching certainty as $n$ grows, which is why pooled systems need quotas and per-tenant concurrency limits rather than hope. Cost per tenant follows:
+
+$$C_{\text{pooled}}\approx\frac{F}{n}+v \qquad C_{\text{silo}}\approx F_{\text{tenant}}+v$$
+
+where $F$ is shared fixed cost, $v$ variable cost, and $F_{\text{tenant}}$ the per-tenant fixed stack cost. The crossover where siloing becomes affordable is set by tenant revenue relative to $F_{\text{tenant}}$, not by engineering preference, and bridge models exist to move $F_{\text{tenant}}$ down by siloing only the data plane. Isolation risk also scales differently: a pooled isolation bug exposes $n$ tenants at once, while a silo bug exposes one, so expected breach impact differs even at equal bug probability.
+
+**Second example (hypothetical).** A helpdesk SaaS has 5,000 pooled tenants, each averaging 2 requests per second with $\sigma=3$. Pooled mean load is 10,000 requests per second and aggregate $\sigma$ is about $3\sqrt{5000}\approx212$, so capacity at mean plus three sigma is roughly 10,636, barely above mean. Siloing each tenant at mean plus three sigma would provision $5{,}000\times11=55{,}000$ requests per second of capacity, over five times more. Sensitivity check: if tenant count doubles to 10,000, pooled headroom fraction shrinks further while siloed cost doubles linearly; if per-tenant $\sigma$ doubles because a few tenants run bulk imports, pooled capacity need rises only modestly, but burst probability $1-(1-q)^n$ makes quota enforcement, not capacity, the binding control. If one tenant grows to 20% of total load, the independence assumption fails and that tenant should graduate to a dedicated cell or silo.
+
+**Edge cases beyond the usual list.** Tenant ID in metrics labels explodes cardinality and can take down the observability system before the product. Per-tenant encryption keys complicate pooled backups, because restoring one tenant must not restore others' keys. A pooled search index can leak existence of other tenants' documents through result counts and autocomplete. Rate limits keyed by tenant fail when a tenant's users share one integration account that legitimately bursts. Schema migrations in pooled systems lock tables for everyone, while siloed migrations can be staggered but multiply duration. Data export for a departing pooled tenant must prove completeness without exposing neighbours, a query pattern the product may never have needed. Fair scheduling in background jobs needs tenant-aware queues, or one tenant's import starves everyone's notifications.
+
+**Decision rules.** If tenant revenue is well below per-tenant fixed stack cost, then pool because siloing destroys unit economics. If a tenant's load share breaks statistical multiplexing, then graduate it to a cell or silo because independence assumptions no longer hold. If regulation requires data residency or dedicated keys, then silo the data plane at minimum because logical isolation will not satisfy auditors. If pooled, then enforce row-level security and quotas in the platform layer because application-level predicates will eventually be missed. If enterprise prospects demand customisation, then price the silo tier from measured $F_{\text{tenant}}$ because unpriced isolation becomes a margin leak. If tenant placement cannot change without code changes, then build the directory first because every later model decision depends on it.
+
+### Sources
+- [PostgreSQL: Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
+- [AWS Well-Architected SaaS Lens](https://docs.aws.amazon.com/wellarchitected/latest/saas-lens/saas-lens.html)
+
 ## Cheat sheet
 - Pooled = economics, logical isolation; silo = isolation/customisation, fleet-automation cost; bridge/cells hybridise.
 - Tenant placement directory from day one so tenants can move models without replatforming.

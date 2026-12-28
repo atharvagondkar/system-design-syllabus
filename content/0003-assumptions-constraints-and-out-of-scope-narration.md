@@ -113,6 +113,37 @@ A: Auth internals, admin tooling, ML ranking, billing — name them, sketch the 
 **Q: Assumption proven wrong mid-interview?**
 A: Acknowledge, update the ledger, trace which components change and which survive; that trace is the skill being tested.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Pricing an assumption by its blast radius
+
+Not all premises deserve equal airtime; price each by sensitivity multiplied by reversal cost. If capacity $C$ depends on inputs $x_1, \dots, x_m$, the elasticity $\partial \ln C / \partial \ln x_i$ says how much a proportional error in $x_i$ moves the design. QPS is unit-elastic in DAU, actions per day, and peak factor alike, so a $3\times$ miss in any one is a $3\times$ miss overall, and independent misses compound multiplicatively rather than averaging out. Reversal cost is the second axis: a cache TTL is a config change, a partition key is a data migration, and a consistency model is a rewrite of every client that learned to tolerate staleness. Spend clarification minutes where elasticity and reversal cost are jointly high, state defaults elsewhere, and write the flip condition beside each default so a later correction is a substitution, not a collapse.
+
+$$
+C_{\text{provisioned}} = C_{\text{peak}} \times h, \qquad
+\text{utilisation at peak} = \frac{1}{h}, \qquad
+Q_{\text{break}} = \frac{C_{\text{provisioned}}}{\text{cost per request}}
+$$
+
+With headroom factor $h = 2$, peak utilisation is $50\%$, which is not waste: queueing delay grows roughly as $1/(1-\rho)$ in utilisation $\rho$, so running at $\rho = 0.9$ multiplies waiting about tenfold versus an unloaded server, while $\rho = 0.5$ only doubles it. Headroom is therefore a latency purchase, and its size should be argued from the p99 target, not from thrift.
+
+### Second worked example and sensitivity (hypothetical)
+
+Hypothetical assumption ledger for a food-delivery tracker: 2M DAU, one order per user per week, rider location ping every 5 seconds during a 35-minute delivery, history kept 90 days. Orders average $2\text{M}/7 \approx 286{,}000$ per day; concurrent deliveries at a dinner peak might reach $60{,}000$, generating $60{,}000/5 = 12{,}000$ location writes/s — dwarfing order writes by two orders of magnitude, so the ledger reveals that telemetry, not ordering, sizes the write path. Sensitivity: pinging every second instead of every five multiplies ingest to $60{,}000$ writes/s and storage fivefold, while customer-visible smoothness barely changes if the client interpolates; pinging every 15 seconds cuts ingest to $4{,}000$/s but makes the map visibly jumpy. Retention is the other lever: 90 days of pings at 100 bytes each is $12{,}000 \times 86400 \times 90 \times 100$ bytes $\approx 9.3$ TB before replication, whereas keeping only the final route polyline per order shrinks history to gigabytes. Stating those two premises aloud, with their multipliers, is worth more than any component choice that follows.
+
+### Edge cases and failure analysis
+
+Assumptions fail in patterned ways. Anchoring on a launch-day number ignores growth compounding: $5\%$ monthly growth is $1.8\times$ in a year, quietly consuming all headroom. Averages hide correlation, as when a marketing push, payday, and a sporting final land in the same hour and the peak factor triples. Constraints get misclassified as preferences, most dangerously data-residency and deletion duties, which cannot be traded for latency after data has been copied to the wrong jurisdiction. Out-of-scope declarations fail when the excluded feature shares state with the core: excluding refunds from a payments design is fine, but excluding them while designing the ledger schema is not, because reversing entries must be representable from day one. The meta-failure is a ledger nobody updates; a stale assumption repeated confidently is worse than an admitted unknown, because downstream decisions inherit it silently.
+
+### Decision rules and thresholds
+
+Cap the spoken ledger near eight items, ordered by blast radius. For each, give value, unit, and the consequence of a $10\times$ error in one breath. Treat any premise whose reversal requires migrating stored data, renegotiating a client contract, or moving data across a legal boundary as a constraint to confirm, not a default to assume. Set headroom from queueing: $h \ge 2$ when p99 matters, $h \approx 1.3$ acceptable for batch work that can lag. Name a breakpoint for the whole design — the QPS, partition size, or retention at which the first component saturates — and revisit the ledger explicitly whenever a twist changes any input by more than about $2\times$.
+
+### Sources
+
+- AWS Prescriptive Guidance, Architectural decision record process: https://docs.aws.amazon.com/prescriptive-guidance/latest/architectural-decision-records/adr-process.html
+- Google, Site Reliability Engineering, Production Services Best Practices (N+2 capacity): https://sre.google/sre-book/service-best-practices/
+
 ## Cheat sheet
 
 - Ledger columns: premise, value, consequence if wrong.

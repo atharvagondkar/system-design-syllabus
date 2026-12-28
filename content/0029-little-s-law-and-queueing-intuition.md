@@ -119,6 +119,46 @@ A: Async decouples concurrency from threads; Little's Law still bounds in-flight
 
 Queueing theory also explains retry and timeout interactions. When a downstream slows, callers queue; their timeouts fire and retries arrive, increasing arrival rate exactly when service rate has fallen — a positive feedback loop that can keep a system saturated long after the original fault clears, known as metastable failure. Defences follow from the maths: cap retries with budgets (for example retries at most 10% of requests), add jittered backoff so retries do not synchronise, shed load early with fast failures, and use circuit breakers to cut arrival rate to a struggling dependency. Admission control based on concurrency limits, dynamically adjusted from observed latency (gradient algorithms in the style of Netflix concurrency limits), keeps L near the point where throughput is maximal without queueing delay. In interviews, connecting Little's Law to metastable failures and retry budgets elevates a formula recitation into operational judgement about how systems actually collapse and recover.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Why the law holds, and what queueing adds
+
+Little's Law, $L = \lambda W$, is an accounting identity for stable systems, not a distributional assumption. Over a long interval $T$, the area under the curve of items-in-system $L(t)$ equals the sum of residence times of all items; dividing by $T$ gives mean occupancy on one side and arrival rate times mean residence time on the other:
+
+$$
+\bar{L} = \frac{1}{T}\int_0^T L(t)\,dt = \frac{\sum_i W_i}{T} = \underbrace{\frac{N}{T}}_{\lambda} \times \underbrace{\frac{\sum_i W_i}{N}}_{W}
+$$
+
+It therefore holds for any arrival pattern, service distribution, or scheduling discipline, provided the system is stable and averages exist. Its design power is inversion: measure any two of concurrency, throughput, and latency and the third is determined, which sizes thread pools, connection pools, and in-flight limits without simulation. Queueing theory supplies the second half — how $W$ itself behaves as load rises. For a single server with utilisation $\rho = \lambda/\mu$, Kingman's approximation for mean queueing wait is
+
+$$
+E[W_q] \approx \frac{\rho}{1-\rho} \times \frac{c_a^2 + c_s^2}{2} \times \tau
+$$
+
+where $\tau$ is mean service time and $c_a$, $c_s$ are coefficients of variation of arrivals and service. Three lessons are packed into that product: wait explodes as $\rho \to 1$, variability is as expensive as utilisation (bursty arrivals or erratic service times multiply waits at the same load), and long service times scale everything. Pooling many servers softens the curve, since idle capacity absorbs bursts.
+
+### Second worked example (hypothetical): sensitivity to utilisation and variance
+
+Hypothetical: a worker tier processes jobs with mean service time $\tau = 100$ ms. With Poisson arrivals and exponential service ($c_a = c_s = 1$, variability factor 1), Kingman gives mean queue wait at $\rho = 0.7$ of about $2.33 \times 100 \approx 233$ ms, at $\rho = 0.9$ about 900 ms, and at $\rho = 0.95$ about 1.9 seconds — total response time roughly triples then grows tenfold while throughput gains only a few percent. Now hold $\rho = 0.8$ and vary service consistency: near-deterministic jobs ($c_s = 0.2$, $c_a = 1$) give a variability factor of $(1 + 0.04)/2 = 0.52$, halving wait to about 208 ms; highly variable jobs ($c_s = 3$) give a factor of $(1+9)/2 = 5$, pushing wait to about 2 seconds at the same utilisation and same mean service time. Little's Law converts these waits into occupancy: at $\lambda = 8$ jobs per second per worker-equivalent, $W$ of 2.1 seconds means about 17 jobs in system versus about 2.5 in the low-variance case. Sensitivity conclusion: reducing service-time variance (splitting giant jobs, isolating slow tenants) can buy as much latency as adding capacity, and usually cheaper.
+
+### Edge cases and failure analysis
+
+The law's stability precondition is the failure mode: if arrivals exceed service capacity, no steady state exists, $L$ grows without bound, and formulas return whatever the queue length happens to be. Unbounded queues convert that arithmetic into unbounded latency and memory, which is why bounded queues with load shedding are a correctness feature. Retries break the arrival-rate assumption from inside: when latency rises, timeouts fire, retries increase $\lambda$ precisely as $\mu$ falls, and the system can remain saturated after the original fault clears — metastable failure. Sizing by mean latency understates resource needs when the tail is heavy, because the slowest requests hold threads and connections longest; pool sizing needs headroom above $\lambda \bar{W}$, and per-dependency bulkheads so one slow dependency cannot consume the whole pool. Closed-loop load tests conceal all of this, since fixed concurrency throttles offered load automatically as latency rises; production is open-loop and must be tested that way. Concurrency at the load balancer, application, and database are three different $L$ values for nested systems, none interchangeable.
+
+### Decision rules
+
+- Size pools from measured concurrency $\lambda W$ plus headroom, and cap them by downstream capacity; a bigger pool than the database can serve only relocates the queue.
+- Keep latency-sensitive tiers near 50–70% peak utilisation; above roughly 85%, queueing wait dominates service time and small load increases cause large latency regressions.
+- Bound every queue and shed load fast (429/503 with retry guidance) rather than letting latency grow unboundedly.
+- Budget retries (for example at most 10% of requests) with jittered backoff and deadlines, so $\lambda$ cannot amplify during incidents.
+- Attack variance as well as utilisation: split oversized jobs, isolate noisy tenants, and pool capacity instead of partitioning it.
+- Treat sustained queue-depth growth as the earliest saturation alarm; draining time is backlog divided by net drain rate.
+
+### Sources
+
+- [Little, A Proof for the Queuing Formula L = λW, Operations Research (1961)](https://doi.org/10.1287/opre.9.3.383)
+- [Kingman, The single server queue in heavy traffic, Mathematical Proceedings of the Cambridge Philosophical Society (1961)](https://doi.org/10.1017/S0305004100036094)
+
 ## Cheat sheet
 
 - L = λW: concurrency = throughput × latency. Sizes pools, threads, queues.

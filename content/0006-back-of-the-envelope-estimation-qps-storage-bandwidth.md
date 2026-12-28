@@ -110,6 +110,35 @@ A: Compare both: small payloads bind on QPS/CPU, large media binds on Gbps and e
 **Q: How do you handle viral spikes in estimates?**
 A: Separate steady peak (3x) from event peak (10–50x on one key); solve the latter with caching/aggregation, not fleet size.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Error propagation and why rounding direction matters
+
+An estimate is a product of uncertain factors, so its error is multiplicative: if DAU is uncertain by $2\times$, actions per day by $2\times$, and peak factor by $1.5\times$, the QPS estimate is uncertain by up to $6\times$ in the worst case, or about $\sqrt{(\ln 2)^2 + (\ln 2)^2 + (\ln 1.5)^2}$ in log space if errors are independent — roughly a $2.7\times$ one-sigma band. That derivation justifies both aggressive rounding and explicit headroom: quoting three significant figures from inputs known within a factor of two is theatre, while provisioning exactly at the point estimate has perhaps a coin-flip chance of being undersized. Round capacity inputs up and per-server capability down, so rounding errors stack toward safety. The full sizing chain for a stateless tier is
+
+$$
+N_{\text{servers}} = \frac{Q_{\text{peak}}}{q_{\text{server}} \times \rho_{\text{target}}} \times \frac{z}{z-1},
+$$
+
+where $q_{\text{server}}$ is measured throughput per server at acceptable latency, $\rho_{\text{target}}$ the utilisation you are willing to run at peak (often $0.5$–$0.7$), and $z/(z-1)$ the zone-loss factor for $z$ zones: with three zones, losing one removes a third of capacity, so you provision $1.5\times$ the bare requirement. Candidates routinely omit both $\rho_{\text{target}}$ and the zone factor, understating fleet size by $2$–$3\times$ while believing they added headroom.
+
+### Second worked example and sensitivity (hypothetical)
+
+Hypothetical voice-note feature: 80M DAU, $5\%$ send one 30-second note daily, encoded at 32 kbit/s, each note heard by an average of 3 recipients, retained 1 year. One note is $32{,}000 \times 30 / 8 = 120$ KB. Writes are $4\text{M}$ notes/day, about $46$/s average and perhaps $200$/s peak — trivial. Ingress is $4\text{M} \times 120$ KB $= 480$ GB/day, roughly $44$ Mbit/s average. Egress triples that to about $1.44$ TB/day. Storage for a year is $480 \times 365 \approx 175$ TB raw, about $525$ TB at replication factor three, before any transcoded variants. Sensitivity: if the codec were uncompressed-quality audio at $256$ kbit/s, every byte figure multiplies by eight and storage exceeds $4$ PB replicated, flipping the design toward aggressive transcoding and tiered retention; if notes are deleted after listening, retention collapses from a year to days and storage stops mattering entirely. The estimate's job is to reveal that retention policy and codec choice, not QPS, are the decisions worth discussing — a conclusion invisible until the arithmetic is done.
+
+### Edge cases and failure analysis
+
+Estimates fail by omission more than by arithmetic. Egress is forgotten while ingress is computed, yet cloud billing and CDN necessity live on the egress side. Retry amplification is omitted: at a $10\%$ timeout rate with one retry each, offered load rises by about $11\%$, and under overload the retry fraction climbs, feeding the collapse it responds to. Index and metadata overhead is omitted, turning a storage figure $4$–$6\times$ too small once replication and secondary indexes land. Growth is omitted: a system sized for today's DAU with $10\%$ monthly growth needs $3.1\times$ capacity in a year, so state the date at which the design saturates. Finally, distribution shape is omitted — mean payload size misleads when the top $1\%$ of uploads are hundred-megabyte videos that dominate bytes while barely registering in operation counts; estimate bytes from the byte-weighted distribution, not the count-weighted one.
+
+### Decision rules and thresholds
+
+Compute reads and writes separately, then storage, bandwidth, and concurrency, and spend each number on a decision in the same breath. Cross-check by a second route — total objects times size versus daily growth times retention — and investigate any disagreement beyond $2\times$ before proceeding. Treat a component as safe when estimated peak load sits below about a third of its known ceiling, as needing replicas or caching between a third and the ceiling, and as requiring partitioning or a different mechanism above it. Always state the $10\times$ breakpoint: which resource saturates first, and what changes then. An estimate that ends without a breakpoint and a decision is arithmetic, not engineering.
+
+### Sources
+
+- Google, Site Reliability Engineering, Production Services Best Practices: https://sre.google/sre-book/service-best-practices/
+- Little, A Proof for the Queuing Formula $L = \lambda W$, Operations Research 9(3), 1961; journal page at https://doi.org/10.1287/opre.9.3.383
+
 ## Cheat sheet
 
 - Day ≈ 86,400 s ≈ 10^5 s; peak = avg × 2–5.

@@ -68,6 +68,29 @@ Hypothetical: a logistics platform tracks 50,000 vehicles against 20,000 custome
 
 **Q4. What if an exit event is lost?** Events carry state versions and consumers can reconcile against current-state queries; design triggers as state transitions, not fire-and-forget messages.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Server-side geofencing cost is set by candidate generation, not by the total fence count, provided fences are indexed by every cell they cover. Suppose devices emit updates at aggregate rate $U$ per second, each update tests $m$ candidate fences, and a point-in-polygon test costs $c$ seconds. CPU demand is approximately $U m c$, while state storage is proportional to active device-fence overlaps $A$, not devices times fences. The design lever is cell size: smaller cells reduce $m$ for small fences but increase index entries for large polygons, because a fence covering area $F$ touches about $F/a$ cells of area $a$, plus boundary cells. There is therefore an optimum where candidate tests saved balance index fan-out and update cost when fences move or are edited. GPS uncertainty changes the geometry too: a fix is a disc of radius $r_{acc}$, not a point, so a principled trigger asks whether the disc is confidently inside, confidently outside, or straddling the boundary. Treating straddling fixes as no-decision is cheaper than emitting events that must later be retracted.
+
+$$
+CPU \approx U \cdot m \cdot c, \qquad
+index\ entries \approx \sum_{fences} \frac{area_f}{a}, \qquad
+P(\text{false flip}) \uparrow \text{ as } \frac{\sigma_{GPS}}{hysteresis} \uparrow
+$$
+
+Hysteresis sizing follows from error statistics. If positional error along the boundary normal has standard deviation $\sigma$, an exit margin of $2\sigma$ to $3\sigma$ makes a stationary device just inside the fence unlikely to report outside, at the price of delaying genuine exits by margin divided by speed. Dwell time similarly trades detection latency against false arrivals: requiring $T$ seconds inside filters drive-throughs shorter than $T$, which is desirable for site arrival but wrong for a toll gantry or safety zone where brief presence matters.
+
+**Second hypothetical example.** Hypothetical: a fleet of 8,000 scooters reports every 15 seconds, giving $U \approx 533$ updates/s against 3,000 depot and customer fences. With cell indexing, $m$ averages 6 candidates and each test costs 2 microseconds, so geometry uses about $533 \times 6 \times 2\,\mu s \approx 6.4$ ms of CPU per second — trivial; the real load is ingestion, state writes, and event delivery. If reporting interval halves to 7.5 seconds, $U$ doubles and so does every downstream cost, while detection latency only improves by a few seconds. Sensitivity in the other direction: if one city-centre cell contains 400 overlapping delivery-zone fences, $m$ for updates there jumps to 400 and that shard needs roughly 67 times the geometry CPU of an average cell, so hot-cell splitting or fence-tiering matters more than global averages. Doubling fence radius quadruples covered area and index entries, another reason large fences deserve coarser cells.
+
+Further edge cases: fences crossing the antimeridian, where longitude wraps and naive bounding boxes span the planet; polygons with holes, such as a campus excluding a public road through it; devices that go offline inside a fence and reconnect outside, producing an exit with no observed crossing; clock skew making dwell calculations negative; and fence edits while devices are inside, where shrinking a boundary should arguably emit exits but may instead strand state forever. Region subscriptions add their own traps: a subscriber interested in a whole country receives a firehose, and overlapping subscriptions from the same client duplicate events unless deduplicated by event ID. Privacy regulation may also require that precise traces be discarded after transition detection, constraining debugging.
+
+Decision rules: if fence count per device is within OS caps and latency of minutes is acceptable, then use on-device geofencing because battery and privacy costs are lowest. If fences number in the thousands or change frequently, then evaluate server-side with cell indexing because OS registration churn becomes the bottleneck. If $\sigma_{GPS}$ is comparable to fence radius, then enlarge hysteresis and dwell or abandon precise enter/exit semantics, because the sensor cannot support the promise. If a fence is huge relative to cell size, then index it at a coarser resolution or in a separate large-fence list, because per-cell replication explodes. If consumers act irreversibly on entry, then require dwell plus accuracy gating, because a false enter is costlier than a late one.
+
+### Sources
+
+- [Android geofencing guide](https://developer.android.com/training/location/geofencing)
+- [Apple Core Location region monitoring](https://developer.apple.com/documentation/corelocation/monitoring-the-user-s-location)
+
 ## Cheat sheet
 
 - Invert the query: register regions once, pay on transitions, not polls.

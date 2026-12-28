@@ -59,6 +59,24 @@ Hypothetical: e-commerce order flow. Orders publishes OrderPlaced (outbox → Ka
 
 **Q: Debugging a stuck workflow?** A: Correlation/causation IDs on every event, consumer lag dashboards, DLQ inspection, and event lineage search by aggregate ID to reconstruct the causal chain.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Lag, throughput, and replay arithmetic.** A consumer's lag is a queue, and Little's law prices it: if events arrive at rate $\lambda$ and the consumer processes at rate $\mu$, backlog $L$ grows at $\lambda-\mu$ whenever $\lambda>\mu$, and the time to drain after a burst is $L/(\mu-\lambda_{\text{normal}})$. Freshness of a read model is therefore not a property of the broker but of headroom: a consumer running at utilisation $\rho=\lambda/\mu$ near 1 has queueing delay that explodes roughly as $1/(1-\rho)$, so a consumer at 90% utilisation absorbs bursts ten times worse than one at 50%. Retention interacts with recovery: to rebuild a read model from $E$ retained events at replay rate $\mu_r$ while live traffic continues at $\lambda$, catch-up time is:
+
+$$T_{\text{catch-up}} = \frac{E}{\mu_r-\lambda}, \quad \text{requiring } \mu_r>\lambda$$
+
+If replay shares the same consumer capacity as live processing, the denominator can approach zero and the rebuild never converges, which is why replay usually runs as a separate consumer group with its own capacity. Partition count caps parallelism: with $P$ partitions, at most $P$ consumer instances in a group do useful work, so scaling consumers beyond $P$ adds idle members, and a single hot key can pin one partition while others idle.
+
+**Second example (hypothetical).** A billing consumer receives 3,000 events per second and processes 3,600 per second at full tilt, so $\rho\approx0.83$. A 10-minute upstream incident replays a backlog of 1.8 million events; draining at the spare 600 per second takes 3,000 seconds, or 50 minutes, during which invoices lag. Sensitivity check: if processing capacity doubles to 7,200 per second through more partitions and instances, spare capacity becomes 4,200 per second and drain time falls to about 7 minutes; if arrival rate instead doubles to 6,000 per second against the original capacity, the consumer never catches up and lag grows unboundedly until capacity changes. Halving event size may raise $\mu$ if the bottleneck is deserialisation, but does nothing if the bottleneck is a downstream database write per event.
+
+**Edge cases beyond the usual list.** Schema evolution that adds a field with a default can still break consumers that hash payloads for deduplication, because the same logical event hashes differently after the change. Compaction on a log removes superseded values, which breaks consumers expecting full history for audit. A consumer that commits offsets before its database transaction commits loses events on crash; committing after, without idempotency, duplicates them. Event timestamps from producer clocks make event-time ordering diverge from arrival order, corrupting windowed aggregations. A dead-letter queue without ownership becomes a graveyard where poison events are neither fixed nor replayed. Cross-region replication of the log can reorder events from different partitions, breaking consumers that assumed a total order they were never promised.
+
+**Decision rules.** If $\rho$ for a consumer routinely exceeds about 0.7, then add partitions and capacity before peak season because queueing delay, not average throughput, will breach freshness SLOs. If a read model must be rebuildable, then size replay capacity separately from live capacity because shared capacity makes catch-up time diverge. If consumers need ordering, then key by aggregate and accept per-key parallelism limits because global ordering serialises the system. If an event carries personal data, then prefer thin events with lookup or crypto-shredding because immutable retention conflicts with erasure. If a workflow needs a user-visible answer now, then do not hide it behind choreography because pending-state complexity will reappear in the UX anyway. If a consumer cannot be made idempotent, then fix that before scaling delivery because redelivery is guaranteed eventually.
+
+### Sources
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [Amazon EventBridge User Guide](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-what-is.html)
+
 ## Cheat sheet
 - Events = immutable past-tense facts; producers don't know consumers; at-least-once + idempotent consumers.
 - Transactional outbox for atomic publish; schema registry with compatibility rules.

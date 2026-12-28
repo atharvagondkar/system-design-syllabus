@@ -78,6 +78,33 @@ Hypothetical: an e-commerce catalogue, 20 million products, search at 3,000 quer
 
 **Q: Lexical vs vector search?** A: BM25 excels at exact terms, names, SKUs; vectors excel at semantic paraphrase; hybrid retrieval with rank fusion is the modern default for user-facing search.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism: postings intersection and where BM25 saturates
+
+For a conjunctive query over terms with document frequencies $df_1 \le df_2 \le \dots$, galloping intersection costs roughly $O(df_1 \log(df_2/df_1))$ rather than $O(df_1+df_2)$, because the rarest term's postings list drives the search and skip pointers jump through longer lists. This is why adding one rare term (a SKU, a surname) collapses query cost, while queries of only common terms ("the best phone") are the expensive ones and lean on block-max WAND pruning: each block of postings stores its maximum possible score contribution, letting the engine skip blocks that cannot beat the current top-$k$ threshold. BM25's term-frequency factor $tf(k_1+1)/(tf+k_1(\cdot))$ saturates: with $k_1=1.2$, going from $tf=1$ to $tf=2$ raises the factor far more than $tf=10$ to $tf=20$, which is precisely the anti-keyword-stuffing property. The inverse document frequency term $\ln(1+(N-df+0.5)/(df+0.5))$ falls to near zero as $df\to N$, so ubiquitous terms contribute almost nothing regardless of frequency.
+
+$$
+\text{cost}_{\cap}\approx O\!\left(df_{\min}\log\frac{df_{\text{other}}}{df_{\min}}\right),\qquad \lim_{tf\to\infty}\frac{tf(k_1+1)}{tf+k_1}=k_1+1
+$$
+
+### Second worked example (hypothetical): support-ticket search sensitivity
+
+Hypothetical: 60 million support tickets, average 120 analysed tokens each, searched by agents at 400 queries/sec with filters on account and status. Postings volume is $60\text{M}\times 120 = 7.2$ billion postings; at roughly 1–2 bytes per posting after delta/bit-packing plus positions, expect 15–30 GB of index before replicas. A query "refund invoice 8841" is cheap because the numeric token's $df$ may be a few hundred. Sensitivity runs the other way for filter selectivity: filtering to one enterprise account holding 0.5% of tickets still requires intersecting postings cluster-wide unless routing by account confines the query to one shard — routing cuts fan-out from, say, 12 shards to 1 and scanned postings by about $200\times$, at the price of shard imbalance when one account holds 20% of tickets. Refresh tuning is the other lever: dropping `refresh_interval` from 1s to 30s for this internal tool reduces segment creation thirtyfold and merges get cheaper, while agents tolerate half a minute of indexing lag; the same change on a customer-facing catalogue would surface as "my new listing is missing" complaints. Shard count follows data, not query rate: at 25 GB primary, two to three primary shards suffice, and twelve would mostly buy fan-out overhead.
+
+### Edge cases and failure analysis
+
+Deletes and updates are tombstones inside segments until merges purge them, so an index with 50% churn carries up to twice the live postings and every query pays for dead documents. Aggregations over high-cardinality keyword fields can exhaust heap via circuit breakers, especially nested bucket aggregations whose bucket count multiplies across levels. Analyser asymmetry — synonyms applied at index time only, or stemming at query time only — produces zero-result queries for documents that plainly exist, and is undetectable from cluster health. Deep pagination with `from+size` forces every shard to materialise and ship that many hits; page 1,000 at size 20 means 20,000 candidates per shard merged at the coordinator. Finally, relevance is corpus-relative: as $N$ and $df$ drift with growth, scores shift, so A/B comparisons across index rebuilds need judged query sets, not raw score thresholds.
+
+### Decision rules and thresholds
+
+Target shard sizes of roughly 10–50 GB and keep total shards per node in the low hundreds at most; if average shard size is under 1 GB, you are over-sharded. Use routing when a filter key (tenant/account) appears in nearly every query and its cardinality is high enough to balance shards; avoid it when the largest tenant exceeds about 10% of data. Cap `from+size` near 10,000 and switch to `search_after` beyond that. Set refresh to 1s only where visibility truly matters; bulk loads should use 30s or `-1` with a final refresh. If judged-set NDCG does not move, boost tuning is noise — change analysis, fields, or retrieval model instead.
+
+### Sources
+
+- [Elasticsearch reference](https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html)
+- [Apache Lucene](https://lucene.apache.org/core/)
+
 ## Cheat sheet
 
 - Inverted index: term → postings; analysis identical at index/query time.

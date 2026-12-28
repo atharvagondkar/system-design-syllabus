@@ -81,6 +81,33 @@ Hypothetical: a chat system, 100 million messages/day (~1,200/sec average, 6,000
 
 **Q: When is wide-column wrong?** A: Ad-hoc queries, joins, strong multi-row transactions, or modest scale where relational simplicity wins.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism: quorum arithmetic and partition physics
+
+With replication factor $RF$ and write/read consistency $W$ and $R$ replicas acknowledged, strong (read-your-write across replicas) overlap requires $W+R>RF$, because any read set and write set must then intersect in at least $W+R-RF$ nodes. For the canonical $RF=3$, $W=R=2$ (QUORUM/QUORUM) the intersection is exactly one node, which carries the newest timestamped cell. Dropping to $W=1, R=1$ removes that guarantee: a read can hit either of the two replicas that missed the write, so staleness probability under uniform replica choice is roughly $2/3$ immediately after the write, decaying as anti-entropy and read repair propagate it. Latency is governed not by the mean replica but by the $W$-th fastest acknowledgement, so quorum latency approximates the second order statistic of three replica latencies; one slow node in another availability zone therefore sets the tail. Partition placement is a hash of the partition key onto a token ring, while clustering keys only order rows inside that partition, which is why a range predicate on a clustering column is a contiguous disk scan but the same predicate without the partition key is a full scatter-gather.
+
+$$
+P(\text{stale read}\mid RF=3,W=1,R=1)\approx \frac{RF-W}{RF}=\frac{2}{3},\qquad W+R>RF \Rightarrow \text{overlap}\ge W+R-RF
+$$
+
+### Second worked example (hypothetical): IoT telemetry sensitivity
+
+Hypothetical: 2 million sensors each emit one 200-byte reading every 30 seconds, i.e. about $66{,}700$ writes/sec, queried as "last 24 hours for sensor X". Partitioning by `sensor_id` alone gives each partition $2{,}880$ rows/day and grows without bound: after one year a partition holds about $1.05$ million rows and roughly $210$ MB before replication, so repair streaming and compaction of that partition become multi-minute operations and a single sensor's read must skip over a year of cells. Bucketing by `(sensor_id, day)` caps a partition at $2{,}880$ rows ($\approx 0.6$ MB); a 24-hour query touches at most two day-buckets and merges them client-side. Sensitivity: if the emit interval tightens to 5 seconds, ingest rises sixfold to $400{,}000$ writes/sec and a day-bucket holds $17{,}280$ rows ($\approx 3.5$ MB) — still healthy — whereas the unbucketed design reaches $210$ MB in two months. Conversely bucketing by hour at the original rate creates $48$ million tiny partitions per day across the fleet, inflating partition-index and compaction metadata for no read benefit, because queries span 24 hours anyway. The bucket width should match the dominant query window, not the ingest rate.
+
+### Edge cases and failure analysis
+
+Tombstones are the silent killer: a TTL or delete writes a marker that must be retained until `gc_grace_seconds` passes and compaction merges it with the data it shadows; reading a partition where 90% of cells are tombstoned can scan ten times the live data and trip tombstone-overflow thresholds. Last-write-wins resolves concurrent cell updates by timestamp, so clock skew between application servers can make a causally later write lose to an earlier one stamped by a fast clock. In DynamoDB, adaptive capacity eventually rebalances a hot partition but only after throttling has already occurred, and a global secondary index whose partition key is low-cardinality (say, `status = OPEN` for most items) throttles writes to the base table itself. Large partitions also break repair: Merkle-tree comparison and streaming are per-partition, so one 500 MB partition dominates repair time for its whole token range.
+
+### Decision rules and thresholds
+
+Keep Cassandra partitions under roughly 100 MB and a few hundred thousand rows; bucket by time when projected size crosses that within the retention period. Treat a single DynamoDB partition-key value sustaining more than about 1,000 write units/sec or 3,000 strongly consistent read units/sec as a redesign trigger, not a capacity purchase. Use $RF=3$ with LOCAL_QUORUM as the default; drop to $W=1$ only when the application provably tolerates the $2/3$ immediate-staleness window above and can reconcile. If more than about 20% of queries need a non-key predicate, the access patterns have outgrown the model — add a table per pattern or move that query to search/analytics rather than reaching for filtering scans.
+
+### Sources
+
+- [Apache Cassandra documentation](https://cassandra.apache.org/doc/latest/)
+- [Amazon DynamoDB](https://aws.amazon.com/dynamodb/)
+
 ## Cheat sheet
 
 - Query-first: partition key = drawer, clustering keys = order inside.

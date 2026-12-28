@@ -64,7 +64,23 @@ Tagging and showback close the loop: when each team sees the storage and egress 
 **Q3: How do you cut a storage bill by half?** Tier cold data, expire versions/derivatives, compress/transcode efficiently, dedupe, negotiate committed pricing — in order of measured contribution.
 **Q4: Why model 24 months out?** Growth compounds; today's cheap design is next year's budget problem, and tiering/retention decisions have long tails.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+A storage model is a sum of terms with different scaling variables, and the derivation discipline is to keep them separate until the final addition. Capacity scales with bytes and time; requests scale with object count and access rate; egress scales with bytes leaving; retrieval scales with bytes restored. The crossover conditions are where design decisions live. Request cost dominates capacity cost when object size $s$ satisfies
+
+$$\frac{r \cdot p_{req}}{s \cdot p_{cap}} > 1 \quad\Longleftrightarrow\quad s < \frac{r \cdot p_{req}}{p_{cap}}$$
+
+where $r$ is reads per object per month, $p_{req}$ the per-request price, and $p_{cap}$ the per-GB-month price. With $p_{req} = \$4\times10^{-7}$ per GET, $p_{cap} = \$0.023$ per GB-month, and $r = 100$ reads monthly, the crossover is $s < 1.7$ MB: below that size you are buying requests, not storage, and packing or caching beats tiering. Growth deserves the same treatment: with ingest $I$ bytes/month, retention $T$ months, and monthly growth $g$, stored bytes approach $I \cdot T$ only if retention is finite; with infinite retention and growth, bytes follow $I \cdot ((1+g)^t - 1)/g$, so cost curves bend upward and any "steady state" claim is false. Discounts such as committed-use or reserved capacity multiply only the capacity term, never egress, so a 40% capacity discount on an egress-dominated workload moves the total by a few percent — a common modelling error in vendor negotiations.
+
+Hypothetical second example: a telematics platform stores vehicle sensor blobs of 8 KB each, 40 million new objects per day, retained 13 months, each object read on average twice. Steady-state object count is $40\mathrm{M} \times 395 \approx 15.8$ billion objects holding about 126 TB. Capacity at \$0.023/GB-month is roughly \$2,900/month — apparently cheap. But PUT requests alone are 1.2 billion per month; at a hypothetical \$0.005 per 1,000 PUTs that is \$6,000/month, already double capacity, and per-object metadata, inventory, and lifecycle-scanning costs scale with the 15.8 billion count, not the 126 TB. Packing each vehicle's day of blobs into one 2 MB archive object cuts object count by about 250×: PUTs fall to roughly \$24/month and capacity is unchanged. Sensitivity: if retention doubles to 26 months, capacity doubles but request cost is flat, so packing matters less and tiering the older half to archive at one sixth the price saves about \$2,400/month. The model, not intuition, tells you which lever to pull first.
+
+Edge cases hide in billing granularity. Minimum billable object sizes mean a 1 KB object in an archive tier may be billed as 128 KB, a 128× multiplier invisible in per-GB quotes. Versioning with lifecycle rules that expire current versions but not noncurrent ones quietly retains everything. Cross-region replication charges for both the second copy's capacity and the transfer between regions, and replication of delete markers and metadata adds requests. Early-deletion charges convert archive tiering into a loan: deleting at month two of a 180-day minimum bills the remaining four months, so churny datasets can cost more archived than hot. Egress pricing often tiers by volume and destination, and egress to the same provider's compute may be free while egress to the internet is not, which can invert an architecture decision about where analytics runs.
+
+Decision rules: always model at 12 and 24 months with explicit growth, and report cost per unit (per user, per upload, per retained GB) alongside the total. If average object size is under 100 KB, evaluate packing before any tiering. If egress exceeds 40% of the modelled total, evaluate CDN or compute-colocation before negotiating capacity discounts. Reconcile model against bill monthly and investigate variance above 10%. Treat any tier with a minimum duration as unsuitable for data whose deletion probability within that window exceeds about 20%.
+
+### Sources
+- [Amazon S3 pricing](https://aws.amazon.com/s3/pricing/)
+- [Google Cloud Storage pricing](https://cloud.google.com/storage/pricing)## Cheat sheet
 - Total = capacity×redundancy + requests + egress + retrieval + minimums.
 - Steady-state bytes = ingest rate × retention; infinite retention grows forever.
 - Egress often exceeds capacity cost for served media; CDN changes the maths.

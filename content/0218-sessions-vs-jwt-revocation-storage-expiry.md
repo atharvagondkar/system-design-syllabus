@@ -69,6 +69,24 @@ Token and session lifetimes should follow risk, not convenience: banking session
 
 **Q4. Why rotate refresh tokens?** Each use issues a new token and invalidates the old; reuse of an old one signals theft and triggers family revocation.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Sizing the state you were avoiding.** A server session store is rarely the bottleneck people fear. By Little's law, concurrent lookups $L = \lambda W$; at $\lambda = 60{,}000$ requests/second with a $W = 0.4$ ms Redis lookup, only about 24 lookups are in flight, trivially parallel. Memory is equally modest: 8 million active sessions at 300 bytes of serialised state plus overhead, say 600 bytes effective, is roughly 4.8 GB before replication. The real cost is coupling: every service depends on store availability and cross-region replication lag. JWT verification inverts the cost — signature checking is local, perhaps 20–80 microseconds for ES256 — but revocation exposure becomes a time integral. If tokens live $T$ minutes and theft is detected uniformly within the window, expected remaining misuse is:
+
+$$E[\text{misuse window}] = \int_0^T \frac{T-t}{T}\,dt = \frac{T}{2}$$
+
+So a 15-minute access token yields about 7.5 expected minutes of post-detection misuse unless a denylist or token-version check reintroduces state. Shortening $T$ is not free either: refresh traffic scales as $\lambda_{\text{refresh}} \approx \frac{\text{active users}}{T}$, so halving $T$ doubles refresh load and doubles the chance a refresh outage logs everyone out. The design variable is therefore not "stateless or not" but where on the exposure-versus-coupling curve each action class sits; reads can tolerate $T/2$ exposure, payout changes cannot, which is precisely what step-up checks exploit.
+
+**Second example (hypothetical).** A hypothetical consumer media service has 2 million daily users, averaging 90 API calls each, i.e. about 2,083 requests/second average and perhaps 12,000/second at peak. With server sessions, peak lookup concurrency at 0.5 ms is about 6 in flight; a small replicated Redis cluster is bored. With 60-minute JWTs and no revocation, a stolen token's expected remaining life is 30 minutes — acceptable for watching video, unacceptable for changing the account email, so that one action demands re-authentication. Sensitivity check: doubling token life to 120 minutes halves refresh traffic but doubles expected misuse to 60 minutes, while halving it to 30 minutes doubles refresh calls to roughly 1,111/second average (2 million users refreshing twice hourly), still modest. The binding constraint is not throughput at all; it is how long a hijacked account can alter recovery settings, which argues for action-tiered freshness rather than a global lifetime.
+
+**Edge cases beyond the usual list.** Concurrent browser tabs racing refresh-token rotation can trigger false reuse detection and log out legitimate users unless rotation has a short grace window for the immediately previous token. Cookie tossing from a compromised subdomain can plant session cookies for the parent domain if `Domain` attributes are loose. Clock skew between issuers and verifiers silently extends or truncates JWT validity, so `exp` checks need a small, explicit leeway, not library defaults nobody chose. Session fixation survives login if the ID is not rotated at authentication and at privilege escalation. Key rotation for JWT signing needs overlapping JWKS publication: publish the new key before signing with it, retire the old only after the longest token lifetime, or valid tokens fail verification fleet-wide.
+
+**Decision rules.** If instant revocation, device lists, or concurrent-session limits are product requirements, then choose server sessions or a BFF, because bolting a denylist onto JWTs rebuilds sessions badly. If many independent services must verify without a shared store, then choose short-lived JWTs and accept $T/2$ exposure for low-risk actions only. If the client is a browser, then keep tokens out of localStorage, because any XSS becomes durable token theft. If refresh tokens exist, then rotate them with reuse detection and family revocation, because an unrotated refresh token is just a long-lived password.
+
+### Sources
+- [RFC 7519: JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519.html)
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
+
 ## Cheat sheet
 
 - Session = opaque ID + server state: revocable, lookup per request.

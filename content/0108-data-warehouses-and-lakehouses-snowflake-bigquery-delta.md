@@ -78,6 +78,33 @@ Hypothetical: a retailer, orders/events from OLTP and apps, 5 TB/day raw events,
 
 **Q: Ingestion freshness options?** A: Batch ELT (hours), micro-batch/streaming (seconds–minutes) at higher cost/complexity; choose per table's decision latency need.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism: pruning, file size, and the commit log
+
+Query cost in a lakehouse/warehouse is dominated by bytes scanned after pruning, which factorises as total bytes $\times$ partition-pruning fraction $\times$ column-pruning fraction $\times$ row-group skip fraction. Each factor is earned by layout: date partitioning might keep $1/365$ of files for a one-day query, projecting 3 of 40 columns keeps under $1/10$ of the rest, and clustering lets min/max statistics skip most remaining row groups. File size mediates the other side: object-storage requests and metadata parsing cost roughly constant per file, so scanning 100,000 tiny files spends more time listing and opening than reading; files of roughly 100 MB–1 GB amortise that overhead while still allowing parallelism. ACID comes from the transaction log: writers create new immutable Parquet files, then atomically append a log entry (Delta) or swap a metadata pointer (Iceberg) naming the new file set, so readers see either the old snapshot or the new one, never a mixture — optimistic concurrency means conflicting writers retry against the newer snapshot.
+
+$$
+\text{bytes scanned}\approx B_{\text{total}}\times f_{\text{partition}}\times f_{\text{columns}}\times f_{\text{row-groups}},\qquad \text{overhead}\propto \frac{\text{bytes}}{\text{file size}}
+$$
+
+### Second worked example (hypothetical): streaming-ingest cost sensitivity
+
+Hypothetical: an ad-tech platform streams 2 TB/day of click events into an Iceberg table partitioned by day, queried by dashboards over rolling 28 days. With daily batch compaction into ~256 MB files, a day holds about 8,000 files and a 28-day query opens a pruned subset after column/row-group skipping. If instead streaming writes land every minute uncompacted, each day accumulates $1{,}440$ write batches producing perhaps 50,000 small files averaging 40 MB down to a few MB; metadata grows, planning time stretches from seconds to minutes, and every dashboard pays it. Sensitivity to partition granularity: partitioning by hour instead of day multiplies partition count $24\times$ and helps only queries filtering sub-day ranges, while hurting the common 28-day scan with more files to enumerate; partitioning by day plus clustering on campaign_id serves both. Cost sensitivity is equally sharp under per-byte-scanned pricing: a dashboard refreshing every 5 minutes that scans 500 GB unpruned costs $288\times$ its single-run price daily, whereas pruning to 5 GB makes refresh cadence nearly irrelevant. The economic lever is layout and caching, not compute size.
+
+### Edge cases and failure analysis
+
+Concurrent writers to the same partition cause optimistic-concurrency retries; high-frequency small upserts (CDC merges every few seconds) can livelock against compaction jobs unless write patterns are separated by partition or queued. Time travel retains superseded files, so storage grows with update churn until vacuum/expire-snapshots runs — a table updated 10% daily can carry multiples of its live size. Schema evolution is safe for adding nullable columns but renaming/retyping breaks readers that bind by name versus position differently across engines. Partitioning by a high-cardinality key (user_id) creates millions of tiny partitions and destroys both pruning and metadata performance. Finally, engines differ in statistics quality: a layout pruned well by one engine's zone maps may scan fully in another that ignores file-level stats.
+
+### Decision rules and thresholds
+
+Partition by day (or month for small tables) as the default; add a second partition dimension only if it is filtered in most queries and keeps files above ~100 MB. Compact streaming tables so median file size sits in the 100 MB–1 GB band, and expire snapshots on a stated retention (for example 7–30 days) balancing rollback needs against storage. If a repeated dashboard scans more than roughly 100 GB per refresh, materialise an aggregate table instead of buying compute. Use merge/upsert frequency matched to decision latency: minute-level CDC only where dashboards or models act on it. Keep raw/bronze immutable and rebuildable so silver/gold logic bugs are replayable.
+
+### Sources
+
+- [Snowflake documentation](https://docs.snowflake.com/)
+- [Apache Iceberg](https://iceberg.apache.org/)
+
 ## Cheat sheet
 
 - Warehouse = governed columnar analytics, storage/compute separated.

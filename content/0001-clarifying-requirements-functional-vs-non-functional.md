@@ -115,6 +115,38 @@ A: Surface the physics: cross-region round trips are 70–150 ms, so both cannot
 **Q: How much clarification is too much?**
 A: Past about five minutes, or once answers stop changing the architecture, switch to stated assumptions.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### From adjectives to a testable requirement tuple
+
+A clarifying answer is only useful when it can be falsified by measurement. Convert every vague adjective into a tuple: operation, actor, workload, percentile, bound, and measurement point. Formally, for operation $o$ under arrival rate $\lambda_o$, require $P(L_o \le B_o \mid \lambda_o) \ge q_o$, where $L_o$ is client-observed latency, $B_o$ the bound, and $q_o$ typically $0.95$ or $0.99$. "Fast checkout" specifies none of these; "confirm-order, authenticated buyer, 2,000 peak QPS, $P(L \le 800\text{ ms}) \ge 0.99$ measured at the mobile client" specifies all of them and immediately exposes which hops may be synchronous. The same discipline applies to correctness: name the invariant, its scope, and the permitted staleness window $\Delta$. Read-your-writes is $\Delta = 0$ for the author and perhaps $\Delta = 60$ s for everyone else, which is a different, cheaper system than $\Delta = 0$ globally.
+
+Scope also has a combinatorial cost that candidates rarely price. If a prompt quietly contains $k$ independent core journeys, each needing its own data path, the design surface grows roughly as the sum of their access patterns, not as one journey with decorations. That is why naming non-goals is a capacity decision rather than politeness: removing search ranking removes an inverted index, its freshness pipeline, and its abuse surface in one sentence.
+
+$$
+Q_{\text{peak},o} = \frac{\text{DAU} \times a_o}{86400} \times f_{\text{peak}}, \qquad
+C_o = Q_{\text{peak},o} \times \bar{L}_o
+$$
+
+Here $a_o$ is actions per user per day for that operation and $C_o$ is mean in-flight concurrency from Little's Law. Compute it per operation, never for "the system", because a rare expensive write and a frequent cheap read need opposite machinery even when their summed QPS looks unremarkable.
+
+### Second worked example and sensitivity (hypothetical)
+
+Hypothetical prompt: "Design a ticketing site for a city marathon." Clarification forks everything. Version A is a brochure with a registration form for 40,000 runners over a month: average writes are $40000/(30 \times 86400) \approx 0.015$ per second, so a single database, synchronous payment redirect, and email confirmation suffice. Version B opens 40,000 places at 09:00 to 300,000 hopefuls, with no overselling and a fair queue. Now the burst is the product: if 200,000 arrivals land in ten minutes, mean arrival rate is about $333$ requests/s, but retries at a $30\%$ timeout rate multiply offered load by $1/(1-0.3) \approx 1.43$, and the seat-allocation invariant serialises on inventory rows. Sensitivity is brutal and non-linear: raising the oversell tolerance from zero to "waitlist may over-admit by $2\%$" converts a locking problem into a counter problem; relaxing fairness from strict order to randomised admission removes the need for a globally ordered queue. One clarifying sentence about tolerance therefore deletes or creates the hardest component. Ask about tolerance for error, not only about features.
+
+### Edge cases and failure analysis
+
+Three traps recur. First, the hidden actor: moderators, fraud reviewers, support agents, and regulators often impose retention, audit, and lookup-by-arbitrary-field requirements that contradict a partition key chosen for end users. Second, the silent lifecycle: deletion, export, account closure, and data-residency duties are functional requirements whose cost appears years later as scans over cold data. Third, asymmetric failure cost: a duplicated like is cosmetic, a duplicated charge is a refund plus a chargeback, so identical QPS figures justify entirely different idempotency and reconciliation machinery. A subtler failure is clarifying the happy path while leaving degraded behaviour unspecified; when a dependency dies, should the operation fail closed, serve stale data, or queue? That choice is a requirement, and discovering it during an outage means the product decision gets made by a timeout default.
+
+### Decision rules and thresholds
+
+Ask a clarifying question only if its answer can change a component, a partition key, a consistency model, or an order of magnitude; otherwise propose a default and move on. Stop clarifying when the next answer would move capacity by less than about $2\times$, because headroom already absorbs that. Escalate to an explicit fork whenever a tolerance is zero — zero oversell, zero lost acknowledged writes, zero cross-border data — since zero tolerances force coordination. Record each agreed item with its unit and scope, and revisit the ledger the moment a follow-up twist changes scale, geography, or failure cost. In an interview, three to five such forks, each tied to a consequence, beat fifteen feature questions every time.
+
+### Sources
+
+- IETF, RFC 2119, key words for requirement levels: https://www.rfc-editor.org/rfc/rfc2119
+- Google, Site Reliability Engineering, Service Level Objectives: https://sre.google/sre-book/service-level-objectives/
+
 ## Cheat sheet
 
 - Functional = behaviour per actor; NFR = measurable quality per operation.

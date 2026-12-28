@@ -74,7 +74,34 @@ Hypothetical: five acceptors choosing a leader's identity for term-like slot 100
 
 The Paxos literature rewards one careful reading of Lamport's Paxos Made Simple, then the engineering papers: Chubby for coarse-grained locking, Spanner for Paxos groups plus TrueTime, and Flexible Paxos for quorum trade-offs. In interviews, the goal is rarely to reproduce the full protocol; it is to explain majority intersection, the adopt-previous-value rule, and why leadership is a liveness mechanism rather than a safety requirement. Candidates who can also contrast Paxos with two-phase commit's blocking behaviour usually satisfy the depth being probed.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+### The invariant behind the adopt-previous-value rule
+
+Paxos safety rests on one invariant: if a value $v$ has been chosen — accepted by a majority at some ballot — then every higher ballot that reaches the accept phase proposes $v$. The proof is inductive. Consider the first ballot $n$ greater than the ballot at which $v$ was chosen whose proposer might propose something else. Its prepare quorum $Q_1$ and the majority $Q_2$ that accepted $v$ intersect in at least one acceptor, which reports an accepted value with some ballot $n' < n$. The proposer must adopt the value reported with the highest ballot. Suppose that highest reported ballot is $n''$ with value $v' \ne v$. Then $v'$ was accepted at ballot $n''$, and by minimality of $n$ — no ballot between the choosing of $v$ and $n$ proposed a different value — $v'$ must equal $v$, a contradiction. Hence the proposer adopts $v$, completing the induction. Notice what the proof consumes: quorum intersection, acceptor memory of the highest accepted ballot, and the adoption rule. Remove any one and two values can be chosen.
+
+$$
+|Q_1 \cap Q_2| \ge |Q_1| + |Q_2| - N > 0 \quad\text{when}\quad |Q_1|, |Q_2| > \frac{N}{2}, \qquad \text{Flexible Paxos: } |Q_1| + |Q_2| > N
+$$
+
+Flexible Paxos reads the same inequality more loosely: prepare and accept quorums need only intersect each other, so with $N=5$ a prepare quorum of 4 permits an accept quorum of 2, trading slower leader takeover for faster steady-state decisions.
+
+### Second worked example (hypothetical): duelling proposers and ballot cost
+
+Hypothetical: two proposers, $P$ and $Q$, compete to choose a configuration value among 5 acceptors with 2 ms round trips. $P$ prepares ballot 10 and wins promises from 3 acceptors; before its accept messages land, $Q$ prepares ballot 11, wins promises from 3 acceptors (overlapping $P$'s set), and thereby blocks $P$'s accepts, since those acceptors now reject ballots below 11. $P$ retries at ballot 12 and blocks $Q$ in turn. Each duel cycle costs two round trips, about 4 ms, and chooses nothing. If both retry immediately with deterministic timing, they can livelock indefinitely — safety intact, progress zero. Sensitivity: adding randomised backoff uniform on 0–20 ms makes the probability of repeated collision fall geometrically; with backoff windows doubling per retry (10, 20, 40 ms), expected time to a stable proposer is a few tens of milliseconds. Contrast a stable Multi-Paxos leader: after one prepare phase, each log slot costs a single accept round trip, so at 2 ms per round trip with pipelining of 100 in-flight slots, throughput reaches roughly 50,000 decisions/sec, bounded by acceptor fsync rather than protocol rounds.
+
+### Edge cases and failure analysis
+
+Acceptor state loss is fatal in a specific way: an acceptor that forgets a promise after restart can accept a lower ballot it had promised to reject, potentially letting a second value reach a majority. Hence promises and accepted values must be persisted before replying, and acceptor disks are part of the safety argument. Ballot-number exhaustion and reuse are quieter edges: ballots are usually structured as $(\text{counter}, \text{proposer id})$ pairs, and a proposer that restarts with a reset counter can reissue an old ballot with a different value, breaking the invariant that a ballot names one proposal. Learner gaps are the Multi-Paxos edge: slots can be chosen out of order or left empty by a crashed leader, so a new leader must fill holes with no-ops or previously accepted values before the log prefix is executable.
+
+### Decision rules
+
+Reach for Paxos-family protocols when a small set of decisions — leader identity, configuration, lock ownership — must never diverge, and accept that a stable leader will be engineered around it for liveness. Prefer Raft for a new replicated log unless a specific Paxos property is needed, such as Flexible Paxos quorum asymmetry or leaderless single-decree decisions. Size acceptor sets at 3 or 5; larger sets buy fault tolerance at linear message cost per phase and rarely pay off beyond 5. Persist acceptor state with fsync before every promise or accept reply, and treat any proposal to relax that as a safety change requiring proof, not a performance tweak. Structure ballots as monotonically increasing pairs with proposer identity, persisted across restarts.
+
+### Sources
+
+- [Lamport, "Paxos Made Simple"](https://lamport.azurewebsites.net/pubs/paxos-simple.pdf)
+- [ACM record for "Paxos Made Simple" (DOI 10.1145/568425.568433)](https://dl.acm.org/doi/10.1145/568425.568433)## Cheat sheet
 
 - Prepare (promise + report accepted) then Accept; majority intersection gives safety.
 - Proposer must re-propose highest-ballot accepted value if any exists.

@@ -120,6 +120,42 @@ A: When marginal speedup per unit cost falls below alternatives (shrinking s, ca
 
 Measuring the serial fraction in practice uses profiling rather than guessing: time spent waiting on locks, single-threaded stages, coordinator RPCs and the slowest shard reveals where wall-clock serialises. In data-parallel jobs, skew is the usual culprit — one partition holding half the data makes the parallel fraction effectively serial regardless of worker count, which is why partition-key choice and skew handling (salting, splitting hot keys, two-phase aggregation) are Amdahl interventions. Speculative execution, running duplicate copies of straggler tasks and taking the first finisher, attacks the tail component of serial time at modest extra cost. For request-serving systems the analogous move is hedged requests. The economic framing completes the picture: each doubling of workers costs roughly double while speedup increments shrink, so the optimum is an explicit cost-benefit point, and remaining budget is usually better spent shrinking the serial fraction or caching its results. Stating that optimum, rather than maximising worker count, is the mature answer.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### The derivation, and where reality departs from it
+
+Normalise single-worker execution time to 1, with serial fraction $s$ and parallel fraction $1-s$ spread perfectly over $N$ workers. Execution time becomes $s + (1-s)/N$, so speedup is
+
+$$
+S(N) = \frac{1}{s + \frac{1-s}{N}}, \qquad \lim_{N \to \infty} S(N) = \frac{1}{s}
+$$
+
+The marginal value of workers collapses quickly: differentiating, each added worker helps in proportion to $(1-s)/N^2$ scaled by $S(N)^2$, so returns diminish quadratically even before overheads. Real systems add terms Amdahl's original model omits. Coordination cost often grows with $N$ — consensus rounds, shuffle traffic, all-to-all exchange scaling as $N$ or $N^2$ messages — giving an effective time model like $T(N) = s + (1-s)/N + kN$ for some per-worker overhead $k$, which has a finite optimum where the parallel term's savings equal overhead growth, after which speedup declines. Measured speedup curves that peak and fall are therefore normal, and the peak, not the asymptote, is the operating target. Stragglers add a statistical serial term: batch completion waits for the slowest of $N$ workers, whose expected time grows with $N$, manufacturing an effective $s$ that rises with fleet size.
+
+Gustafson's counterpoint changes the question: if problem size scales with $N$ so parallel work per worker stays constant while serial work stays fixed, scaled speedup is $S = s + N(1-s)$ in the scaled formulation, near-linear for small $s$. Throughput systems serving more users with more shards live in this regime; a single request's latency does not. Misclassifying the regime is the most common analytical error — applying Amdahl pessimism to capacity planning, or Gustafson optimism to a latency budget.
+
+### Second worked example (hypothetical): sensitivity to serial fraction and overhead
+
+Hypothetical: a nightly aggregation runs in 60 minutes on one worker. Profiling shows 4% serial (final merge and metadata commit), so the ceiling is $1/0.04 = 25\times$, a 2.4-minute floor. With $N = 16$ workers, $S = 1/(0.04 + 0.96/16) = 10\times$, finishing in 6 minutes. Quadrupling to $N = 64$ gives $S = 1/(0.04 + 0.015) \approx 18.2\times$, about 3.3 minutes — four times the fleet for under twice the speed. Halving the serial fraction to 2% instead, by parallelising the merge, yields at $N = 16$ a speedup of $1/(0.02 + 0.98/16) \approx 12.3\times$ and raises the ceiling to $50\times$; at $N = 64$ it reaches about $28.6\times$. Sensitivity to measurement error is severe: if true $s$ is 8% rather than 4%, the $N = 64$ speedup falls to about $10.6\times$, barely better than 16 workers under the original estimate. Adding coordination overhead of a hypothetical 0.1% of runtime per worker, $k = 0.001$, moves the optimum near $N \approx \sqrt{(1-s)/k} \approx 31$ workers, beyond which the job slows down. The ordering of investments follows: measure $s$ honestly, shrink it, then buy workers up to the flat part of the curve.
+
+### Edge cases and failure analysis
+
+Skew is the distributed-systems disguise of serial fraction: if one partition holds half the data, half the work is effectively serial regardless of worker count, and no fleet size fixes a hot key — salting, splitting, or two-phase aggregation must change the data distribution itself. Serial fractions also hide in client-side work (rendering, single-threaded scripting), in lock hold times that grow with contention, and in sequential pipeline stages where one slow consumer caps end-to-end throughput while every other stage idles. Amdahl analysis fails when $s$ is not constant: caches warm up, coordination grows, and the serial phase itself may slow under load, so a speedup curve measured at small $N$ extrapolates badly. Speculative execution and hedged requests attack the straggler component by duplicating slow work and taking the first finisher, trading extra capacity for a thinner effective tail. Optimising the parallel fraction when $s$ dominates is the classic wasted effort the law exists to prevent.
+
+### Decision rules
+
+- Profile to measure the serial fraction before buying parallelism; if $s$ exceeds about 10%, worker count beyond roughly 16 buys little and redesign buys more.
+- Spend first on shrinking $s$ (partition-key fixes, pre-aggregation, removing global locks, relaxing coordination) because it raises the ceiling itself.
+- Stop adding workers where marginal speedup per unit cost falls below the next alternative; state that optimum explicitly in capacity plans.
+- Classify the regime before quoting the law: fixed-size latency work is Amdahl, growing-work throughput is Gustafson.
+- Watch for speedup that peaks then declines as $N$ grows; that signature means coordination or contention, not insufficient workers.
+- Handle skew and stragglers as serial-fraction problems: split hot keys, use two-phase aggregation, and speculate on slow tasks.
+
+### Sources
+
+- [Amdahl, Validity of the single processor approach to achieving large scale computing capabilities, AFIPS (1967)](https://doi.org/10.1145/1465482.1465560)
+- [Gustafson, Reevaluating Amdahl's Law, Communications of the ACM (1988)](https://doi.org/10.1145/42411.42415)
+
 ## Cheat sheet
 
 - speedup(N) = 1/(s + (1−s)/N); ceiling = 1/s.

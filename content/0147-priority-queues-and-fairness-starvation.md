@@ -79,6 +79,27 @@ Priority schemes also need protection against gaming through job splitting: a te
 
 Load shedding complements scheduling at overload: when queues exceed latency budgets, reject or degrade low-priority submissions explicitly rather than letting every class miss its target. Shedding decisions, like priority assignments, need product agreement in advance — which work is dropped first is a business decision, not an infrastructure improvisation.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Non-preemptive priority queueing has a classical result, Cobham's formula, that quantifies exactly how strict priority redistributes waiting. For classes ordered by priority with utilisations $\rho_i$ and cumulative utilisation $\sigma_k = \sum_{i \le k} \rho_i$, mean waiting time for class $k$ in an M/G/1 queue is
+
+$$
+E[W_k] \;=\; \frac{\sum_i \lambda_i E[S_i^2] / 2}{(1 - \sigma_{k-1})(1 - \sigma_k)}
+$$
+
+The denominator is the lesson: as cumulative utilisation of higher classes $\sigma_{k-1}$ approaches 1, waiting for class $k$ diverges even if total utilisation is moderate, and the numerator shows that service-time variance $E[S^2]$ — a few very long jobs — inflates everyone's wait. Weighted fair queueing instead bounds each class's service lag relative to a fluid ideal: with virtual finish tags $F = \max(v(t), F_{\text{prev}}) + \ell / w$ for job length $\ell$ and weight $w$, a backlogged class is guaranteed its weight share over any window longer than a job transmission time. Aging gives a different bound: a job promoted at rate $a$ priority units/sec reaches the top class within $(P_{\max} - p_0)/a$, converting starvation-freedom into a tunable deadline. Per-tenant fairness needs accounting in resource-seconds, not job count, or splitting one large job into many small ones games the share.
+
+Second worked example (hypothetical): a CI system has 200 runners; pull-request builds arrive at 30/minute averaging 4 minutes ($\rho = 0.6$ of capacity), main-branch builds 5/minute averaging 6 minutes ($\rho = 0.15$), and nightly/full-matrix builds are effectively infinite backlog. Under strict priority with PR first, main builds see $\sigma_{k-1} = 0.6$, inflating their wait by $1/(1-0.6) = 2.5\times$ versus FIFO, while nightly builds get only the residual $1 - 0.75 = 25\%$ of runners — 50 runner-equivalents — and finish whenever they finish. Sensitivity: if PR load grows to $\rho = 0.85$ during a release freeze, main-branch wait inflation becomes $1/(0.15) \approx 6.7\times$ and nightly share collapses to zero; the system is not overloaded in total, yet two classes are effectively starved. Weighted shares of 60/25/15 with work conservation guarantee nightly builds 30 runners even at peak PR load, at the cost of PR builds queueing slightly during bursts — a trade the organisation can price explicitly. Adding aging that promotes any build waiting over 45 minutes to PR class bounds worst-case wait regardless of weights.
+
+Edge cases: consumer prefetch silently defeats priority — jobs already delivered to a worker's local buffer cannot be reordered, so large prefetch turns a priority queue into FIFO batches. Priority inversion appears when a low-priority job holds a scarce resource (a licence seat, a database connection, a GPU) that urgent jobs need; the fix is resource partitioning or preemption, not more priority levels. Priority inflation is a governance failure: if marking urgent is free, everything becomes urgent and the classes collapse to FIFO with extra steps. Job-size variance interacts with fairness: one 2-hour job in a weighted scheme can monopolise a worker far beyond its class share unless jobs are chunked or preemptible. Finally, fairness per tenant conflicts with priority per job — a tenant's urgent job may deserve to jump its own queue but not another tenant's guaranteed share; two-level scheduling (fair across tenants, priority within) resolves this.
+
+Decision rules: cap the highest class's guaranteed share at roughly 50–70% of capacity so lower classes retain a mathematically real share, and require quota or budget approval to submit into the top class. Set an aging deadline per class — promote after a maximum wait such as 2–4$\times$ the class latency SLO — so starvation is bounded by construction. Keep total utilisation below about 0.85 sustained; beyond that, queueing delay grows nonlinearly in every scheme and admission control or load shedding must reject low-priority work explicitly. Keep prefetch at 1–few for priority queues, account fairness in resource-seconds per tenant, and alert on oldest-job age per class: if it grows while utilisation is below 1, the scheduling policy, not capacity, is the bug.
+
+### Sources
+
+- [RabbitMQ priority queues documentation](https://www.rabbitmq.com/docs/priority)
+- [Kubernetes pod priority and preemption](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/)
+
 ## Cheat sheet
 
 - Strict priority starves; aging and weighted shares bound unfairness.

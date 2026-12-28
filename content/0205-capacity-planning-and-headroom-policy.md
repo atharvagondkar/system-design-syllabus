@@ -70,6 +70,25 @@ Forecasting should present ranges with confidence, not single numbers: base, exp
 
 **Q4. When do reservations make sense?** For the predictable base load with high forecast confidence; keep headroom and burst capacity flexible.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Headroom is not a percentage chosen by habit; it follows from queueing delay at the utilisation you intend to run. For a single server with arrival rate $\lambda$, service rate $\mu$ and utilisation $\rho=\lambda/\mu$, the M/M/1 mean response time is service time multiplied by $1/(1-\rho)$. Real fleets are many-server systems, so the curve is softer, but the shape survives: delay is gentle to roughly 60–70% and then bends sharply. If the latency budget allows queueing to at most triple service time, then $1/(1-\rho)\le 3$ gives $\rho\le 2/3$, which is where the familiar two-thirds target comes from rather than from folklore. Capacity must simultaneously satisfy the failure case, so provisioned instances are the maximum of the latency case and the AZ-loss case, not their average:
+
+$$N \ge \max\left(\frac{\lambda_{peak}}{\mu \rho_{max}},\ \frac{\lambda_{peak}}{\mu}\cdot\frac{A}{A-1}\right)$$
+
+where $A$ is the number of AZs. With $A=3$ the failure term alone forces $\rho\le 0.67$ at peak; with $A=2$ it forces $\rho\le 0.5$, which is why two-AZ designs look expensive per request even when instances are cheap. Forecast error enters multiplicatively: if peak demand is lognormal with a 90th-percentile error of +30%, planning to the median forecast silently accepts a coin-flip on saturation, so the planning quantile should be set by the cost ratio of idle capacity to an outage hour.
+
+**Second example (hypothetical).** A search tier peaks at 12,000 queries/s and each node serves 400 queries/s at the p99 target, so raw need is 30 nodes. Across three AZs with one lost, 45 nodes keep peak at 67% utilisation; at \$0.40/node-hour that is about \$13,100/month. Sensitivity: if a ranking change halves per-node throughput to 200 queries/s, need doubles to 90 nodes and the bill to roughly \$26,200 — capacity plans must therefore be re-derived after any change to per-request cost, not just after traffic growth. Conversely, if peak doubles but throughput also doubles through caching, node count is unchanged while network egress and cache memory become the binding resources, showing why each resource needs its own $\lambda/\mu$ line.
+
+Edge cases beyond the usual list: correlated peaks, where a retry storm multiplies $\lambda$ precisely when $\mu$ falls because a dependency is slow; diurnal troughs so deep that minimum fleet size, not peak, sets cost; capacity that exists but is unusable because connection pools, file descriptors or ephemeral ports per node saturate first; and quota that is regional while demand shifts between regions. A subtler one is headroom erosion by gradual per-request bloat — each release adds 2% CPU, no single deploy alarms, and eighteen months later the AZ-loss margin is gone. Track rps-per-instance at SLO as a time series, not a one-off load-test artefact.
+
+Decision rules: if p99 latency is the binding SLO and service time variance is high, then cap $\rho_{max}$ near 0.6 because queueing delay, not throughput, fails first. If the workload is batch with a deadline measured in hours, then run at 85–90% and buy headroom as queue slack instead, because delay is nearly free. If forecast error at the planning horizon exceeds 25%, then prefer autoscaling plus reservations on the base over fixed peak provisioning, because flexibility is worth more than unit discount. If losing one AZ must not degrade service, then provision to the $A/(A-1)$ term even when utilisation dashboards look wasteful, because that spare capacity is the failure budget. If per-request cost is trending up faster than traffic, then fund efficiency work before procurement, because buying nodes compounds the bloat.
+ Finally, publish the headroom policy as numbers per tier — target utilisation, failure case, planning quantile — because an unwritten policy is renegotiated downward at every cost review, one quiet percentage point at a time, until the margin exists only in old planning documents.
+
+### Sources
+- [Google SRE Workbook — Managing Load](https://sre.google/workbook/managing-load/)
+- [AWS Well-Architected Framework — Reliability Pillar](https://docs.aws.amazon.com/wellarchitected/latest/framework/reliability.html)
+
 ## Cheat sheet
 
 - instances = peak_rps / rps_per_instance_at_SLO × (1 + headroom).

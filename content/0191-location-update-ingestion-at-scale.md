@@ -67,6 +67,24 @@ Hypothetical: 200,000 active drivers report every 5 seconds, giving 40,000 write
 
 **Q4. Where does history live and why separate it?** Sampled appends to object storage or a time-series store via a stream, because replay, billing, and dispute queries are rare, scan-shaped, and latency-tolerant, unlike dispatch reads.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Ingestion sizing is a product of three terms that teams often conflate: devices $D$, report interval $i$, and bytes per report $b$ give write rate $D/i$ and ingress $Db/i$, but the durable-write cost depends on what fraction survives coalescing and sampling. If the hot store keeps only the latest position and history keeps one point per $s$ seconds, archival write rate is $D/s$ regardless of $i$, so shortening the report interval improves freshness without proportionally raising storage cost — provided coalescing happens before the durable path. Freshness itself decomposes into client interval, network delay, queueing delay, and processing delay; under overload, queueing dominates, and by Little's law the backlog $L = \lambda W$ grows with arrival rate $\lambda$ and waiting time $W$, so a pipeline that falls behind does not merely deliver late positions, it delivers positions whose age grows until load shedding intervenes:
+
+$$\text{write rate} = \frac{D}{i}, \qquad \text{archive rate} = \frac{D}{s}, \qquad L = \lambda W$$
+
+Per-device ordering through a partitioned stream caps parallelism at the partition count for hot devices but, more importantly, means rebalancing pauses consumption for moved partitions; during those pauses positions age in the queue, so partition count and rebalance behaviour are freshness parameters, not just throughput parameters. Accuracy weighting belongs in the same analysis: a fix with accuracy radius $a$ should be treated as a disc, not a point, and dispatch logic that ignores $a$ will confidently match drivers who may be several streets away.
+
+**Second hypothetical example.** Suppose a bus fleet operator tracks 85,000 vehicles reporting every 8 seconds while moving and every 60 seconds while parked, with 70% moving at peak. Peak write rate is $59{,}500/8 + 25{,}500/60 \approx 7{,}440 + 425 \approx 7{,}900$ updates per second; at 120 bytes each, ingress is under 1 MB/s. Hot state at 200 bytes per vehicle is about 17 MB plus index overhead. History sampled to one point per 45 seconds per moving vehicle is about 1,320 archival writes per second, batchable into object storage. Sensitivity check: if report interval halves to 4 seconds for moving vehicles to sharpen arrival predictions, write rate roughly doubles to about 15,300 per second and ingress to about 1.8 MB/s, while archival rate is unchanged if sampling stays at 45 seconds — freshness is bought with gateway and hot-store capacity only; if instead fleet size doubles to 170,000 vehicles at the original intervals, every term doubles, including hot state to about 34 MB, which remains small, showing that device count stresses throughput long before it stresses memory.
+
+Edge cases include spoofed and impossible movement: a vehicle apparently teleporting 50 km between reports signals GPS error, clock manipulation, or account sharing, and ingestion should quarantine rather than overwrite good state. Buffered uploads after tunnels arrive as bursts of old points that must update history without displacing the current hot position. Roaming and SIM changes can duplicate a device identity, producing two streams for one vehicle that interleave into apparent oscillation. Timezone and daylight-saving errors in client timestamps corrupt history ordering even when hot state, ordered by sequence, stays correct. Finally, regulatory retention may require keeping traces that product design would happily sample away, so sampling policy is a compliance decision as well as a cost decision.
+
+Decision rules: if freshness requirements tighten, then shorten report intervals and coalesce before durable writes, because archive cost need not follow report rate. If queueing delay appears in freshness metrics, then shed or coalesce location writes before trip-state writes, because stale positions are replaceable and trip events are not. If accuracy radius exceeds the matching tolerance, then down-weight or reject the fix for dispatch while still archiving it, because a precise-looking wrong point is worse than an honest uncertain one. If device clocks cannot be trusted, then order hot state by sequence and server receipt bounds, because a single skewed clock otherwise wins last-writer-wins indefinitely.
+
+### Sources
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [Amazon DynamoDB Time to Live documentation](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html)
+
 ## Cheat sheet
 
 - write_qps = active_devices / interval; 200k drivers @ 5 s = 40k writes/s.

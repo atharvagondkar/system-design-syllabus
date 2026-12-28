@@ -80,6 +80,27 @@ Hypothetical: flash sale, 500 units of a product, 20,000 buyers in the first min
 
 **Q: Row vs table locks?** A: Row locks maximise concurrency at bookkeeping cost; table locks suit DDL/bulk ops but serialise all access — granularity is a concurrency/overhead trade.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Deadlock is a graph property: transactions are nodes, an edge $T_i \to T_j$ means $T_i$ waits for a lock $T_j$ holds, and a deadlock exists iff the wait-for graph contains a cycle. Detection cost is why engines check periodically or on wait timeouts rather than continuously, and victim choice (least work done, youngest transaction) is a heuristic to minimise wasted effort. Prevention by global lock ordering works because it makes cycles structurally impossible: if every transaction acquires locks in increasing order of some key, edges only point from lower-held to higher-wanted, and a cycle would require an edge that decreases — contradiction. The catch is that "every transaction" includes code paths written years apart, ORM-generated update orders, and foreign-key cascade locks taken implicitly by the engine, which is why ordering discipline must cover cascades and index-ordered updates, not just explicit `FOR UPDATE` clauses.
+
+The optimistic-versus-pessimistic choice also has a formula. If conflicting writes to the same row arrive as a Poisson process at rate $\mu$ and your read-to-write window is $T$ (think time plus processing), the probability your version check fails is $p = 1 - e^{-\mu T}$. Expected attempts are $1/(1-p)=e^{\mu T}$, so optimistic cost grows exponentially in $\mu T$: at $\mu T = 0.1$, $p\approx 9.5\%$ and retries are noise; at $\mu T = 1$, $p\approx 63\%$ and you do $e\approx 2.7$ attempts per success; at $\mu T = 3$, $p\approx 95\%$ and optimistic concurrency has collapsed. Pessimistic locking instead serialises: throughput on the contended row is $1/h$ for hold time $h$, and queueing delay grows as utilisation $\rho = \lambda h$ approaches 1, with mean wait scaling like $\rho/(1-\rho)$ — so pessimistic fails by queue explosion when arrival rate $\lambda$ nears $1/h$, while optimistic fails by retry explosion when $\mu T$ grows. The two failure curves cross, and the crossing point is the decision.
+
+$$
+p_{\text{conflict}} = 1 - e^{-\mu T}, \qquad E[\text{attempts}] = e^{\mu T}, \qquad \text{pessimistic throughput} \leq \frac{1}{h}, \quad \rho = \lambda h
+$$
+
+**Second worked example (hypothetical).** Consider a hypothetical warehouse system where pickers claim bins: 300 pickers, each claim transaction reads a bin's status, then updates it, with $T\approx 200$ ms of application processing between read and write. Bins are plentiful (50,000), so conflicts on the same bin are rare: if claims spread uniformly, $\mu$ per bin is tiny and optimistic version checks succeed $\approx 99.9\%$ of the time — optimistic wins easily and no picker ever waits on a lock. Now a promotion makes one bin (the promoted product) the target of 40% of claims: claim rate $300$ pickers completing a claim every $\approx 20$ seconds gives $\lambda\approx 15$/sec overall, $6$/sec on the hot bin, so $\mu\approx 6$/sec and $\mu T = 6\times 0.2 = 1.2$, giving $p\approx 70\%$ conflict and $e^{1.2}\approx 3.3$ attempts per successful claim on that bin — pickers visibly retry and the bin becomes the bottleneck. Pessimistic locking with hold time $h=20$ ms (lock only around the update, not the 200 ms processing) caps hot-bin throughput at $50$/sec against $6$/sec offered, utilisation $\rho=0.12$, negligible queueing. Sensitivity: if processing inside the lock grows to $h=200$ ms, capacity falls to $5$/sec $< \lambda=6$/sec and the queue grows without bound — the same design flips from fine to broken purely through hold time, which is why lock scope, not lock choice, is usually the bug.
+
+Edge cases: gap and next-key locks (InnoDB repeatable read) mean a locking read can block inserts of rows that do not exist yet, surprising teams who modelled locks as per-row. Lock escalation in some engines converts many row locks into a table lock, serialising unrelated work. Distributed locks add clock and pause failures: a holder paused past its lease expiry can resume and write concurrently with the new holder unless the resource checks a monotonic fencing token. Optimistic schemes using timestamps instead of integer versions can miss conflicts within clock resolution or under clock skew.
+
+Decision rules: estimate $\mu T$ for the contended row; below $\approx 0.1$ use optimistic version checks, above $\approx 0.5$ use pessimistic locking or atomic conditional updates, and between them measure. Keep lock hold time $h$ in single-digit milliseconds and never span network calls; check $\lambda h < 0.7$ on hot rows to stay clear of queue explosion. Enforce a global lock-acquisition order (ascending primary key) in code review, including cascade paths. Set lock-wait timeouts (for example 1–5 seconds in OLTP) and retry deadlock/serialization victims with bounded jittered backoff. For queue-claiming patterns prefer `FOR UPDATE SKIP LOCKED` over optimistic claiming, since it removes contention rather than retrying through it.
+
+### Sources
+
+- [PostgreSQL explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+- [MySQL InnoDB locking](https://dev.mysql.com/doc/refman/8.4/en/innodb-locking.html)
+
 ## Cheat sheet
 
 - Pessimistic = lock first (hot rows); optimistic = version-check at commit (rare conflicts).

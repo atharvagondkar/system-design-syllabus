@@ -75,7 +75,28 @@ Ordering decisions should be recorded per data flow, because defaults differ by 
 
 Ordering also interacts with schema and versioning: consumers applying events out of order may encounter newer schema versions before older ones, so tolerant readers and explicit event versions are part of ordering design. Documenting the ordering scope on each topic or queue — total, per-key with the key named, causal, or none — prevents consumers from silently assuming stronger guarantees than producers provide.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+Ordering guarantees form a lattice of how much concurrency they forbid. Total order serialises everything: one sequence, one bottleneck, throughput capped by the sequencer. Per-key order serialises only within a key, so with $P$ partitions the ceiling is roughly $P$ times the per-partition rate, provided load spreads evenly. Causal order forbids only inversions of cause and effect: if $a \rightarrow b$ in the happens-before relation, no observer sees $b$ before $a$, but concurrent events may appear in any order. The metadata cost differs sharply. A total order needs one sequence number; per-key order needs one per key; causal order needs dependency information — a vector clock of dimension equal to the number of participants, or explicit dependency lists — because "what had the author seen?" must travel with each event.
+
+The throughput derivation for per-key order is a load-balance bound. If key frequencies follow a skewed distribution and the hottest key carries fraction $h$ of traffic $\lambda$, then no partitioning scheme beats the single-partition ceiling for that key:
+
+$$\lambda_{\max} \le \frac{\mu_{\text{partition}}}{h}$$
+
+where $\mu_{\text{partition}}$ is per-partition consumer throughput. Adding partitions helps only until the hot key dominates; after that, ordering scope itself is the limit and must be renegotiated (sub-keys, commutative operations, or accepting the cap).
+
+**Second worked example (hypothetical).** A live-chat platform handles $25{,}000$ messages/sec across rooms; messages within a room must appear in one shared order, rooms are independent — per-key order with room ID as key. With $64$ partitions each sustaining $2{,}000$ messages/sec of consumer work, aggregate capacity is $128{,}000$/sec, ample. But a single viral room generating $6{,}000$ messages/sec exceeds one partition's $2{,}000$/sec: its lag grows by $4{,}000$ messages/sec, reaching $240{,}000$ queued messages after a minute, while other partitions idle. Sensitivity: raising per-partition throughput to $6{,}500$/sec via batching fixes this room but not the next; splitting the room into sub-keys breaks the shared-order requirement unless a merge step re-sequences, reintroducing a sequencer for that room alone. Causal order would not satisfy the product either — two concurrent messages in one room could render in different orders for different viewers, which users perceive as inconsistency. The honest options are a faster per-key path, admission control on mega-rooms, or relaxing the guarantee for rooms above a size threshold, stated explicitly.
+
+There is also a replay dimension: rebuilding a consumer from the log reproduces per-key order only if partitioning by the same key is preserved during reprocessing, and changing partition count mid-stream can split one key's history across partitions, so partition-count changes need a migration plan that drains or dual-writes. Ordering guarantees should therefore be specified together with retention and replay behaviour, not as an isolated broker setting.
+
+Edge cases: retries reorder unless the producer is idempotent or the consumer buffers by sequence number; a gap policy (wait how long for missing sequence $s+1$?) trades latency against completeness and must be decided before incidents. Rebalancing and partition reassignment can deliver a key's events to two consumers concurrently during handover, breaking per-key order at the application layer even though the broker kept its promise. Clock timestamps are not an ordering mechanism: skew makes "sort by timestamp" silently wrong, and hybrid logical clocks only bound the error. Schema evolution interacts too — out-of-order delivery means newer event versions can arrive before older ones, so consumers need tolerant readers.
+
+Decision rules: write the ordering scope on every topic and queue — total, per-key with the key named, causal, FIFO per sender, or none — and review consumer parallelism against it. Size partitions from the hot-key bound $\mu/h$, not from average load; if $h$ exceeds about $5\%$ at target scale, design the hot-key escape hatch early. Use per-key sequence numbers wherever loss or reordering would corrupt state, with gap alerts. Pay for total order only when a single state machine genuinely requires it: consensus logs, global ledgers, configuration versions.
+
+### Sources
+
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [RabbitMQ documentation](https://www.rabbitmq.com/docs)## Cheat sheet
 
 - Total > per-key > causal/FIFO > none, in strength and in cost.
 - Partitioning by key is the standard per-key ordering mechanism; hot keys cap out.

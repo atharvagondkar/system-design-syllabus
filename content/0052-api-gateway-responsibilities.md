@@ -88,6 +88,41 @@ Managed for speed and compliance features; self-hosted for latency, cost at very
 
 Client-specific aggregation and shaping for web/mobile. The gateway stays policy-focused; the BFF is a service owned by the client team.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism and capacity derivation
+
+A gateway's capacity is the sum of small per-request costs multiplied by peak rate, so derive it bottom-up. Let each request consume $c_{\text{tls}}$ amortised TLS cost (handshakes divided by requests per connection), $c_{\text{auth}}$ for token or key verification, $c_{\text{limit}}$ for the quota check, $c_{\text{route}}$ for matching and proxying, and $c_{\text{log}}$ for emitting access logs and metrics, all in CPU-seconds. At peak rate $R$ requests/s and target utilisation $u$ per core, the cores required are
+
+$$
+N_{\text{cores}} = \frac{R \times (c_{\text{tls}} + c_{\text{auth}} + c_{\text{limit}} + c_{\text{route}} + c_{\text{log}})}{u}.
+$$
+
+The terms differ wildly in character. Symmetric TLS record processing is cheap per byte; a full handshake with certificate signing is not, so connection reuse (keep-alive, HTTP/2 multiplexing) is a capacity feature, not a nicety. Verifying an RS256 JWT signature is a public-key operation costing tens of microseconds to a few hundred. The quota check is the dangerous term: a local token bucket costs nanoseconds, but a remote counter adds a network round trip whose *latency* matters more than its CPU, and whose failure mode must be chosen in advance. Concurrency, not just rate, sizes memory and file descriptors: by Little's law, in-flight requests equal $R \times$ mean gateway residence time, so a backend that slows from 50 ms to 2 s multiplies gateway connection and buffer occupancy forty-fold at constant $R$ — gateways must enforce backend timeouts and connection caps or they become the queue that hides the outage.
+
+Availability compounds multiplicatively. If the gateway tier is 99.95% available and sits in series with everything, no API behind it can exceed that figure, which is why gateway deploys, config pushes, and certificate rotations are availability events requiring canaries and instant rollback, and why headroom must survive losing one availability zone: with $n$ equal zones, provisioned capacity must exceed peak by a factor of at least $n/(n-1)$ before any growth margin.
+
+### Second worked example (hypothetical sensitivity analysis)
+
+Hypothetical: peak traffic is $R = 80{,}000$ requests/s. Measured costs are $c_{\text{auth}} = 0.25$ ms for JWT verification, $c_{\text{route}} + c_{\text{log}} = 0.35$ ms, amortised TLS $0.1$ ms, and a local limiter at $0.02$ ms, totalling about $0.72$ ms of CPU per request. That is $80{,}000 \times 0.00072 \approx 58$ CPU-seconds per second; at $u = 0.6$ to preserve latency headroom, roughly 96 cores, before AZ-loss margin. Sensitivity: if clients stop reusing connections and every request arrives on a fresh TLS handshake costing, say, 1.5 ms of signing and key exchange, $c_{\text{tls}}$ dominates and core count roughly triples — a client-behaviour change becomes a gateway capacity incident. If instead auth is delegated to a remote introspection call adding 3 ms of latency (not CPU), p99 gateway overhead blows its budget and in-flight concurrency rises by $80{,}000 \times 0.003 = 240$ extra held requests, plus a new serial dependency. The cheapest capacity lever is usually connection reuse and local verification, not bigger instances.
+
+### Edge cases and failure analysis
+
+Long-lived connections break the stateless-request assumption: WebSockets and server-sent events pin clients to instances, so deploys drain slowly and per-instance connection counts, not request rate, become the scaling signal. Large request bodies and slow clients (slowloris-style) hold buffers; enforce header/body timeouts and size caps at the gateway before backends see them. JWKS rotation is a classic self-inflicted outage: if the identity provider rotates signing keys and the gateway caches the old set too aggressively, every token fails validation simultaneously — cache with a short TTL, refresh on unknown `kid`, and alert on validation-failure rate. Clock skew between gateway and issuer turns `exp` checks into intermittent 401s; allow a small, explicit leeway. Retries configured at the gateway multiply with client retries, so gateway retry policy should generally be off for non-idempotent methods and budgeted elsewhere.
+
+### Decision rules and thresholds
+
+- Keep gateway-added p99 latency under roughly 10% of the API's latency budget; measure it as its own histogram, not inferred from backend timing.
+- Verify tokens locally with cached keys; treat any per-request remote auth call as a design smell requiring justification.
+- Provision for peak $\times\, n/(n-1)$ across zones at utilisation near 60%, and load-test with realistic connection reuse, not one connection per request.
+- Rate limits and quotas are per identity from day one; a global bucket is an abuse amplifier, not a safeguard.
+- Config changes canary like code, with automatic rollback on 5xx or auth-failure spikes.
+
+### Sources
+
+- [Amazon API Gateway Developer Guide](https://docs.aws.amazon.com/apigateway/latest/developerguide/welcome.html)
+- [RFC 6749: The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749.html)
+
 ## Cheat sheet
 
 - Gateway = TLS, authN/Z, quotas, routing, transformation, usage observability.

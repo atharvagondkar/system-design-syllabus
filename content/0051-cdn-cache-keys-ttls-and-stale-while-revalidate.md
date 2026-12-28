@@ -88,6 +88,41 @@ Cache the anonymous shell/fragments and fetch private fragments separately, or u
 
 Versioned URLs for assets, tag purge for known changes, short TTL+SWR as the safety net. Purge alone is not a freshness guarantee because propagation takes time.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism and capacity derivation
+
+Treat one shield (or one edge cache that actually shares stored objects) as the unit of analysis, because a global request rate is irrelevant if it is split across caches that never see each other's copies. Suppose a single cache key receives requests as a roughly Poisson stream at rate $\lambda$ requests per second at that shield, and a stored copy stays fresh for $T$ seconds. A miss starts a cycle: the first request fetches from origin, and during the following $T$ seconds an expected $\lambda T$ further requests hit. The expected number of requests per cycle is therefore $1+\lambda T$, of which exactly one reaches origin, giving
+
+$$
+\text{hit ratio} \approx \frac{\lambda T}{1+\lambda T}, \qquad \lambda_{\text{origin}} \approx \frac{\lambda}{1+\lambda T} \xrightarrow{\lambda T \gg 1} \frac{1}{T}.
+$$
+
+Two consequences follow that intuition often misses. First, origin load for a hot object is set by $1/T$, not by user demand: doubling traffic to an already-hot object costs origin almost nothing, while halving $T$ doubles revalidations. Second, hit ratio depends on the product $\lambda T$ per key per shield, so anything that divides $\lambda$ — more shields, more `Vary` variants, more surviving query parameters — hurts exactly as much as shortening the TTL. If a response varies over $V$ roughly equally popular variants, each variant sees $\lambda/V$, and the hit ratio becomes $(\lambda T/V)/(1+\lambda T/V)$. Fragmentation is therefore not a linear tax; near $\lambda T \approx 1$ it pushes objects off the knee of the curve where most requests become misses.
+
+Stale-while-revalidate alters the latency distribution, not the freshness bound. Without SWR, the first request after expiry pays full origin latency and, absent collapsing, so do its contemporaries. With SWR window $W$, that request is served the stale copy and triggers one background revalidation; subsequent requests are stale only for the revalidation duration $d$, typically far less than $W$. So the *expected* staleness of a served response is close to the age distribution within the TTL, while the *worst case* remains $T+W$, reached only if revalidation keeps failing or is suppressed. Design reviews should quote both numbers: product promises bind the worst case, user experience reflects the expectation.
+
+### Second worked example (hypothetical sensitivity analysis)
+
+Hypothetical: a regional shield sees a catalogue object at $\lambda = 2$ requests/s. With $T = 30$ s, $\lambda T = 60$, hit ratio is about $60/61 \approx 98.4\%$, and origin sees roughly one fetch per 30 s. Now add `Vary: Accept-Language` with 25 languages of equal share: each variant has $\lambda = 0.08$/s, $\lambda T = 2.4$, hit ratio falls to about $71\%$, and origin fetches rise to $25/30 \approx 0.83$/s for this one object — a 25-fold increase caused purely by key design. Extending $T$ to 300 s restores $\lambda T = 24$ per variant and a hit ratio near $96\%$, at the price of ten times the worst-case staleness. The sensitivity lesson: measure $\lambda T$ per variant before debating TTLs, because a TTL change and a variant change are interchangeable in the formula but very different in product cost.
+
+### Edge cases and failure analysis
+
+Normalisation bugs are correctness bugs. Query-parameter order, percent-encoding (`%2F` versus `/`), host casing, default ports, and trailing slashes must canonicalise identically at every tier, or the same object fragments silently; conversely, over-normalising — decoding a path segment that the origin treats as distinct — merges different objects and serves wrong content. `Vary: *` effectively disables reuse and usually signals an origin that does not understand its own variance. Responses carrying `Set-Cookie` are treated cautiously by many CDNs and may bypass or be stored per-cookie; either behaviour surprises teams that never tested with real cookies. Purges race with in-flight revalidations: a revalidation that started before a purge can write the old object back afterwards, so purge APIs need generation checks or a short post-purge TTL.
+
+### Decision rules and thresholds
+
+- Aim for $\lambda T \geq 9$ per key per shield on objects you care about (about 90% hits); below $\lambda T \approx 1$, caching is mostly overhead and origin protection must come from elsewhere.
+- Budget staleness as $T + W \leq$ the product's freshness promise, and set `stale-if-error` separately as an availability decision with alerting attached.
+- Allowlist query parameters explicitly; default-deny unknown parameters in the key, and audit top keys by cardinality weekly.
+- Never vary on a header whose cardinality you have not measured; bucket user agents and languages into a few classes first.
+- Cache 404s briefly, 5xx almost never, and treat any `private`/`no-store` response as untouchable regardless of hit-ratio pressure.
+
+### Sources
+
+- [RFC 9111: HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html)
+- [RFC 5861: HTTP Cache-Control Extensions for Stale Content](https://www.rfc-editor.org/rfc/rfc5861.html)
+
 ## Cheat sheet
 
 - Cache key = normalised identity; include exactly what changes the response.

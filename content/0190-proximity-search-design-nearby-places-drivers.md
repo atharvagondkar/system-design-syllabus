@@ -66,6 +66,24 @@ Query patterns vary by product surface: map viewport search sends a bounding box
 
 Capacity planning follows the write path for dynamic search: location updates per second, cell-map memory per shard, and query fan-out across rings determine node count, while static search scales on query volume and cache hit ratio. Both should be load-tested at peak density in the densest city, not at average density nationally.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Expanding-ring search has a cost profile driven by density $\rho$ of available entities. To find $K$ candidates, the search must cover area about $K/\rho$, so the required radius scales as $\sqrt{K/(\pi\rho)}$: halving density does not double the radius, it multiplies it by $\sqrt{2}$, but the number of cells inspected grows in proportion to area and therefore doubles. This is why sparse-area queries are the expensive tail — each ring adds cells while yielding few candidates — and why a maximum radius or cell budget must terminate expansion even when $K$ is unmet. Ranking then applies a second filter: if ETA computation costs $c$ per candidate and $M$ candidates survive distance filtering, ranking cost is $Mc$, so capping $M$ by straight-line distance before ETA calls is what keeps the expensive stage bounded:
+
+$$R_K \approx \sqrt{\frac{K}{\pi \rho}}, \qquad \text{cells inspected} \propto \frac{K}{\rho \cdot A_{\text{cell}}}, \qquad \text{ETA cost} = M \cdot c$$
+
+Freshness adds a probabilistic term for dynamic entities: a driver whose last update is $\tau$ seconds old at speed $v$ may be up to $v\tau$ from the indexed position, so effective position uncertainty grows linearly with staleness, and at 40 km/h a 15-second-old position is uncertain by roughly 167 metres — enough to misrank drivers near the pickup point. TTL expiry should therefore be set from speed and ranking sensitivity, not from storage convenience.
+
+**Second hypothetical example.** Imagine a courier marketplace in a city with 6,000 online couriers spread over 400 square kilometres, but with density varying from 90 per square kilometre downtown to 2 per square kilometre at the fringe. Downtown, finding 20 candidates needs area $20/90 \approx 0.22\ \text{km}^2$, a radius near 270 metres, covered by a single ring of resolution-9 cells. At the fringe, the same 20 candidates need $10\ \text{km}^2$, radius about 1.8 km, and roughly 95 resolution-9 cells inspected — most empty. If queries split evenly between zones, fringe queries dominate cell-lookup cost despite identical candidate counts. Sensitivity check: if courier supply halves at the fringe to 1 per square kilometre, required area doubles to $20\ \text{km}^2$ and cells inspected roughly double, while downtown barely notices; if instead $K$ doubles to 40 candidates for better matching, area doubles everywhere, so matching quality is bought with search area, and the bill lands disproportionately on sparse zones.
+
+Edge cases extend past density. Availability is not binary: a driver finishing a trip in two minutes near the pickup may beat an idle driver eight minutes away, so candidate generation that filters strictly on current availability discards the best option. Surge or incentive zones create feedback where proximity results change driver behaviour, invalidating the density assumptions the search was tuned under. Repeated queries from slightly shifted points can triangulate a fuzzed location, so privacy jitter must be consistent per entity rather than resampled per query. Map-viewport queries at low zoom return clusters whose counts must stay stable while panning, or pins flicker between cluster and individual rendering. Finally, entities near shard boundaries need cross-shard ring expansion; a search that stops at a city shard edge manufactures artificial scarcity at exactly the places two service areas meet.
+
+Decision rules: if density varies by orders of magnitude across the service area, then expand rings adaptively with a cell budget, because fixed radius either starves sparse zones or floods dense ones. If ETA calls are the expensive stage, then pre-filter by straight-line distance and cap $M$, because ranking cost is linear in survivors. If positions go stale faster than ranking tolerates, then shorten TTL and update intervals for entities near demand, because uncertainty grows as $v\tau$. If results must be stable while panning, then order deterministically and cluster by cell, because jitter in ordering reads as product brokenness.
+
+### Sources
+- [PostGIS ST_DWithin documentation](https://postgis.net/docs/ST_DWithin.html)
+- [Elasticsearch geo queries documentation](https://www.elastic.co/guide/en/elasticsearch/reference/current/geo-queries.html)
+
 ## Cheat sheet
 - Two stages: geo candidate generation, then exact filter + ranking.
 - Static: PostGIS/ES + caching. Dynamic: in-memory cell maps, geo-sharded, TTL expiry.

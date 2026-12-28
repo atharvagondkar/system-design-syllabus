@@ -59,6 +59,24 @@ Hypothetical: a SaaS platform, primary region eu-west, warm standby eu-central w
 
 **Q: Active-passive or active-active?** A: Active-passive when failover RTO of minutes is acceptable and data consistency matters; active-active when region loss must be a non-event or global latency demands local writes — accepting conflict complexity.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**RTO/RPO as sums and integrals.** Recovery time is a sum of serial phases — detection, decision, promotion, traffic shift, and warm-up — so $RTO=\sum_i t_i$, and the largest term dominates; automating promotion while DNS TTL contributes 30 minutes barely moves the total. Recovery point is an integral of replication shortfall: if write rate is $\lambda(t)$ and replication keeps up except during lag episodes, data loss in transactions is roughly $\int \lambda(t)\,dt$ over the lag window at failure, so RPO in seconds converts to lost writes through current write rate, which is why RPO objectives should be stated with peak write rates in mind. Standby warmth trades money against the warm-up term: pilot light pays little but includes provisioning time in RTO, while hot standby prepays capacity to remove it. Expected annual loss framing helps choose: if region failure probability per year is $p$ and downtime cost per hour is $H$, expected loss is $p \times RTO \times H$, to compare against standby annual cost.
+
+$$RTO=\sum_i t_i \qquad \text{lost writes}\approx\lambda_{\text{peak}}\times RPO$$
+
+Drills measure the $t_i$ empirically; undrilled phases should be assumed to take their worst plausible values, not their design values.
+
+**Second example (hypothetical).** A payments platform writes 2,000 transactions per second at peak, with asynchronous replication lag p95 of 3 seconds, so a region loss at peak risks about 6,000 transactions in flight, which must be reconciled with the payment provider rather than simply declared lost. Its RTO budget is 20 minutes: detection 2, decision 3, promotion 4, DNS shift 5 with a 60-second TTL and client caching, warm-up 6. Sensitivity check: if write rate doubles to 4,000 per second, the same 3-second RPO doubles exposure to about 12,000 transactions, strengthening the case for synchronous replication on the ledger tier; if DNS TTL had been left at 30 minutes, traffic shift alone could exceed the entire RTO budget regardless of promotion speed. Halving warm-up by keeping standby at 50% scale instead of 25% cuts RTO to about 17 minutes, at roughly double the standby compute bill.
+
+**Edge cases beyond the usual list.** Failover during a deploy leaves standby running a different schema version than the data it promotes. Third-party webhook senders keep delivering to the old region's endpoints, duplicating or losing notifications. Scheduled jobs and leader-elected cron tasks can double-run when both regions believe they are primary. Quotas in the standby region, such as instance or IP limits, may be far lower than production because nobody requested increases there. Secrets rotation may have updated primary credentials that standby copies do not yet hold. Client SDKs with hard-coded regional endpoints ignore DNS shifts entirely. Failback can be harder than failover because the new primary has diverged data and the old region's storage must be resynchronised without downtime.
+
+**Decision rules.** If one RTO phase dominates the sum, then fix that phase first because optimising minor phases does not move recovery time. If $\lambda_{\text{peak}}\times RPO$ exceeds what reconciliation can absorb, then move that data tier to synchronous replication because seconds of lag become thousands of records. If false failover would cause split-brain, then require human declaration for data promotion because a wrong failover can be worse than the outage. If standby quotas and allowlists are not continuously verified, then assume failover will stall there because drift accumulates silently. If drills never shift real traffic, then treat RTO as a hypothesis because only production load exposes warm-up and cache effects. If downtime cost per hour times expected RTO is below hot-standby cost, then choose warm or pilot light because resilience spending should follow expected loss.
+
+### Sources
+- [AWS Whitepaper: Disaster Recovery Options in the Cloud](https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html)
+- [Google SRE Book: Testing for Reliability](https://sre.google/sre-book/testing-reliability/)
+
 ## Cheat sheet
 - RPO → replication choice (sync ≈ 0, async = lag); RTO → standby warmth (pilot/warm/hot).
 - Fence old primary before promotion; DNS TTLs pre-lowered; failback is a planned migration.

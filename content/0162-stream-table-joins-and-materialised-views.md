@@ -57,6 +57,35 @@ Hypothetical: a payments stream of 40,000 events/sec must attach merchant risk t
 **Q3: How do you handle a table update that must apply retroactively?** Reprocess: replay the stream from before the change with the corrected table, or emit correction events. Stream–table joins alone cannot rewrite history.
 **Q4: What is a materialised view's advantage over a cache?** It is maintained by the dataflow, not by TTL luck; it supports arbitrary query shapes and is rebuildable from inputs.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Incremental maintenance and retraction algebra
+
+A materialised view is a function $V = f(R_1, R_2, \ldots)$ maintained under change. The naive maintenance recomputes $f$ over all inputs; incremental maintenance applies only the delta. For a join $V = R \bowtie S$, the delta rule is $\Delta V = (\Delta R \bowtie S) \cup (R \bowtie \Delta S) \cup (\Delta R \bowtie \Delta S)$, where deltas carry signed multiplicities: an update is a retraction of the old row ($-1$) plus an insertion of the new row ($+1$).
+
+$$\Delta V = (\Delta R \bowtie S) \cup (R \bowtie \Delta S) \cup (\Delta R \bowtie \Delta S)$$
+
+The cost model follows directly: maintaining the view costs $O(|\Delta R| \cdot \text{fanout}_S + |\Delta S| \cdot \text{fanout}_R)$ per batch, which is why a stream–table join is cheap when the table changes rarely, and why a table–table join between two high-churn tables can be more expensive than the query it replaces.
+
+Freshness has its own derivation. If the changelog consumer lags by $L$ seconds and table updates arrive as a Poisson process at rate $r$ per key, the probability that a given lookup reads a stale value is approximately $1 - e^{-rL}$ for that key.
+
+### Second worked example (hypothetical)
+
+Hypothetical: an ad-serving stream of 120,000 impressions/sec must attach campaign budget status from a table of 800,000 campaigns, updated whenever spend crosses thresholds — about 5,000 updates/sec at peak, far churnier than a typical dimension. Materialising locally costs $800{,}000 \times 200$ bytes $\approx 160$ MB logical, sharded over 40 tasks at 4 MB each: trivial. The join itself is not the problem; the changelog is. At 5,000 updates/sec the table topics add modest bandwidth, but each update must be applied by the owning task, and if budget status flips a campaign from active to exhausted, impressions already enriched in the last second were served against stale state. With table lag $L = 2$ s and a campaign receiving 500 impressions/sec, roughly 1,000 impressions are enriched with the pre-exhaustion status — at a hypothetical \$0.02 per impression, \$20 of overspend per exhaustion event, and with hundreds of campaigns exhausting daily, \$4,000–\$10,000/day. Sensitivity: cutting lag to 200 ms cuts overspend tenfold, while moving the check to a synchronous remote lookup at 120,000 queries/sec removes staleness but adds a hard dependency and tail latency to every impression. The usual resolution is hybrid: local materialised table for the common case, plus a fast-path invalidation channel for exhaustion events, accepting bounded overspend as a priced cost rather than pretending the join is exact.
+
+### Edge cases and failure analysis
+
+Restoration is the dangerous window: after a restart or rebalance, a task must rebuild its table from the changelog or a snapshot before its joins are trustworthy, and processing stream events during restoration silently produces null or stale enrichment that looks like valid output. Tombstones matter too — a deleted key must propagate as a tombstone, or compacted topics resurrect it. Clock semantics bite when event time and processing time diverge: a late event joined against today's table answers a different question than the one auditors ask, which is why temporal joins keep versioned table history and pay state proportional to versions retained. Skew concentrates both state and join load on the task owning a hot key, and no amount of task parallelism fixes a single key.
+
+### Decision rules
+
+Materialise locally when the sharded table fits comfortably in local disk with 3× headroom and changelog rate is below roughly 10% of stream rate. Prefer a global table only when the full table is under a few hundred megabytes per instance. Require a temporal join when correctness is defined as-of event time and lateness exceeds table-update intervals. Gate stream processing on restoration completion whenever null enrichment is worse than delayed enrichment. Monitor changelog lag as a first-class SLO with an alert tied to the staleness probability your use case tolerates, and price bounded staleness explicitly when the table is churny.
+
+### Sources
+
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [Materialize documentation](https://materialize.com/docs/)
+
 ## Cheat sheet
 - Table = latest value per key of a changelog; stream = changelog of a table.
 - Stream–table join: local O(1) lookup, evaluated at arrival, no re-emission on table updates.

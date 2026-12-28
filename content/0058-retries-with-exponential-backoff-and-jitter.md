@@ -86,6 +86,41 @@ Breakers stop retries into sustained failure; shedding returns fast retryable er
 
 Read-only, idempotent, tail-latency-critical calls with capacity headroom: fire a second attempt after ~p95 latency, take the first response, cancel the loser. Cap hedge rate like a retry budget.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism and capacity derivation
+
+Retries convert a per-attempt failure probability into load. If each attempt fails independently with probability $p$ and a client makes up to $A$ attempts, the expected number of attempts per original request is
+
+$$
+E[\text{attempts}] = \sum_{i=0}^{A-1} p^i = \frac{1-p^A}{1-p},
+$$
+
+so at $p = 0.1$ and $A = 3$ the load multiplier is about $1.11$ — cheap insurance — while at $p = 0.5$ it is $1.75$, and as $p \to 1$ during an outage it approaches $A$, meaning the failing system receives $A$ times its normal load precisely when it can least afford it. Independence is the optimistic assumption: failures during overload are correlated with load itself, so retries raise $p$, which raises attempts, which raises load — a positive feedback loop whose fixed point can be total collapse. Retry budgets break the loop by capping retries as a fraction of recent request volume, bounding the multiplier regardless of $p$.
+
+Backoff timing determines how retry load is distributed. With full jitter, the sleep before attempt $i$ is uniform on $[0, \min(\text{cap}, \text{base} \times 2^i)]$, so its expectation is half the cap for that attempt, and $N$ clients failing together spread their retries across the whole window instead of arriving in a synchronised spike of height $N$. The deadline constraint is an inequality that should be checked before every attempt: elapsed time plus worst-case attempt duration must remain inside the caller's deadline, otherwise the retry consumes server capacity for an answer nobody will read. Hedging trades load for tail latency: sending a second attempt after the p95 latency and taking the first response makes the effective latency the minimum of two draws, cutting the tail roughly to where the original distribution's square reaches the target percentile, at the cost of up to 5% extra load if hedged at p95 — but only while the dependency has headroom, since hedges during overload are retries with better branding.
+
+### Second worked example (hypothetical sensitivity analysis)
+
+Hypothetical: a service normally handles 10,000 requests/s. A dependency degradation raises attempt failure probability to $p = 0.4$. Clients configured with $A = 4$ attempts generate an expected multiplier of $1 + 0.4 + 0.16 + 0.064 \approx 1.62$, so offered load rises to about 16,200 requests/s against a system whose effective capacity has already fallen — plausibly pushing $p$ higher and spiralling. Sensitivity: capping at $A = 2$ bounds the multiplier at $1.4$ in this scenario and at $2$ in total outage; adding a retry budget of 10% of request volume bounds it at $1.1$ regardless of $A$ or $p$, at the price of some requests failing fast during incidents — which is the point. Timing sensitivity: with base 100 ms and full jitter, first retries from 10,000 simultaneously failed clients spread over $[0, 100]$ ms, an average added rate of 100,000/s for that tenth of a second if all retry — showing that jitter alone does not fix a too-small base; base must scale so that $N/\text{window}$ stays within the recovering system's spare capacity, or budgets must discard the excess. For server-directed pacing, honouring `Retry-After` with added jitter converts the server's capacity knowledge into client behaviour and beats any client-side guess.
+
+### Edge cases and failure analysis
+
+The ambiguous timeout is the fundamental edge case: the request may have been processed, so retrying a non-idempotent operation can duplicate charges, orders, or messages; idempotency keys with server-side deduplication storage are the standard resolution, and their retention must exceed the client's total retry horizon. Retrying on 429 without honouring `Retry-After` worsens the congestion that caused it. Retry storms also arise from layered retries — client, gateway, mesh, and service each retrying — multiplying attempts across layers; exactly one layer should own retries for a given call, ideally the one with deadline and idempotency context. Queue-based retries (dead-letter redrive) need poison-message handling or one bad payload retries forever.
+
+### Decision rules and thresholds
+
+- Retry only idempotent or idempotency-keyed operations, only on retryable errors, and only while deadline budget remains for a full attempt.
+- Cap total attempts at 2–4 and enforce a retry budget around 10–20% of request volume per dependency.
+- Use exponential backoff with full jitter; size the base so synchronised-failure retry rate fits spare capacity.
+- One layer owns retries per call path; disable retries at other layers explicitly rather than by default.
+- Honour `Retry-After`, and treat rising retry fraction as a paging-grade outage signal.
+
+### Sources
+
+- [AWS Architecture Blog: Exponential Backoff and Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/)
+- [gRPC: Retry Policy](https://grpc.io/docs/guides/retry/)
+
 ## Cheat sheet
 
 - Retry only idempotent + retryable errors, inside deadline budget.

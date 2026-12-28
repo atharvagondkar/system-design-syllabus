@@ -113,6 +113,35 @@ A: RAM random access ~100 ns vs SSD ~100 µs is still 1000x, and RAM avoids I/O 
 **Q: Where does queueing enter latency?**
 A: Near saturation, waiting dominates service time; a 2 ms query at 95% utilisation can queue for tens of ms.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Propagation, serialisation and queueing: the three additive terms
+
+Every latency figure decomposes into propagation, serialisation, processing, and queueing, and each term has a different cure. Propagation is distance over signal speed: light in fibre travels about $2 \times 10^8$ m/s, so one-way delay is roughly $5$ µs per kilometre and a round trip over distance $d$ kilometres cannot beat $10d$ µs. A $7{,}500$ km path therefore has a $75$ ms round-trip floor before routers, queues, or software add anything. Serialisation is payload over bandwidth, $8S/B$ for $S$ bytes on a $B$ bit/s link: $1$ MB on $100$ Mbit/s costs $80$ ms of pure transmission, which is why a fat response on a slow mobile link dwarfs server processing. Queueing is the treacherous term because it is non-linear in utilisation $\rho$; for a simple M/M/1 model mean response time inflates by $1/(1-\rho)$ over service time, so $\rho = 0.5$ doubles latency, $\rho = 0.9$ multiplies it tenfold, and $\rho = 0.99$ a hundredfold.
+
+$$
+L = \underbrace{\frac{2d}{v}}_{\text{propagation}} + \underbrace{\frac{8S}{B}}_{\text{serialisation}} + L_{\text{processing}} + \underbrace{\frac{\rho}{1-\rho} L_{\text{service}}}_{\text{queueing, M/M/1 mean}}
+$$
+
+Tail latency compounds across fan-out: if a request waits on $n$ independent parallel calls each with p99 latency $t$, the probability that at least one exceeds $t$ is $1 - 0.99^n$, reaching about $18\%$ at $n = 20$ and $63\%$ at $n = 100$. The aggregate p99 is therefore governed by the slowest of many, which is why hedged requests, deadlines, and partial results exist.
+
+### Second worked example and sensitivity (hypothetical)
+
+Hypothetical collaborative editor: keystrokes must appear on a collaborator's screen within $150$ ms at p95, with authors in Mumbai and Frankfurt, roughly $6{,}500$ km apart. Propagation alone gives a one-way floor near $33$ ms and a realistic routed path perhaps $55$ ms. Add client processing and rendering $20$ ms, server sequencing $10$ ms, and mobile or Wi-Fi last-mile jitter that can add $30$ ms at the tail, and the budget is already near $115$ ms with no retransmission. Sensitivity shows which levers matter: moving the sequencing server to a midpoint region can shave perhaps $15$ ms of detour; compressing each keystroke payload from $2$ KB to $200$ bytes saves almost nothing on broadband but about $14$ ms on a $1$ Mbit/s link; removing one synchronous database write from the broadcast path, persisting asynchronously instead, saves a full in-region round trip plus queueing, often $5$–$20$ ms at the tail. The impossible variant is instructive too: demanding $50$ ms end-to-end between those cities is below the propagation-plus-processing floor, so the honest answer is local echo with optimistic rendering and later reconciliation, not faster servers.
+
+### Edge cases and failure analysis
+
+Latency numbers mislead when treated as constants. SSD reads degrade under write pressure and garbage collection, so a $100$ µs device can deliver millisecond tails during compaction. Contended locks invert the table entirely: an uncontended mutex is tens of nanoseconds, while a lock held across a network call serialises every waiter behind a round trip. Garbage-collection pauses, CPU throttling in containers, and noisy neighbours inject pauses orders of magnitude above median service time, which is exactly the mass that p99 measures. Retries convert latency into load: a client timeout set below the server's p99 guarantees duplicate work on the slowest requests, raising utilisation, raising queueing, and pushing more requests past the timeout — the metastable failure loop. Clock-based measurement adds its own trap when client and server clocks differ, manufacturing negative or inflated hop latencies in traces.
+
+### Decision rules and thresholds
+
+Budget from physics upward: propagation floor first, then serialisation, then processing, then a queueing allowance that assumes peak utilisation stays below about $0.7$ on latency-critical tiers. If the target is below twice the propagation floor for the farthest user pair, move compute or data closer, or render optimistically; do not promise tuning. Parallelise independent hops, cap fan-out width, and set per-call deadlines whose sum respects the overall budget, with hedges only where spare capacity exists. Optimise the dominant term only: halving a $2$ ms query inside a $200$ ms budget is invisible, while removing one cross-region round trip is transformative. Quote every figure with its percentile and measurement point, or it is not a latency claim at all.
+
+### Sources
+
+- Dean, Latency Numbers Every Programmer Should Know (canonical list): https://gist.github.com/jboner/2841832/82fe487e68d6fcc354eac5cec5c72975b32493d0
+- Dean and Barroso, The Tail at Scale, Communications of the ACM 56(2), 2013: https://research.google/pubs/the-tail-at-scale/
+
 ## Cheat sheet
 
 - RAM ~100 ns; SSD random ~100 µs; HDD seek ~10 ms; in-DC RTT ~0.5 ms.

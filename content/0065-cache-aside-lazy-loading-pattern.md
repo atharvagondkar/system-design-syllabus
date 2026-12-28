@@ -89,6 +89,25 @@ When reads must never be stale, when write-heavy data is rarely re-read (cache p
 
 Cache-aside is ideal: application builds the DTO/result on miss and caches it under a versioned key, invalidating on constituent changes or by TTL.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Cache-aside performance follows from read rate and TTL. For a key read as a Poisson process at rate $r$ with TTL $T$ and coalesced misses, each TTL window contains about $rT$ reads of which roughly one is the repopulating miss, giving hit ratio $h \approx 1 - 1/(rT)$ when $rT \gg 1$ and near zero when $rT \lesssim 1$. Memory is therefore spent profitably only on keys with $rT$ comfortably above $1$; caching the long tail at short TTL buys almost no hits. The stale-resurrection race can also be quantified: a reader must miss, read the old database value, and write the cache after a concurrent writer's delete. If the reader's miss-to-set interval is $\Delta$ and writes to that key occur at rate $w$, the probability a given repopulation races a write is approximately $w\Delta$ for small $w\Delta$. With $\Delta = 20$ ms and one write per minute, that is about $0.03\%$ of repopulations, each stale for at most one TTL; with writes every second, it is $2\%$, and versioned values or shorter TTLs stop being optional. Expected stale reads per incident scale with $r \cdot T_{remaining}$, which is why hot keys deserve stricter treatment than cold ones.
+
+$$
+h \approx 1 - \frac{1}{rT} \quad (rT \gg 1), \qquad P(\text{resurrection race}) \approx w\,\Delta, \qquad \text{stale reads} \approx r \cdot T
+$$
+
+Hypothetical sensitivity example, distinct from the product catalogue above: a banking app caches account-summary DTOs read $r = 3$ times/s per active account with $T = 30$ s, so $rT = 90$ and $h \approx 98.9\%$; database summary queries fall from $3$/s to about $0.033$/s per account. Across $200{,}000$ concurrently active accounts that is roughly $6{,}700$ repopulations/s, a number that surprises teams who estimated from hit ratio alone: aggregate miss load is active keys divided by TTL. Lengthening $T$ to $120$ s quarters repopulation load to about $1{,}700$/s but quadruples worst-case stale balance display after a transfer that bypasses invalidation, say from an external payment rail. Sensitivity to the race: transfers write at $w = 0.05$/s for busy accounts and $\Delta = 50$ ms under load, so $w\Delta = 0.25\%$ of repopulations resurrect a pre-transfer summary, visible for up to $120$ s unless the DTO carries a version checked against a per-account version counter on read.
+
+Edge cases: thundering repopulation after a flush or failover turns the $keys/T$ steady miss rate into a spike orders of magnitude larger, so warming and admission control are part of the pattern, not extras. Large values amplify miss cost: caching a $2$ MB assembled report means every miss pays database assembly plus a large cache write, and eviction churn can make hit ratio collapse. Key design errors, such as including a timestamp or session id in the key, silently reduce $r$ per key to near zero while dashboards still show a healthy cache. Negative entries need creation invalidation, or a newly created entity stays invisible for the negative TTL. Finally, delete-on-write only works if every writer deletes; a second service writing the same tables is the classic completeness hole.
+
+Decision rules: cache a key class only if measured $rT \ge 10$, implying hit ratio at least about $90\%$, or justify it by miss cost rather than hit ratio. Budget aggregate repopulation load as $\text{active keys}/T$ and keep it below $30\%$ of database read capacity. If $w\Delta > 0.1\%$ for a data class, or stale reads $rT$ would exceed a product tolerance, use versioned values, delayed double-delete, or write-through instead of plain delete. Set negative TTLs to $5$--$30$ s with invalidation on create. Alarm on miss rate and repopulation latency per key class, and rehearse full-cache loss quarterly with load shedding armed.
+
+### Sources
+
+- [Azure Architecture Center: Cache-Aside pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside)
+- [Redis documentation](https://redis.io/docs/latest/)
+
 ## Cheat sheet
 
 - App-managed: read-through on miss by hand; write = DB update + cache delete.

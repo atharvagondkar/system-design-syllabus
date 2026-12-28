@@ -78,6 +78,33 @@ Hypothetical: orders table, 2 billion rows, 30 columns, ~200 bytes/row = 400 GB 
 
 **Q: Columnar update weakness?** A: One row update touches every column segment; columnar stores batch/merge writes and favour append-mostly data.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism: I/O amplification in both directions
+
+The layout trade is quantifiable as bytes touched per query. A row-store aggregation over $N$ rows of width $W$ reads $N\cdot W$ bytes even if it needs one 8-byte column, an amplification of $W/8$ — for a 400-byte row, $50\times$ wasted I/O before caching. A columnar scan reads only projected/filter columns, each compressed by factor $c$ (dictionary/RLE often $5$–$20\times$ on low-cardinality or sorted data), so bytes read fall to roughly $N\cdot 8/c$ per column. Zone maps add pruning: if data is sorted by date and the predicate selects one month of five years, only about $1/60$ of row groups are opened. The reverse amplification hits columnar point updates: updating one row rewrites or delta-merges entries in every column segment, and late materialisation must gather the row from $W$ column files. Vectorised execution compounds the scan advantage by processing batches of ~1,024 values per instruction stream, amortising interpretation overhead that row-at-a-time engines pay per row.
+
+$$
+\text{row scan bytes}\approx N\cdot W,\qquad \text{column scan bytes}\approx \frac{N\cdot \sum_{\text{needed cols}} w_i}{c}\times\text{pruning fraction}
+$$
+
+### Second worked example (hypothetical): clickstream sensitivity
+
+Hypothetical: a clickstream table holds 50 billion events, 40 columns, about 600 bytes/row in row form (30 TB). A funnel query aggregates event type and timestamp over the last 7 days. In columnar form sorted by timestamp, zone maps prune to $7/730$ of two years of data ($\approx 480$ million rows), and only two columns are read: event type dictionary-encoded to ~1 byte/row compressed, timestamp delta-encoded to ~1–2 bytes/row — roughly 1–1.5 GB scanned, seconds on a modest cluster. Sensitivity to sort order is the lesson: if the same table were sorted by user_id instead, timestamp pruning vanishes, the scan reads two years of those columns ($\approx 100$–$150$ GB), and the query costs about $100\times$ more while returning identical results. Sensitivity to selectivity runs opposite for OLTP: fetching one user's last 50 events is a single index probe in the row store, but in the columnar store sorted by timestamp it scans or probes many row groups — which is why user-history screens stay on OLTP/key–value and funnels go columnar. Adding columns hurts row scans linearly (each new 50-byte column adds ~8% scan cost forever) but barely affects columnar queries that never project it.
+
+### Edge cases and failure analysis
+
+High-cardinality string columns (UUIDs, free text) defeat dictionary encoding and RLE, so columnar compression collapses toward $1$–$2\times$ and scan estimates based on other columns mislead. Small, frequent updates fragment columnar segments into many small row groups with poor compression and expensive merges — micro-batch ingestion needs compaction discipline. Late-arriving data landing in old partitions breaks sortedness assumptions and zone-map pruning until rewritten. HTAP replicas lag under write bursts, so "real-time analytics" quietly reads minutes-old data unless freshness is monitored and surfaced. Finally, wide joins between two huge columnar tables shuffle terabytes; denormalised star schemas exist precisely because columnar speed does not repeal network costs.
+
+### Decision rules and thresholds
+
+Separate workloads once analytical scans regularly exceed roughly 1% of table size or reporting queries move OLTP p99 latency measurably. Sort/cluster columnar data by the dominant filter column (usually time); if the top queries filter on incompatible keys, maintain a second sorted copy rather than compromising both. Choose columnar when queries project under about a quarter of columns and aggregate over $10^6$+ rows; choose row when median query touches under ~100 rows by key. Batch columnar writes into chunks of at least tens of thousands of rows to keep segments large and compressible. State the freshness contract (seconds via CDC vs hours via batch) wherever the two stores meet.
+
+### Sources
+
+- [ClickHouse documentation](https://clickhouse.com/docs)
+- [PostgreSQL documentation](https://www.postgresql.org/docs/current/)
+
 ## Cheat sheet
 
 - OLTP = few rows, low latency, row layout; OLAP = many rows aggregated, columnar layout.

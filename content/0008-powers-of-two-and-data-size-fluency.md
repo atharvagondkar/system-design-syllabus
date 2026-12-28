@@ -116,6 +116,35 @@ A: Error is ~2.4%, far below input uncertainty; speed beats exactness in estimat
 
 A useful drill is converting in both directions until it is reflexive: 5 TB/day is 5,000 GB/day, about 58 MB/s average, about 460 Mbps before peak factor; conversely a 10 Gbps link saturated all day moves roughly 108 TB. Record-size intuition deserves the same drill. A UUID is 16 bytes binary but 36 characters as text; a timestamp is 8 bytes; an IPv4 address 4 bytes. Index entries typically cost 20–50 bytes each once key, pointer and page overhead are counted, so a table with three secondary indexes may store more index bytes than row bytes. Compression changes the picture for text-heavy records: JSON logs often shrink 5–10x, which is why storage estimates should state whether they are raw or compressed. Finally, remember the difference between capacity and throughput sizing: 10 TB stored is a capacity question, but restoring 10 TB at 500 MB/s takes about 5.5 hours, which may violate recovery objectives long before disk space runs out. Backup, restore and re-replication bandwidth belong in every large-storage estimate.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### The approximation error, compounded honestly
+
+The fluency trick $2^{10} \approx 10^3$ carries a relative error of $1024/1000 - 1 = 2.4\%$ per step, and because each ladder rung applies the approximation again, the gap compounds as $(1.024)^k$ for $k$ steps: about $4.9\%$ at mebibytes, $7.4\%$ at gibibytes, $10\%$ at tebibytes, and $12.6\%$ at pebibytes. That derivation tells you when to care. For capacity estimation with inputs uncertain by factors of two, a $10\%$ unit gap is noise; for billing reconciliation, quota enforcement, or a disk that must hold a known dataset, it is real money and real overflow. The same compounding logic governs record-size arithmetic: stored bytes are a product of independent multipliers,
+
+$$
+S_{\text{stored}} = N \times s_{\text{record}} \times f_{\text{replication}} \times f_{\text{index}} \times f_{\text{encoding}} \times \frac{1}{f_{\text{compression}}},
+$$
+
+so omitting any single factor biases the answer by that factor, and omitting three modest ones — replication $3$, indexes $1.5$, JSON encoding $2$ — understates storage ninefold. Working in exponents keeps this sane: $\log_{10} S$ is a sum of small terms, each factor contributing its order of magnitude, and a factor below $1.3$ moves the total by barely a tenth of a decade. Fluency is really exponent arithmetic performed without embarrassment.
+
+### Second worked example and sensitivity (hypothetical)
+
+Hypothetical telemetry store: 10M sensors each emit a 200-byte reading every 30 seconds, retained 13 months for year-on-year comparison. Ingest is $10\text{M}/30 \approx 333{,}000$ readings/s, or about $67$ MB/s, roughly $530$ Mbit/s before protocol overhead. Raw volume per day is $67 \times 86400 \approx 5.8$ TB, and 13 months is about $2.3$ PB raw; at replication factor three that is near $6.8$ PB, an obviously serious storage fleet. Sensitivity transforms the conclusion. Columnar compression on slowly varying sensor values commonly reaches $10{:}1$ or better, cutting replicated storage below $700$ TB. Downsampling after 30 days — keeping one-minute aggregates instead of 30-second readings, then hourly after 90 days — removes another order of magnitude from the cold majority of the retention window. Conversely, if each reading grows to $2$ KB with verbose JSON field names and per-reading metadata, every figure multiplies by ten and the design collapses into an encoding problem. The decision the arithmetic forces is therefore about representation and rollup policy, not about buying disks, and stating the compressed and uncompressed figures side by side is what makes that visible.
+
+### Edge cases and failure analysis
+
+Size fluency fails at boundaries. Integer widths are size decisions: a 32-bit count of bytes overflows at $4$ GiB, a 32-bit millisecond timestamp wraps in about $49.7$ days, and an auto-increment key at $50{,}000$ inserts/s exhausts $2^{31}$ values in roughly $12$ hours of arithmetic that surprises teams who never divided. Alignment and page granularity inflate small records: a $40$-byte row in a system with $16$-byte alignment, per-row headers, and $4$ KB pages with fill-factor headroom can occupy several times its logical size, and three secondary indexes at $30$ bytes per entry can exceed the table itself. Skew defeats mean record size when a minority of records carry attachments; the byte-weighted mean, not the record-weighted mean, sizes the store. Finally, deleted data is not free space until compaction or vacuum reclaims it, so a dataset with heavy churn can require twice its live size in provisioned capacity at steady state.
+
+### Decision rules and thresholds
+
+State whether every figure is raw, encoded, compressed, or replicated, and never mix bases inside one product. Budget text records at $0.5$–$2$ KB with indexes, treat anything above $100$ KB as object storage rather than a database row, and move media out of transactional tables unconditionally. Check the three overflow clocks — key space, byte counters, timestamps — against peak insert rate before choosing widths. If the hot working set exceeds roughly half of affordable RAM, plan for cache misses as the normal case rather than the exception. Round to one significant figure for decisions, keep two for budgets, and reserve exact byte counts for quotas and billing where the $2.4\%$-per-rung gap is itself the quantity under discussion.
+
+### Sources
+
+- NIST, Definitions of the SI Units: The Binary Prefixes: https://pml.nist.gov/cuu/Units/binary.html
+- BIPM, The International System of Units (SI Brochure): https://www.bipm.org/en/publications/si-brochure
+
 ## Cheat sheet
 
 - 2^10≈1K, 2^20≈1M, 2^30≈1G, 2^40≈1T; KB→MB→GB→TB→PB steps of ~1000.

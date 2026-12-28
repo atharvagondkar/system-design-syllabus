@@ -115,6 +115,27 @@ A: Text/JSON/logs 5–10x; binaries modest; media/encrypted ~1x. State per data 
 
 Compression at the database and storage-engine layer follows the same economics with different constants. Columnar stores compress each column with encodings matched to its type — dictionary for low-cardinality strings, delta for timestamps, frame-of-reference for integers — achieving ratios general-purpose codecs cannot on structured data. LSM-tree stores compress SSTable blocks, trading CPU during compaction and reads for smaller footprint and better cache density; block size tuning balances ratio against random-read amplification, since reading one record decompresses its whole block. Network protocols between services increasingly negotiate compression per message with size thresholds, and dictionary-based schemes shine for fleets of similar small RPC payloads. The interview pattern is consistent: identify redundancy, price bytes against CPU at the relevant link or disk, choose algorithm and level accordingly, and exclude incompressible data. Candidates who quote a single ratio for all data, or compress everything by default, reveal they have not measured either side of the trade.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Compression is an exchange rate between CPU seconds and bytes, so the governing inequality compares transfer time saved against codec time spent. For payload $S$, ratio $r$ (compressed size $S/r$), link bandwidth $B$, and compress/decompress throughputs $v_c$ and $v_d$, end-to-end latency improves only when
+
+$$\frac{S}{v_c}+\frac{S}{rB}+\frac{S}{v_d} < \frac{S}{B} \quad\Longleftrightarrow\quad \frac{1}{v_c}+\frac{1}{v_d} < \frac{1-1/r}{B}$$
+
+On a 10 Mbps mobile link ($B=1.25$ MB/s) with $r=6$, the right side is enormous and almost any codec wins; on a 25 Gbps datacentre link ($B\approx3$ GB/s) the inequality fails for gzip-class speeds, and compression there is justified only by egress pricing, storage cost, or cache density, never by latency. Ratio itself is bounded by entropy: text and JSON carry redundancy from repeated keys and skewed byte distributions, which LZ77 match-finding plus Huffman or ANS entropy coding exploits, whereas encrypted or already-compressed bytes are near-uniform, so $r\approx1$ and framing can make output larger. Brotli's static dictionary of common web strings and larger window raise $r$ on HTML/CSS/JS; zstd's tunable levels and trained dictionaries raise $r$ on small similar messages where a cold window otherwise finds no matches; both decompress fast because decoding is mostly table lookups and copies.
+
+**Second worked example (hypothetical).** An API serves 8,000 QPS of 12 KB JSON. Uncompressed egress is $8{,}000\times12\text{ KB}=96$ MB/s $\approx768$ Mbps. Sensitivity across codecs, all hypothetical: gzip $r=5.5$ gives 140 Mbps at 60 MB/s/core compress throughput, needing $96/60=1.6$ cores; brotli quality 5, $r=6.5$, gives 118 Mbps but at 15 MB/s/core needs 6.4 cores; zstd level 3, $r=5.8$, gives 132 Mbps at 250 MB/s/core, needing 0.4 cores. If payloads shrink to 800 B, ratio falls toward $r\approx2$ from framing and dictionary warmup, egress saving drops below 400 Mbps while per-request CPU overhead stays, and a 1 KB threshold wins. If the same responses move inside one datacentre on 25 Gbps links, none of these latencies matter and the cheapest CPU option, or none, is correct.
+
+Edge cases: compressing after encryption yields $r\approx1$; compressing responses that mix secrets with attacker-controlled input leaks secret length through ciphertext size (the CRIME/BREACH class), so such responses need padding, separation, or no compression. Decompression bombs expand small inputs by orders of magnitude, requiring caps on decompressed size and streaming decode. Batch compression in message systems improves ratio with batch size but adds linger latency; per-message compression of tiny events can expand them. Level selection is asymmetric: brotli quality 11 may be a hundred times slower to compress than quality 5 for a few percent ratio, which is rational only when compression happens once at build time and decompression happens millions of times from a CDN.
+
+Decision rules: pre-compress static assets with brotli at high quality; compress dynamic text above about 1 KB with zstd low levels or gzip at the edge; use zstd with dictionaries for fleets of small similar messages and for logs/storage where ratio prices retention; skip media, archives and encrypted payloads; always state ratio, CPU cores and link speed together, and benchmark on production payloads because corpus, level and size move every constant.
+
+Measurement discipline separates credible answers from folklore: benchmark ratio and throughput on representative production payloads, including the long tail of large responses, and report CPU cost per gigabyte alongside bytes saved. Content negotiation must handle clients that advertise brotli but mishandle it through intermediaries, and caches must key variants on the encoding header or they will serve brotli bytes to gzip-only clients. Streaming compression with periodic flush points trades ratio for latency in server-sent events and log shipping, and should be tuned explicitly.
+
+### Sources
+
+- Zstandard official site and format documentation: https://facebook.github.io/zstd/
+- Brotli compressed data format, RFC 7932: https://www.rfc-editor.org/rfc/rfc7932
+
 ## Cheat sheet
 
 - Compression buys bandwidth/storage with CPU; text 5–10x, media ~1x.

@@ -68,6 +68,24 @@ Reliability investment also buys option value that spreadsheets miss: enterprise
 
 **Q4. When is a lower SLO the right answer?** When users cannot perceive the difference, budget is never spent, and reliability spend displaces higher-value product work.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The nines curve is convex because each nine removes a class of failure, and the remaining classes are progressively rarer and more expensive to engineer away. Allowed downtime per month is $(1-a)\times 43{,}200$ minutes for availability $a$: 43.2 minutes at 99.9%, 4.32 at 99.99%, 0.432 at 99.999%. Composite availability multiplies across serial dependencies, so a service depending on five components at 99.95% each cannot exceed about 99.75% no matter how good its own code is — the dependency budget must be allocated before the target is promised. The economic optimum sits where marginal cost of the next nine equals marginal expected loss avoided: if downtime costs $c$ per minute and an investment $\Delta C$ per month buys $\Delta D$ fewer expected downtime minutes, it pays when $c\,\Delta D>\Delta C$. Expected loss should use the distribution, not just the mean, because a single four-hour outage can trigger contractual penalties and churn that forty six-minute outages do not; risk aversion rationally pushes spend above the mean-based optimum for tail-heavy loss. Error budgets convert the target into a release policy: budget remaining is permission to ship, budget exhausted is a freeze, which prices reliability in the currency teams actually spend — velocity.
+
+$$D_{allowed}=(1-a)\times 43{,}200\ \text{min/month}, \qquad A_{composite}=\prod_i a_i, \qquad \text{Invest if } c\,\Delta D>\Delta C$$
+
+Note that measured availability depends on the SLI definition: request-based SLIs weight busy minutes more, time-based SLIs weight 3 a.m. equally with peak, and the choice changes which incidents matter.
+
+**Second example (hypothetical).** A marketplace estimates downtime cost at \$4,000/minute in lost commission and credits. Moving checkout from 99.9% to 99.95% halves allowed downtime from 43.2 to 21.6 minutes, worth at most about \$86,000/month if the budget were fully consumed, and realistically half that in expected terms. The programme to get there — second payment provider, cell isolation for checkout, extra on-call — costs \$55,000/month, so it is marginal and depends on how much of the current budget incidents actually burn. Sensitivity: if transaction volume doubles, $c$ roughly doubles and the same programme is clearly justified; if downtime cost halves because traffic shifts to a mobile app with offline queueing, the programme fails the test and the money is better spent on features. The decision flips on $c$, a business parameter, not on engineering preference.
+
+Edge cases beyond dependency ceilings and uniform SLOs: availability measured at the load balancer while a critical journey is broken for one tenant segment, so the SLO is green during a real outage; planned maintenance excluded from the SLI until it becomes the largest downtime source; SLOs set from a competitor's marketing rather than from user behaviour, where users cannot distinguish 99.9% from 99.99% but the bill can; and reliability work that reduces incident count but increases blast radius, improving the mean while worsening the tail. There is also the ratchet effect: once customers contractually receive four nines, returning to three is a commercial negotiation, not an engineering choice.
+
+Decision rules: if dependency composite availability is below the target, then renegotiate the target or replace dependencies because no amount of local engineering closes a multiplicative gap. If error budget is consistently unspent, then either loosen the SLO or ship faster, because unused budget is reliability bought and never used. If one journey carries most revenue per minute, then tier SLOs and spend on that journey first because uniform nines waste money on low-value paths. If incident causes repeat, then fix known causes before architectural upgrades, because removing a recurring failure buys minutes at the lowest marginal cost. If a contract demands a nine you cannot yet meet, then price the gap explicitly as expected credits, because an unpriced promise is an unbudgeted liability.
+
+### Sources
+- [Google SRE Workbook — Error Budget Policy](https://sre.google/workbook/error-budget-policy/)
+- [Google SRE Book — Availability Table](https://sre.google/sre-book/availability-table/)
+
 ## Cheat sheet
 
 - Downtime/month: 99.9% ≈ 43 min, 99.99% ≈ 4.3 min, 99.999% ≈ 26 s.

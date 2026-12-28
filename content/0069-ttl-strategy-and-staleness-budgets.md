@@ -88,6 +88,25 @@ Long enough to stop penetration storms (tens of seconds), short enough that newl
 
 Sliding extends on activity (user convenience, unbounded session if active); absolute caps total lifetime (security). Combine: sliding idle timeout plus absolute maximum.
 
+## Deep dive — derivations, edge cases and decision rules
+
+TTL selection is an optimisation with two measurable curves. Freshness cost grows with TTL: if the underlying value changes as a Poisson process at rate $u$ per key, a cached copy of age $a$ is stale with probability $1 - e^{-ua}$, and averaging age uniformly over $[0, T]$ gives stale-read probability approximately $uT/2$ for $uT \ll 1$. Origin cost falls with TTL: refresh load per warm key is $1/T$, so aggregate load is $K/T$ for $K$ warm keys. Total cost $C(T) = \alpha \cdot uT/2 + \beta \cdot K/T$, with $\alpha$ the cost of stale reads weighted by read rate and $\beta$ the cost per origin fetch, is minimised at $T^* = \sqrt{2\beta K / (\alpha u)}$, the square-root shape explaining why TTLs are forgiving near the optimum and why order-of-magnitude errors, not $20\%$ tweaks, are what hurt. Staleness budgets enter as constraints rather than costs for data where staleness is a correctness or safety issue: there $T$ is capped by budget regardless of the optimum, and origin load must be absorbed by layers, coalescing, or purge-based freshness instead.
+
+$$
+P(\text{stale read}) \approx \frac{uT}{2}, \qquad C(T) = \alpha \frac{uT}{2} + \beta \frac{K}{T}, \qquad T^* = \sqrt{\frac{2\beta K}{\alpha u}}
+$$
+
+Hypothetical sensitivity example, distinct from the e-commerce catalogue above: a transit app caches departure boards for $K = 30{,}000$ stations. Departures change effectively at $u = 1/180$ per second for busy stations. At $T = 60$ s, stale-read probability is about $60/(2 \times 180) \approx 17\%$, meaning one in six riders sees a board missing the latest change, while refresh load is $30000/60 = 500$ fetches/s if all stations stay warm. At $T = 15$ s, staleness falls to about $4\%$ but refresh load quadruples to $2{,}000$/s. Sensitivity by station class resolves the tension: the top $500$ stations take $80\%$ of reads and get $T = 10$ s with refresh-ahead, costing $50$ fetches/s; the remaining $29{,}500$ get $T = 300$ s, costing about $98$ fetches/s, with higher staleness where readership and change rate are both low. Total origin load near $150$/s beats either uniform policy on both axes, illustrating that per-class TTLs dominate any single global value.
+
+Edge cases: TTLs interact with clock behaviour; expiry computed from wall clocks across machines with skew can extend or shorten effective TTL, so monotonic clocks should govern local expiry. Sliding expiration can keep a session or entry alive indefinitely under steady reads, defeating absolute freshness caps unless both are configured. Stale-while-revalidate and stale-if-error windows extend worst-case age beyond nominal TTL and must be counted inside the budget, not treated as free. Negative TTLs that are too long delay visibility of newly created entities, which users experience as lost writes. Finally, TTL is not a substitute for invalidation where a specific change is known and consequential, such as a revoked permission or a corrected price; it is the backstop when invalidation is missed.
+
+Decision rules: derive each TTL from a written staleness budget and check $K/T$ refresh load against origin capacity, keeping it below $30\%$ of sustainable origin read rate. Tier TTLs by read rate and change rate: hot, fast-changing keys get short TTL plus refresh-ahead or purge; cold keys get long TTL or no caching when $rT < 1$. Jitter all bulk-set TTLs by $\pm 10$--$20\%$. Count SWR and stale-if-error windows inside the budget, with stale-if-error capped at a stated multiple such as $5T$. Permissions, balances, and inventory-at-checkout get TTL near zero or synchronous revalidation regardless of load maths. Review TTLs when read mix shifts: alarm if refresh load or stale-read complaints move $25\%$ from baseline.
+
+### Sources
+
+- [RFC 9111: HTTP Caching](https://datatracker.ietf.org/doc/html/rfc9111)
+- [Redis EXPIRE command](https://redis.io/docs/latest/commands/expire/)
+
 ## Cheat sheet
 
 - TTL bounds staleness even when invalidation fails; derive from product budget.

@@ -58,7 +58,23 @@ Hypothetical: a social app serves 500 TB/month of media egress. Direct from orig
 **Q3: A video goes viral; origin is melting. Immediate steps?** Request coalescing, origin shield, raise TTL, serve stale while revalidating, scale origin read capacity.
 **Q4: User deletes a photo; copies exist at edges. Guarantees?** Purge API + short signed-URL expiry + origin deletion; be honest that purge is minutes, and design TTLs accordingly for sensitive content.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+CDN economics follow from the popularity distribution of user-generated media, which is heavily skewed: request counts per object roughly follow a Zipf-like law, so a small head of objects generates most egress while a vast tail is viewed a handful of times. If the edge cache holds the top fraction of objects covering a hit ratio $h$ of requests, origin egress is $(1-h)$ of total, and total cost is
+
+$$C = E \cdot p_{edge} + (1-h) E \cdot p_{origin}$$
+
+for total egress $E$. Because $p_{origin}$ is typically two to three times $p_{edge}$, raising $h$ from 0.80 to 0.95 cuts the origin term by a factor of four, often worth more than negotiating edge prices. The tail imposes the opposite pressure: caching a tail object costs edge storage and a fill fetch, and if it is never re-requested from that PoP, the fill was pure overhead — but since edge storage is the CDN's cost, the customer's real tail cost is origin fetches on first views, which no cache policy can avoid. Request coalescing changes the viral case: without it, $N$ simultaneous misses for one object produce $N$ origin fetches; with coalescing plus an origin shield, they produce one fetch per shield region. Cache-key hygiene is a multiplier on $h$: if a tracking parameter with $k$ distinct values enters the key, one object fragments into $k$ entries and effective hit ratio for that object falls toward $1/k$ of its potential.
+
+Hypothetical second example: a short-video app serves 2.4 PB/month. Edge egress is a hypothetical \$0.015/GB and origin egress \$0.05/GB. At $h = 0.88$, cost is $2.4\mathrm{M\ GB} \times 0.015 + 0.12 \times 2.4\mathrm{M} \times 0.05 = \$36{,}000 + \$14{,}400 = \$50{,}400$ per month. Fixing cache keys (stripping per-user signed parameters) and adding an origin shield lifts $h$ to 0.96: origin term falls to \$4,800 and total to \$40,800, saving about \$115,000 a year for a configuration change. Sensitivity: a viral event tripling egress for one weekend barely moves monthly cost if the viral objects are cacheable, since the extra egress is almost all edge-priced; the same event on private, uncacheable media triples the origin term and can saturate origin bandwidth, which is why private-media architecture, not public virality, sizes the origin. If signed-URL expiry is shortened from 24 hours to 5 minutes for privacy, hit ratio is unaffected provided signatures are excluded from the cache key and authorisation is checked at the edge — a key design detail with six-figure consequences.
+
+Edge cases centre on correctness under change. A profile photo at a fixed URL with a one-year TTL will serve the old photo long after update unless the URL is versioned or purged; versioned URLs are the robust answer, purge the reactive one. Purge itself is eventually consistent across PoPs, so a legal takedown needs origin deletion plus purge plus short signed-URL expiry as layered bounds on exposure, and the honest guarantee to communicate is minutes, not instant. Range requests for video seeking can fragment cache entries if the CDN caches per-range; modern CDNs coalesce ranges, but origin must support range GETs or every seek becomes a full-object fetch. Hot-linking and credential sharing show up as egress with no corresponding product engagement; referer checks are weak, signed URLs with per-user rate limits are the enforceable control.
+
+Decision rules: version every media URL and set TTL to a year with `immutable` for public content. Exclude signatures and tracking parameters from cache keys, always. Enable origin shield and request coalescing before any expected viral moment, not after. Alert when hit ratio drops more than 3 points week over week, since that signals a key or TTL regression. Size origin bandwidth for the private/uncacheable fraction plus a full-cache-cold restart, not for average misses. Keep signed-URL expiry at or under 1 hour for private media, 5 minutes for sensitive content.
+
+### Sources
+- [Amazon CloudFront developer guide](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/Introduction.html)
+- [HTTP caching, RFC 9111](https://datatracker.ietf.org/doc/html/rfc9111)## Cheat sheet
 - Versioned immutable URLs + long TTL = high hit ratio.
 - Normalise cache keys; exclude signatures and tracking params.
 - Origin shield + request coalescing stop thundering herds.

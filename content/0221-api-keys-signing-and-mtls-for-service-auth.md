@@ -69,6 +69,24 @@ Credential lifecycle operations decide real-world strength: issuance with approv
 
 **Q4. Authentication done — what remains?** Authorisation by service identity and scope, network policy, rate limits, and anomaly detection on credential use.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**What a stolen artefact buys.** Compare mechanisms by replay economics. A bearer API key of $k$ random bits cannot be guessed — $2^{128}$ for a typical key — but theft is total: one copy authenticates forever until revocation. HMAC signing converts theft of a *message* into near-nothing: the signature covers method, path, timestamp, and body hash, so a captured request is replayable only inside the skew window $w$ and only byte-identically. If the server also caches seen nonces for $w$ seconds, replay success drops to zero even inside the window, at a storage cost of $\lambda w$ nonces; at $\lambda = 5{,}000$ requests/second and $w = 300$ s that is 1.5 million short entries, a few tens of megabytes:
+
+$$\text{nonce cache} = \lambda \cdot w = 5{,}000 \times 300 = 1.5 \times 10^6 \text{ entries}$$
+
+mTLS changes the theft model again: the private key never traverses the network, so passive capture yields nothing, and short certificate lifetimes (hours in mesh systems) bound even key-extraction damage. Verification cost differs by orders of magnitude but rarely binds: HMAC-SHA256 over a small canonical string is sub-microsecond to a few microseconds, a TLS handshake with client-certificate verification is milliseconds but amortised over a pooled connection, so per-request cost tends to zero with keep-alive. The operational cost curve is the real differentiator — keys need inventory and rotation discipline, signing needs canonicalisation test vectors shared with every partner, mTLS needs automated PKI — and each cost is paid whether or not an attack ever comes.
+
+**Second example (hypothetical).** A hypothetical logistics platform has 800 warehouse partners sending 1.2 million shipment updates daily, about 14 requests/second average, 90/second at peak. API keys alone would suffice for identification, but updates trigger billing, so partners also HMAC-sign with a 5-minute window and nonce caching: peak nonce storage is $90 \times 300 = 27{,}000$ entries, negligible. Internally, 40 microservices use mesh mTLS with 24-hour certificates, i.e. 40 rotations daily, fully automated. Sensitivity check: doubling partner count to 1,600 doubles key-inventory and support burden but leaves signing cost unchanged; halving the skew window to 150 seconds halves nonce storage yet risks rejecting partners whose clocks drift, turning a security parameter into an availability incident. Doubling certificate lifetime to 48 hours halves rotation operations but doubles the window in which an extracted key remains useful — acceptable internally, where extraction implies host compromise anyway.
+
+**Edge cases beyond the usual list.** Canonicalisation mismatches — Unicode normalisation, query-parameter ordering, trailing slashes, duplicate headers — cause valid signatures to fail, and partners then pressure you to widen acceptance until verification is decorative; publish test vectors and a reference signer. Large or streaming bodies cannot always be hashed before sending, forcing chunked-signing schemes or signed headers only, which reopens body-substitution. Keys embedded in mobile or desktop apps are extractable by definition and identify the app build at best, never the user. Certificate identity must be read from SAN/SPIFFE fields, not a free-text CN an attacker-controlled CA process might mint. A TLS-terminating load balancer silently strips client-certificate identity unless it forwards it in a header that only it can set — and that header must be stripped from external requests.
+
+**Decision rules.** If partners are external and heterogeneous, then use scoped API keys plus HMAC signing, because certificate management across organisations fails operationally before it fails cryptographically. If both ends are your workloads, then use mTLS with automated short-lived certificates, because identity then survives network repositioning. If requests pass through TLS-terminating intermediaries you do not control, then sign requests, because transport identity will not survive the hop. If a credential cannot be rotated with overlap, then treat that as a defect to fix before launch, because the first leak will otherwise force downtime.
+
+### Sources
+- [AWS Signature Version 4 signing process](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv.html)
+- [SPIFFE overview: workload identity](https://spiffe.io/docs/latest/spiffe-about/overview/)
+
 ## Cheat sheet
 
 - API key = bearer secret: hash at rest, header only, scope, rotate with overlap.

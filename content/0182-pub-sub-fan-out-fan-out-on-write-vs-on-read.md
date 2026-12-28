@@ -62,6 +62,24 @@ Backpressure appears during fan-out bursts: a celebrity post in a push system cr
 **Q3: A normal user suddenly goes viral. Transition?** Detect follower growth crossing threshold, stop pushing new posts, serve via pull; old pushed entries remain valid.
 **Q4: Fan-out for a chat channel with 100k members online?** Real-time pub/sub through gateways, no per-member inbox writes; persist once, deliver to connected subscribers, catch up offline members from history.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The hybrid threshold should be derived from costs, not copied from another company's blog. Let an author have $F$ followers, post at rate $p$, and let a fraction $a$ of followers be active enough to read before the entry is trimmed. Fan-out on write costs roughly $c_w F$ per post, of which only $aF$ entries are ever read. Fan-out on read moves the cost to readers: each feed read that merges this author costs $c_r$, and if each active follower reads $r$ times per post interval, pull costs $c_r a F r$ per post. Push wins while $c_w F < c_r a F r$, and the follower count cancels — what actually decides is activity and read frequency, which is why a dormant account with a million followers can be cheaper to pull than an engaged account with fifty thousand. In practice the cancellation breaks because write cost is bursty and read cost is smoothed, so peak provisioning reintroduces $F$:
+
+$$C_{\text{push}} = c_w F, \qquad C_{\text{pull}} = c_r \, a F r, \qquad \text{push if } c_w < c_r a r$$
+
+A second term is freshness lag under queueing. If fan-out workers process $W$ inbox writes per second and a post creates $F$ writes, the last follower receives it after about $F/W$ seconds, so a single celebrity post can delay ordinary posts queued behind it unless lanes are separated by author class. Storage likewise: $N$ users retaining $L$ entries of $b$ bytes need $NLb$ bytes before replication.
+
+**Second hypothetical example.** Consider a professional network with 40 million daily readers, 6 million posts per day, mean 90 followers per author, and only 25% of pushed entries ever read. Pure push generates $6\text{M} \times 90 = 540$ million inbox writes daily, about 6,250 per second average, of which roughly 405 million are wasted on unread entries. Skipping followers inactive for 30 days removes, say, 40% of writes, cutting load to about 324 million per day. Sensitivity check: if mean followers double to 180 because the network densifies, push writes double to about 1.08 billion per day and inbox storage for 800 retained entries at 16 bytes grows from about 512 GB to the same per-user footprint but with faster churn, shortening the time window those 800 entries cover; if instead the read fraction halves to 12.5% while followers stay at 90, total writes are unchanged but wasted work rises to about 472 million entries daily, which argues for lowering the push threshold even though raw write volume looks identical. The two sensitivities push in opposite directions, so threshold tuning must track read fraction, not just follower counts.
+
+Further failure modes hide in ordering and deletion. Ranking that re-scores pushed candidates can surface a post hours later after its author deleted it, unless candidate resolution checks a tombstone at read time rather than trusting the inbox entry. Follower-graph changes create asymmetry: unfollowing must stop future pushes but rarely purges existing entries, so feeds can contain posts from accounts no longer followed until trimming evicts them. A post that goes viral through reshares breaks the author-centric model, because each reshare is a new fan-out event whose audience overlaps the original, producing duplicates that deduplication at read must collapse by post ID. Replaying queued fan-out after an outage should drop entries older than the trim window, since ranking will bury them anyway.
+
+Decision rules: if an author's active-follower read rate $ar$ is low, then pull even at modest $F$, because most pushed entries are never read. If feed reads vastly outnumber posts for a cohort, then push aggressively for that cohort, because one write amortises across many cheap reads. If a post's fan-out would occupy workers for longer than the freshness budget, then route it to a celebrity lane or pull, because head-of-line blocking taxes unrelated authors. If ranking needs signals unavailable at write time, then keep inboxes as candidate references only, because baking scores into pushed entries freezes yesterday's ranking into storage.
+
+### Sources
+- [Apache Kafka documentation — design](https://kafka.apache.org/documentation/#design)
+- [Redis sorted sets documentation](https://redis.io/docs/latest/develop/data-types/sorted-sets/)
+
 ## Cheat sheet
 - Push: write O(followers), read O(page). Pull: write O(1), read O(follows).
 - Hybrid threshold (~10k–100k followers) is the industry answer.

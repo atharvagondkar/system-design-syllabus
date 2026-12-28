@@ -67,6 +67,24 @@ Hypothetical: `http_requests_total{service, endpoint, method, status}` with 30 s
 
 **Q: Per-tenant SLOs for 100k tenants — how?** A: Not TSDB labels. Compute from event/log pipelines into a columnar store, or maintain counters in a purpose-built aggregation service; reserve TSDB labels for bounded dimensions.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Churn, not just count, drives cost.** Active series $S$ is the product of label value counts only for combinations that actually occur, but time-series databases also pay for churn: series that appear and disappear as pods restart, tenants churn, or versions roll out. If new series are created at rate $\gamma$ per hour and each remains in the head block and index for retention $R$, the index must hold roughly $S + \gamma R$ series identities, and compaction and query planning slow with that total, not with the live count. Sample volume compounds it: at scrape interval $\Delta$, daily samples are $S \cdot 86400 / \Delta$, so halving $\Delta$ from 30 to 15 seconds doubles ingestion and storage while adding no new label information. Query cost is the third term: an aggregation over a metric with $S$ series touches $S$ streams per query, and dashboards refreshing every 30 seconds multiply that by panel count and viewer count, which is why a cardinality incident often presents as query timeouts before it presents as memory pressure. Histogram series multiply further:
+
+$$S_{\text{hist}} = S_{\text{labels}} \times (B + 2)$$
+
+for $B$ buckets plus sum and count, so a modest label set with 20 buckets quietly costs more than a rich label set on a counter.
+
+**Hypothetical second example.** Take a hypothetical logistics platform tracking parcel scans: a counter labelled by depot (60 values), carrier (12), scan type (8) and status (4) gives at most 23,040 combinations, perhaps 9,000 active — healthy. Adding vehicle ID with 4,500 vehicles multiplies toward 40 million potential series; even if only 300,000 materialise, head-block memory at roughly 2 KB per series is about 600 MB for this metric alone, and churn from daily vehicle rotation keeps creating fresh series. Sensitivity check: doubling depots through expansion merely doubles series to about 18,000 active, linear and budgetable, whereas halving the scrape interval doubles sample volume with zero diagnostic gain for a business process measured in minutes. The dangerous parameter is always the one whose value set grows with fleet, customers or time, because its growth is multiplicative against every existing label.
+
+**Edge cases beyond the usual list.** Stale series from deleted label values linger until retention expires, so removing a bad label stops growth but does not immediately reclaim memory or budget. Recording rules can themselves explode if their output retains a high-cardinality label the author meant to aggregate away. Federation or remote-write from many clusters duplicates series when cluster identity is added as a label at each layer. Relabeling that drops a label can silently break alerts that grouped by it, converting a cost fix into a blind spot. Native histograms change schema in ways older query tooling misreads, producing plausible but wrong percentiles. Finally, per-tenant series for a few large tenants plus a shared "other" bucket create fairness questions when one tenant's traffic dominates the aggregate and masks others' SLO burn.
+
+**Decision rules.** If a label's value set grows with users, devices or time, then keep it out of metrics and put it in logs or traces, because multiplicative growth defeats hardware budgets. If a dimension is needed only for a handful of large tenants, then allowlist those values and bucket the rest, because bounded exceptions preserve both cost and visibility. If dashboards query raw high-cardinality metrics repeatedly, then add recording rules and shorten raw retention, because query cost scales with series touched per refresh. If scrape interval is shorter than the alert window needs, then lengthen it, because sample volume doubles per halving while detection barely improves. If a new label is proposed, then require a series-count estimate in the change review, because the product rule makes small-looking additions expensive. If churn is high, then roll up before long-retention storage, because index size follows series created, not series alive.
+
+### Sources
+- [Prometheus documentation: Data model](https://prometheus.io/docs/concepts/data_model/)
+- [Prometheus documentation: Metric and label naming](https://prometheus.io/docs/practices/naming/)
+
 ## Cheat sheet
 - Series = product of label value counts; memory/cost scale with active series.
 - Labels: bounded enums you aggregate by. IDs/raw URLs/messages → logs & traces.

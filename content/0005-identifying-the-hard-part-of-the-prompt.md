@@ -116,6 +116,36 @@ A: Key uniqueness without coordination, hot-link cache behaviour, abuse/rate lim
 **Q: What if the crux is operational, not algorithmic?**
 A: Say so: multi-region failover, backfill, or schema migration under load can be the real difficulty; design the runbook, not just boxes.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Finding the crux as a saturation inequality
+
+A sub-problem is the hard part when its required rate exceeds a ceiling that adding ordinary machines cannot raise. Formalise each candidate as a utilisation $\rho_i = \lambda_i / \mu_i$, where $\lambda_i$ is demanded throughput and $\mu_i$ is the ceiling of the tightest resource it touches: one partition, one row lock, one leader, one network link, one quorum round trip. Components with $\rho_i \ll 1$ are plumbing regardless of how many boxes they occupy. The crux is the candidate whose $\rho_i$ approaches or exceeds $1$ under the mildest stress multiplier, or whose $\mu_i$ is fixed by physics rather than budget. Coordination gives the cleanest example: a consensus commit needs at least one round trip to a quorum, so throughput per key is bounded by roughly $1/\text{RTT}$ for serialised operations, and batching or pipelining — not more nodes — is the only escape. Skew produces the same signature through a different route: if a fraction $p$ of traffic hits one key, that key's ceiling caps total system throughput at $\mu_{\text{key}}/p$, so a viral item at $p = 0.2$ on a partition sustaining $20{,}000$ ops/s limits the whole service to $100{,}000$ ops/s no matter how large the fleet grows.
+
+$$
+\rho_i = \frac{\lambda_i}{\mu_i}, \qquad
+\lambda_{\text{system,max}} = \min_i \frac{\mu_i}{p_i}
+$$
+
+The second relation, a bottleneck form of the universal scalability argument, is the sentence to say aloud: name the minimising term, quantify it, and the deep dive has chosen itself.
+
+### Second worked example and sensitivity (hypothetical)
+
+Hypothetical prompt: "Design a leaderboard for a mobile game with 50M players, scores updating after each 3-minute match, top-100 board refreshed in near real time, plus each player's exact rank." Score writes average $50\text{M}/180 \approx 278{,}000$ updates/s at peak concurrency if everyone plays at once; realistically a tenth concurrent gives about $28{,}000$/s. Maintaining a globally sorted structure is not the crux — a sharded sorted set handles that — but exact rank for an arbitrary player is: rank is a count of all scores above yours, a global aggregate that naive designs compute by scanning. Sensitivity separates the two requirements. Top-100 alone is easy with per-shard heaps merged periodically. Exact rank within, say, $\pm 0.1\%$ is achievable with a Fenwick tree over score buckets: bucket scores into $10^5$ bins, maintain counts per bin with sharded counters, and rank becomes a prefix sum over bins, updated in $O(\log 10^5)$ per score change. Exact rank with zero error at $28{,}000$ updates/s forces either a single serialised structure or expensive distributed order statistics. The clarifying question "how exact, how fresh" therefore determines whether the crux exists at all, which is precisely the judgement interviewers probe.
+
+### Edge cases and failure analysis
+
+Cruxes hide in operational corners: backfilling a new index over petabytes while serving traffic, migrating a partition key without downtime, or expiring data under a deletion deadline can each be harder than the steady-state design. Adversarial input manufactures cruxes that averages conceal — credential stuffing turns a login endpoint into a rate-limiting and cost-amplification problem, and a single tenant's bulk import can starve interactive traffic sharing the same partitions. Time is another adversary: clock skew breaks last-writer-wins ordering, leap seconds and daylight-saving transitions break naive scheduling, and retries after timeouts convert at-least-once delivery into duplicate effects unless idempotency is designed in. The diagnostic failure is solving a fashionable crux instead of the present one: introducing consensus for a counter that tolerates $1\%$ error spends latency and availability buying precision nobody requested, while the actual hot partition goes unaddressed.
+
+### Decision rules and thresholds
+
+Stress each requirement with four multipliers — scale $100\times$, skew to one key, loss of a zone, and duplicated or reordered requests — and rank candidates by the multiplier at which $\rho_i$ crosses $1$. Deep-dive the winner; give everything else a named standard mechanism in one sentence each. If two candidates tie, prefer the one whose ceiling is physical (round trips, single-key serialisation) over one whose ceiling is merely economic, because money fixes the second during the interview narrative and nothing fixes the first. State the acceptability judgement that dissolves or confirms the crux — tolerated staleness, error, or loss — before proposing machinery, and invite redirection once, early, since the interviewer's intended crux outranks your inferred one.
+
+### Sources
+
+- Dean and Barroso, The Tail at Scale, Communications of the ACM 56(2), 2013: https://research.google/pubs/the-tail-at-scale/
+- Google, Site Reliability Engineering, Addressing Cascading Failures: https://sre.google/sre-book/addressing-cascading-failures/
+
 ## Cheat sheet
 
 - Stress with scale x100, skew, failure, retries/disorder; first break = crux.

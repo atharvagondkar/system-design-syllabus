@@ -73,7 +73,32 @@ Hypothetical: a 100-node storage cluster, heartbeat every 1 second, eviction aft
 
 Membership design also interacts with deployment practice. Rolling deploys deliberately churn membership; if every restart looks like a failure, the cluster spends its life re-replicating and re-electing. Graceful-leave announcements, drain periods, and deploy-aware suppression of eviction are therefore part of membership design, not operational garnish. Similarly, autoscaling events and spot-instance terminations should announce departure where possible. The general principle: distinguish planned departure, suspected failure and confirmed failure as separate states with different remediation speeds. Collapsing them into a single alive/dead bit forces one timeout to serve three different situations, and it will serve at least two of them badly.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+### Detection as a statistical decision problem
+
+Failure detection is hypothesis testing under uncertainty. A detector observes heartbeat arrival times and must decide between "node crashed" and "node alive but delayed"; in an asynchronous network no finite observation separates the two with certainty, so every detector trades completeness against accuracy. Fixed-timeout detectors make the trade crudely: detection time is about $k \cdot h$ for heartbeat interval $h$ and $k$ missed beats, and the false-positive rate is whatever the tail of the heartbeat-delay distribution gives beyond $k h$. Phi-accrual detectors make the trade explicitly. Modelling inter-arrival times with mean $\mu$ and standard deviation $\sigma$, the suspicion level for silence of duration $t$ is $\phi = -\log_{10} P(\text{arrival later than } t)$, so $\phi = 8$ means a live node would produce silence this long with probability about $10^{-8}$ under the fitted model. The threshold then has a probabilistic meaning that adapts as $\mu$ and $\sigma$ track network conditions, instead of a fixed timeout whose meaning drifts with load.
+
+$$
+\phi(t) = -\log_{10} P(X > t), \qquad P(X > t) \approx 1 - \Phi\!\left(\frac{t - \mu}{\sigma}\right), \qquad T_{\text{detect}} \approx k \cdot h
+$$
+
+### Second worked example (hypothetical): pricing detection speed for a storage fleet
+
+Hypothetical: a 300-node storage cluster, each node holding 4 TB, heartbeat interval 1 second. Configuration A evicts after 3 missed beats (about 3 seconds); configuration B uses phi-accrual with threshold 12 plus a 60-second grace period before re-replication begins. Measured heartbeat delays show p99.9 at 1.8 seconds and a yearly maximum pause of 25 seconds. Under A, any pause beyond 3 seconds — observed, say, 40 times per year across the fleet — evicts a live node and starts re-replicating 4 TB; at 200 MB/sec effective streaming, that is about 5.6 hours of load per false eviction, roughly 220 node-hours annually, plus the risk window while data is re-streamed. Under B, pauses under 60 seconds cause suspicion and traffic avoidance but no re-replication, so false-eviction cost falls near zero; the price is that a genuinely dead node's data stays under-replicated for an extra minute, during which a second failure in the same replica set could threaten durability. Sensitivity: if replica count is 3 and node failure rate is 2% per year, the probability of a second relevant failure inside any given 60-second window is tiny — on the order of $10^{-6}$ per incident — while false evictions under A are a certainty dozens of times a year.
+
+### Edge cases and failure analysis
+
+Correlated pauses defeat per-node statistics: a rack-level network event or a fleet-wide deploy makes many nodes miss heartbeats simultaneously, and detectors tuned on independent delays declare mass failure, triggering remediation storms precisely when the system is least able to absorb them. Heartbeat-path coupling is the classic implementation edge — heartbeats queued behind application traffic in the same thread pool or socket buffer report overload as death. Clock adjustments distort phi-accrual inputs if arrival times use wall clocks subject to NTP steps; monotonic clocks are required. Returning-node handling is another edge: without incarnation numbers, a node declared dead that rejoins with stale state can conflict with its replacement, while with incarnations it can refute false declarations cleanly.
+
+### Decision rules
+
+Separate three states — planned departure, suspected failure, confirmed failure — with different remediation speeds; never let one alive/dead bit drive traffic avoidance, election, and re-replication at the same threshold. Avoid traffic within seconds of suspicion, elect replacements within the availability budget, but delay expensive remediation such as re-replication by a grace period (30–120 seconds is typical) unless redundancy is already breached. Prefer phi-accrual or SWIM-style probing over fixed timeouts wherever heartbeat delay variance is significant, with phi thresholds around 8–12 tuned against measured delay distributions rather than copied defaults. Send heartbeats from a dedicated thread with its own scheduling priority, timestamp arrivals on monotonic clocks, and monitor detector inputs — pause durations, delay percentiles — as production metrics. Require incarnation numbers and graceful-leave announcements in any membership protocol. Cap simultaneous remediations (for example, re-replication for at most 2% of nodes concurrently) so correlated false positives cannot cascade.
+
+### Sources
+
+- [Apache Cassandra documentation (phi-accrual failure detector)](https://cassandra.apache.org/doc/latest/)
+- [etcd documentation (lease-based membership)](https://etcd.io/docs/)## Cheat sheet
 
 - Silence is ambiguous: crash, pause, overload and partition look identical.
 - Detection time ≈ interval × missed threshold; faster means more false positives.

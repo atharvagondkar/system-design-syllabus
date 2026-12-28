@@ -87,6 +87,41 @@ Honour Retry-After with jittered exponential backoff, cap retries, and treat she
 
 Goodput and admitted-request latency during overload, shed rate by class, and recovery time. Utilisation alone proves nothing.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism and capacity derivation
+
+Admission control exists because latency is nonlinear in utilisation. For a simple queue with utilisation $\rho$ (arrival rate over service rate), mean waiting time scales as
+
+$$
+W_q \propto \frac{\rho}{1-\rho} \times S,
+$$
+
+where $S$ is mean service time. At $\rho = 0.5$ the multiplier is $1$; at $\rho = 0.9$ it is $9$; at $\rho = 0.99$ it is $99$. Capacity planning that targets high utilisation is therefore buying throughput with tail latency at a ruinous exchange rate, and the admission threshold should be set where the latency budget, not the hardware, says stop. Concurrency is the practical control variable: by Little's law, in-flight requests $L = \lambda W$, so capping concurrency caps the product of throughput and latency, and a concurrency limit derived from load testing (the knee where latency departs from flat) keeps the system on the productive side. Adaptive limits estimate that knee continuously: Netflix-style gradient algorithms compare current round-trip time against the observed minimum (queue-free) latency and adjust the limit up when latency is near minimum and down as queueing appears, in the spirit of TCP Vegas — the limit tracks capacity changes from deploys, dependency slowdowns, or instance loss without manual retuning.
+
+Goodput collapse is the failure being prevented. When offered load exceeds capacity and everything is admitted, queues grow until requests exceed client deadlines; clients retry, adding load; servers spend capacity completing work whose callers have left. Useful throughput can fall far below capacity even at 100% utilisation. Shedding a fraction $f$ of arrivals at the edge, where $f \geq 1 - \mu/\lambda$ for service capacity $\mu$, restores $\rho \leq 1$ for admitted work and keeps goodput near $\mu$ — rejecting early is what makes the remaining capacity useful.
+
+### Second worked example (hypothetical sensitivity analysis)
+
+Hypothetical: a service completes $\mu = 8{,}000$ requests/s at 60 ms mean latency when unloaded, implying about 480 concurrent requests at full useful throughput. A spike brings $\lambda = 14{,}000$/s. Admitting everything, the queue grows by 6,000/s; after 2 s, queued requests wait over a second, clients with 500 ms deadlines abandon and retry, and measured goodput drops below 4,000/s. Shedding at the edge to admit 8,400/s (shedding 40%, slightly above the minimum $1 - 8000/14000 \approx 43\%$ adjusted for headroom targets) keeps admitted latency near 70 ms and goodput near 8,000/s. Sensitivity to the utilisation target: admitting to $\rho = 0.95$ instead of $0.85$ gains about 12% throughput but multiplies queueing delay roughly threefold ($\rho/(1-\rho)$ goes from about 5.7 to 19), which may breach the latency SLO that justified the service's existence. Sensitivity to priority mix: if 30% of traffic is sheddable background work, shedding all of it covers most of the excess and interactive traffic is untouched; if sheddable work is only 5%, priority shedding alone cannot restore $\rho \leq 1$ and paying traffic will be rejected too — the degradation ladder must be sized against realistic overload, not hoped-for composition.
+
+### Edge cases and failure analysis
+
+Shedding health checks or the control plane's own traffic can trigger failover into an equally overloaded fleet, so liveness signals need their own protected path. Priority systems starve: low-priority work shed during a long overload may include jobs with their own deadlines (billing runs, compliance exports) that become emergencies later, arguing for minimum guaranteed shares per class. Signals lag: CPU-based admission reacts after saturation, queue-wait-based signals react earlier but need deadline propagation to know which queued requests are already doomed. The bottleneck may be downstream — admitting based on local concurrency while a database is the constraint merely moves the queue — so admission should incorporate downstream latency or explicit backpressure signals. Autoscaling interacts badly if shedding hides demand signals: the fleet never scales because admitted load looks flat, so shed rate must feed the scaler as unmet demand. Finally, clients that retry shed requests immediately without jitter convert shedding into a retry amplifier; the 503 contract only works with `Retry-After` and client compliance.
+
+### Decision rules and thresholds
+
+- Set admission limits at the latency knee from load tests, typically $\rho$ around 0.7–0.85 for latency-sensitive services, not near saturation.
+- Shed early, cheaply, and by priority/cost/deadline; reject before expensive work starts, with 503/429 plus `Retry-After`.
+- Prefer adaptive concurrency limits where capacity changes often; validate they converge without oscillation under step load.
+- Guarantee minimum shares for low-priority classes and protect health/control traffic from shedding.
+- Feed shed rate to autoscaling and alerting as unmet demand; judge the system on admitted goodput and latency, never raw utilisation.
+
+### Sources
+
+- [Google SRE Book: Handling Overload](https://sre.google/sre-book/handling-overload/)
+- [Netflix concurrency-limits](https://github.com/Netflix/concurrency-limits)
+
 ## Cheat sheet
 
 - Past saturation, accept-all collapses goodput; shedding preserves it.

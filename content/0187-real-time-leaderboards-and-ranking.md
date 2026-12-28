@@ -65,6 +65,24 @@ Read scaling for top-N during viral moments is a caching problem: the top 100 ch
 
 - Board keys include window and scope (global/weekly/region) to avoid collisions.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A sorted set's appeal is that rank becomes a tree descent rather than a count: a skiplist with promotion probability $p$ has expected height about $\log_{1/p} N$, and span counters on each forward pointer let rank accumulate during the descent, giving $O(\log N)$ rank without visiting every higher-scored member. The capacity question is therefore memory and write throughput, not query complexity. If each member costs $b$ bytes including skiplist nodes and hash entry, a board of $N$ members needs $Nb$ bytes, and maintaining $B$ boards (windows, regions, leagues) multiplies both memory and write cost, because every score update must touch each active board:
+
+$$\text{memory} \approx N \cdot b \cdot B, \qquad \text{write cost per update} = B \cdot O(\log N)$$
+
+Score packing deserves the same arithmetic care. A float64 exactly represents integers up to $2^{53} \approx 9 \times 10^{15}$; packing points $P$ with a tie-breaker of $T$ digits requires $P \times 10^{T}$ to stay below that bound, so a game allowing $10^9$ points leaves only about six decimal digits of tie-breaker — enough for seconds in a week ($604{,}800$) but not milliseconds. Exceeding the bound does not throw an error; adjacent scores silently collapse to the same float and tie-breaking becomes lexicographic by member name, a failure that surfaces as inexplicable rank swaps among top players.
+
+**Second hypothetical example.** Consider a fitness app running daily, weekly, monthly, and all-time step leaderboards for 8 million users, so $B = 4$ boards. At roughly 120 bytes per member, one board is about 960 MB and four boards approach 3.8 GB before replication — feasible on one large node, but every step-sync event writes four sorted sets. If 8 million users sync steps 20 times daily, that is 160 million board updates daily, about 1,850 per second average and perhaps 9,000 per second in the evening peak, still comfortable. Sensitivity check: if boards multiply to $B = 12$ by adding regional variants, memory triples to about 11.5 GB and peak update load triples to roughly 27,000 writes per second, at which point sharding by region stops being optional; if instead membership doubles to 16 million with $B = 4$, memory doubles to about 7.7 GB while per-update cost grows only logarithmically, showing that board count, not player count, is the sharper scaling lever.
+
+Edge cases lurk in lifecycle and fairness. A weekly board that expires by key TTL deletes its data at the moment prizes are computed unless standings are snapshotted first; rotation must snapshot, then expire. Players who change region or league mid-season leave scores in two boards, and naive aggregation double-counts them. Score decreases — penalties, revoked cheated points — are legal in a sorted set but break append-only assumptions in downstream analytics that assumed monotonic scores. Exact rank for a player tied with ten thousand others is arguably meaningless, yet the structure returns a precise-looking integer; percentile or shared-rank display is more honest. Finally, rebuilding a board from the scores database after cache loss takes time proportional to $N \log N$ inserts, during which rank queries need a degraded answer rather than errors.
+
+Decision rules: if $B$ grows beyond a handful, then shard or derive secondary boards from primary ones, because write amplification scales linearly with board count. If only percentile matters to the UI, then use score histograms, because $O(1)$ bucket updates beat maintaining exact order for millions. If tie-breakers must be exact at high scores, then verify the packing bound against maximum attainable points, because float collapse is silent. If prizes depend on final standings, then snapshot from durable storage rather than the cache, because the sorted set is an index, not the record of truth.
+
+### Sources
+- [Redis sorted sets documentation](https://redis.io/docs/latest/develop/data-types/sorted-sets/)
+- [Redis leaderboard with redis-py](https://redis.io/docs/latest/develop/use-cases/leaderboard/redis-py/)
+
 ## Cheat sheet
 - Redis ZSET: ZADD/ZREVRANK/ZREVRANGE all O(log N).
 - ~100+ bytes/member; 30M members ≈ 3–4 GB.

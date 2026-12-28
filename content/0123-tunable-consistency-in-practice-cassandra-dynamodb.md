@@ -74,7 +74,34 @@ Hypothetical: an e-commerce catalogue on Cassandra, N=3 per region, two regions.
 
 Governance is the unglamorous half of tunable consistency: default levels in drivers, code-review rules for strong paths, and metrics showing achieved consistency per operation. Teams also need a written mapping from data type to level — catalogue ONE, cart LOCAL_QUORUM, checkout LWT — so new features inherit deliberate choices instead of copying whichever call site was nearest. Without that mapping, tunable consistency degenerates into accidental consistency, and partition behaviour becomes whatever the least careful query decided.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+### Quorum intersection, and what it does not buy
+
+The arithmetic behind tunable consistency is set intersection. With $N$ replicas, a write acknowledged by $W$ and a read contacting $R$ must overlap whenever $R + W > N$, by the pigeonhole principle: two subsets of an $N$-element set whose sizes sum to more than $N$ share at least one element. That shared replica holds a version at least as new as the acknowledged write, so a read that reconciles by timestamp or version can return it. The guarantee is narrower than it first appears in three ways. First, it covers the latest *acknowledged* write; a write still in flight, or acknowledged at a lower level by a different code path, may be missed. Second, intersection guarantees the read *sees* the new version among its responses, not that reconciliation picks it — with last-write-wins and a skewed clock on the older write, the stale value can win the comparison.
+
+$$
+R + W > N \;\Rightarrow\; |\text{read set} \cap \text{write set}| \ge R + W - N \ge 1, \qquad P(\text{stale read at ONE}) \approx \frac{N-W}{N}
+$$
+
+The stale-read probability at low levels is also derivable. If a write reached $W$ of $N=3$ replicas and a read picks one replica uniformly before anti-entropy or read repair propagates it, the chance of hitting a stale replica is $(N-W)/N$: about 67% after a ONE write, 33% after a QUORUM write.
+
+### Second worked example (hypothetical): sensitivity across levels for a session store
+
+Hypothetical: a session store runs $N=3$ in one region, handling 20,000 reads/sec and 2,000 writes/sec, with replica response times of p50 1 ms, p99 8 ms, and one replica degraded to p99 120 ms during a compaction. At ONE, read latency tracks a single replica: p99 near 8 ms unless the degraded replica is chosen, roughly one read in three. At QUORUM ($R=2$), latency is the second-fastest of three responses, so the degraded replica is almost never awaited and p99 stays near 8–10 ms — quorum reads are *more* tail-resistant than single-replica reads when exactly one replica is slow. At ALL, every read waits for the degraded replica and p99 jumps to about 120 ms. Availability sensitivity inverts the ranking: with each replica independently up 99.9% of the time, ONE succeeds with probability $1-(0.001)^3 \approx 100\%$ if the coordinator can retry across replicas, QUORUM succeeds when at least two are up, about 99.9997%, and ALL succeeds only $0.999^3 \approx 99.7\%$, roughly 26 hours of failed operations per year.
+
+### Edge cases and failure analysis
+
+Hinted handoff and read repair create a subtle edge: a write acknowledged at QUORUM during a replica outage may physically sit on a hint holder, so a subsequent QUORUM read that contacts the recovered replica before hint delivery can still miss it if reconciliation is careless. Clock-based reconciliation is the second failure: Cassandra's last-write-wins uses client or coordinator timestamps, so a writer 5 seconds fast wins conflicts against genuinely later writes for 5 seconds of wall time. Third, lightweight transactions degrade non-linearly under contention: each Paxos round that loses to a concurrent proposer retries, so a hot partition can see throughput collapse by an order of magnitude rather than degrade gracefully.
+
+### Decision rules
+
+Default to LOCAL_QUORUM for both reads and writes in multi-region Cassandra unless a measured latency budget forbids it; it is the cheapest level pair satisfying $R+W>N$ within a region. Permit ONE/eventual only for data whose staleness cost is stated in product terms (browse, counts, recommendations) and never on a path that charges money or grants access. Reserve EACH_QUORUM and ALL for compliance-style writes where failing during a partition is preferable to diverging, and require an explicit availability sign-off, since ALL at 99.9% per-replica uptime caps success near 99.7%. Cap lightweight transactions at low rates per partition — as a rule of thumb, sustained contention above roughly 100 CAS/sec on one key calls for a redesign such as queueing or a counter table. In DynamoDB, budget strongly consistent reads at double the read units and use them only where read-your-write is a correctness requirement, not a comfort.
+
+### Sources
+
+- [Apache Cassandra documentation](https://cassandra.apache.org/doc/latest/)
+- [Amazon DynamoDB read consistency documentation](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html)## Cheat sheet
 
 - Consistency is per operation; R+W>N must hold across the write/read pair.
 - N=3: QUORUM=2. LOCAL_QUORUM = strong in-DC, eventual across DCs.

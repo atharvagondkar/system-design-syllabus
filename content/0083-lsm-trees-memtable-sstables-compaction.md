@@ -82,6 +82,29 @@ Hypothetical: an event-ingestion service writes 100,000 events/sec of 500 bytes 
 
 **Q: Where does the WAL fit?** A: The memtable is volatile, so writes hit the WAL first; after a crash, replaying the WAL rebuilds the memtable, and flushed SSTables no longer need their WAL segments.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Leveled compaction's write amplification can be derived from the level size ratio $T$ (typically 10). Each level $L_{i+1}$ is $T$ times larger than $L_i$, and a file compacted down from $L_i$ merges into roughly $T$ times its size of overlapping data in $L_{i+1}$ in the worst case, but amortised over the level's total size the standard result is that each byte is rewritten about once per level it traverses, with overlap multiplying the constant. With $L$ levels, write amplification is $O(L)$ to $O(T)$ depending on overlap and picking strategy; measured values of 10–30$\times$ for $T=10$ follow from $\log_T(\text{data}/\text{memtable})$ levels: a 1 TB dataset with 128 MB memtables spans $\log_{10}(10^{12}/1.28\times10^{8})\approx 3.9$, so about 4–5 populated levels. Tiered compaction inverts this: merging $k$ similar-sized files rewrites each byte about $\log_k$ times per size doubling, giving write amplification nearer 3–5$\times$, but a point read may probe one file per tier run, so read amplification grows with the number of unmerged runs.
+
+Bloom filters have an exact optimum. For $n$ keys and $m$ bits, with $k$ hash functions, the false-positive rate is approximately $(1-e^{-kn/m})^{k}$, minimised at $k=(m/n)\ln 2$, giving
+
+$$
+p_{\min}\approx 0.6185^{\,m/n}
+$$
+
+so 10 bits/key yields $p\approx 0.8\%$ and 15 bits/key yields $\approx 0.07\%$ — each extra bit per key roughly halves false positives, at a memory cost of $n/8$ bytes per bit-per-key. For a billion keys, moving from 10 to 15 bits/key costs about 625 MB of filter memory to save roughly 0.7% of point reads from a wasted block fetch; whether that trade wins depends on block-cache hit rates, which is why filter bits are a tuning knob rather than a constant.
+
+**Second worked example (hypothetical).** Imagine a hypothetical chat-message store: 30,000 messages/sec averaging 300 bytes, so 9 MB/sec logical writes, 2 TB live data, reads dominated by "latest 50 messages in conversation $C$". Under leveled compaction at write amplification $15\times$, physical writes are $135$ MB/sec $\approx 11.7$ TB/day; an SSD rated at 1 drive-write-per-day on a 4 TB device allows 4 TB/day, so this single node would burn its endurance budget in about eight hours of rated life per day — you need either more nodes, higher-endurance drives, or tiered compaction. Switching to tiered at amplification $4\times$ cuts physical writes to $36$ MB/sec $\approx 3.1$ TB/day, within endurance, but space amplification rises: stale versions and tombstones from message edits/deletes might hold disk at $1.5$–$2\times$ live data, i.e. 3–4 TB, and conversation-history scans merge across more runs, adding CPU. Sensitivity check: if message size doubles to 600 bytes (attachments metadata inline), logical writes double and even tiered compaction reaches $\approx 6.2$ TB/day, breaking the endurance budget again — the correct fix then is moving blobs to object storage, not re-tuning compaction.
+
+Edge cases cluster around deletes and scans. Tombstones cannot be dropped until compaction reaches the oldest file that might contain the deleted key; in leveled compaction with a large bottom level, a tombstone may survive for days, and range scans over delete-heavy keyspaces pay to skip dead entries — Cassandra's "tombstone warning" thresholds exist precisely because scans reading thousands of tombstones per query time out. TTL expiry behaves like a delete generator. Large values break the assumption that compaction cost is proportional to key count; a single 10 MB value is rewritten at every level it traverses. Memtable sizing interacts with recovery: bigger memtables mean fewer flushes but longer WAL replay after a crash. And compaction is not free background work — it competes for the same IOPS and page cache as foreground reads, so unthrottled compaction causes read-latency tails exactly when the system is busiest.
+
+Decision rules: choose leveled when reads dominate and you can provision for $10$–$30\times$ write amplification; choose tiered/size-tiered when writes dominate, data is append-mostly, and you can afford $1.5$–$2\times$ space. Provision SSD endurance from amplified writes, never logical writes, and alert when pending compaction bytes grow monotonically over an hour — that is the death-spiral precursor. Budget bloom filters at about 10 bits/key by default, more only if block-cache misses dominate read latency. If deletes/TTL churn exceeds roughly 10% of writes, design partition keys so expiry drops whole files (time-window compaction) instead of scattering tombstones. Keep values under a few hundred KB in the LSM store; pointer-plus-object-storage beyond that.
+
+### Sources
+
+- [Apache Cassandra documentation](https://cassandra.apache.org/doc/latest/)
+- [RocksDB leveled compaction wiki](https://github.com/facebook/rocksdb/wiki/Leveled-Compaction)
+
 ## Cheat sheet
 
 - Memtable (sorted, in RAM) → flush → immutable SSTables → background compaction.

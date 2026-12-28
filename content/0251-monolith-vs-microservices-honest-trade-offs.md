@@ -62,6 +62,24 @@ Hypothetical: a 12-engineer startup, product-market fit still forming, runs a mo
 
 **Q: First service to extract?** A: The one with measured divergent scaling or isolation pain and loose transactional coupling — reporting, notifications, media processing are classic first extractions.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Availability multiplication and tail-latency fan-out, derived.** When a request must traverse $n$ synchronous hops, each independently available with probability $a$, end-to-end availability is $a^n$; in error-budget terms the failure probabilities roughly add, $1 - a^n \approx n(1-a)$ for small $1-a$. Ten hops at 99.9% therefore behave like one component at about 99.0%, consuming budget ten times faster than any single owner sees on their dashboard. Latency compounds similarly through order statistics: if each hop independently exceeds its p95 with probability 0.05, the chance at least one hop in a fan-out of $n$ exceeds p95 is
+
+$$P(\text{any hop} > p95) = 1 - 0.95^n$$
+
+which is 40% at $n = 10$ and 64% at $n = 20$ — the composite p95 is far worse than every individual p95, and the composite p99 is dominated by the slowest of many draws. Coordination cost has its own scaling: $s$ services imply up to $s(s-1)/2$ pairwise contract relationships, and while real dependency graphs are sparser, version-skew compatibility must hold across every edge during rolling deploys. These three curves — availability, tail latency, contract count — are the quantitative core of the trade-off; organisational benefits must outrun all three.
+
+**Second example (hypothetical).** A booking flow is split into 6 synchronous services, each at 99.95% availability and p95 latency 120 ms. Availability compounds to $0.9995^6 \approx 99.70\%$, so the flow burns budget six times faster than a single-service equivalent at 99.95%. The probability at least one hop exceeds its p95 on a given request is $1 - 0.95^6 \approx 26.5\%$, so more than a quarter of requests experience a "slow" hop somewhere even when every service meets its own p95 target. Sensitivity: doubling to 12 hops drops availability to about 99.40% and pushes any-hop-slow probability to roughly 46%. Halving to 3 hops by merging the most chatty services recovers availability to about 99.85% and any-hop-slow to 14% — often a bigger reliability win than hardening each of the 6 services individually. If instead two of the hops become asynchronous with graceful degradation, they leave the availability product entirely, which is why removing synchronous coupling beats improving component SLOs.
+
+**Edge cases beyond the usual list.** Independence assumptions fail when services share a cluster, database, or identity provider: correlated failure makes $a^n$ optimistic, and the shared dependency is the real availability ceiling. Data gravity pulls computation toward large datasets, so a nominally independent service ends up chatty with the monolith's database. Rolling deploys create version skew where old and new contracts must interoperate for hours, a state monolith deploys pass through in minutes. Local development parity collapses when running the system needs 15 services, pushing developers toward mocks that hide integration faults. On-call load scales with service count even when each service is quiet, because every service still pages somebody for its dependencies' failures.
+
+**Decision rules.** If a user journey needs more than about four or five synchronous hops, then merge, cache, or make hops asynchronous before hardening components, because the product rule punishes hop count directly. If team count is small and boundaries are still being discovered, then stay with a modular monolith, because refactoring in-process is cheaper than renegotiating service contracts. If deploy contention between teams is measured in days of queueing, then extract along team seams, because organisational throughput is the benefit that can outrun the three cost curves. If a component's scaling or isolation needs diverge by an order of magnitude, then extract that component first, because it pays the distributed-systems tax for a concrete return.
+
+### Sources
+- [Martin Fowler: Microservices](https://martinfowler.com/articles/microservices.html)
+- [Martin Fowler: Monolith First](https://martinfowler.com/bliki/MonolithFirst.html)
+
 ## Cheat sheet
 - Monolith: velocity, ACID, simple ops. Microservices: team/scale independence at distributed-systems cost.
 - Modular monolith first; extract along proven seams when pain is measured.

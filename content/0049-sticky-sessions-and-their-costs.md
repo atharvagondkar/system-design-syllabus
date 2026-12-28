@@ -86,6 +86,25 @@ Rarely for session data; sometimes for large local caches where consistent hashi
 
 Draining waits for sessions or breaks them; new backends get only new sessions, so capacity relief lags. Both effects vanish with externalised state.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Stickiness converts load balancing from a per-request choice into a placement problem with long-lived, unequal weights. Model each session $j$ as generating load $x_j$ over its lifetime; a backend's load is the sum of its pinned sessions, so imbalance depends on the variance of $x_j$ and on how many sessions each backend holds. If session loads were identical, cookie affinity would balance well. With heavy-tailed session load — a small fraction of sessions generating most requests — the sum over a backend's sessions has high variance, and the maximum over $n$ backends sits well above the mean even with perfect initial assignment. Worse, assignment happens at session start, when future load is unknown, and cannot be revised as a session turns heavy. The imbalance is therefore structural, not a tuning failure, and it grows with session lifetime because long sessions prevent the averaging that reassignment would provide.
+
+$$\text{backend load} = \sum_{j \in \text{pinned}} x_j, \qquad \text{imbalance} \approx \frac{\max_i L_i}{\bar{L}} \ \text{grows with}\ \mathrm{Var}(x_j)\ \text{and session lifetime}$$
+
+Source-IP affinity adds aggregation on top of variance. If many users share one egress IP through carrier-grade NAT or a corporate proxy, they form a single indivisible placement unit whose load can exceed a whole backend's fair share. Cookie affinity at least places users individually. The escape routes move state rather than placement: an external session store makes every request movable at the cost of a lookup and a highly available store, while signed client-carried state removes the lookup but limits size and makes revocation hard. Bounded-load consistent hashing is the middle option when locality has real value, capping imbalance at $(1+\varepsilon)$ times average and spilling excess sessions to the next node, at the cost of some sessions losing their local state anyway.
+
+**Hypothetical sensitivity analysis.** Take 16 backends, 80,000 concurrent sessions, and a load distribution where the top 2% of sessions generate 40% of requests. Mean utilisation is 60%, but simulation-style reasoning suggests the hottest backend plausibly runs 1.4–1.7 times the mean, i.e. 84–102% utilisation, so p99 latency is set by placement luck rather than fleet capacity. Sensitivity to session duration is direct: halving average session lifetime doubles the rate at which placement can be revised and noticeably tightens the load distribution, while doubling lifetime locks in early mistakes. Sensitivity to fleet size is weaker than intuition suggests, because adding backends only attracts new sessions; existing heavy sessions stay pinned, so scale-out relief arrives at the session-churn rate, not instantly. Externalising sessions to a store handling a hypothetical 25,000 lookups per second at sub-millisecond latency removes the placement constraint entirely in this scenario, and per-request balancing then holds backends within a few percent of each other.
+
+Edge cases include affinity cookies that outlive backend replacement and pin clients to a target group member that no longer exists, WebSocket and long-polling workloads where pinning is inherent and must be handled by a gateway tier, and deploy draining that must choose between waiting out sessions and logging users out. Stickiness also interacts with autoscaling metrics: average CPU can look moderate while one backend saturates, so scaling signals should use maximum or p95 backend utilisation. Security review matters too, because affinity cookies that encode backend identity can leak topology and, if unsigned, be manipulated to target a specific backend.
+
+Decision rules: treat stickiness as a deliberate, bounded exception with an exit plan, not a default. Prefer externalised session state or signed tokens so requests are movable; reserve affinity for genuinely immovable state such as live connections or large local computation, and then use bounded loads with imbalance monitoring. Never use source-IP affinity where NAT aggregation is plausible. Alert on the ratio of hottest-backend to mean utilisation, set affinity cookie lifetimes as short as the application tolerates, and rehearse backend loss to confirm what users actually experience when pinned sessions are displaced.
+
+### Sources
+
+- [AWS Elastic Load Balancing sticky sessions](https://docs.aws.amazon.com/elasticloadbalancing/latest/classic/elb-sticky-sessions.html)
+- [HAProxy configuration manual: persistence](https://docs.haproxy.org/2.8/configuration.html)
+
 ## Cheat sheet
 
 - Stickiness trades balance, deployability, and failure tolerance for local state.

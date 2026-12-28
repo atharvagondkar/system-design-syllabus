@@ -108,6 +108,27 @@ A: Separate SLIs: responding successfully vs not losing acknowledged data.
 
 Availability engineering turns these numbers into operating practice through service-level objectives and error budgets. An SLO such as 99.95% successful requests over a rolling 30 days creates a budget that product and engineering spend jointly: feature launches, risky migrations and experiments consume budget, while reliability work replenishes it. Burn-rate alerting pages when consumption threatens exhaustion before the window ends, replacing noisy threshold alerts on raw error counts. Dependency SLOs should be negotiated and monitored the same way, since composite maths shows a chain is only as strong as its serial links; where a provider cannot meet the needed level, architecture must decouple from it. Availability also interacts with latency and correctness SLIs — a fast wrong answer is not available in any sense users accept — so mature SLOs bundle success, latency and freshness per critical journey. In interviews, presenting the target, its downtime budget, the composite calculation and the budget policy demonstrates the full discipline rather than a lone percentage.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Availability arithmetic rests on two definitions that must not be conflated: time-based availability, the fraction of a window the service is up, and request-based availability, the fraction of requests meeting the objective. They diverge when downtime coincides with peak traffic — a 10-minute outage at peak can fail more requests than an hour at night — so SLOs are normally request-based, with error budget $E=(1-A_{\text{SLO}})\times N_{\text{requests}}$. Downtime equivalents follow from the window: allowed downtime $D=(1-A)\times T$, giving 43.2 minutes per 30-day month at 99.9%, 4.32 minutes at 99.99%, and 25.9 seconds at 99.999%. Composite rules are exact only under independence: series components multiply, $A=\prod A_i$; parallel components combine as $A=1-\prod(1-A_i)$; and a $k$-of-$n$ quorum uses the binomial sum
+
+$$A_{k\text{-of-}n}=\sum_{j=k}^{n}\binom{n}{j}A^{j}(1-A)^{n-j}$$
+
+which for three nodes at 99% each needing two gives about 99.97% — redundancy converting two-nines parts into nearly four-nines system, provided failures are uncorrelated. Burn-rate alerting derives from the budget: consuming budget at rate $b$ times the sustainable rate exhausts a 30-day budget in $30/b$ days, so paging thresholds pair fast burn (for example 14.4$\times$ over an hour) with slow burn to catch both outages and creeping degradation.
+
+**Second worked example (hypothetical).** A service handles 200M requests/month with a 99.95% SLO, an error budget of $0.0005\times200\text{M}=100{,}000$ failed requests. Its path serially depends on an API tier at 99.99%, a database at 99.95% and a third-party verifier at 99.9%, compositing to $0.9999\times0.9995\times0.999\approx99.84\%$ — already below target before its own bugs, predicting roughly 320,000 failures and budget exhaustion three times over. Sensitivity: making the verifier optional with a degraded path (cached verification) removes it from the series product for most requests, lifting composite availability to about 99.94%; adding a second database replica with automated failover to reach 99.99% database availability then yields about 99.98%, inside budget with headroom. Each nine of improvement required an architectural change, not tuning.
+
+Edge cases: planned maintenance excluded from measurement inflates reported availability while users still suffer; measuring only successful health checks misses partial degradation where 5% of requests fail; latency objectives matter because a response after the client deadline is a failure wearing a success code; correlated failures — one bad deploy to all replicas — invalidate the independence assumption behind every formula above; and error budgets spent entirely on reliability theatre starve feature work, while budgets ignored convert SLOs into decoration. Tail effects also bite: availability quoted monthly hides a single catastrophic hour that dominates user perception.
+
+Decision rules: state availability as request-based SLO with window, latency bound and measurement point; compute the series product of all hard dependencies before promising a target, and refuse targets the product cannot support; spend budget deliberately — freeze risky launches when burn rate threatens exhaustion, and use surplus budget for velocity; alert on burn rate, not raw error counts; and price each additional nine explicitly in redundancy, automation and operational staffing before committing.
+
+Error-budget policy gives the maths organisational teeth: when budget remains, teams ship faster and run chaos experiments; when it is exhausted, reliability work pre-empts features until burn rate recovers. Multi-window burn alerts balance sensitivity against paging fatigue, pairing a short window for acute incidents with a long window for slow leaks. Report availability with its measurement definition attached, because a figure without window, latency bound and exclusion policy cannot be compared across teams or vendors, and quietly invites gaming.
+
+### Sources
+
+- Google SRE Book, service level objectives: https://sre.google/sre-book/service-level-objectives/
+- Google SRE Workbook, alerting on SLOs: https://sre.google/workbook/alerting-on-slos/
+
 ## Cheat sheet
 
 - 99.9/99.95/99.99/99.999% ≈ 43.2 min / 21.6 min / 4.3 min / 26 s per month.

@@ -81,6 +81,33 @@ Hypothetical: an API platform needs rate limiting at 50,000 requests/sec across 
 
 **Q: Large values?** A: Keep blobs in object storage, pointers in KV; large values punish memory, replication, and read-modify-write updates.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism: why point lookups are cheap and everything else is not
+
+A hash-table-backed key–value store resolves a key in expected $O(1)$ probes, independent of total key count $N$, provided load factor $\alpha = N / \text{buckets}$ stays bounded; probe length grows as roughly $1/(1-\alpha)$, so at $\alpha=0.9$ expected probes are about ten times those at $\alpha=0.5$, which is why engines rehash or use extendible hashing long before the table fills. Ordered stores (RocksDB, etcd's B-tree) pay $O(\log N)$ comparisons but buy prefix scans. The real cost driver is usually not lookup but value movement: throughput in bytes is bounded by $\text{ops/sec} \times (\text{key}+\text{value size})$, so doubling value size at fixed network bandwidth halves sustainable operations. Memory per entry is similarly dominated by overhead for small values: a 50-byte value in a store with 90 bytes of key, pointer, expiry and allocator overhead costs about $2.8\times$ its payload, and that multiplier, not raw payload, sizes the fleet.
+
+$$
+\text{bytes/sec} \approx \text{ops/sec}\times (k+v),\qquad E[\text{probes}] \sim \frac{1}{1-\alpha},\qquad \text{RAM} \approx N\,(k+v+\text{overhead})
+$$
+
+### Second worked example (hypothetical): session store sizing and sensitivity
+
+Hypothetical: a consumer app holds 80 million active sessions, each a 400-byte JSON blob under a 36-byte key, read 120,000 times/sec and written 15,000 times/sec. Payload memory is $80\text{M}\times 436 \approx 35$ GB, but with roughly 100 bytes/entry overhead and allocator fragmentation factor $1.3$, one copy needs about $80\text{M}\times 536\times 1.3 \approx 56$ GB; with one replica for failover, budget $\approx 112$ GB of RAM across the cluster. Network egress for reads is $120{,}000\times 436 \approx 52$ MB/sec — trivial — so RAM, not bandwidth, is the constraint. Sensitivity: if product adds a 2 KB "recent activity" field to every session, value size grows $6\times$, one copy balloons past 250 GB, and read egress to $\approx 290$ MB/sec, while the access pattern (fetch whole session) rarely needs that field. The fix is structural, not more nodes: split the hot 400-byte core from the cold activity blob under a second key fetched only on profile screens, or move activity to the primary database. The same arithmetic in reverse justifies the store: 135,000 point operations/sec is far beyond comfortable row-lock territory for a relational table, yet routine here.
+
+### Edge cases and failure analysis
+
+Expiry is not free: mass simultaneous TTL expiry (for example, sessions all created during a launch spike with identical 30-day TTLs) concentrates deletion work and can stall a single-threaded engine; jitter TTLs by $\pm 10\%$. Compare-and-swap loops under contention degrade into retry storms — if 100 writers CAS the same key, about 99 fail each round, so effective throughput collapses roughly as $1/\text{contenders}$. Distributed locks built on `SET NX` with a TTL are unsafe for correctness unless the protected resource checks a fencing token, because a paused lock holder can wake after expiry and write over its successor. Eviction policies interact badly with mixed workloads: an `allkeys-lru` cache will happily evict rate-limit counters to make room for cache entries, silently disabling protection. Finally, keyspace scans and big-key deletions are $O(\text{size})$ blocking operations in single-threaded engines; one 5-million-member set deleted synchronously can freeze the node for seconds.
+
+### Decision rules and thresholds
+
+Choose key–value when at least roughly 95% of accesses are exact-key and values stay under about 10 KB; beyond that, split values or use a document/relational store. Keep per-entry overhead in the sizing model whenever values are under 1 KB, and provision RAM at $1.5$–$2\times$ computed payload per copy. If a single key exceeds roughly 10–20% of one node's throughput, salt it into $S$ sub-keys and aggregate on read, accepting $S\times$ read cost. Require fencing tokens for any lock guarding correctness, jitter all bulk TTLs, and separate evictable cache data from non-evictable counters into different instances or policies.
+
+### Sources
+
+- [Redis documentation](https://redis.io/docs/latest/)
+- [etcd documentation](https://etcd.io/docs/)
+
 ## Cheat sheet
 
 - Get/put/delete by exact key; key design is the schema.

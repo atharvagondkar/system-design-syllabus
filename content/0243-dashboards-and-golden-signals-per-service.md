@@ -59,6 +59,24 @@ Hypothetical incident walkthrough: p99 alert fires for checkout. Dashboard row 1
 
 **Q: How do you validate a dashboard?** A: Game days and incident reviews: can a non-owner answer impact, onset, and likely cause within two minutes? Panels that never inform decisions get deleted.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Percentiles, histograms, and why panels lie quietly.** A dashboard's latency panel is an estimator, and its error structure decides whether triage conclusions are sound. With histogram buckets, a percentile is interpolated inside a bucket, so if the SLO threshold of 500 ms falls inside a wide 250–1,000 ms bucket, the panel cannot distinguish 480 ms from 900 ms behaviour near the threshold; bucket boundaries should be placed at SLO thresholds deliberately. Sample size matters just as much: the standard error of an error ratio $\hat{p}$ from $n$ requests is $\sqrt{p(1-p)/n}$, so a low-traffic service showing 1% errors over 5 minutes at 2 requests/s ($n = 600$) has a standard error near 0.4 percentage points — the panel is mostly noise wearing a red colour. The second derivation is dashboard load itself. With $P$ panels, $V$ simultaneous viewers, and refresh interval $\Delta$ seconds, query rate against the metrics backend is
+
+$$Q = \frac{P \cdot V}{\Delta} \ \text{queries/s}$$
+
+and each query scans a time range, so cost scales with range as well. During a major incident, $V$ spikes exactly when the metrics system is least able to absorb load; dashboards are part of the incident load profile, not exempt from it.
+
+**Second example (hypothetical).** A checkout dashboard has 24 panels auto-refreshing every 30 seconds. In normal use 5 viewers generate $24 \times 5 / 30 = 4$ queries/s, trivial. During a Sev-1, 60 people open it — executives, support, partner teams — and query rate jumps to 48 queries/s, each scanning 6 hours of high-cardinality series; if each query costs 0.5 CPU-seconds, that is 24 cores of metrics-backend CPU spent redrawing identical graphs. Sensitivity: halving the refresh interval to 15 seconds doubles that to roughly 48 cores with no new information, since underlying scrape intervals are typically 15–60 seconds anyway. Doubling panels to 48 for a "comprehensive" view has the same effect and also slows human triage. The fix is structural: recording rules precomputing the golden signals, a shared incident view with slower refresh, and panel counts held down by template discipline.
+
+**Edge cases beyond the usual list.** Variable defaults are a silent killer: a dashboard templated by environment that defaults to staging will show serene green graphs during a production fire. Annotation floods from automated deploys (dozens per day) can bury the one marker that matters; annotate production changes only, or make annotation sources toggleable. Time-zone and clock-skew issues make cross-service onset comparisons wrong by minutes. Colour-only encoding fails colour-blind engineers and washed-out projector screens; use position, labels, and threshold lines as redundant cues. Cached or CDN-served dashboard snapshots shared in chat go stale while looking authoritative. Finally, per-instance panels during autoscaling mix churn with signal: instance count changes masquerade as traffic changes unless rates are normalised.
+
+**Decision rules.** If a panel's underlying $n$ over its window is small, then show counts beside ratios and widen the window, because ratio noise otherwise drives false triage. If the SLO threshold does not coincide with a histogram bucket boundary, then fix the buckets before trusting the panel, because interpolation error concentrates exactly at the decision point. If viewer count during incidents is large, then serve the incident dashboard from precomputed recording rules with a refresh no faster than the scrape interval, because query load must not compete with the systems being diagnosed. If a panel has not informed a decision in two incident reviews, then delete it, because every panel taxes attention and backend alike.
+
+### Sources
+- [Google SRE Book: Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/)
+- [Prometheus: Histograms and summaries](https://prometheus.io/docs/practices/histograms/)
+
 ## Cheat sheet
 - Top row = golden signals vs SLO: rate, error ratio, p50/p95/p99, burn/budget.
 - Then saturation (USE), dependency client-RED, change annotations, business KPI.

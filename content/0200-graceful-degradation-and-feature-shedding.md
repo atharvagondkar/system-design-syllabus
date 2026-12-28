@@ -67,6 +67,29 @@ Hypothetical: an e-commerce homepage normally calls 14 services; during a sale s
 
 **Q4. What must a fallback never do?** Depend on the resource being protected, or present stale correctness-critical data as current.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Shedding decisions become clearer when each feature is priced by the scarce resource it consumes. Let feature $i$ consume fraction $c_i$ of the bottleneck resource (database CPU, say) and deliver user value $v_i$; shedding in ascending order of $v_i/c_i$ frees the most capacity per unit of value lost, a knapsack-style greedy rule. The trigger threshold matters as much as the order: queueing delay grows nonlinearly with utilisation $\rho$, roughly as $1/(1-\rho)$ for simple models, so waiting until 95% utilisation to shed means latency has already multiplied several-fold, while shedding at 70% wastes features during harmless peaks. Admission control has parallel maths: if arrival rate $\lambda$ exceeds service rate $\mu$ for a sustained period, queue length grows at $\lambda-\mu$ and every queued request's latency grows with it, so rejecting early with a fast 503 is kinder than accepting work that will time out anyway. Deadline-aware shedding drops requests whose remaining budget cannot cover expected service time, converting certain failures into immediate ones that free capacity.
+
+$$
+\text{shed order: ascending } \frac{v_i}{c_i}, \qquad
+latency \propto \frac{1}{1-\rho}, \qquad
+queue\ growth = \lambda - \mu \ \text{when } \lambda > \mu
+$$
+
+Fallback quality also has a budget: a cached fallback with hit rate $h$ still sends $(1-h)$ of traffic to the origin on misses, and if cache TTL expiry synchronises, the miss burst can exceed the load shedding was meant to remove. Stale-while-revalidate and request coalescing flatten that burst. Degradation should also be partial where possible — fewer recommendations, smaller images, lower refresh rates — because graded reduction tracks load more smoothly than binary on/off tiers.
+
+**Second hypothetical example.** Hypothetical: a news homepage at peak uses 90% of database capacity. Personalisation consumes 18% of database load for modest engagement value, live comment counts 9%, related-article ranking 14%, and core article rendering 40%, with the rest overhead. Shedding personalisation and comment counts frees 27 points, dropping utilisation to about 63%, where the $1/(1-\rho)$ factor falls from 10 to about 2.7 — latency improves far more than the 27% load cut suggests. Sensitivity: if traffic then doubles, utilisation without shedding would attempt 180% and collapse; with the first two tiers shed it reaches roughly 126%, still overloaded, so related articles must go too and admission control must reject low-priority crawlers. If traffic instead rises only 20%, shedding just personalisation suffices, showing why tiered triggers beat a single panic switch.
+
+Further edge cases: shedding a feature that other features depend on, so the fallback path errors more than the original; degraded responses being cached by CDNs and served long after recovery; A/B test frameworks interpreting shed features as treatment effects and corrupting experiments; accessibility features classified as garnish when they are core for some users; and legal or safety content — consent banners, fraud checks, age gates — that must never be shed regardless of value density. Load signals can lie too: CPU may look calm while a downstream connection pool is the real bottleneck, so triggers should watch the constrained resource and user-facing latency, not a single host metric. Recovery has its own hazard: re-enabling everything at once replays the spike.
+
+Decision rules: if utilisation crosses the knee where latency multiplies, then shed the lowest value-density tier automatically, because manual response is slower than queue growth. If a fallback calls the bottleneck resource, then treat the feature as unsheddable until the fallback is made static, because shedding would add load. If arrivals exceed service rate sustainably, then reject low-priority classes at the edge with Retry-After, because queued work only ages into timeouts. If data is correctness-critical, then never degrade its freshness silently; show an explicit unavailable state instead. If degradation activates, then alert and dashboard it, because silent degradation masks the failure that caused it.
+
+### Sources
+
+- [AWS fault isolation: static stability](https://docs.aws.amazon.com/whitepapers/latest/aws-fault-isolation-boundaries/static-stability.html)
+- [Netflix Hystrix how it works](https://github.com/Netflix/Hystrix/wiki/How-it-Works)
+
 ## Cheat sheet
 
 - Pre-rank features by value per scarce resource; shed garnish, protect core journeys.

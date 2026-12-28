@@ -87,6 +87,23 @@ They can with READONLY replica reads if clients support it, bounded by replica c
 
 Smart proxies (mcrouter, Redis proxies with hot-key replication) can detect and replicate hot keys transparently, at the cost of another tier to operate.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A hot key is bounded by whichever resource its owning node exhausts first, and the two candidate ceilings scale differently. The operations ceiling is roughly constant per node — a single-threaded executor completes a bounded number of simple commands per second, call it $C_{ops}$ — while the bandwidth ceiling falls inversely with value size $s$: $C_{bw} = B/s$ for node network bandwidth $B$. The sustainable rate for the key is $\min(C_{ops}, B/s)$ minus whatever neighbouring keys on the same node consume, which is why a hot key is also a noisy-neighbour problem. Queueing makes the approach to the ceiling nonlinear: with utilisation $\rho$ of the bottleneck, mean latency inflates by about $1/(1-\rho)$, so running the owning node at 90% of its ceiling already multiplies queueing delay tenfold, and p99 degrades well before throughput saturates. Replication by suffixing divides the rate: with $N$ copies and uniform random selection, per-node load is $\lambda/N$, but the hottest copy under imperfect randomness follows a balls-into-bins maximum that exceeds the mean, so $N$ should be sized for the max, not the average.
+
+$$\lambda_{max} \approx \min\left(C_{ops}, \frac{B}{s}\right)(1-\rho_{neighbours}), \qquad \text{latency inflation} \approx \frac{1}{1-\rho}$$
+
+Hypothetical second example: a flash-sale inventory counter is read 260,000 times/s as a small 200-byte value, so bandwidth is irrelevant and the node's operations ceiling, assumed 150,000 simple ops/s with neighbours taking 30,000, leaves 120,000 — less than half the demand, and queueing delay explodes. Sensitivity: local caching with a 1 s TTL across 80 instances absorbs nearly all reads if each instance sees the key many times per second, cutting shared-tier load to at most about 80 refreshes/s plus misses. Suffix replication alone would need at least $\lceil 260{,}000/120{,}000 \rceil = 3$ copies at the mean, but 5–6 to keep the hottest copy below 70% utilisation. If instead the value were a 50 KB product bundle read 30,000 times/s, demand is 1.5 GB/s and bandwidth binds first; suffixing still helps linearly, but compressing the bundle or serving it from a CDN attacks $s$ directly and may beat replication.
+
+Edge cases punish naive replication. Writes must update every copy or copies diverge until TTL; a writer that updates copies sequentially leaves a window where readers see different generations, unacceptable for counters that must be monotonic. Hash tags can accidentally re-concentrate suffixed copies if the tag portion is identical — the suffix must sit inside the hashed portion or copies land in one slot. Client-side random selection with a weak or seeded-per-process random source can skew load onto one copy per instance cohort. Read replicas help only if clients actually issue replica reads and tolerate replication lag; during failover the replica set shrinks exactly when load is highest. Finally, detecting hot keys by sampling misses short-lived spikes: a key hot for ninety seconds during a sale may never appear in hourly reports, so detection needs per-second top-key sketches at the application or proxy layer.
+
+Decision rules: alert on node skew, max-to-mean CPU or ops ratio above about 1.5 sustained for a minute, rather than cluster averages. Keep any single key below roughly 25% of a node's operations or bandwidth ceiling; above that, add local caching first if 0.5–5 s staleness is tolerable, since it gives the largest reduction per unit of complexity. Choose suffix count $N$ so that $\lambda/N$ stays under 50–70% of the per-node ceiling after neighbour load. For write-hot keys, replication is the wrong tool: shard the counter and sum on read, or batch increments, when writes exceed about 10% of the node's ceiling. Isolate latency-critical small keys such as sessions onto a separate cluster whenever a plausible hot key could share their node.
+
+### Sources
+
+- [Redis documentation](https://redis.io/docs/latest/)
+- [Memcached](https://memcached.org/)
+
 ## Cheat sheet
 
 - One key = one node ceiling (~100–200k ops/s or NIC/value size).

@@ -70,6 +70,24 @@ Model governance matters as detection scales: versioned models and features, app
 
 **Q4. What should a blocked attacker learn?** As little as possible: generic responses and selective friction deny them a clean oracle for probing thresholds.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Thresholds from costs, not scores.** A fraud score is useful only through the decision it triggers, and the optimal threshold falls out of a cost matrix. Let $p$ be the calibrated probability a transaction is fraudulent, $L$ the loss if fraud succeeds, $F$ the cost of blocking a legitimate customer (lost margin, support, churn), and $c$ the cost of a challenge. Allowing costs $pL$ in expectation; blocking costs $(1-p)F$; block when $pL > (1-p)F$, i.e. when:
+
+$$p > p^{*} = \frac{F}{L + F}$$
+
+If $L = \$400$ (chargeback plus goods plus fees) and $F = \$25$, then $p^{*} \approx 5.9\%$ — far below the intuitive "more likely than not", because losses are asymmetric. A challenge tier inserts a third option costing roughly $c$ plus residual fraud that passes it, which dominates in a middle band of $p$ whose width grows as challenges get cheaper and more discriminating. Calibration is the hidden requirement: if the model's "0.1" actually means 2% fraud, every threshold derived from it is wrong by 5x, so reliability diagrams matter as much as AUC. Review queues obey queueing arithmetic too: if flagged volume $\lambda$ exceeds analyst capacity $\mu$, the queue grows without bound and effective decision latency becomes "never", which silently converts review into allow; prioritising by expected loss $pL$ rather than arrival order keeps the marginal reviewed case worth more than its handling cost.
+
+**Second example (hypothetical).** A hypothetical marketplace selling gift cards processes 300,000 orders daily with 0.4% fraud — 1,200 fraudulent orders — averaging \$180 loss each, about \$216,000 daily exposure. A model flags the riskiest 2% (6,000 orders) capturing 85% of fraud (1,020 orders); precision is 17%, so blocking all flags would insult about 4,980 good customers daily. Tiering instead: block the top 0.3% (900 orders, mostly fraud), challenge the next 1.7% (5,100 orders) with verification that 90% of good users pass and 85% of fraud abandons, allow the rest. Expected fraud loss falls to roughly the uncaught 15% plus challenge leakage, about \$35,000–\$45,000 daily, with good-user hard blocks in the low hundreds. Sensitivity check: doubling fraud rate to 0.8% during a holiday attack doubles $L$-weighted exposure and, per the threshold formula, should lower $p^{*}$ and widen the challenge band; halving challenge pass discrimination (fraud abandonment 85% to 40%) roughly triples leakage through the middle tier, showing challenge quality, not model AUC, is the binding term.
+
+**Edge cases beyond the usual list.** First-party ("friendly") fraud — genuine customers disputing genuine purchases — poisons labels because the transaction signals look legitimate. Synthetic identities are aged for months with clean behaviour before busting out, defeating velocity rules tuned for smash-and-grab. Label leakage creeps in when features accidentally encode post-transaction information, inflating offline metrics that collapse in production. Selective labels mean blocked transactions never reveal whether they were fraud, so training data systematically lacks the hardest examples. Attackers probe with small transactions to map thresholds, then strike just below them; randomised or amount-dependent thresholds blunt the oracle. Account-farming for promo abuse may involve no payment fraud at all, so payment-centric signals miss it entirely.
+
+**Decision rules.** If loss and false-block costs are known, then set thresholds from $p^{*} = F/(L+F)$ with calibrated scores, because round-number score cutoffs ignore asymmetry. If flagged volume exceeds review capacity, then prioritise by expected loss and add a challenge tier, because an unbounded queue is an allow-all policy in disguise. If labels arrive weeks late, then train on matured cohorts and monitor drift on proxy signals, because recent data is systematically mislabelled as clean. If attackers can observe block reasons, then return generic responses, because specific reasons are free training data for the adversary.
+
+### Sources
+- [Stripe Radar: transaction risk prevention](https://docs.stripe.com/radar/transaction-risk-prevention?locale=en-GB)
+- [OWASP Automated Threats to Web Applications](https://owasp.org/www-project-automated-threats-to-web-applications/)
+
 ## Cheat sheet
 
 - Signals: velocity, device, behaviour, graph links, transaction context.

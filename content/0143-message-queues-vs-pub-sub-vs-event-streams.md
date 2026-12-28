@@ -76,6 +76,26 @@ Hybrid designs are common and legitimate: a stream as the durable backbone, with
 
 A concise decision rule for interviews: one worker per message means queue; everyone, only now, means pub-sub; everyone, with history and replay, means stream. State retention and ordering scope alongside the choice, because those follow from the pattern and constrain downstream design.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The three patterns differ in two measurable quantities: delivery cardinality $c$ (how many independent consumers receive each message) and retention $T$ (how long a message survives after publication). Storage and bandwidth follow directly. A queue stores each message once until ack, so steady-state storage is $\lambda s \bar{w}$ by Little's law, where $\lambda$ is arrival rate, $s$ message size and $\bar{w}$ mean time in queue. Pub-sub stores nothing but multiplies egress: fan-out bandwidth is $\lambda s c$, paid immediately, with loss for any subscriber whose connection drops. A retained stream stores $\lambda s T$ times replication factor, independent of consumer count, and pays egress per consumer group as groups read. The crossover is therefore arithmetic: broadcast to $c$ consumers over a retention window costs a stream $\lambda s T r$ of storage once, whereas emulating broadcast with $c$ separate queues costs $c$ copies of storage and $c$ producer writes. Consumer lag in a stream is also derivable: if a group consumes at rate $\mu < \lambda$, lag grows at $\lambda - \mu$ messages/sec and time-to-catch-up after a burst is backlog divided by $\mu - \lambda_{\text{steady}}$, which is why lag in seconds, not messages, is the alertable quantity:
+
+$$
+\text{lag}_{\text{seconds}} \;=\; \frac{\text{head offset} - \text{consumer offset}}{\lambda}, \qquad
+\text{storage} \;=\; \lambda \, s \, T \, r
+$$
+
+Second worked example (hypothetical): a telemetry pipeline emits 80,000 events/sec at 300 bytes, i.e. 24 MB/sec, with twelve independent consumers (alerting, billing, warehouse, ML features, and eight others). As pub-sub, egress is $24 \times 12 = 288$ MB/sec and any consumer down for ten minutes permanently loses 48 million events. As twelve queues fed by a fan-out writer, storage is duplicated twelve ways and the writer becomes the bottleneck and a partial-failure source. As a stream with 3-day retention and replication factor 3, storage is $24 \text{ MB/s} \times 259{,}200 \text{ s} \times 3 \approx 18.7$ TB before compression — large but a single copy logically, and a new consumer can replay three days to bootstrap. Sensitivity: cutting retention to 12 hours drops storage to about 3.1 TB but means a consumer outage over a long weekend is unrecoverable; raising message size to 3 KB multiplies every figure by ten and makes schema discipline (send IDs, not blobs) the dominant cost lever. If only one consumer ever reads the data and it must process each item exactly once-ish with per-item retry, the queue wins on simplicity at any of these scales.
+
+Edge cases blur the categories in dangerous ways. A stream consumer group with one consumer per partition behaves like a queue until a poison record blocks a partition, because there is no per-message ack to skip it. Pub-sub with durable subscriptions (SNS-to-SQS, Redis Streams consumer groups, MQTT persistent sessions) is really a queue per subscriber wearing pub-sub clothing — price it as such. Ordering is per partition or per FIFO group in every pattern; none gives global order without serialising throughput to one lane. Exactly-once delivery does not exist in any of the three; the stream's replayability at least makes deduplication auditable via offsets.
+
+Decision rules: choose a queue when $c = 1$ logical consumer, per-message retry/DLQ semantics matter, and replay has no value. Choose pub-sub only when messages are superseded by newer ones within seconds and loss during disconnect is acceptable — presence, live prices, cache-invalidation hints. Choose a stream when $c \geq 2$ independent consumers, when a future consumer may need history, or when required catch-up after outage exceeds minutes; set retention $T$ to at least the longest plausible consumer outage plus reprocessing time, commonly 3–7 days, and alert when consumer lag in seconds exceeds half of $T$. If fan-out $c$ exceeds roughly 50 ephemeral subscribers, pub-sub egress usually beats per-subscriber queues; if messages exceed ~100 KB, store payloads in object storage and pass references in all three patterns.
+
+### Sources
+
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [Redis documentation](https://redis.io/docs/)
+
 ## Cheat sheet
 
 - Queue: one consumer, ack deletes, work distribution.

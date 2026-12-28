@@ -66,6 +66,24 @@ Hypothetical: an orders database grows 45 GB/week net (data + indexes), currentl
 
 **Q: Capacity versus cost tension — who wins?** A: Explicit policy: headroom targets per tier, reviewed with unit-cost data. Reliability buys insurance; FinOps prices it. Unpriced headroom grows, uninsured capacity pages.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Queueing knees, exponential growth, and failure headroom.** Saturation is nonlinear because waiting time explodes as utilisation $\rho$ approaches 1. For the simplest queueing model, mean response time inflates by a factor $1/(1-\rho)$ over service time: at $\rho = 0.5$ latency doubles, at $0.8$ it is five times, at $0.95$ twenty times. Real systems with variability behave worse, which is the quantitative reason latency-sensitive resources get ceilings near 60–70% rather than 90%. Growth compounds the problem: with peak usage growing at rate $g$ per week from $U_0$ toward ceiling $C$, time to exhaustion is
+
+$$t = \frac{\ln(C/U_0)}{\ln(1+g)}$$
+
+logarithmic in headroom, so doubling capacity buys a fixed number of weeks, not a doubling of runway. Failure headroom multiplies utilisation directly: losing one of $N$ zones raises survivor utilisation to $\rho \cdot N/(N-1)$, so a three-zone service at 70% per zone lands at 105% after one zone loss — already saturated. The forecast must therefore be run against the failure-adjusted ceiling, not nameplate capacity, and lead time enters as a hard constraint: an alert at $t$ weeks-to-full is useless if procurement takes $t+2$.
+
+**Second example (hypothetical).** An API tier peaks at 58% CPU across three zones, growing 3% per week from traffic. Against a 75% latency ceiling, $t = \ln(75/58)/\ln(1.03) \approx 8.7$ weeks. But the failure-adjusted ceiling is stricter: to survive one zone loss at or below 85% survivor utilisation, normal peak must stay under $85 \times 2/3 \approx 57\%$ — the service is already past it, so the real forecast is "one zone failure during peak causes overload today", not "capacity ends in two months". Sensitivity: doubling growth to 6%/week (a successful launch) halves runway to about 4.4 weeks, inside typical commitment-purchase and load-test cycles. Halving growth to 1.5% stretches runway to roughly 17 weeks, but does nothing for the zone-loss exposure, showing that growth forecasting and failure headroom are separate problems needing separate alerts. Adding a fourth zone changes the failure multiplier from $3/2$ to $4/3$, raising the safe normal ceiling to about 64% — sometimes topology beats raw capacity.
+
+**Edge cases beyond the usual list.** Retry storms make load endogenous: as latency rises, clients retry, raising offered load further, so forecasts based on exogenous traffic growth understate peak demand during incidents. Bin-packing fragmentation strands capacity that aggregate utilisation reports as free. Per-region quotas saturate while global quota looks ample. Garbage-collection cliffs and connection-pool exhaustion are step functions, not smooth knees, so trend extrapolation gives no warning. Forecast models trained on a growth regime fail silently when a pricing change or viral moment shifts the regime. Certificate, IP, and partition-count limits expire by calendar or count, invisible to utilisation dashboards entirely.
+
+**Decision rules.** If survivor utilisation after losing one failure domain exceeds your latency ceiling, then add capacity or zones now regardless of growth runway, because the exposure exists at today's peak. If weeks-to-full is less than procurement lead time plus a safety margin, then alert as an incident-in-waiting, because later action cannot arrive in time. If growth is exponential, then quote runway in weeks at current $g$ and re-derive monthly, because linear extrapolation overstates the time available. If a resource has a hard wall (disk, quota, count limit), then forecast it explicitly even when utilisation looks low, because hard walls give no queueing warning.
+
+### Sources
+- [Google SRE Book: Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/)
+- [AWS Well-Architected: Reliability Pillar](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html)
+
 ## Cheat sheet
 - Forecast peak saturation, not averages; alert on days-to-full vs lead time + margin.
 - `days_to_full = (capacity − peak usage) / daily peak growth`; include seasonality and launch steps.

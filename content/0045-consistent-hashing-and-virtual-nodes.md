@@ -92,6 +92,25 @@ It caps any node at (1+ε) of average load by spilling excess keys clockwise, pr
 
 Same mechanism, different goal: for stateless backends it buys connection/key affinity with minimal remapping; for storage it determines ownership and replica sets. Affinity uses can tolerate spill; storage cannot.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The movement bound follows from arc ownership. Place $n$ nodes on a unit ring and add one more; the new node claims arcs totalling an expected $1/(n+1)$ of the ring, and only keys in those arcs change owner, because every other key's clockwise successor is unchanged. Removal is symmetric: the departing node's arcs, an expected $1/n$ of the ring, pass to their successors. Contrast modulo hashing, where changing the divisor changes the residue of almost every key. The expectation hides variance, and variance is what virtual nodes control. If each physical node owns $v$ arcs whose sizes behave roughly like independent exponential spacings, the coefficient of variation of its total share falls approximately as $1/\sqrt{v}$, which is why going from 1 to 100 vnodes transforms balance while going from 400 to 500 barely matters.
+
+$$E[\text{fraction moved}] \approx \frac{1}{n+1}, \qquad \frac{\sigma_{share}}{\mu_{share}} \approx \frac{1}{\sqrt{v}}$$
+
+Balance in key count is not balance in load. Request rate per key is usually skewed, so a node can own an average share of the keyspace and still be hot because a popular key landed in its arcs. Bounded-load consistent hashing addresses this by capping each node at $(1+\varepsilon)$ times average load and forwarding excess requests clockwise; the cost is that a key no longer has a single deterministic home under load, so caches must tolerate the same key being served, and possibly stored, by a spillover node. Replication interacts with vnode placement too: the next $R$ distinct physical nodes clockwise must also be distinct failure domains, otherwise two replicas can share a rack or availability zone while appearing independent on the ring.
+
+**Hypothetical sensitivity analysis.** Consider 120 nodes, 2.4 billion keys, and 20 million requests per second. Adding 12 nodes for a capacity expansion moves an expected $12/132 \approx 9\%$ of keys, about 216 million keys; at 500 bytes average that is roughly 108 GB of streaming, which at an aggregate throttled 2 GB/s takes under a minute of transfer but far longer once compaction and read-repair during handoff are included. Balance sensitivity to vnode count is easy to tabulate: $v=16$ gives a share standard deviation near 25% by the $1/\sqrt{v}$ approximation, $v=100$ near 10%, and $v=400$ near 5%, while routing-table size and the number of ranges to stream grow linearly in $v$. If the hottest 0.1% of keys attract 20% of requests, none of those vnode counts fixes request imbalance, and the design needs bounded loads, hot-key replication, or request coalescing instead. The decision variable is therefore not vnode count alone but which imbalance — keyspace, storage, or request rate — is actually binding.
+
+Edge cases arise during transitions. Two clients with different ring views route the same key to different owners, so writes need versioning and reads may need to consult both old and new owners until handoff completes. A node that flaps in and out of membership triggers repeated streaming of its arcs, which can cost more than the failure it represents; damping and graceful decommission states exist for this reason. Hash quality matters at the margins: hashing sequential IDs with a weak function, or hashing node names that differ only in a suffix without enough avalanche, clusters ring positions. Finally, successor overload after a death is concentrated by arc structure, and vnodes spread it only if the dead node's arcs have many distinct successors.
+
+Decision rules: pick vnode count from the imbalance your headroom tolerates, using $v \approx 1/\text{CV}^2$ as a starting estimate, then measure actual share distribution rather than trusting the approximation. Provision successors for absorbing a peer's arcs at peak, not at average load. Add bounded loads or hot-key handling when request skew, not keyspace share, drives the hottest node. Treat ring-view dissemination and handoff states as part of the algorithm's correctness, and rehearse node addition and ungraceful loss at production key counts before depending on the $1/n$ movement claim.
+
+### Sources
+
+- [Consistent Hashing with Bounded Loads (arXiv:1608.01350)](https://arxiv.org/abs/1608.01350)
+- [Dynamo: Amazon's Highly Available Key-value Store (SOSP 2007)](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf)
+
 ## Cheat sheet
 
 - Ring ownership: key → first node clockwise; membership change moves ~1/n of keys.

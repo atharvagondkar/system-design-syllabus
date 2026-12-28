@@ -86,6 +86,25 @@ When writes vastly exceed reads of the same keys: cache fills with never-read da
 
 Versioned values, flush acknowledgements, dead-letter handling for failed flushes, and periodic anti-entropy comparison. If that sounds heavy, the data probably should not be write-back.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The three policies differ in where the acknowledgement sits relative to two writes, and that placement determines loss window, latency, and pollution quantitatively. Write-through acknowledgement latency is approximately $L_{cache} + L_{DB}$ serially, or $\max$ of the two if parallel with careful failure handling, and its cache pollution rate equals the write rate of never-read keys. Write-back coalescing gain depends on writes per key per flush interval: if a key receives $k$ writes within one flush window $F$, database writes fall by factor $k$, while worst-case acknowledged-data loss on cache failure is the writes in the last $F$ seconds, roughly $\lambda_w F$ records. Write-around has zero pollution and zero loss window, but its first-read miss rate equals the rate at which written keys are subsequently read, so it is optimal exactly when read-after-write probability $p$ is low; expected wasted cache insertions under write-through are $(1-p)\lambda_w$, each evicting something potentially hotter. The policy choice is thus an estimate of $p$, $k$, and tolerable loss, per data class.
+
+$$
+\text{loss window}_{wb} \approx \lambda_w F, \qquad \text{DB writes}_{wb} \approx \frac{\lambda_w}{k}, \qquad \text{pollution}_{wt} \approx (1-p)\,\lambda_w
+$$
+
+Hypothetical sensitivity example, unlike the IoT device-state case above: a multiplayer game updates player position-derived stats at $\lambda_w = 60{,}000$ writes/s across $30{,}000$ active players, so each player is written twice per second. Write-back with $F = 5$ s gives $k \approx 10$ writes per key per window, cutting database writes to about $6{,}000$/s, with a loss window of $300{,}000$ acknowledged updates, or five seconds of stats, on cache loss. If the same cache also held purchased-item grants at $200$/s, that loss window would include about $1{,}000$ grants, which is unacceptable; grants go write-through at trivial extra cost because their rate is low. Sensitivity: shrinking $F$ to $1$ s reduces loss fivefold but also reduces $k$ to $2$, tripling database write load relative to $F = 5$ s; the trade is linear in both directions, so $F$ should be set from the loss budget first and database capacity checked second. If player count doubles while writes per player stay constant, $k$ is unchanged and database load doubles, showing coalescing does not rescue growth in distinct keys.
+
+Edge cases: write-back ordering hazards arise when flush batches reorder updates to the same key or when a delete is flushed before an earlier update resurrects the row; per-key sequence numbers or last-writer timestamps must travel with flushed values. Partial failure in write-through, cache updated but database write failed, leaves cache ahead of truth until TTL or reconciliation, which is worse than stale because it looks authoritative. Write-around without invalidation serves pre-write values, and write-around with invalidation still pays a miss storm if a bulk import invalidates hot keys. Flush backpressure is the hidden coupling in write-back: if the database slows, dirty entries accumulate, memory pressure forces eviction of dirty data, and the loss window grows beyond $F$ precisely during incidents.
+
+Decision rules: use write-back only when losing $\lambda_w F$ acknowledged writes is explicitly acceptable, $k \ge 3$ so coalescing actually pays, and dirty-entry count is alarmed with a hard cap that switches to write-through or shedding. Use write-through when read-after-write probability $p > 0.5$ and write latency budget exceeds $L_{cache} + L_{DB}$ at p99. Use write-around when $p < 0.2$, during bulk imports, or for write-once records. Never write-back money, grants, or permissions without durable replication of the cache tier itself. Reconcile cache-versus-database divergence with versioned values and a periodic anti-entropy scan for any write-back class, and test cache-kill loss against the stated window before launch.
+
+### Sources
+
+- [PostgreSQL documentation: Write-Ahead Logging](https://www.postgresql.org/docs/current/wal-intro.html)
+- [Redis documentation](https://redis.io/docs/latest/)
+
 ## Cheat sheet
 
 - Write-through: fresh + safe, pays DB latency, pollutes on write-heavy data.

@@ -74,7 +74,28 @@ Hypothetical: four banks settling shared transactions, none willing to trust ano
 
 A middle ground exists for arbitrary-behaviour bugs without full BFT: checksums and authenticated messages between replicas, deterministic state machines with cross-checking of state hashes, and watchdogs that halt a node whose behaviour diverges. Some storage systems use end-to-end checksums precisely so corrupted data is detected rather than propagated, which covers the realistic 'node lies because its disk or memory is corrupt' case. The interview-ready position is layered: name the threat model, match the mechanism to it, and reserve BFT's 3f+1 cost for genuine multi-party distrust or adversarial exposure.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+The $3f+1$ bound is a quorum-intersection derivation. To tolerate $f$ Byzantine nodes among $n$, a quorum of size $q$ must satisfy two conditions: any two quorums intersect in more than $f$ nodes, so the intersection contains an honest node that prevents conflicting decisions, and a quorum must be formable without the $f$ faulty nodes, so $q \le n - f$. Intersection of two quorums has size at least $2q - n$, giving
+
+$$2q - n > f \qquad \text{and} \qquad q \le n - f \;\Rightarrow\; n > 3f,$$
+
+hence $n \ge 3f + 1$ with $q = 2f + 1$. Compare crash tolerance, where faulty nodes are silent: intersection merely needs one live node, yielding $n \ge 2f + 1$. The extra $f$ nodes are the price of liars, and they are not the only price: signatures on every message, client-side reply quorums of $f+1$ matching responses, and view-change protocols that must themselves be Byzantine-proof. Safety holds asynchronously; liveness still needs partial synchrony, because FLP applies to Byzantine protocols too — an honest leader must eventually get messages through within timeouts.
+
+Message complexity separates generations. Classic PBFT exchanges prepare and commit multicasts, $O(n^2)$ authenticated messages per decision. HotStuff-style protocols use threshold signatures to aggregate votes into quorum certificates, reducing communication to $O(n)$ per decision and making view change a leader-rotation rather than a special protocol — the reason modern BFT scales to dozens or hundreds of validators where PBFT strained beyond tens.
+
+**Second worked example (hypothetical).** A supply-chain consortium of $13$ organisations wants to tolerate $f = 4$ malicious or compromised members, so $n = 3(4) + 1 = 13$ exactly, quorums of $9$. Under PBFT, each decision costs roughly $2n(n-1) \approx 312$ prepare/commit messages plus client replies; at $200$ decisions/sec that is about $62{,}000$ signed messages/sec across the network, each requiring signature verification — feasible, but CPU for verification becomes the capacity plan. Sensitivity: growing to $f = 10$ requires $n = 31$ and PBFT messages per decision rise to about $1{,}860$, a sixfold increase for a $2.4\times$ larger consortium, while a threshold-signature design grows roughly linearly, near $60$ messages per decision. The governance sensitivity matters more: if three members run the same cloud provider and one runs compromised software, correlated faults can exceed $f$ without any member being malicious, so diversity of implementation and hosting is part of the fault budget, not an operational nicety.
+
+Checkpointing and state transfer deserve mention because a recovering replica must obtain state it can trust: it collects matching state digests from $f+1$ replicas before accepting a snapshot, applying the same reply-quorum logic as clients. Garbage collection of old messages likewise waits for stable checkpoints agreed by a quorum, since a Byzantine node may otherwise trick honest nodes into discarding evidence needed for view changes.
+
+Edge cases: equivocation is attributable but not preventable — signatures prove a node signed two conflicting statements, enabling slashing or expulsion after the fact. A Byzantine primary can censor or delay particular clients while remaining protocol-compliant; leader rotation and client complaints to all replicas mitigate, not eliminate, this. Key compromise converts an honest node into a Byzantine one instantly, so key rotation and hardware-backed keys belong in the threat model. Finally, BFT protects agreement among replicas, not input validity: garbage transactions agreed by honest nodes are still garbage.
+
+Decision rules: adopt BFT only across genuine trust boundaries — multiple organisations, adversarial exposure, or regulatory requirements for non-repudiation — and size $f$ from a written adversary model including correlated failures. Inside one organisation, spend the same budget on crash-tolerant consensus plus authentication, checksums, audit logs, and backups. If $n$ must exceed roughly $20$–$30$, choose a linear-communication protocol with threshold signatures rather than classic PBFT. Verify clients actually wait for $f+1$ matching replies; a client trusting one replica silently voids the whole construction.
+
+### Sources
+
+- [HotStuff paper (arXiv)](https://arxiv.org/abs/1803.05069)
+- [Raft paper for the crash-fault contrast](https://raft.github.io/raft.pdf)## Cheat sheet
 
 - Byzantine = arbitrary/malicious behaviour; crash = silence.
 - n ≥ 3f+1, quorums 2f+1, intersection has honest majority.

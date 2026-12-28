@@ -60,7 +60,23 @@ Governance is where lakehouses earn or lose trust: table-level access control, r
 **Q3: Queries got slow as data grew. First checks?** File sizes/counts, partition pruning actually happening, clustering on filter columns, statistics freshness.
 **Q4: Medallion (bronze/silver/gold) — what problem does it solve?** Separates raw ingestion, cleaned/conformed data, and business aggregates so quality gates and reprocessing have clear boundaries.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+Lakehouse performance is governed by how much data a query can avoid reading, and the three pruning layers multiply. If partition pruning keeps a fraction $f_p$ of files, column pruning keeps $f_c$ of bytes within files, and row-group statistics skip a fraction $1 - f_s$ of the remainder, scanned bytes for table size $S$ are
+
+$$\text{scanned} = S \cdot f_p f_c f_s$$
+
+Each factor is engineered separately: partitioning by day gives $f_p = 1/365$ for a one-day query on a year of data; selecting 4 of 60 columns gives $f_c \approx 0.07$; clustering by the filter column makes min/max statistics tight so $f_s$ can fall below 0.1. Combined, a query can touch $10^{-5}$ of the table, which is why lakehouse SQL rivals warehouses on selective queries and why unselective full scans remain scan-bound on raw object-storage bandwidth. The metadata side has its own cost model: planning time grows with manifest entries, roughly $O(F)$ in file count $F$, so a table of 2 million small files spends minutes listing and opening manifests before reading a byte. Compaction targets file sizes where per-file overhead (a GET request, footer parse, task scheduling) is under about 1% of read time; with 100 MB/s per-stream reads and ~50 ms overhead, that means files above roughly 128 MB, hence the familiar 128–512 MB target.
+
+Hypothetical second example: a fraud-events table holds 40 TB of Parquet across 3 years, partitioned by day, clustered by account_id within each day. An investigator queries one account over 90 days, selecting 6 of 80 columns. Partition pruning keeps $90/1095 \approx 8.2\%$ of files; column pruning keeps about 7.5% of bytes; account clustering means statistics skip most row groups, say $f_s = 0.05$. Scanned data $\approx 40\ \mathrm{TB} \times 0.082 \times 0.075 \times 0.05 \approx 12$ GB, a few seconds of scan. Remove clustering and $f_s$ rises toward 1: the same query scans about 246 GB. Remove day partitioning too and it scans 3 TB. Sensitivity runs the other way for writes: streaming ingestion committing every minute creates 1,440 snapshots and small files per day, so manifest size and snapshot expiry become the operational cost, and an hourly compaction rewriting 60 files into one is not optional polish but the thing keeping planning time flat. If compaction falls a day behind, file count grows by ~1,400 and every query pays for it.
+
+Edge cases are mostly about correctness under concurrency and evolution. Two writers committing simultaneously to Iceberg resolve by optimistic concurrency: one retries against the new snapshot, and retry storms appear when many streaming writers share one table — partition writers by key or use separate tables with a union view. Schema evolution that renames a column is safe in Iceberg because fields carry IDs, but the same rename in a plain Parquet lake silently breaks readers matching by name. Time travel is bounded by snapshot retention: expiring snapshots to save storage also deletes the rollback window, and vacuum must not remove files still referenced by a snapshot a long-running query is reading. Row-level deletes via merge-on-read accumulate delete files; a table with heavy GDPR deletes can end up scanning delete files comparable in size to data files until compaction rewrites them.
+
+Decision rules: partition only on columns with cardinality in the hundreds-to-thousands range (day, region), never on user or account IDs. Compact when average file size falls below 64 MB or file count per partition exceeds a few thousand. Cluster or Z-order on the one or two columns appearing in selective filters. Keep snapshot retention at least as long as your bad-pipeline detection time, typically 7 days. Choose a warehouse instead when concurrent interactive SQL with strict latency SLAs dominates and multi-engine access is hypothetical; choose lakehouse when ML training, streaming ingestion, or storage cost at petabyte scale is real.
+
+### Sources
+- [Apache Iceberg documentation](https://iceberg.apache.org/docs/latest/)
+- [Apache Parquet documentation](https://parquet.apache.org/docs/)## Cheat sheet
 - Parquet columnar + statistics = column and predicate pruning.
 - Iceberg/Delta/Hudi add ACID, snapshots, time travel over lake files.
 - Compact small files to 128–512 MB; partition by low-cardinality time/region.

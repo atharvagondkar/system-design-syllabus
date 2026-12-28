@@ -77,6 +77,33 @@ Hypothetical: a global SaaS billing platform, users in US/EU/APAC, strong consis
 
 **Q: When is distributed SQL overkill?** A: When one primary plus replicas meets write volume and residency needs — consensus latency and ops complexity buy nothing then.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism: consensus latency and transaction coordination costs
+
+Every replicated write must reach a quorum: with $2f+1$ replicas tolerating $f$ failures, commit latency is at least the RTT to the $f$-th fastest follower plus fsync, so a 3-replica range in one region commits in a few milliseconds while a quorum spanning continents pays the inter-region RTT (often 80–200 ms) on every write — no tuning repeals propagation delay. Multi-range transactions add two-phase commit: prepare on each participant range (each a consensus round), then commit, so latency grows with participant count and the slowest range, and throughput on contended rows is bounded by lock/lease hold time across those rounds. Serializable isolation via timestamps (TrueTime intervals in Spanner, hybrid logical clocks in CockroachDB) orders transactions without a central sequencer; Spanner's commit-wait deliberately waits out clock uncertainty $\epsilon$ (typically a few milliseconds) so commit timestamps respect real-time order. Range splits bound metadata and rebalance load, but each split/rebalance moves data and consensus state, so clusters need headroom rather than running at full disk/CPU.
+
+$$
+t_{\text{commit}}\ge \text{RTT}_{\text{quorum}}+\text{fsync}\;(+\,2\text{PC rounds if multi-range}),\qquad \text{replicas}=2f+1
+$$
+
+### Second worked example (hypothetical): inventory-system sensitivity
+
+Hypothetical: a retailer runs inventory for 5,000 stores, 2 million SKUs, reserving stock at 3,000 transactions/sec, each touching one store-SKU row plus an order row. If tables are keyed by `(store_id, sku)` and orders co-located by store, most transactions are single-range and commit in roughly 3–8 ms within a region. Sensitivity to key design: keying inventory by SKU alone scatters each store's rows across ranges and makes store-level stock checks scatter-gather over thousands of ranges. Sensitivity to contention: a flash-sale SKU with 10,000 units and 5,000 concurrent reservation attempts serialises on one row/range; serializable retries multiply work, so effective throughput for that SKU may fall to hundreds/sec regardless of cluster size — the fix is application-level (queue reservations, shard the counter into buckets, or pre-allocate per-store quotas), not more nodes. Sensitivity to topology: placing replicas 2-in-region plus 1 remote keeps quorum local (fast commits, survives zone loss) but not region loss; 1+1+1 across three regions survives region loss while making every commit pay cross-region RTT. That single placement choice trades roughly $10\times$ write latency for a stronger survival guarantee, and should be made per table, not cluster-wide by default.
+
+### Edge cases and failure analysis
+
+Clock health is a correctness input: hybrid logical clocks tolerate skew by pushing timestamps forward, but severe skew inflates uncertainty, stalls reads waiting for safe timestamps, or forces restarts. Hot ranges from monotonic keys or a viral tenant concentrate CPU on one leaseholder while the cluster looks idle in aggregate — per-range metrics, not cluster averages, reveal it. Long-running transactions hold intents/locks that block or abort others, and analytical scans on the same cluster compete for the same ranges as OLTP writes. Schema changes are online but propagate through ranges over time, so mixed-version behaviour during rollouts must be tested. Finally, backup/restore and point-in-time recovery across thousands of ranges are operationally heavier than single-node dumps; untested restores are a common way distributed SQL still loses data.
+
+### Decision rules and thresholds
+
+Adopt distributed SQL when write throughput, data size, or residency genuinely exceeds one primary — as a rule of thumb, sustained writes beyond what a large single node handles (order $10^4$–$10^5$ simple TPS) or multi-region active-active requirements. Keep hot transactions single-range by co-locating related rows; if most transactions span regions, redesign placement before scaling nodes. Choose replica topology per survival requirement: zone-survival for latency, region-survival only where the business pays 80+ ms commits. Design keys to spread writes (UUID/hash) and monitor per-range QPS for hotspots. Implement bounded retries with backoff for serialization aborts from day one, and export analytics to a warehouse rather than scanning the transactional cluster.
+
+### Sources
+
+- [CockroachDB documentation](https://docs.cockroachlabs.com/docs/stable/)
+- [Cloud Spanner documentation](https://cloud.google.com/spanner/docs)
+
 ## Cheat sheet
 
 - Sharded ranges + consensus replication + 2PC = SQL with horizontal writes.

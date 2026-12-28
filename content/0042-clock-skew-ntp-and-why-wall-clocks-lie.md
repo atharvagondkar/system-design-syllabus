@@ -86,6 +86,25 @@ A timestamp combining physical time with a logical counter: it tracks wall time 
 
 Compare NTP offset metrics across the involved hosts at the incident time, look for timestamp inversions in logs, and check for VM migrations or leap events. Then remove the correctness dependency on wall time.
 
+## Deep dive — derivations, edge cases and decision rules
+
+NTP's offset estimate can be derived from four timestamps. The client sends at $t_1$ by its clock, the server receives at $t_2$ and replies at $t_3$ by its clock, and the client receives at $t_4$. If forward and reverse network delays are $d_f$ and $d_r$, the estimated offset contains an error of $(d_f-d_r)/2$; asymmetry, not raw round-trip time, is the irreducible term. A path that queues 40 ms in one direction and 4 ms in the other therefore biases the estimate by 18 ms even with perfect clocks at both ends. NTP mitigates this with multiple servers, filtering of samples, and disciplining frequency as well as phase, but it cannot distinguish a genuinely fast clock from a persistently asymmetric route. Drift adds a second term: a crystal running 20 parts per million fast gains about 1.7 seconds per day if undisciplined, so the correction loop matters as much as any single measurement.
+
+$$\hat{\theta} = \frac{(t_2-t_1)+(t_3-t_4)}{2}, \qquad \text{error} \approx \frac{d_f-d_r}{2} + \text{drift} \times \text{age}$$
+
+For correctness arguments, replace a point estimate of now with an interval. If a node's clock is known to be within $\epsilon$ of true time, an event stamped $t$ occurred somewhere in $[t-\epsilon, t+\epsilon]$. Two events can be ordered by timestamp only when their intervals do not overlap, which requires a separation greater than $2\epsilon$. This is the logic Spanner's TrueTime makes explicit: commit timestamps are chosen from the interval and the system waits until the interval has passed, converting uncertainty into a small, visible latency cost. Systems without that machinery must either accept ambiguous ordering or obtain order from a sequencer, a consensus log, or causal metadata such as vector clocks and hybrid logical clocks.
+
+**Hypothetical sensitivity analysis.** Imagine a lease service granting 5-second leases, with measured NTP offset usually under 5 ms but a p99.9 offset of 800 ms during virtual-machine migrations. Designing to the median suggests a safety margin of a few milliseconds; designing to the tail says the lease must exceed roughly 1.6 seconds of combined holder and grantor error before pauses are even considered. If the holder can also stop for a 3-second garbage-collection pause, a 5-second lease is unsafe no matter how good NTP looks on a dashboard, because the holder may wake believing it still owns the resource after another node has taken over. Shortening the lease to 1 second for faster failover makes the arithmetic worse, not better: failover speed is being bought with correctness. The robust fix is a fencing token checked by the storage layer, after which the lease duration becomes an availability and failover-latency choice rather than the sole correctness mechanism. Sensitivity to $\epsilon$ is similarly sharp for last-writer-wins: with writes arriving 50 ms apart on different nodes, 10 ms skew rarely inverts them, while 200 ms skew inverts most cross-node pairs.
+
+Edge cases include clocks stepping rather than slewing, which can make a monotonic-looking deadline computed from wall time jump; suspended laptops and paused containers resuming with stale time; leap-second smearing that makes two providers disagree by design around the event; and timestamp-based IDs whose embedded milliseconds go backwards on one node, breaking sort order within that node's own output. Time-zone and calendar errors are a separate family, but they compound skew bugs when expiry is stored as a local timestamp without offset. Certificate validation, JWT expiry, and signed-URL expiry all inherit skew directly, which is why small leeway values exist and why a host minutes out of sync fails in several unrelated-looking ways at once.
+
+Decision rules: use monotonic clocks for durations, timeouts, and rate limiting inside one process; use logical or hybrid clocks, versions, or a single writer for ordering; and use wall time only where an error of the measured p99.9 offset is harmless. Monitor NTP offset and root dispersion per host and page on sustained offset beyond a threshold such as 100–250 ms for latency-sensitive fleets, well before it reaches lease or token-expiry scales. If a design requires cross-machine time agreement tighter than a few milliseconds, state the required $\epsilon$, how it is measured, and what happens when the bound is violated; if nobody can answer, the design does not yet have a time model.
+
+### Sources
+
+- [RFC 5905: Network Time Protocol Version 4](https://www.rfc-editor.org/rfc/rfc5905)
+- [Spanner: Google's Globally-Distributed Database (OSDI 2012)](https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf)
+
 ## Cheat sheet
 
 - Wall clocks disagree by ms–s; NTP bounds but never eliminates skew.

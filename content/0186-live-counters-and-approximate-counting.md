@@ -61,6 +61,24 @@ Rollups for analytics follow a different path from display counters: raw events 
 **Q3: When must counting be exact?** Money, inventory, quotas, votes with legal weight — use transactional counters/event logs and reconcile.
 **Q4: Concurrent viewers vs total views — different mechanisms?** Concurrency needs join/leave or heartbeat windows with expiry; totals are cumulative counters/HLL.
 
+## Deep dive — derivations, edge cases and decision rules
+
+HyperLogLog's error formula hides a design lever: registers $m$ buy accuracy only as $1/\sqrt{m}$, so halving error quadruples memory. With relative standard error $\sigma \approx 1.04/\sqrt{m}$, moving from $m = 2^{12}$ to $m = 2^{14}$ cuts $\sigma$ from about 1.6% to 0.81% while memory grows from roughly 3 KB to 12 KB per counter — cheap for one livestream, decisive when there are ten million counters, where the same choice is 30 GB versus 120 GB. Count-Min Sketch has the dual profile: with width $w$ and depth $d$, overestimate is bounded by $\varepsilon N$ with probability $1-\delta$ where $w \approx e/\varepsilon$ and $d \approx \ln(1/\delta)$, so error scales with total stream volume $N$, meaning rare items are estimated worst exactly when heavy-hitter detection cares about relative accuracy:
+
+$$\sigma_{\text{HLL}} \approx \frac{1.04}{\sqrt{m}}, \qquad \hat{f}(x) \leq f(x) + \varepsilon N \ \text{with prob. } 1-\delta$$
+
+Sharded exact counters obey a different law: splitting into $S$ shards divides per-shard write contention by $S$ but makes each exact read cost $O(S)$ unless a rollup caches the sum, so the optimal $S$ is the smallest value that brings per-shard write rate under the store's comfortable limit. Sampling error is the most treacherous because relative standard deviation $\sqrt{k/n}$ for sampling factor $k$ and true count $n$ explodes for small $n$ — a counter reading 40 from a 1-in-100 sample may represent anything from a handful to a few hundred events.
+
+**Second hypothetical example.** Suppose a podcast platform tracks unique listeners per episode for 2 million episodes, most with under 5,000 listeners. A full 12 KB HyperLogLog per episode costs about 24 GB, absurd for episodes whose entire audience could be stored as an exact set of hashed IDs in less space; a sparse representation that stores exact hashes until cardinality crosses a threshold, then converts to dense registers, keeps the long tail near-exact and small. If only 20,000 episodes exceed 100,000 listeners, dense sketches for those cost about 240 MB. Sensitivity check: if episode count doubles to 4 million while audiences stay small, sparse storage roughly doubles but stays manageable, whereas naive dense allocation doubles to 48 GB; if instead the accuracy target tightens from 0.81% to about 0.4%, registers must quadruple to $m = 2^{16}$, taking each dense sketch to roughly 48 KB and the hot-episode total to about 960 MB — still fine, because the threshold design confines the expensive representation to where it earns its keep.
+
+Edge cases include adversarial and compositional ones. HyperLogLog assumes hash uniformity; if IDs are sequential and the hash is weak, register maxima skew and estimates bias systematically rather than randomly. Merging sketches with different register counts is invalid, so a fleet-wide change of $m$ silently breaks historical merges unless sketches are versioned. Approximate counters that feed ranking create feedback loops: an overestimated count promotes content, generating real views that validate the error. Decrementing sketches is generally impossible — HyperLogLog cannot remove a viewer who leaves — so concurrency must come from windowed structures, not from subtracting joins. Finally, privacy regulation may require deleting a user's contribution, which exact event logs support and sketches structurally cannot.
+
+Decision rules: if the number of counters is huge and most cardinalities are small, then use sparse-to-dense sketches, because fixed-size sketches waste memory exactly where counts are trivial. If error would change money, ranking prizes, or enforcement, then count exactly with sharded counters and reconcile, because bounded error is still error when someone can dispute it. If reads vastly outnumber writes, then maintain a cached rollup, because $O(S)$ summation per read wastes the sharding win. If items can leave as well as arrive, then choose windowed or exact structures, because sketches that only grow cannot represent departure.
+
+### Sources
+- [Redis HyperLogLog documentation](https://redis.io/docs/latest/develop/data-types/probabilistic/hyperloglogs/)
+- [Redis Count-Min Sketch documentation](https://redis.io/docs/latest/develop/data-types/probabilistic/count-min-sketch/)
+
 ## Cheat sheet
 - Match accuracy to purpose: display approximates, billing exacts.
 - HLL: ~12 KB, ~0.81% error for distinct counts; merges for union.

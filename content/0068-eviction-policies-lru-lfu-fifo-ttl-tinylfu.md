@@ -88,6 +88,25 @@ New entries must prove higher estimated frequency than a victim to enter the mai
 
 When the working set fits in cache with headroom, or access is uniform random. Spend effort on sizing and key design first, policy second.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Eviction quality is bounded by workload structure. Under independent reference model assumptions with Zipf popularity exponent $s$, the optimal static cache of size $C$ holding the $C$ most popular of $M$ keys achieves hit ratio approximately $\sum_{k=1}^{C} k^{-s} / \sum_{k=1}^{M} k^{-s}$, which for $s = 1$, $M = 10^7$, and $C = 10^5$ is about $\ln(10^5)/\ln(10^7) \approx 0.71$. LRU approaches this bound when popularity is stable but degrades under scans because recency is a one-bit summary: a single pass over $C$ cold keys evicts the entire resident set. LFU estimates the popularity ranking directly but needs aging, because counts integrate history; halving all counters every $A$ accesses gives an effective memory horizon of order $A$ accesses, trading stability against adaptability. TinyLFU's sketch estimates frequency in a few bits per key with periodic halving, and its admission test, admit candidate only if estimated frequency exceeds the victim's, approximates the optimal static set dynamically while a small recency window captures bursts that frequency has not yet learned. Redis-style sampled eviction has its own maths: sampling $n$ keys and evicting the idlest yields expected victim rank improving with $n$, with diminishing returns beyond $n \approx 10$.
+
+$$
+h_{opt}(C) \approx \frac{\sum_{k=1}^{C} k^{-s}}{\sum_{k=1}^{M} k^{-s}}, \qquad \text{admit candidate iff } \hat{f}(\text{candidate}) > \hat{f}(\text{victim})
+$$
+
+Hypothetical sensitivity example, unlike the catalogue scan above: an image-thumbnail cache holds $C = 2$ million entries from $M = 200$ million images, popularity Zipf with $s = 0.8$. The static-optimal hit ratio is roughly $(C/M)^{1-s} = (0.01)^{0.2} \approx 0.40$, so even perfect eviction misses $60\%$ of requests; doubling cache size raises this only to about $0.46$, while raising $s$ effectively, by pre-generating thumbnails for trending images, helps more. Policy sensitivity at fixed size: a crawler sweep touching $5$ million cold images daily would, under LRU, flush the resident set and drop hit ratio toward $0.10$ for hours; under TinyLFU admission, crawler candidates with frequency $1$ lose against incumbents and hit ratio stays near $0.38$. If instead the workload shifts abruptly, a viral event making yesterday's cold images hot, pure LFU with slow aging resists admitting the new set, whereas a recency window of $1\%$ of capacity admits bursts immediately and lets frequency confirm them.
+
+Edge cases: variable entry sizes break count-based policies; evicting one $5$ MB entry frees room for thousands of small ones, so size-aware admission, comparing frequency per byte, matters when value sizes span orders of magnitude. TTL-heavy workloads interact oddly with volatile eviction policies: if only $5\%$ of keys carry TTLs, a volatile policy can only evict from that small pool and may error or thrash while most memory is untouchable. Ghost entries and admission filters can be gamed by adversarial or buggy clients generating unique keys, turning cache memory into metadata for keys never re-read. Clock skew and lazy expiry mean expired entries still occupy space until sampled, so effective capacity is below nominal during expiry storms.
+
+Decision rules: default to LRU or W-TinyLFU where the library offers it; move to LFU-family admission when one-hit wonders exceed roughly $30\%$ of insertions or scans share the cache. Set maxmemory explicitly with headroom of at least $20\%$ below container limits, and choose allkeys policies unless TTL coverage is near total. Raise Redis eviction samples from $5$ to $10$ when hit ratio is revenue-critical and CPU headroom allows. Simulate candidate policies on a captured access trace before fleet changes, requiring at least a $2$-point hit-ratio gain to justify migration. Alarm on eviction rate and hit ratio by key class; a rising eviction rate with flat traffic signals working-set growth, not a policy problem.
+
+### Sources
+
+- [Redis documentation](https://redis.io/docs/latest/)
+- [Caffeine cache library](https://github.com/ben-manes/caffeine)
+
 ## Cheat sheet
 
 - LRU = recency, LFU = frequency (needs aging), TinyLFU = sketch + admission.

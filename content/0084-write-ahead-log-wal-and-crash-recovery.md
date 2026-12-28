@@ -85,6 +85,27 @@ Hypothetical: a payments database commits 3,000 transactions/sec, each generatin
 
 **Q: How does WAL enable point-in-time recovery and CDC?** A: Archived WAL plus a base backup replays to any chosen timestamp; logical decoding of the same stream yields row-level change events for downstream systems.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Recovery time and commit throughput both reduce to simple rate equations that should be computed, not guessed. If checkpoints occur every $\Delta t$ seconds and WAL is generated at rate $R$ bytes/sec, worst-case replay volume is $R\Delta t$, and replay time is $R\Delta t / v$ where $v$ is replay speed in bytes/sec (bounded by sequential read bandwidth and by CPU applying records). Checkpoint policy is therefore a direct trade: halving $\Delta t$ halves worst-case recovery time but forces dirty-page flushing twice as often, and because a page dirtied repeatedly between checkpoints is written once per checkpoint interval, more frequent checkpoints increase total data-page writes — the classic reason checkpoint spreading (writing pages gradually across the interval) exists.
+
+Group commit throughput follows from batching arithmetic. If one `fsync` costs $s$ seconds and commits arrive at rate $\lambda$, unbatched commit throughput caps at $1/s$. With group commit collecting arrivals during a window $w$, each flush carries about $\lambda w$ transactions, so throughput rises toward $\lambda$ itself as long as $\lambda w \geq 1$; the cost is added latency averaging $w/2$ plus the flush. By Little's law, sustaining $\lambda$ commits/sec at latency $\ell$ requires $\lambda\ell$ transactions concurrently in flight, which is why a single-threaded client can never saturate group commit: with $\ell=2$ ms it caps at 500 commits/sec no matter how fast the disk is.
+
+$$
+T_{\text{replay}} \approx \frac{R\,\Delta t}{v}, \qquad \text{batch size} \approx \lambda w, \qquad \text{concurrency needed} = \lambda \ell
+$$
+
+**Second worked example (hypothetical).** Take a hypothetical inventory service committing 12,000 transactions/sec, each writing $\approx 800$ bytes of WAL (one row update plus index entries). Then $R\approx 9.6$ MB/sec $\approx 830$ GB/day of WAL — archive storage and replica network must be sized for that, not for the much smaller net data growth. With checkpoints every 10 minutes, worst-case replay is $9.6\times 600\approx 5.8$ GB; at a replay speed of 200 MB/sec that is $\approx 29$ seconds plus startup overhead, comfortably inside a 5-minute recovery objective, while checkpoints every 2 minutes would cut replay to $\approx 6$ seconds at the price of flushing hot inventory pages five times as often. On latency: if `fsync` on the volume costs $s=0.4$ ms, unbatched commits cap at 2,500/sec, far below the 12,000/sec offered load; a group-commit window of $w=1$ ms batches $\approx 12$ transactions per flush, needing only $\approx 1{,}000$ flushes/sec and adding $\approx 0.5$ ms average latency. Sensitivity: if transaction size grows to 4 KB of WAL (wide rows, several indexes), $R$ jumps to 48 MB/sec and daily WAL to $\approx 4.1$ TB, at which point archiving bandwidth, not commit latency, becomes the design constraint and WAL compression or fewer indexes enter the conversation.
+
+Edge cases are mostly about the durability chain having weak links the protocol cannot see. A storage stack with a volatile write cache can acknowledge `fsync` and lose the data on power failure, voiding every guarantee above it; cloud volumes differ in flush semantics and must be verified, not assumed. Torn writes — a page half-written when power dies — are why full-page writes after checkpoints exist in Postgres: the first modification of a page after a checkpoint logs the whole page image so replay can repair a torn page. Replication slots and lagging standbys pin WAL segments, converting a slow replica into primary-disk exhaustion. Logical decoding slots pin WAL the same way, so an abandoned CDC consumer is a disk-full incident in slow motion. Finally, WAL replay is single-threaded or lightly parallel in most engines, so $v$ is often CPU-bound applying records, not disk-bound reading them.
+
+Decision rules: size checkpoint interval from the recovery objective using $T_{\text{replay}}\approx R\Delta t/v$ with measured $R$ and $v$, then check the resulting page-flush load is acceptable; if both cannot hold, the answer is faster storage or WAL compression, not hope. Enable group commit (it is default in most engines) and ensure client concurrency satisfies $\lambda\ell$ before blaming the disk for commit throughput. Alert on WAL directory growth rate and on replication-slot retained bytes, with thresholds tied to hours-to-disk-full, not absolute gigabytes. Treat any setting that acknowledges before flush (`synchronous_commit = off` and equivalents) as a product-level data-loss decision requiring explicit sign-off and a quantified loss window. Test restore from base backup plus archived WAL on a schedule; untested PITR is a hypothesis.
+
+### Sources
+
+- [PostgreSQL WAL introduction](https://www.postgresql.org/docs/current/wal-intro.html)
+- [PostgreSQL continuous archiving and PITR](https://www.postgresql.org/docs/current/continuous-archiving.html)
+
 ## Cheat sheet
 
 - Rule: log record durable before data change / before commit ack.

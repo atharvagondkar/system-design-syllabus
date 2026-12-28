@@ -87,6 +87,25 @@ No — hashing assigns one key to one node deterministically. Bounded-load varia
 
 A celebrity partition key serialises consumer throughput. Split the key with salting where ordering allows, or accept per-key ordering only where the product truly needs it.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Popularity skew is usually modelled with a Zipf law: the key of rank $k$ receives share proportional to $k^{-s}$ for exponent $s$ near $1$ in many social and catalogue workloads. The operational consequence is a ceiling argument. If one node sustains $\mu_{node}$ operations per second and the hottest key attracts rate $r_{hot}$, then no cluster size fixes saturation when $r_{hot} > \mu_{node}$, because hashing assigns that key to one node; adding nodes only lowers average utilisation while the hot node stays pinned. Replication with $N$ suffixed copies and uniform random selection gives per-copy rate $r_{hot}/N$ in expectation, but the maximum copy load exceeds the mean: with random routing, the busiest of $N$ copies runs perhaps $10$--$30\%$ above average at large counts, so size $N$ against the maximum, not the mean. For writes, a single counter serialises at roughly $1/L_{update}$ updates per second per row under locking; splitting into $S$ shards raises that ceiling toward $S/L_{update}$ while making reads pay an $S$-way sum, so shard count trades write ceiling against read cost explicitly.
+
+$$
+N \;\ge\; \frac{r_{hot}}{\mu_{safe}}, \qquad \text{write ceiling} \approx \frac{S}{L_{update}}, \qquad \text{read cost} = O(S)
+$$
+
+Hypothetical sensitivity example, different from the celebrity profile above: a flash-sale inventory key for one sneaker drop receives $r_{hot} = 240{,}000$ reads/s and $9{,}000$ reservation attempts/s. A cache node safely sustains $\mu_{safe} = 60{,}000$ reads/s at target latency, so $N \ge 4$ copies is the arithmetic minimum; provisioning $N = 8$ leaves headroom for a $1.5\times$ traffic surprise and for max-copy imbalance. But reads are not the binding constraint: reservations must decrement stock atomically, and a single row with $2$ ms lock hold time caps at about $500$ decrements/s, eighteen times below demand. Splitting stock into $S = 50$ buckets of equal inventory raises the ceiling to roughly $25{,}000$/s, yet introduces false sold-outs when some buckets empty while others hold stock, requiring bucket rebalancing or a fallback scan. Sensitivity: if demand is only $3{,}000$/s, $S = 10$ suffices and read-side summation stays cheap; if the sale is global and buckets are regional, cross-region transfers add latency and oversell risk that no shard count removes.
+
+Edge cases: hot keys move. A key that is cold at design time becomes hot during an incident, a news event, or an attack, so static replica lists decay; detection must be continuous and mitigation automatic enough to act within minutes. Replication creates an update fan-out obligation: every write must reach $N$ copies or copies must expire quickly, otherwise different readers see different values and the inconsistency is user-visible precisely because the key is popular. Local in-process caching multiplies staleness by instance count during rapid change, for example a price correction visible on some instances for the full local TTL. Salting a stream partition key destroys per-key ordering and can break consumers that assumed it. Finally, per-key rate limiting protects neighbours but deliberately degrades the most-wanted content, which may be the worst product outcome during the event that made it hot.
+
+Decision rules: alarm when max shard throughput exceeds $3\times$ the median shard for $5$ minutes, or when any single key exceeds $20\%$ of one node's safe capacity. Provision replicas as $N \ge r_{hot} / (0.5\,\mu_{node})$ so a replica loss or traffic doubling still fits. Keep local-cache TTL for hot mutable objects at $1$ s or less unless staleness is explicitly accepted, and propagate updates to all suffixed copies with the same write or a sub-second expiry. Split write-hot counters when sustained update rate exceeds $30\%$ of the single-row ceiling $1/L_{update}$. Pre-warm replicas and CDN rules for scheduled events at $2\times$ forecast peak, and rehearse the un-scheduled case with an automated hot-key runbook.
+
+### Sources
+
+- [Redis documentation](https://redis.io/docs/latest/)
+- [Amazon DynamoDB developer guide](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html)
+
 ## Cheat sheet
 
 - Skew, not volume: one key saturates its node while fleet idles.

@@ -88,6 +88,23 @@ Load-test hot-key expiry: prime the key, let it expire under load, and measure o
 
 It makes them rarer, not smaller, and increases staleness. Coalescing/SWR fix the mechanism; TTL choice remains a freshness decision.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A stampede is a queueing instability, not merely duplicated work. Let a hot key receive $\lambda$ reads per second and let regeneration take $D$ seconds when the origin is unloaded. During one regeneration, $\lambda D$ further requests arrive; if each starts its own regeneration, origin concurrency jumps to about $\lambda D$ and, by Little's law, the effective service time stretches as those queries contend for CPU, buffer cache and connection slots. That stretch admits still more duplicates, so the fixed point can vanish: regeneration latency grows faster than completions drain it, timeouts discard finished work, and the cache never refills. Probabilistic early refresh (PER) attacks the trigger rather than the queue. Each reader independently decides to recompute before expiry with a hazard that rises as the deadline approaches, scaled by measured regeneration cost $\delta$ and a tuning factor $\beta$. The probability that no reader refreshes in the final window shrinks exponentially in the number of readers, which is why PER suits very hot keys and does little for keys read once a minute.
+
+$$P(\text{no early refresh}) \approx \exp\left(-\int_{t_0}^{T} \lambda \, p(t)\, dt\right), \qquad \text{refresh if } t - \delta\beta\ln(u) \ge T,\ u\sim U(0,1)$$
+
+Hypothetical second example, deliberately different from a celebrity profile: a currency-conversion table is read 900 times/s, regeneration calls a pricing service taking 80 ms, and 25 application instances each coalesce locally. Unprotected, expiry admits roughly $900 \times 0.08 = 72$ concurrent calls — survivable. Sensitivity matters more than that point estimate. If the pricing service degrades to 800 ms during the same expiry, concurrency becomes 720 and its own latency triples under load, pushing toward the unstable regime. With per-instance single-flight, worst-case concurrency is capped at 25 regardless of $D$; with stale-while-revalidate (SWR) plus one global refresher, it is capped at 1 and readers pay no latency at all, at the price of serving rates up to the SWR window old. If $\lambda$ were only 20/s, by contrast, even the degraded case yields 16 duplicates, and elaborate distributed locking would cost more failure modes than it removes.
+
+Edge cases cluster around the protector itself. A distributed lock whose holder dies mid-regeneration blocks refresh until lock expiry, so lock TTL must exceed p99 regeneration time yet stay short enough to recover; fencing tokens prevent a paused holder writing an older value after a successor. Waiters that block unboundedly convert origin overload into thread-pool exhaustion, so waiter timeouts should be a small multiple of normal regeneration time, after which serving stale or failing fast beats queueing. Negative results and errors must not be cached as if they were the value, or one origin blip becomes a TTL-long outage. Clock skew across instances distorts PER and expiry arithmetic. Finally, coalescing keyed only by cache key is wrong when the value depends on tenant, locale or authorisation scope: coalesced waiters must share the exact variant, or one tenant receives another's payload.
+
+Decision rules follow from the product $\lambda D$, estimated per hot key from metrics rather than guessed. If $\lambda D < 5$, plain cache-aside is fine. Between roughly 5 and 50, per-instance single-flight plus short waiter timeouts suffice. Above 50, or when regeneration touches a scarce origin, require SWR or PER so readers never wait on regeneration, and cap global regeneration concurrency with a semaphore per key class. Set $\beta = 1$ as the PER default and raise it only when regeneration is expensive relative to TTL; if $\delta$ exceeds about 5% of TTL, refresh-ahead is usually cheaper than expiry handling. Alert when regeneration concurrency per key exceeds instance count, since that signals coalescing has broken, and load-test expiry at twice peak $\lambda$ with origin latency artificially inflated tenfold.
+
+### Sources
+
+- [RFC 9111: HTTP Caching](https://datatracker.ietf.org/doc/html/rfc9111)
+- [Redis documentation](https://redis.io/docs/latest/)
+
 ## Cheat sheet
 
 - Stampede load ≈ read rate × regeneration time concurrent duplicates.

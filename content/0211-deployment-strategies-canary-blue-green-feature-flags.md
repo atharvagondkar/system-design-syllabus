@@ -69,6 +69,24 @@ Rollback speed deserves the same engineering as rollout speed: one-command or au
 
 **Q4. What gates promotion automatically?** Error rate, latency percentiles, saturation, and business KPIs versus baseline, with bake time at each step.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Canary sizing is a statistics problem before it is a deployment problem. To detect an error-rate regression from baseline $p_0$ to $p_1$ with reasonable confidence, the canary needs enough requests that the standard error $\sqrt{p(1-p)/n}$ is small against $p_1-p_0$. Detecting a doubling from 0.1% to 0.2% errors requires on the order of tens of thousands of canary requests; at 1% of a 2,000 rps service, that is 20 rps and roughly half an hour of bake. Smaller services must choose between longer bakes, larger canary fractions, or accepting that only gross regressions are detectable — there is no fourth option. Exposure cost scales as fraction times duration times severity, while detection power scales with total canary requests, so for a fixed request budget, a larger fraction for a shorter time detects equally fast but exposes more users per minute if the bug is severe; a smaller fraction for longer exposes fewer users but delays the release and risks time-of-day confounding. Feature flags change the geometry: kill-switch latency is config propagation time, seconds rather than redeploy minutes, but each flag doubles the behaviour space, and $k$ interacting flags imply up to $2^k$ combinations, almost none of which are tested.
+
+$$n \gtrsim \frac{z^2\,p(1-p)}{(p_1-p_0)^2}, \qquad Exposure \approx f \times T_{bake} \times severity$$
+
+Blue-green removes partial-exposure statistics by switching all traffic at once, which is why its safety depends entirely on pre-switch verification and instant switch-back, and why database compatibility, not compute, is its binding constraint.
+
+**Second example (hypothetical).** A search service at 10,000 rps canaries at 2%, giving 200 rps; baseline error rate is 0.05%, so expecting about 36 errors in a 30-minute bake, enough to spot a doubling with moderate confidence. Automated analysis halts at a statistically significant regression, and rollback completes in 3 minutes. Sensitivity: if traffic halves overnight to 5,000 rps, the same 2% canary needs twice the bake for equal power, so fixed-duration gates silently weaken at night — gate on request count, not minutes. If the canary fraction doubles to 4%, detection time halves but twice as many users see a severe bug before the halt; for a change touching payments, that trade is usually wrong, while for a cosmetic ranking tweak it is fine.
+
+Edge cases beyond unrepresentative cohorts and flag debt: canary instances with cold caches showing latency regressions that are artefacts, causing false rollbacks until teams learn to ignore the gate; bugs triggered only by data shapes or tenant configurations absent from the canary slice; migrations where new code writes a format old code misreads, so rollback itself corrupts; flag evaluation defaults that differ between services, splitting behaviour during a config outage; and long-lived mobile clients that keep calling the old API for months, making server-side rollback only half the story. Canaries also miss slow-burn defects — memory leaks, gradual queue growth — whose signal needs hours, longer than any reasonable bake.
+
+Decision rules: if baseline error rate is low and traffic is modest, then size the canary by required request count because percentage alone guarantees nothing statistically. If a change is behaviour-only and reversible in seconds, then put it behind a flag with a tested kill switch because flag rollback beats redeploy rollback. If schema change is involved, then use expand-contract migrations and verify old code against new schema before rollout, because rollback safety is decided there. If the canary cohort cannot represent production data shapes, then canary by cell or tenant segment rather than random requests, because representativeness beats randomness. If flags accumulate beyond a handful per service, then schedule flag removal as part of the release, because untested combinations grow exponentially.
+
+### Sources
+- [Google SRE Workbook — Canarying Releases](https://sre.google/workbook/canarying-releases/)
+- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+
 ## Cheat sheet
 
 - Canary steps 1→5→25→100% with metric gates and auto-rollback.

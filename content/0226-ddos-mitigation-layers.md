@@ -68,6 +68,24 @@ Attack economics should inform where money goes: always-on edge protection for p
 
 **Q4. Why cap autoscaling during attacks?** Unbounded scaling lets attackers spend your money; caps plus degradation tiers bound cost while protecting core journeys.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Amplification and absorption arithmetic.** Volumetric attacks are leverage: a small spoofed request triggers a large response to the victim. Amplification factor $A = \frac{\text{response bytes}}{\text{request bytes}}$ for DNS/NTP/memcached-style reflectors ranges from tens to tens of thousands, so attacker bandwidth needed is $\frac{\text{target flood}}{A}$; a 400 Gbps flood at $A = 50$ needs only 8 Gbps of attacker traffic. Defence capacity must therefore be compared against the amplified number, which only anycast edges possess. Application-layer defence obeys cache arithmetic: if origin capacity is $C$ requests/second, attack plus legitimate load is $L$, and cache hit ratio is $h$, origin sees $(1-h)L$, so survival requires:
+
+$$(1-h) \cdot L \le C \qquad \Longleftrightarrow \qquad h \ge 1 - \frac{C}{L}$$
+
+If $L = 500{,}000$ rps and $C = 20{,}000$ rps, the required hit ratio is 96% — achievable for static assets, fantasy for personalised search, which is why expensive uncacheable endpoints need authentication, rate limits, or challenge gates to shrink $L$ itself. Protocol attacks exhaust state instead: a SYN backlog of size $B$ with half-open timeout $t$ absorbs at most $B/t$ SYNs/second before legitimate connections are dropped; SYN cookies remove the state term entirely, converting the bound into CPU per packet, a far larger number. Each layer's equation identifies its own scarce resource — bits, state, or compute — and a defence that protects the wrong resource loses while its dashboards look green.
+
+**Second example (hypothetical).** A hypothetical ticketing platform expects a legitimate on-sale surge of 120,000 rps and simultaneously faces a 90 Gbps UDP flood plus 60,000 rps of bot requests to seat-map endpoints. Its origin handles 25,000 rps; CDN caching of event pages at 92% hit ratio reduces legitimate origin load to about 9,600 rps. Bot traffic targets uncacheable seat maps with randomised query strings, so WAF fingerprint challenges must discard at least $1 - \frac{25{,}000 - 9{,}600}{60{,}000} \approx 74\%$ of it to keep origin within capacity. Sensitivity check: if cache hit ratio halves in effectiveness terms — say hit ratio falls to 84% — legitimate origin load doubles to about 19,200 rps, leaving room for under 6,000 bot rps and requiring 90% bot discard; small hit-ratio losses consume the entire safety margin. Doubling origin capacity to 50,000 rps, conversely, relaxes the required bot-discard rate to about 33%, showing capacity and filtering substitute for each other at a computable exchange rate.
+
+**Edge cases beyond the usual list.** DNS water-torture attacks flood authoritative servers with random subdomain queries that bypass caches by construction. TLS handshake floods burn asymmetric-crypto CPU before any HTTP-layer defence sees a request, requiring handshake rate limits at the edge. HTTP/2 rapid-reset style attacks exploit stream-cancellation churn to exhaust server work per connection. Cache-busting via random query strings or headers defeats CDN shielding unless cache keys normalise them away. Scrubbing-centre diversion via BGP can add latency or break allowlisted partner traffic if prefixes are announced carelessly. Emergency WAF rules left in place after an attack become silent revenue loss, and attack traffic that mimics a genuine flash crowd forces the hardest call: distinguishing fans from bots when both arrive at once.
+
+**Decision rules.** If attack volume can exceed your link capacity, then buy anycast edge absorption in advance, because no origin configuration survives a saturated link. If an endpoint is expensive and uncacheable, then gate it with authentication, quotas, or challenges, because the cache equation cannot save it. If the origin address is discoverable, then fix shielding before tuning WAF rules, because bypass makes every other layer optional for the attacker. If autoscaling is part of the defence, then cap spend and predefine degradation tiers, because unbounded scaling converts denial of service into denial of wallet.
+
+### Sources
+- [AWS Shield and WAF developer guide](https://docs.aws.amazon.com/waf/latest/developerguide/shield-chapter.html)
+- [Cloudflare: what is a DDoS attack](https://www.cloudflare.com/learning/ddos/what-is-a-ddos-attack/)
+
 ## Cheat sheet
 
 - Layers: anycast/scrubbing → CDN cache → WAF/rate-limit → shielded origin.

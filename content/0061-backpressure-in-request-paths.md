@@ -88,6 +88,25 @@ The log is a durable, huge buffer, so producers rarely block; backpressure becom
 
 Thread pools with unbounded queues, fire-and-forget async calls, and retries that re-inject load. Audit every queue in the path for bounds and overflow policy.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Model one stage as a fluid queue. Let $\lambda(t)$ be offered rate, $\mu$ the sustainable service rate, and $Q(t)$ queued items. Whenever the queue is non-empty, $\frac{dQ}{dt} = \lambda(t) - \mu$; when it is empty, departures cannot exceed arrivals. Stability over any long window therefore requires average $\lambda < \mu$, not merely a large buffer: a buffer only buys time $T_{fill} = B / (\lambda - \mu)$ before a sustained excess $\lambda - \mu$ fills capacity $B$. Credit-based flow control turns this into an invariant. If a consumer grants $C$ credits and replenishes one credit per completed item, in-flight work satisfies $N(t) \le C$ at all times, so by Little's law the queueing delay attributable to that stage is bounded by roughly $C / \mu$. This is why HTTP/2 window size and reactive-streams `request(n)` are latency controls, not just memory controls: doubling credits doubles worst-case buffering delay at fixed throughput. Conversely, a credit pool smaller than the bandwidth-delay product, $C < \mu \cdot RTT_{feedback}$, starves the consumer, because credits return too slowly to keep it busy. The usable credit range is therefore bracketed on both sides.
+
+$$
+T_{fill} = \frac{B}{\lambda - \mu}, \qquad \mu \cdot RTT_{feedback} \;\lesssim\; C \;\lesssim\; \mu \cdot D_{max}
+$$
+
+Hypothetical sensitivity example, distinct from the ingestion case above: a video-transcoding gateway accepts jobs at $900$ jobs/min while workers finish $600$/min during a codec regression. With $B = 3{,}000$ queued jobs, $T_{fill} = 3000 / 300 = 10$ minutes of grace, and the last admitted job waits about $3000/600 = 5$ minutes before starting. If the product promises start within $2$ minutes, then $C \le 600 \times 2 = 1{,}200$ credits is the honest cap, and $1{,}800$ of those buffer slots should never have existed. Now vary the regression: at $\mu = 300$/min, the same $1{,}200$ credits imply a $4$-minute wait, so a static credit pool silently breaks the promise when service rate halves. A delay-based controller that sheds when measured queueing delay exceeds $2$ minutes adapts, whereas a count-based limit does not. If instead $\lambda$ spikes to $1{,}800$/min for only $90$ seconds with $\mu$ healthy at $600$/min, excess volume is $(1800-600) \times 1.5 = 1{,}800$ jobs; absorbing that burst inside the $2$-minute promise is impossible, so some jobs must be rejected or deferred to a durable backlog with a different, explicitly longer promise.
+
+Edge cases concentrate where the signal is distorted. Head-of-line blocking: one slow stream consuming shared connection credits stalls unrelated streams unless credits are per-stream and per-tenant. Retry amplification: producers that respond to rejection with immediate retries raise $\lambda$ precisely when $\mu$ fell, so rejection without jittered backoff can convert backpressure into a self-sustaining overload. Priority inversion: a bounded queue filled with low-value batch jobs blocks interactive jobs behind them; separate queues or weighted admission per class are required, not one FIFO. Feedback delay: if the control loop's measurement lag approaches $T_{fill}$, controllers oscillate between over-admission and starvation. Finally, spill-to-log is not free backpressure removal; it moves $Q(t)$ to retention, and if consumer lag grows past retention, data loss replaces rejection.
+
+Decision rules: size every buffer from a delay budget, $B \le \mu_{p10} \cdot D_{max}$, using a degraded service rate rather than peak; alarm when queueing delay, not depth, exceeds $50\%$ of $D_{max}$ for $5$ minutes. Set credits at least $\mu \cdot RTT_{feedback}$ plus $20\%$ headroom, and no more than the delay cap. Reject fast, within $10$ ms, with `Retry-After` plus jitter guidance, once predicted wait exceeds the promise; never accept work you already know will miss its deadline. Reserve at least $10\%$ of admission capacity for interactive traffic separate from batch. Treat sustained $\lambda > 0.85\mu$ for $15$ minutes as a scaling or shedding trigger, because queueing delay grows hyperbolically as utilisation approaches $1$.
+
+### Sources
+
+- [RFC 9113: HTTP/2](https://datatracker.ietf.org/doc/html/rfc9113)
+- [Reactive Streams specification](https://www.reactive-streams.org/)
+
 ## Cheat sheet
 
 - Finite buffers everywhere; full buffer must trigger an explicit policy.

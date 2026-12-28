@@ -74,7 +74,32 @@ Hypothetical: a 5-node Raft group for configuration data, heartbeat 50 ms, elect
 
 Operationally, Raft groups need disk-fsync discipline (a vote or log entry acknowledged before fsync can be lost and break safety), snapshot transfer for lagging followers, and membership-change care during node replacement. Monitoring should cover leader changes per hour, commit latency, follower lag in entries, and snapshot size. Frequent elections are a symptom — of overloaded leaders, tight timeouts, or network trouble — and treating them as normal hides the underlying fault until a partition makes it decisive.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+### Why the election restriction proves leader completeness
+
+Raft's safety argument is a chain of three implications. First, one leader per term: winning requires a majority of votes, each server votes once per term, and any two majorities of an $n$-server cluster intersect in at least $2\lceil (n+1)/2 \rceil - n$ servers, which is 1 for odd $n$; that intersecting server cannot have voted for two candidates, so at most one candidate wins. Second, the election restriction — a voter rejects a candidate whose log is less up-to-date, comparing last entry term first, then length — ensures the winner's log is at least as current as a majority of servers. Third, a committed entry sits on a majority, so the voter's majority and the entry's majority intersect at some server holding the entry; since the winner's log is at least as up-to-date as that server's, and logs only diverge by suffix truncation from a common prefix, the winner must contain the committed entry. That is leader completeness, and it is why committed entries survive every subsequent election. The commit rule's current-term restriction closes the remaining hole: an entry from an older term stored on a majority might still be overwritten, because a future leader could have a longer log from a higher term without it; only when a current-term entry above it commits does the prefix become safe.
+
+$$
+\text{majority} = \left\lfloor \frac{n}{2} \right\rfloor + 1, \qquad \text{failures tolerated} = \left\lfloor \frac{n-1}{2} \right\rfloor, \qquad n=3 \Rightarrow 1,\;\; n=5 \Rightarrow 2,\;\; n=7 \Rightarrow 3
+$$
+
+### Second worked example (hypothetical): sizing a seven-node group across zones
+
+Hypothetical: a metadata service considers 3, 5, or 7 nodes spread over three availability zones with 1 ms intra-zone and 4 ms inter-zone round trips, heartbeat 50 ms, election timeout 300–600 ms. Availability against independent node failures at 99.9% per node: a 3-node group needs 2 up, succeeding about 99.9997% of the time; 5 nodes need 3 up, about 99.99999%; 7 nodes need 4 up, marginally better still. The costs move the other way. Commit latency is set by the majority-th fastest acknowledgement: with 7 nodes the leader waits for 3 follower acks, still fast, but every write now fans out to 6 followers, doubling replication traffic versus 5 nodes, and election requires 4 votes, so a zone loss removing 3 of 7 nodes leaves exactly 4 — quorum survives with zero margin, and one additional slow node stalls commits. Sensitivity to correlated failure dominates: if a whole zone fails with probability 0.1% in a month, a 3-node group with one node per zone keeps quorum through any single zone loss, while a 7-node group placed 3-2-2 also survives but with less headroom for a second fault during repair.
+
+### Edge cases and failure analysis
+
+Disk behaviour is the silent safety dependency: a server that acknowledges a vote or log entry before fsync, then crashes and restarts, can vote again in the same term or lose an entry counted toward commit, voiding the intersection argument. Pre-vote is the standard guard against a partitioned node inflating its term and disrupting a healthy leader on return; without it, a node isolated for an hour rejoins with a huge term and forces an unnecessary election. Snapshot transfer is another edge: a follower too far behind receives a snapshot, and applying it must not resurrect state the leader has since overwritten. Membership change during leader failure is the most delicate operation, since two overlapping configurations must each retain a majority intersection.
+
+### Decision rules
+
+Use 3 nodes for most control-plane data and 5 when two simultaneous failures or rolling maintenance without quorum risk is required; avoid even sizes and treat 7 as exceptional. Set election timeout at least 10 times the heartbeat interval and at least 5 times the p99 heartbeat round trip including fsync and GC pauses — for example 50 ms heartbeats with 500–1000 ms timeouts on loaded JVM nodes, tighter only on measured-quiet systems. Enable pre-vote wherever partitions or long pauses are plausible. Require fsync-before-acknowledge for votes and log appends, and alert if leader changes exceed roughly one per hour in steady state, since flapping signals overload or network trouble rather than normal operation. Serve linearizable reads through ReadIndex by default; accept lease reads only with monitored clock skew bounded well inside the lease margin.
+
+### Sources
+
+- [Raft paper and resources](https://raft.github.io/)
+- [etcd documentation (production Raft implementation)](https://etcd.io/docs/)## Cheat sheet
 
 - Terms, one leader per term, majority quorums intersect.
 - Election restriction + commit rule ⇒ leader completeness, no committed loss.

@@ -87,6 +87,41 @@ Per-tenant or per-tier concurrency caps stop one tenant's burst from consuming s
 
 When workloads are homogeneous and failure domains identical, statistical multiplexing wins. Bulkhead around genuine failure/criticality boundaries, not uniformly.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism and capacity derivation
+
+Pool sizing starts from offered load. For a dependency receiving arrival rate $\lambda$ with mean service time $S$, the mean concurrency (offered load in erlangs) is $a = \lambda S$ by Little's law. A pool of exactly $a$ slots is not enough, because arrivals and service times vary: queueing theory's square-root staffing rule says capacity $c \approx a + \beta\sqrt{a}$ achieves a service level set by $\beta$, capturing that larger pools need proportionally less headroom — statistical multiplexing. Bulkheads deliberately sacrifice some of that efficiency: splitting one pool of size $c$ into compartments each needs its own $\beta\sqrt{a_i}$ headroom, and since $\sum \sqrt{a_i} > \sqrt{\sum a_i}$, total provisioned capacity rises. That excess is the explicit price of isolation, and it grows as compartments multiply and shrink, which is why bulkheading every call site is wasteful while bulkheading a few failure domains is cheap.
+
+Queues in front of pools convert excess demand into waiting. If the pool is saturated, a queued request waits roughly (queue position / pool size) $\times S$; any request whose expected wait plus service exceeds its deadline is doomed work that should be rejected immediately. Hence queue bounds should be derived from deadlines: maximum queue length about $c \times (\text{deadline} - S)/S$, and often zero — a semaphore-style bulkhead that rejects when full — is correct for latency-sensitive paths. Connection pools add a fleet-wide constraint: total connections to a downstream are instances $\times$ per-instance pool size, and must stay below the downstream's connection limit with room for admin and failover traffic:
+
+$$
+N_{\text{instances}} \times c_{\text{pool}} \leq C_{\text{downstream max}}.
+$$
+
+This inequality is routinely violated during autoscaling, when instance count doubles and each new instance opens a full pool against a database that never agreed to it.
+
+### Second worked example (hypothetical sensitivity analysis)
+
+Hypothetical: a service calls a search dependency at $\lambda = 600$/s with mean latency $S = 80$ ms, so offered load $a = 48$ concurrent calls. Square-root staffing with $\beta = 2$ suggests a pool near $48 + 2\sqrt{48} \approx 62$. If latency degrades to 800 ms, offered load becomes 480 — the pool of 62 saturates, and with a queue of 200, the last queued request waits about $(200/62) \times 0.8 \approx 2.6$ s, beyond a typical 1 s deadline: most queued work is wasted, and a queue of 20 with fast rejection would serve users better. Sensitivity on the connection side: 40 instances each pooling 25 connections present 1,000 connections to a database capped at 800; autoscaling to 80 instances during the incident presents 2,000, and connection refusal becomes a second outage layered on the first. Capping per-instance pools at 8 keeps 80 instances at 640 connections, and because mean concurrency per instance is only $48/40 \approx 1.2$ in normal times, the smaller pool costs nothing until degradation — exactly when the cap is doing its job. The general lesson: size pools from downstream limits and degraded latency, not from healthy averages.
+
+### Edge cases and failure analysis
+
+Thread bulkheads do not isolate CPU: a dependency whose responses trigger expensive parsing or decompression can starve the whole process while respecting its thread cap, so CPU-bound work needs process or cgroup isolation, not just pools. In asynchronous/non-blocking stacks there are no per-call threads to partition; the equivalent bulkhead is a concurrency semaphore plus bounded queue, and teams that skip it because "we're async" discover that in-flight request count is unbounded. Per-tenant bulkheads face cardinality limits — a pool per tenant does not scale to 100,000 tenants, so tenant isolation usually means concurrency caps with a shared pool and fairness accounting. Bulkheads also interact with load balancing: a saturated pool rejecting fast can shift load to other instances and saturate them in cascade if rejection is not signalled upstream as backpressure. Finally, pool metrics must distinguish waiting-for-pool time from downstream latency, or every saturation event is misdiagnosed as a slow dependency.
+
+### Decision rules and thresholds
+
+- Size pools by $a + \beta\sqrt{a}$ from measured $\lambda$ and $S$, then cap by criticality so non-critical compartments cannot grow into core capacity.
+- Bound queues by deadline arithmetic; prefer reject-fast with fallback over queues whose tail wait exceeds the deadline.
+- Enforce $N_{\text{instances}} \times c_{\text{pool}} \leq C_{\text{downstream}}$ at maximum autoscaled instance count, not current count.
+- Bulkhead around failure domains that matter — critical versus non-critical, per dependency, per tenant class — not every call site.
+- Alert on pool saturation and queue wait as leading indicators, separately from downstream latency.
+
+### Sources
+
+- [Resilience4j: Bulkhead](https://resilience4j.readme.io/docs/bulkhead)
+- [Netflix Hystrix: How It Works](https://github.com/Netflix/Hystrix/wiki/How-it-Works)
+
 ## Cheat sheet
 
 - Bulkheads bound blast radius per dependency/tenant/resource class.

@@ -86,6 +86,23 @@ Admission control toward DB, degraded/static responses, circuit breakers, gradua
 
 Miss rate by key cardinality, empty-result rate, hot-key miss concurrency, and correlation with cache node events or expiry alignment.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The three failures differ in which term of the miss equation explodes. Origin load is $L = \lambda(1-h)$ for request rate $\lambda$ and hit ratio $h$, but penetration adds a term that no hit ratio on real keys can reduce: requests for keys that cannot exist contribute $\lambda_{bogus}$ directly to the origin, so effective load is $\lambda_{real}(1-h) + \lambda_{bogus}(1-b)$, where $b$ is the fraction rejected by a Bloom guard or negative cache. Breakdown is a transient in $h$ for one key: $h$ falls to zero for that key for one regeneration interval, and duplicated regeneration multiplies the cost. Avalanche is a correlated fall in $h$ across the keyspace, either because expiry times were synchronised at write time or because the cache tier itself failed, in which case $h \to 0$ everywhere and origin load multiplies by $1/(1-h_{steady})$. Jitter works because it convolves a delta-function expiry distribution with a uniform spread, flattening peak miss rate roughly in proportion to the jitter width.
+
+$$L_{origin} = \lambda_{real}(1-h) + \lambda_{bogus}(1-b), \qquad \text{avalanche multiplier} = \frac{1}{1-h_{steady}}$$
+
+Hypothetical second example: a ticketing API serves 60,000 reads/s at $h = 0.97$, so the database sees 1,800 queries/s and is provisioned for 6,000. Sensitivity analysis separates the threats. Penetration: an enumerator adding 8,000 bogus seat-map requests/s overwhelms the database even though real-key caching is healthy; a Bloom guard rejecting 99% cuts that to 80/s. Breakdown: one final-match key at 12,000 reads/s expiring with 100 ms regeneration creates about 1,200 duplicate queries in a burst — painful but brief if coalesced. Avalanche: losing the cache tier sends all 60,000 reads/s to a 6,000-query/s database, a 33-fold jump over steady miss load, which no database tuning survives; only admission control shedding to a degraded seat map, plus gradual rewarming, keeps the service up. The same dashboard symptom — database CPU at 100% — thus demands three different first actions, and applying the wrong one wastes the incident.
+
+Edge cases blur the taxonomy. A deploy that flushes local caches while also warming shared keys with identical TTLs manufactures an avalanche one TTL later, long after the deploy is forgotten. Negative caching a key that is then created converts penetration defence into a correctness bug unless creation invalidates the sentinel. Bloom guards built from a stale snapshot reject newly created entities, which looks like penetration in reverse. Partial cache-tier failure is subtler than total loss: consistent hashing remaps only the dead node's keys, so miss rate rises by roughly that node's share, but if the surviving nodes then saturate and evict, the failure cascades node by node. Retry storms amplify all three: clients retrying timed-out bogus or hot-key requests multiply $\lambda$ precisely when $h$ is lowest, so retry budgets and jittered backoff are part of cache defence, not an afterthought.
+
+Decision rules: instrument miss rate split by empty-result rate, distinct-key cardinality and top-key concentration before choosing a fix; empty results above about 20% of misses indicate penetration, one key above 10% of misses indicates breakdown, and a fleet-wide step change indicates avalanche. Size origin protection for the multiplier, not the steady state: if $1/(1-h)$ exceeds the database's headroom factor, admission control and a degraded response are mandatory, not optional. Jitter TTLs by at least $\pm 10\%$, and $\pm 25\%$ or more for bulk-warmed sets. Cap negative-cache TTL at 60–300 s with invalidation on create. Rehearse total cache loss quarterly; if the database cannot survive 60 s at $h = 0$ with shedding enabled, the design, not the incident response, is what needs fixing.
+
+### Sources
+
+- [Redis documentation](https://redis.io/docs/latest/)
+- [RFC 9111: HTTP Caching](https://datatracker.ietf.org/doc/html/rfc9111)
+
 ## Cheat sheet
 
 - Penetration: non-existent keys → negative cache + Bloom filter + validation.

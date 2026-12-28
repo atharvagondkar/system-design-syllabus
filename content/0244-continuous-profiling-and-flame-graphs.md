@@ -60,6 +60,24 @@ Hypothetical: a search service runs 800 cores at peak; finance asks for 20% cost
 
 **Q: What besides CPU?** A: Allocation/heap profiling for memory churn and leaks, lock contention, and off-CPU/wall-clock for blocking — chosen by whether the symptom is cost, OOM, or latency.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Sampling statistics: how many samples buy how much certainty.** A sampling profiler estimates a function's CPU share $p$ by the fraction of samples $\hat{p}$ whose stacks include it. Samples are (approximately) Bernoulli draws, so the standard error is $\sqrt{p(1-p)/n}$ for $n$ samples, and detecting a change of size $\delta$ in share with confidence multiplier $z$ requires roughly
+
+$$n \approx \frac{z^2 \, p(1-p)}{\delta^2}$$
+
+samples in each of the before and after profiles. Two consequences follow. First, rare functions are expensive to measure precisely: halving $\delta$ quadruples $n$. Second, fleet aggregation is the profiler's superpower — $n$ grows with instances and time, so a modest per-instance frequency yields tight estimates, provided the fleet is homogeneous enough that averaging is meaningful. The catch is that samples from one process are autocorrelated (a long-running hot loop yields consecutive similar stacks), so effective $n$ is smaller than raw $n$; treat the formula as a lower bound and prefer longer windows over higher frequency when chasing small deltas. Overhead also has a mechanism worth naming: each sample costs stack unwinding, which grows with stack depth and frame-pointer availability, so deep interpreted stacks cost more per sample than shallow native ones at the same frequency.
+
+**Second example (hypothetical).** A recommendation service runs 40 instances sampled at 20 Hz. Over a 10-minute window that is $40 \times 20 \times 600 = 480{,}000$ samples. A ranking function at $p = 2.5\%$ share has standard error $\sqrt{0.025 \times 0.975 / 480{,}000} \approx 0.023$ percentage points, so a regression to 2.9% after a deploy is about 17 standard errors — unmistakable in a diff profile. Sensitivity: shrink the fleet to 4 instances (a small internal service) and the same window gives 48,000 samples; the standard error grows by $\sqrt{10}$ to about 0.07 points, and a 2.5%-to-2.65% drift becomes marginal. Doubling sampling frequency to 40 Hz on the small fleet recovers only a factor $\sqrt{2}$ in precision while roughly doubling unwinding overhead — extending the window to an hour is usually the cheaper precision. Conversely, on the 40-instance fleet, halving frequency to 10 Hz still resolves the regression easily, so overhead can be traded away.
+
+**Edge cases beyond the usual list.** Timer aliasing: if sampling frequency harmonises with a periodic workload (a 100 Hz profiler watching a 100 Hz batch tick), samples systematically hit the same phase and shares distort; jittered sampling exists for this reason. Safepoint bias in some JVM profilers over-attributes time to code near safepoints. Short-lived processes — cron jobs, serverless invocations, CLI tools — may exit before accumulating samples and vanish from fleet profiles while still costing money. CPU throttling under container limits makes wall-clock and CPU profiles diverge in confusing ways: the process is runnable but not running. Symbol files mismatched to the deployed binary produce plausible-looking but wrong function names, worse than honest hex addresses. Kernel time attributed to whichever user stack was interrupted can mislead optimisation toward innocent callers.
+
+**Decision rules.** If the goal is fleet cost reduction, then profile CPU continuously everywhere at modest frequency, because aggregation supplies precision and the widest plateau is the target. If the symptom is latency with low CPU, then switch to wall-clock or off-CPU profiling, because CPU samples structurally cannot see blocking. If a diff between versions is within a few standard errors, then extend the window before concluding, because acting on noise wastes the optimisation budget. If a service is small or short-lived, then raise frequency or use instrumentation-based timing for that service specifically, because fleet aggregation cannot rescue it.
+
+### Sources
+- [Grafana Pyroscope: What is continuous profiling?](https://grafana.com/docs/pyroscope/next/introduction/continuous-profiling/)
+- [Brendan Gregg: Flame Graphs](https://www.brendangregg.com/flamegraphs.html)
+
 ## Cheat sheet
 - Sampling stacks at 10–100 Hz; width in flame graph = share of samples ≈ share of CPU.
 - eBPF agents for fleet-wide always-on; pprof/async-profiler for language depth.

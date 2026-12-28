@@ -87,6 +87,41 @@ They limit tokens (input+output) and requests separately, because cost scales wi
 
 Edge/gateway for per-client quotas, plus service-level concurrency limits for self-protection. Defence in depth, because each layer sees different identity and cost information.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism and capacity derivation
+
+Each algorithm is best understood as a bound on admissions over any interval. A token bucket with refill rate $r$ and capacity $b$ guarantees that admissions in any window of length $\tau$ satisfy
+
+$$
+A(\tau) \leq b + r\tau,
+$$
+
+because at most the stored $b$ tokens plus those refilled during the window can be spent. This single inequality is the contract a backend can capacity-plan against: worst-case instantaneous burst is $b$, worst-case sustained rate is $r$, and any intermediate window is bounded by the line between them. A fixed window of limit $L$ per period $T$ only bounds admissions by $2L$ over windows straddling a boundary and by $L$ elsewhere — a weaker, phase-dependent guarantee. The sliding-window counter estimates admissions in the trailing window as $\hat{A} = C_{\text{prev}}(1-f) + C_{\text{curr}}$, where $f$ is the fraction of the current window elapsed; its error versus the true sliding count is bounded by the previous window's non-uniformity, at most $C_{\text{prev}} \times \max(f, 1-f)$ in pathological arrival patterns, which is why it is near-exact for smooth traffic and merely good for adversarial bursts. GCRA expresses the same token-bucket bound with one timestamp: the theoretical arrival time advances by $1/r$ per admission, and a request is conforming if it arrives no earlier than $\text{TAT} - b/r$; the state is a single number, which matters when key count reaches tens of millions.
+
+Cost-weighted limiting generalises the bound: if request $i$ spends $c_i$ tokens, then $\sum c_i \leq b + r\tau$ over any window, so the limiter bounds *work*, not count, provided $c_i$ honestly estimates downstream cost.
+
+### Second worked example (hypothetical sensitivity analysis)
+
+Hypothetical: an LLM-style API limits a tenant to $r = 20{,}000$ tokens/s of model work with burst $b = 100{,}000$. A short request costing 500 tokens can burst 200 at once; a long request costing 40,000 can burst only two, and sustained throughput is one such request every two seconds. Sensitivity to $b$: doubling $b$ to 200,000 doubles worst-case instantaneous work the backend must absorb from this tenant — if 500 tenants burst simultaneously after a deploy, aggregate burst work doubles from 50M to 100M tokens, which the serving fleet must either absorb or shed. Sensitivity to cost estimation: if output length is unknown at admission and estimated at 1,000 tokens but actually averages 3,000, the effective sustained rate is 60,000 tokens/s of real work against a 20,000 budget — the limiter is exact and the accounting is wrong. The fix is reserve-then-reconcile: spend an estimate at admission, then debit or refund the difference on completion, accepting that a tenant can briefly overdraw by the estimation error of in-flight requests. `Retry-After` also derives from the bucket: a rejected request with cost $c$ and current tokens $x$ should wait $(c-x)/r$ seconds, and sending that value (plus jitter guidance) measurably reduces retry collisions versus a fixed hint.
+
+### Edge cases and failure analysis
+
+A request whose cost exceeds bucket capacity can never be admitted — $c > b$ means waiting forever — so implementations must either cap cost, allow the bucket to go negative for oversized requests (borrowing against future refill), or reject with a distinct error; silently queueing it is the worst option. Clock behaviour matters: refill computed from wall-clock timestamps jumps when NTP steps the clock, so use monotonic time within a process and tolerate skew in shared state. Race conditions in naive read-modify-write limiters admit more than the bound under concurrency; the check-and-spend must be atomic (a Lua script, a CAS loop, or a single-threaded shard). Finally, limiters that count only successes let an attacker burn backend work with failing requests for free; count admissions, not successes, for protection limits.
+
+### Decision rules and thresholds
+
+- Default to token bucket (or GCRA at very high key cardinality); choose fixed windows only where a $2\times$ boundary burst is provably harmless.
+- Set $r$ from the product quota and $b$ from backend burst absorption divided by the number of tenants that can burst together.
+- Weight by cost whenever request costs vary by more than about $5\times$; reconcile estimates after completion.
+- Return 429 with `Retry-After` computed from the deficit, $(c-x)/r$, not a constant.
+- Expire idle keys and cap key cardinality; a limiter whose state grows unboundedly is a denial-of-service vector against itself.
+
+### Sources
+
+- [RFC 6585: Additional HTTP Status Codes (429 Too Many Requests)](https://www.rfc-editor.org/rfc/rfc6585.html)
+- [IETF HTTPAPI: RateLimit Header Fields for HTTP (Internet-Draft)](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/)
+
 ## Cheat sheet
 
 - Token bucket: rate r + burst b, O(1) state, cost-weighted spending.

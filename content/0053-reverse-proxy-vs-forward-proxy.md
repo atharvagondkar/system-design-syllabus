@@ -87,6 +87,41 @@ X-Forwarded-For/Forwarded headers set by the proxy after stripping inbound value
 
 A VPN tunnels all IP traffic; a forward proxy handles application protocols (HTTP/HTTPS via CONNECT, SOCKS) and can inspect/filter per request. Proxies give policy granularity, VPNs give network reachability.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism and capacity derivation
+
+The two proxy directions have different capacity equations because they aggregate different things. A reverse proxy aggregates many clients onto few backend connections. If clients arrive at rate $R$ with mean request latency $L$ as seen by the proxy, concurrent client connections are about $R \times L$ by Little's law, but backend connections need only cover concurrent *in-flight backend requests*, and keep-alive pooling means a backend connection serves many sequential requests. The pooling gain is roughly the ratio of client connection lifetime behaviour to backend reuse: thousands of mostly-idle client connections (mobile apps holding sockets open) collapse into hundreds of busy backend connections. The expensive reverse-proxy operation is TLS termination: handshakes per second, not requests per second, drive asymmetric-crypto CPU. With session resumption or TLS 1.3 PSK, most returning clients avoid the full handshake, so handshake rate is closer to new-client rate than request rate — measuring only requests/s badly underestimates CPU during a client-churn event such as a mobile app release forcing reconnects.
+
+A forward proxy aggregates egress. Its bandwidth requirement is the client population's aggregate demand minus cache savings: if a fraction $h$ of bytes are served from the proxy cache (software updates, container images, popular downloads), external bandwidth is $(1-h)$ of demand, and the cache's value is concentrated in a small set of large, identical objects.
+
+$$
+B_{\text{external}} = (1-h) \times B_{\text{demand}}, \qquad L_{\text{client conn}} \approx R \times L
+$$
+
+Header trust follows a chain rule. `X-Forwarded-For` is a list appended by each hop; the trustworthy portion is the suffix added by proxies you control. If your edge is the first trusted hop, the real client is the entry your edge appended, and everything to its left is client-supplied fiction. Formally, with $k$ trusted proxies in front of the backend, the client address is the $(k)$-th entry from the right of the combined list (including the immediate peer), never the leftmost entry.
+
+### Second worked example (hypothetical sensitivity analysis)
+
+Hypothetical: 8,000 employees generate 3 Gbps of peak egress through a forward proxy. The top cached objects — OS updates and package registries — account for 45% of bytes with a 90% cache hit ratio on that slice, so external bandwidth falls by about $0.45 \times 0.9 \approx 40\%$, to roughly 1.8 Gbps. Sensitivity: if update traffic shifts to per-device encrypted delta downloads that the proxy cannot cache or even identify, $h$ collapses toward zero and the same headcount needs the full 3 Gbps plus headroom; the proxy's value was never generic "caching" but specific cacheable bulk. On the reverse side, hypothetical: a service takes 25,000 requests/s at 80 ms mean latency, so about 2,000 requests are in flight; with pooling, 2,000–3,000 backend connections suffice even though 60,000 client connections are open. If a deploy breaks keep-alive to backends, connection setup adds a TCP (and possibly TLS) handshake per request — 25,000 handshakes/s — and both proxy CPU and backend accept queues spike while request rate is unchanged. Connection reuse, in both directions, is the hidden variable in proxy capacity.
+
+### Edge cases and failure analysis
+
+Protocol upgrades and long-lived streams (WebSockets, gRPC streaming, HTTP/2 multiplexing) defeat per-request assumptions in both directions: a forward proxy must tunnel rather than inspect, and a reverse proxy must not apply request timeouts that kill healthy streams. HTTP/2 and HTTP/3 change where head-of-line blocking lives, so proxy choices made for HTTP/1.1 connection counts do not transfer directly. The PROXY protocol carries client address at L4 but is trivially spoofable if the backend port accepts it from anyone; it is safe only when the listener is reachable exclusively from the proxy. Forward proxies create SSRF-like risk in reverse: a workload that can be tricked into using the egress proxy as an open relay reaches internal metadata endpoints, so egress allowlists must exclude link-local and internal ranges explicitly.
+
+### Decision rules and thresholds
+
+- State direction and trust model in every design doc; "a proxy" without a direction is an unfinished sentence.
+- Size reverse proxies on handshakes/s and concurrent connections, forward proxies on egress bytes after measured cache savings — not on request rate alone.
+- Backends accept traffic only from proxy addresses, and parse forwarded headers counting trusted hops from the right.
+- Egress allowlists deny private/link-local destinations by default; exceptions are named, owned, and reviewed.
+- Treat a TLS-intercepting forward proxy's CA as a tier-0 secret with hardware-backed storage and audited use.
+
+### Sources
+
+- [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)
+- [NGINX Admin Guide: Reverse Proxy](https://docs.nginx.com/nginx/admin-guide/web-server/reverse-proxy/)
+
 ## Cheat sheet
 
 - Forward = represents clients, egress policy/filtering; reverse = represents servers, TLS/LB/cache/WAF.

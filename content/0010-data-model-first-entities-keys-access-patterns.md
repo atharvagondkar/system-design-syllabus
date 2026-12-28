@@ -115,6 +115,37 @@ A: Adjacency lists partitioned by user, both directions materialised if both are
 
 Two further modelling decisions repay attention. First, deletion and lifecycle: soft deletes (tombstone flag plus purge job) preserve audit and undo but complicate uniqueness constraints and inflate indexes; hard deletes are simpler but make recovery and compliance queries harder. Decide per entity, and model retention explicitly — a messages table growing 4 TB/day needs a partition-drop or tiering story, not a DELETE job scanning petabytes. Second, multi-tenancy: a tenant_id leading the partition key gives isolation, per-tenant limits and easy data export/deletion, at the cost of hot tenants skewing partitions. Relatedly, derived data (counts, feeds, search documents) should be modelled as rebuildable projections of a source of truth, with a stated rebuild procedure and lag budget. If a projection cannot be rebuilt from primary data or an event log, it has silently become a second source of truth, and every future migration inherits that ambiguity. Naming the source of truth per entity is a one-sentence habit that prevents a class of consistency arguments later.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Partition mathematics: cardinality, skew and scatter-gather
+
+A partition key succeeds when load spreads evenly and the dominant query touches one partition. If traffic distributes over $P$ partitions with the hottest receiving fraction $p_{\max}$, then sustainable throughput is capped at $\mu_{\text{partition}} / p_{\max}$, regardless of fleet size. Uniform keys give $p_{\max} \approx 1/P$ and near-linear scaling; a celebrity key carrying $5\%$ of reads caps the system at twenty times one partition's throughput even with thousands of partitions provisioned. Cardinality alone does not save you — a key can have millions of distinct values while access concentrates on a handful — so estimate the access distribution, not just the value count. The dual cost is scatter-gather: a query without the partition key fans out to all $P$ partitions, inheriting the slowest tail. Modelling is choosing, per pattern, between concentration and fan-out.
+
+Denormalisation has an equally explicit balance. Maintaining $c$ copies of a field costs $c$ writes per update and risks $c$ chances of divergence, while saving a join or lookup on each of $R$ reads per write:
+
+$$
+\text{denormalise if} \quad R \times \text{cost}_{\text{lookup saved}} \;>\; c \times \text{cost}_{\text{copy write}} + \text{cost}_{\text{staleness}}.
+$$
+
+At a read-to-write ratio of $400{:}1$, copying an author's display name into every post is obviously profitable; if the name changes hourly and is read twice per change, the same copy is a liability. The inequality, evaluated with the pattern table's QPS column, is the whole argument.
+
+### Second worked example and sensitivity (hypothetical)
+
+Hypothetical ride-hailing data model: patterns are fetch rider profile ($30{,}000$ QPS), list a rider's recent trips ($8{,}000$ QPS), fetch trip by ID ($25{,}000$ QPS), find drivers near a point updating every 4 seconds ($200{,}000$ location writes/s from $800{,}000$ online drivers), and match requests peaking at $5{,}000$/s in one city during rain. Partitioning trips by rider ID serves the first two patterns from single partitions and keeps each rider's history co-located, but trip-by-ID then needs a secondary index or a denormalised trips-by-id table, doubling trip writes — cheap at these rates. Driver location is the sensitive term: partitioning by geohash cell concentrates downtown cells at peak hour, so a cell receiving $2\%$ of location writes absorbs $4{,}000$ writes/s on one partition while rural cells idle. Sensitivity: lengthening the location interval from 4 to 10 seconds cuts writes to $80{,}000$/s and eases hot cells proportionally, at the cost of staler matching; splitting hot cells adaptively keeps freshness but complicates the matching query's neighbour search. Choosing the interval and cell size from the write-rate arithmetic, rather than from habit, is the modelling skill on display.
+
+### Edge cases and failure analysis
+
+Unbounded partition growth is the classic slow failure: keying messages by conversation works until one group chat accumulates tens of millions of rows in a single partition, exceeding size limits and making compaction and repair of that partition a cluster-wide event; bucketing by time period bounds partition size at the cost of multi-bucket reads for long histories. Secondary indexes fail quietly at scale when a low-cardinality indexed value, such as a status flag, concentrates writes and reads onto few index partitions. Tombstones from deletes accumulate in log-structured stores and slow reads until compaction purges them, so delete-heavy models need explicit lifecycle design. Cross-entity invariants — a booking and its payment, an order and its inventory decrement — cannot be enforced by key design alone; they need transactions within a partition boundary, which argues for co-locating entities that must change atomically, or a saga with compensating actions when they cannot be. Finally, modelling only today's patterns guarantees a painful backfill when tomorrow's pattern arrives, because building a new denormalised table over petabytes while serving traffic is a migration project, not a schema tweak.
+
+### Decision rules and thresholds
+
+List access patterns with QPS, latency, and consistency before naming any store, and let the top three patterns by load choose the partition and sort keys. Require the partition key to match the dominant query's equality filter, estimate $p_{\max}$ under skew rather than assuming uniformity, and bucket or shard any key expected to exceed roughly a tenth of total traffic or a few hundred megabytes per partition. Denormalise when the read-to-write ratio clears the copy-cost inequality with margin, and name the rebuild procedure for every derived copy. Co-locate data that must transact together; accept eventual consistency and reconciliation everywhere else. If a proposed model cannot state, per pattern, which partition is touched and what saturates first at $10\times$, it is a diagram, not a data model.
+
+### Sources
+
+- Amazon DynamoDB Developer Guide, NoSQL design and data modelling: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-modeling-nosql.html
+- PostgreSQL Documentation, Indexes: https://www.postgresql.org/docs/current/indexes.html
+
 ## Cheat sheet
 
 - Entities → keys → access patterns (QPS, latency, consistency) → store.

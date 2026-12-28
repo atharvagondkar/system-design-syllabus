@@ -82,6 +82,23 @@ Hypothetical: a catalogue service serves 50,000 reads/sec over 20 million produc
 
 **Q: What hit ratio should you target?** A: Whatever leaves miss traffic comfortably within database capacity with headroom for a partial cache loss — often 90–99% depending on read volume; the target comes from the miss budget, not a universal number.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Hit-ratio estimation starts from the popularity distribution. Under a Zipf law, the $k$-th most popular key receives share proportional to $k^{-\alpha}$, and the hit ratio from caching the top $M$ of $N$ keys is the ratio of generalised harmonic numbers $H_{M,\alpha}/H_{N,\alpha}$. For $\alpha = 1$ this reduces to $\ln M / \ln N$, which yields the sobering arithmetic that caching 1% of a catalogue captures only about $\ln(0.01N)/\ln N$ of reads; for $N = 10^7$ that is roughly 71%, not 99%. For $\alpha > 1$ the head dominates and small caches perform far better, while $\alpha < 1$ flattens the curve and caching struggles. The practical consequence is that $\alpha$ must be estimated from access logs — fitting the slope of log rank against log frequency — because assuming the wrong exponent mis-sizes the cache by orders of magnitude. TTL and write invalidation further cap the achievable ratio: a key re-read after interval $r$ with TTL $T < r$ can never hit, so effective hit ratio multiplies the popularity term by the fraction of re-reads arriving within TTL.
+
+$$h(M) \approx \frac{H_{M,\alpha}}{H_{N,\alpha}}, \qquad \alpha = 1 \Rightarrow h \approx \frac{\ln M}{\ln N}, \qquad L_{DB} = \lambda(1-h)$$
+
+Hypothetical second example: a video-metadata service reads 120,000 keys/s across 8 million videos, average entry 800 bytes including overhead, and log fitting gives $\alpha \approx 0.9$. Caching the top 400,000 entries costs about 320 MB and, by the Zipf estimate, captures roughly three quarters of reads, leaving about 30,000 queries/s for the database — too much if it is provisioned for 8,000. Sensitivity: reaching 93% hit ratio requires caching several million entries, on the order of 2–3 GB, still cheap; but if the true $\alpha$ is 0.7 rather than 0.9, the same memory captures materially less and miss load roughly doubles, which is why the estimate should be presented as a range and validated against a sampled trace replay. Doubling memory from the 93% point buys only a few further points of hit ratio, yet those points halve miss load again — near the top of the curve, small ratio gains are large load reductions, so the decision hinges on database headroom, not on the ratio's face value.
+
+Edge cases break stationary-distribution reasoning. Popularity shifts: a viral key enters the head faster than LFU counters adapt, and yesterday's working set evicts today's. Scans and batch jobs inject one-hit wonders that, under pure LRU, flush the hot set; admission policies such as TinyLFU exist precisely to reject keys seen once. Entry-size variance means sizing by entry count misleads when a minority of large values consumes most memory; size by bytes with a measured size histogram. Correlated misses matter too: average hit ratio can look healthy while misses concentrate in bursts that exceed database capacity, so miss rate percentiles, not just the mean, belong in the sizing calculation. Cold start after deploy or failover resets $h$ to near zero, and refill time depends on how fast hot keys are re-requested, which the Zipf head makes mercifully fast for the most valuable entries.
+
+Decision rules: derive required hit ratio from the miss budget, $h_{req} = 1 - L_{DB,max}/\lambda_{peak}$, then size memory to reach it under the fitted distribution with at least 30–50% headroom for popularity shift and overhead growth. If $h_{req}$ exceeds about 99%, question whether caching alone is the right mechanism and consider read replicas or materialised views. Re-fit $\alpha$ and the working set monthly, or after major product changes, and alert on evictions per second combined with falling hit ratio, which signals an undersized cache rather than a traffic change. Choose LFU-style admission when scans or one-hit wonders are present, LRU when recency genuinely predicts reuse. Always present sizing as a range tied to stated assumptions, with a trace-replay validation plan before committing to large memory purchases.
+
+### Sources
+
+- [Redis documentation](https://redis.io/docs/latest/)
+- [Memcached](https://memcached.org/)
+
 ## Cheat sheet
 
 - DB load = reads x (1 − hit ratio); each extra nine = 10x less DB traffic.

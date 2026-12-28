@@ -64,7 +64,23 @@ Lifecycle automation should be gradual and observable: transition a small prefix
 **Q3: Glacier Instant vs Flexible?** Instant keeps millisecond access at archive-ish prices with retrieval fees; Flexible is cheaper per GB but hours of latency. Choose by access deadline, not price alone.
 **Q4: Why pack small files before archiving?** Minimum billable size and per-request fees dominate for tiny objects; archives of many files amortise both.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+Archive economics are a break-even calculation between a small monthly saving and a large contingent retrieval bill. Let $p_h$ and $p_a$ be hot and archive prices per GB-month, $V$ the volume, $q$ the probability-weighted fraction retrieved per month, and $p_r$ the per-GB retrieval price. Archiving wins in expectation when
+
+$$V(p_h - p_a) > q V p_r + C_{requests} + C_{early}$$
+
+so the critical retrieval fraction is $q^* \approx (p_h - p_a)/p_r$. With $p_h = 0.023$, $p_a = 0.001$, and $p_r = 0.02$ dollars, $q^* \approx 1.1$: you could retrieve the entire archive every month and still roughly break even on fees, which shows retrieval fees alone rarely kill the case. The real constraints are latency and the tail event: retrieval time is a queueing problem, since the provider batches restore work and your effective restore bandwidth is whatever share of that batch capacity you are granted, so restoring $V$ bytes takes at least $V / B_{restore}$ where $B_{restore}$ must be measured by drill, not assumed from network speed. Erasure coding underneath sets the floor price: overhead near 1.1–1.3× with wide stripes means the provider stores barely more than your bytes, but reconstruction of a lost fragment reads $k$ fragments, so the provider's internal repair cost is exactly what your retrieval latency subsidises. Minimum-duration charges add an option-like term: archiving data you might delete is selling flexibility, priced at the remaining months.
+
+Hypothetical second example: a media company archives 900 TB of raw camera footage, retained 10 years, with editors retrieving about 2 TB in a typical month for re-cuts. Hot storage at \$0.023/GB-month is about \$20,700/month; Deep Archive at a hypothetical \$0.00099 is about \$890/month, saving roughly \$238,000 a year. Monthly retrieval of 2 TB at \$0.02/GB costs \$40 — noise. The sensitivity that matters is the anniversary documentary scenario: restoring 300 TB within 48 hours costs \$6,000 in retrieval fees, still small, but requires sustained restore throughput of $300\ \mathrm{TB} / 48\ \mathrm{h} \approx 1.7$ GB/s into temporary hot storage that itself costs about \$6,900 for the month it exists. If a drill shows effective restore bandwidth of only 400 MB/s, the same restore takes 8.7 days and the deadline fails regardless of budget. The mitigation is a two-tier archive: keep the 5% of footage most likely to be re-cut in Glacier Instant Retrieval at roughly four times the Deep Archive price — about \$155/month extra — buying millisecond access for the plausible case while the bulk stays deep.
+
+Edge cases: lifecycle transitions are asynchronous and can take days to complete for billions of objects, during which objects bill at the source tier. Restored copies expire on the schedule you set at restore time; an investigation that outlives its restore window pays retrieval again. Objects under legal hold cannot be deleted but can still be transitioned, and some compliance modes forbid tier changes entirely. Retrieval request quotas and per-request fees punish restoring many small objects individually, which is why packing into large archives before tiering is also a retrieval optimisation, not just a storage one. Finally, archive tiers in one region do not protect against region loss unless replicated, and replication of archived objects has its own transition rules.
+
+Decision rules: archive only data whose retrieval deadline exceeds the tier's worst-case restore time by at least 2×, verified by a partial restore drill measuring real bandwidth. Keep expected monthly retrieval fraction under 5% for Deep Archive; above that, Instant Retrieval usually wins once temporary-copy costs are counted. Pack objects to at least several MB before archiving. Never archive data with deletion probability above about 20% inside the minimum duration. Pre-agree the worst-case full-restore cost and duration with stakeholders in writing before the first lifecycle policy ships.
+
+### Sources
+- [Amazon S3 storage classes overview](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html)
+- [Restoring archived objects in Amazon S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects.html)## Cheat sheet
 - Archive = high-ratio EC + dense/offline media; price ~4–17% of hot.
 - Retrieval is a restore job: minutes to 48 h, billed per GB.
 - Minimum durations 90–180 days; early deletion still billed.

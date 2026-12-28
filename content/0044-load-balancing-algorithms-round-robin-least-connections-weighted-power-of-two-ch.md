@@ -87,6 +87,25 @@ Outstanding RPCs combined with EWMA latency (peak-EWMA), sampled via P2C, ideall
 
 New backends must ramp via slow start, and balancers should not interpret scale-out as instant capacity. Also watch for oscillation: shedding load from slow nodes can hide the signal autoscalers need.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The power-of-two-choices result is worth deriving rather than quoting. Assign $m$ unit jobs randomly to $n$ backends with $m=n$; the maximum load concentrates around $\log n / \log\log n$, so a fleet of 1,000 backends expects its busiest member to hold roughly three to four times the average in this sparse regime. With two choices, a backend reaches load $k$ only if both sampled candidates already have load at least $k-1$, which squares the relevant tail probability at each level and collapses the maximum to $\log\log n + O(1)$. The practical translation is that the second probe buys most of the achievable balance, while a global least-loaded scan buys a small further improvement at the cost of needing a fresh, shared view. In request-routing terms the sparse balls-into-bins model is an approximation, but the squaring intuition survives: overload requires repeated unlucky comparisons.
+
+$$P(\text{chosen load} \ge k) \approx P(\text{a given backend load} \ge k-1)^2$$
+
+Real balancers route a stream, not a single batch, so the load signal's freshness becomes part of the algorithm. If $b$ independent balancers each observe the same stale counts and all pick the apparently idlest backend, that backend receives a burst of about $b$ times the intended increment before the signal updates. Randomised sampling breaks the synchrony, and scoring by outstanding requests multiplied by an exponentially weighted latency estimate penalises backends that are slow rather than merely busy. The decay constant of that average is a genuine design parameter: too fast and the score chases noise, too slow and a degrading backend keeps receiving traffic for minutes. Weights enter multiplicatively, so a backend with twice the capacity should be compared on load per unit capacity, not raw outstanding count.
+
+**Hypothetical sensitivity analysis.** Suppose 40 backends each sustain 250 requests per second, offered load is 8,000 requests per second, and request durations are lognormally distributed with a heavy tail. Round-robin delivers exactly 200 requests per second to each backend, yet queueing delay differs because the sum of service times landing on each backend varies; the unluckiest backend can exceed its effective capacity while the fleet average is 80%. Least-connections with a one-second-old signal from 10 balancer replicas herds in bursts, producing oscillation: a backend looks idle, receives a flood, looks overloaded, then starves. P2C on outstanding requests with latency weighting smooths both effects in this scenario, and the sensitivity to probe count is sharply diminishing — moving from one choice to two removes most imbalance, while four choices add little unless backends are highly heterogeneous. Sensitivity to signal choice is larger: balancing on connection count under HTTP/2 multiplexing can be nearly uncorrelated with work, so a better algorithm on a bad signal loses to a simpler algorithm on outstanding requests.
+
+Edge cases include the cold backend with zero outstanding requests that every load-aware algorithm wants to flood, the slow backend that least-connections protects so effectively that health checks never see it fail, and retry storms in which the balancer's choices are correct but total offered load exceeds capacity, so balance merely distributes overload evenly. Weighted schemes fail quietly when instance types change and weights are not revisited. Affinity requirements conflict with all of these algorithms: hashing for cache locality deliberately sacrifices balance, and bounded-load variants are the compromise rather than an afterthought.
+
+Decision rules: use round-robin only when request costs are uniform and backends homogeneous; use weighted variants when capacity differences are stable and known; default to P2C with an outstanding-request and latency-aware score for variable workloads. Pair any load-aware choice with slow start for returning backends and with outlier ejection for erroring ones, and cap the fraction of traffic any single decision epoch can redirect. Measure imbalance directly as the ratio of p95 backend utilisation to mean utilisation; if that ratio stays above roughly 1.2 under steady load, the algorithm or its signal, not fleet size, is the first thing to fix.
+
+### Sources
+
+- [Envoy load balancing architecture overview](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/load_balancing/load_balancing)
+- [NGINX HTTP load balancing documentation](https://nginx.org/en/docs/http/load_balancing.html)
+
 ## Cheat sheet
 
 - Round-robin: fair only when request costs are uniform.

@@ -69,6 +69,25 @@ Zone-aware routing can reduce cross-AZ traffic cost and latency by preferring sa
 
 **Q4. How do you verify blast radius?** Game-day AZ drains at realistic load, checking capacity absorption, promotion, quota headroom, and user-visible SLIs.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Multi-AZ maths has two separate constraints that are often conflated: capacity absorption and quorum survival. For $A$ zones carrying peak load $\lambda$ with per-instance rate $\mu$, losing one zone leaves $(A-1)/A$ of provisioned capacity, so normal peak utilisation must satisfy $\rho \le (A-1)/A$ if service is to continue undegraded. That gives 50% for two zones, 67% for three and 75% for four — diminishing returns that explain why three is the common sweet spot. Quorum systems add a discrete constraint: with $2f+1$ voters tolerating $f$ failures, placement must ensure no single zone holds more than $f$ voters. Three voters, one per zone, tolerate one zone loss; five voters placed 2-2-1 also tolerate one zone, but placed 3-1-1 they do not, because losing the three-voter zone destroys majority despite five replicas existing. Availability composition is multiplicative for serial dependencies: if the surviving zones depend on a regional control plane with availability $a_c$, effective availability during a zone event is bounded by $a_c$ regardless of instance count.
+
+$$\rho_{peak} \le \frac{A-1}{A}, \qquad A_{system} = \prod_i a_i \ \text{for serial dependencies}$$
+
+Cross-zone synchronous replication costs one inter-zone round trip per commit, typically 0.5–2 ms, which is affordable; the expensive mistake is chatty protocols doing many sequential cross-zone round trips per request, multiplying that cost by the chattiness factor.
+
+**Second example (hypothetical).** A ledger service runs 120 instances over three zones at 55% peak utilisation, with a five-voter consensus group placed 2-2-1. Zone loss raises utilisation to $55\%\times 3/2=82.5\%$ — above the queueing knee for its latency SLO, so the design survives but degrades, and the honest fix is 150 instances to land at 66% post-loss, or explicit load shedding of reporting traffic. Sensitivity: if peak traffic grows 20% without added instances, normal utilisation becomes 66% and post-loss utilisation hits 99%, converting a zone event into a cascade; headroom policy must therefore be rechecked against growth, not set once. If a fourth zone were added at the same instance count, post-loss utilisation would be $55\%\times4/3\approx73\%$, but quorum placement and cross-zone traffic costs rise, so the fourth zone buys capacity smoothness, not proportionally more safety.
+
+Edge cases beyond singletons and uneven quorums: partial zone failure where instances are up but network paths between zones are impaired, so health checks pass while replication stalls; correlated capacity shortage, where every tenant evacuates into the same surviving zones and the provider cannot honour scale-out; DNS or load-balancer health-check intervals that keep sending traffic to a dead zone for minutes; and stateful tiers whose standby is synchronous but whose read replicas all sit in the failed zone, so reads collapse onto the primary. Evacuation itself is a load event: connection re-establishment and cache coldness in surviving zones temporarily lower $\mu$ just as $\lambda$ per instance rises.
+
+Decision rules: if post-loss utilisation would exceed roughly 80%, then add capacity or predefine shedding because queueing delay, not raw throughput, will breach the SLO. If the data tier needs consensus, then use three zones with one voter each before considering two, because two-zone quorum cannot survive a zone loss cleanly. If the control plane is regional, then pre-provision surviving-zone capacity instead of relying on scale-out during the event, because the mechanism you need may share the failure. If cross-zone traffic cost dominates, then prefer zone-local routing with tested failover, because locality savings are real only when failover is automatic. If evacuation has never been rehearsed at peak-like load, then treat multi-AZ as unproven, because quota and cold-cache effects only appear under real shift.
+ Measure zone evacuation time in rehearsals the way you measure deploy time, because the interval between zone impairment and stable surviving capacity is the real blast-radius duration, and it is usually dominated by detection and traffic shift rather than instance startup.
+
+### Sources
+- [Amazon EC2 — Regions and Availability Zones](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-regions-availability-zones.html)
+- [AWS Well-Architected — Select Locations for Multi-Location Deployment](https://docs.aws.amazon.com/wellarchitected/2024-06-27/framework/rel_fault_isolation_select_location.html)
+
 ## Cheat sheet
 
 - 3 AZs survive 1 loss at peak ⇒ run ≤67% peak utilisation.

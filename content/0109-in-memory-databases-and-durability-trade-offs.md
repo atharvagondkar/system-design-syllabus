@@ -79,6 +79,33 @@ Hypothetical: a gaming leaderboard, 50 million players, scores updating 20,000/s
 
 **Q: In-memory DB vs cache?** A: Cache data is disposable and refillable; in-memory DB data is authoritative with engineered durability — confusing the two loses data.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism: latency budget and the durability–throughput frontier
+
+End-to-end latency for a remote in-memory operation decomposes as network RTT plus server execution; on a LAN the RTT is roughly 0.2–0.5 ms while server time for a simple command is 1–10 µs, so the network, not RAM, sets the floor — pipelining $P$ commands per round trip raises throughput toward $P/\text{RTT}$ operations per connection and is worth more than any data-structure micro-optimisation. Durability choices trace a frontier: fsync-per-write bounds loss to zero acknowledged writes but caps throughput near the storage device's fsync rate (hundreds to thousands/sec on many SSDs, worse on network volumes); group commit with a window $t$ amortises one fsync over all writes in that window, trading up to $t$ seconds of loss for near-memory throughput. Synchronous replication moves the same trade to the network: acknowledging only after a replica confirms adds one RTT but survives node loss without disk. Expected data loss is loss-window $\times$ write rate, which converts an abstract policy into countable lost operations.
+
+$$
+\text{latency}\approx \text{RTT}+t_{\text{exec}},\qquad E[\text{lost writes}]\approx \text{write rate}\times\text{loss window}
+$$
+
+### Second worked example (hypothetical): feature-store sensitivity
+
+Hypothetical: an ML feature store serves 300 million user feature vectors of 200 bytes for online inference at 80,000 reads/sec and 5,000 updates/sec, p99 budget 5 ms. Payload is 60 GB; with per-key overhead and fragmentation at $1.6\times$, one copy needs about 96 GB RAM, and a replica doubles that to roughly 192 GB — a handful of large-memory nodes, sharded by user hash. Sensitivity to durability: features are recomputable from the offline store within an hour, so snapshot-plus-replica with a 5-minute loss window risks $5{,}000\times300=1.5$ million stale feature updates after a double failure, degrading model quality slightly rather than corrupting anything; fsync-always would buy nothing the business values. Sensitivity to value size is sharper: expanding vectors to 2 KB (richer features) pushes one copy toward 700+ GB and read egress to $80{,}000\times2\text{KB}=160$ MB/sec per shard set, at which point tiering cold users to SSD or quantising features to int8 (4$\times$ smaller) beats buying RAM. Sensitivity to locality: co-locating the store in the inference region keeps RTT near 0.3 ms; serving cross-region adds 60+ ms and blows the 5 ms budget regardless of RAM speed.
+
+### Edge cases and failure analysis
+
+Fork-based snapshots copy page tables and trigger copy-on-write on every page modified during the dump; under heavy writes this can double memory pressure and stall or OOM the node precisely when it is busiest. Replication lag under write bursts means failover promotes a replica missing seconds of writes even with AOF enabled on the primary — durability is set by the replica's state, not the primary's disk. Memory fragmentation after churn can strand 30–50% of RAM unusable for large allocations while reporting plenty free. Eviction under `maxmemory` silently converts a database into a lossy cache; if the dataset is authoritative, eviction must alarm, not absorb. Restart reload of a 100 GB snapshot from object storage at 500 MB/sec takes over three minutes before log replay even starts, during which the shard is unavailable unless a replica serves.
+
+### Decision rules and thresholds
+
+Pay for RAM only for data whose access rate or latency budget SSD cannot meet; if p99 budget exceeds ~5–10 ms and the working set fits page cache, a disk database is usually cheaper per GB by an order of magnitude. Provision memory at $1.5$–$2\times$ payload per copy and alert at 70% utilisation, before eviction or fork pressure bites. Choose loss window from business cost: recomputable data tolerates minutes, money-moving data needs synchronous replication or a durable system of record behind the in-memory layer. Pipeline or batch client requests whenever RTT exceeds server time by $10\times$ or more. Keep in-memory shards small enough that snapshot reload plus replay fits the failover budget, typically under a few minutes.
+
+### Sources
+
+- [Redis documentation](https://redis.io/docs/latest/)
+- [Memcached](https://memcached.org/)
+
 ## Cheat sheet
 
 - RAM latency µs, capacity expensive; durability is engineered, not default.

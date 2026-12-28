@@ -78,7 +78,26 @@ Testing idempotency should be routine: replay production-shaped message streams 
 
 Dedupe design should also specify behaviour when the dedupe store is unavailable: fail closed (pause consumption) for correctness-critical consumers, or fail open with alerting where duplicates are tolerable. Deciding during an incident invites the wrong default.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+Idempotency is a property of the state transition, not of the transport. A consumer applying effect $f$ for message $m$ is safe under redelivery when $f \circ f = f$ on reachable states, or when a dedupe record makes the second application a no-op. The dedupe-store version is a test-and-set that must be atomic with the effect: the unique constraint on message ID is the arbiter, and the transaction boundary is what converts "check then act" — racy under concurrent duplicates — into a serialisable decision. Two concurrent deliveries of the same message both attempt the insert; exactly one commits, the other receives a uniqueness violation and must treat it as success-already-done, not as an error to retry forever.
+
+Sizing follows from retention. With arrival rate $\lambda$, retention window $R$, and per-key storage $s$ bytes including index overhead, dedupe storage is
+
+$$S = \lambda R s$$
+
+and insert load adds $\lambda$ indexed writes/sec to the database. This linear growth is the pattern's main cost, and it motivates the hierarchy: natural idempotency (deterministic keys, absolute-value sets, version-guarded updates) costs no extra storage; inbox tables cost $S$; cache-based dedupe costs less durability and is not atomic with the effect, so its crash window must be priced in.
+
+**Second worked example (hypothetical).** A subscription-billing consumer receives invoice-paid webhooks at $800$/sec average, $3{,}000$/sec at month-end peaks. Providers retry for up to $3$ days, and the team wants a $14$-day dedupe window to cover manual replays. At average rate, $S = 800 \times 14 \times 86{,}400 \approx 9.7 \times 10^8$ keys; at roughly $80$ bytes per key with index, about $78$ GB — possible but wasteful, and pruning that table competes with billing writes. The better design anchors dedupe in the business record: the invoice row has a unique constraint on provider event ID for the payment that settled it, so a duplicate webhook finds the invoice already paid by that event and returns the original result. Sensitivity: if a provider incident replays a full day of webhooks ($69$ million) in an hour, duplicate lookups hit the invoice index at about $19{,}000$/sec; reads must be cheap and the duplicate path must not take row locks that block genuine payments, or the replay becomes a self-inflicted denial of service. A Bloom-filter pre-check could absorb most duplicate lookups, but its false positives would wrongly skip genuine first deliveries unless the filter only ever answers "definitely new" versus "check the database" — the safe direction for filtering duplicates.
+
+Edge cases: message IDs that change across producer retries defeat dedupe entirely, so ID stability is a contract to test, not assume. Version-check idempotency fails when versions are assigned by skewed clocks rather than a per-aggregate sequence. Side effects outside the transaction — sending a receipt email inside the handler before commit — fire on every redelivery unless deferred via outbox. Dedupe stores that fail open during their own outage convert an infrastructure incident into double effects; fail-closed pausing is correct for money-moving consumers. Partial effects, where the handler updates two aggregates in separate transactions, leave windows where dedupe says done but half the effect is missing.
+
+Decision rules: prefer natural idempotency whenever the operation can be reshaped; use an inbox table when it cannot, with retention exceeding broker retention plus replay policy, partitioned by time so pruning is a partition drop. Compute $\lambda R s$ before launch and revisit when $\lambda$ doubles. Make the duplicate path return the original outcome, keep it lock-light, and monitor dedupe-hit rate: a jump from $0.1\%$ to $5\%$ signals an upstream retry storm or rebalance loop, not a consumer bug. Test by replaying a production-shaped stream twice, concurrently, and diffing final state.
+
+### Sources
+
+- [PostgreSQL INSERT and ON CONFLICT documentation](https://www.postgresql.org/docs/current/sql-insert.html)
+- [Redis documentation](https://redis.io/docs/)## Cheat sheet
 
 - At-least-once delivery ⇒ duplicates are normal; consumers must be idempotent.
 - Best: naturally idempotent writes; next: inbox table in the effect transaction.

@@ -76,7 +76,26 @@ Hypothetical: a singleton scheduler holds a 15-second lease, renewing every 5 se
 
 Lease management at scale needs care with renewal load: thousands of lease holders renewing against a coordination service create steady write traffic, and synchronised renewals after an outage create thundering herds. Jittered renewal, lease coalescing (one lease covering many resources), and watch-based notification instead of polling all help. etcd's lease design, where one lease can attach to many keys and keepalive is a lightweight stream, exists precisely for this pattern. Capacity-plan the coordination service for renewal traffic plus failover bursts, not just steady-state reads.
 
-## Cheat sheet
+## Deep dive — derivations, edge cases and decision rules
+
+A lease converts failure detection into a timing inequality. Let the grantor record expiry $E$ on its clock, the holder's clock differ by at most $\delta$, message delay be at most $d$, and the holder's worst pause overshoot — time between deciding to act and the act landing — be $p$. The holder must stop initiating protected actions by $E - m$ on its own clock and a successor may start after $E + m$ on the grantor's clock, with safety requiring
+
+$$m > \delta + d + p.$$
+
+Every term is an assumption that can be violated: NTP discipline bounds $\delta$ only while synchronisation is healthy, $d$ spikes under congestion, and $p$ includes garbage-collection pauses, VM suspension, and CPU starvation. Clock drift makes $\delta$ grow between synchronisations: at drift rate $\rho$ (often $50$–$500$ parts per million for undisciplined clocks), skew after interval $T$ without sync is $\rho T$, so a $100$ ppm clock left unsynchronised for an hour drifts $0.36$ seconds. Fencing tokens remove $p$ and much of $\delta$ from write safety by checking a monotonic epoch at the resource; what remains is liveness — how quickly a successor can safely take over.
+
+Renewal load is the scaling cost. With $N$ holders renewing every $T_r$ seconds, the coordination service absorbs $N/T_r$ renewal writes/sec, plus a synchronised burst after any outage when all holders renew at once; jitter and lease coalescing (one lease covering many keys) flatten both.
+
+**Second worked example (hypothetical).** A fleet of $20{,}000$ workers each holds a lease with TTL $30$ s, renewing every $10$ s with jitter. Steady renewal load is $20{,}000/10 = 2{,}000$ writes/sec against the coordination store — significant but manageable if renewals are lightweight keepalives rather than full writes. Margin sizing: measured clock skew p99.9 is $80$ ms, network delay p99.9 is $120$ ms, and worst observed GC pause is $900$ ms, so $m$ must exceed about $1.1$ s; the team sets $m = 2$ s, meaning holders stop acting $2$ s before expiry and successors wait $2$ s after, adding up to $4$ s of dead time per failover on top of the $30$ s TTL. Sensitivity: shortening TTL to $6$ s with renewal every $2$ s cuts failover to roughly $6$–$10$ s but raises renewal load to $10{,}000$/sec and makes the $900$ ms pause a much larger fraction of the lease, so false expiries during deploys climb. Coalescing to one lease per host ($500$ hosts) drops renewal load to $50$/sec at the original TTL, at the cost of coarser failover granularity — all workers on a host lose leases together.
+
+Edge cases: a holder that renews successfully but whose renewal response is delayed may believe it lost the lease while the grantor extended it, causing unnecessary stand-down — safe but disruptive. Clock steps from NTP correction or VM live-migration can jump a holder's clock backward, making an expired lease look valid locally; monotonic clocks for expiry checks and fencing at the resource are the defences. Read leases in consensus protocols are the sharpest case: a leader serving linearisable reads under a lease assumes followers will not elect a new leader before expiry, which rests entirely on bounded drift between machines. Lease expiry during a partition leaves both sides believing different holders; only fencing or quorum checks prevent dual-writer corruption.
+
+Decision rules: always pair leases guarding writes with fencing tokens checked at the resource; treat unfenced leases as an optimisation, never a correctness mechanism. Size $m$ from measured p99.9 skew, delay, and pause — not averages — and re-measure after infrastructure changes. Choose TTL from the failover budget: TTL plus $2m$ must fit the recovery objective, while TTL should exceed roughly ten times the worst pause to keep false expiry rare. Monitor renewal failures, clock offset, and lease-loss events; a rising lease-loss rate is an early warning of pause or synchronisation problems elsewhere.
+
+### Sources
+
+- [etcd documentation](https://etcd.io/docs/)
+- [Apache ZooKeeper documentation](https://zookeeper.apache.org/doc/current/)## Cheat sheet
 
 - Lease = time-bounded exclusive grant; expiry replaces failure detection.
 - Margin > skew + delay + pause overshoot, or dual holders result.

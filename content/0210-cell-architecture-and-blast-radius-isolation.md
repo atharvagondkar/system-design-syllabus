@@ -67,6 +67,24 @@ Hypothetical: a collaboration SaaS with 5 million users runs 50 cells of 100,000
 
 **Q4. Does cell architecture replace multi-AZ?** No — each cell is itself multi-AZ internally; cells bound software/deploy blast radius, AZs bound facility failure.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Cell sizing is an optimisation between blast radius and fragmentation. With $C$ equal cells, one cell failure affects fraction $1/C$ of users, but each cell must carry its own headroom: if per-cell peak demand has coefficient of variation $c_v$ and cells are sized to a high quantile, total provisioned capacity grows roughly as $C(\bar{x}+z\sigma_{cell})$ while a pooled fleet needs only $C\bar{x}+z\sigma_{cell}\sqrt{C}$, because independent fluctuations partially cancel in a pool but not inside isolated cells. The fragmentation penalty therefore scales like $\sqrt{C}$ in the safety term — doubling cells from 25 to 100 halves blast radius from 4% to 1% but doubles the aggregate safety stock. Fixed per-cell overheads add a second term: each cell runs its own database, queues, monitoring and minimum instance count, so cost has a component linear in $C$ even at zero traffic. Shuffle sharding changes the exponent for noisy-neighbour isolation: assigning each tenant a random subset of $k$ shards from $N$ makes the probability two tenants share all shards tiny, giving probabilistic isolation without full-stack duplication, at the price of weaker guarantees for deploys and data corruption.
+
+$$B=\frac{1}{C}, \qquad Capacity_{cells}\approx C\bar{x}+z\sigma\sqrt{C}\ \text{(pooled)} \ \text{vs}\ C(\bar{x}+z\sigma)\ \text{(isolated)}$$
+
+The routing layer is the one component that cannot be celled, so its design target is thinness: stateless lookup, cached assignment table, and failure behaviour that keeps existing assignments working when the control plane is down.
+
+**Second example (hypothetical).** A B2B platform with 2 million tenants runs 40 cells of 50,000 tenants, each cell costing \$9,000/month all-in, totalling \$360,000. A bad deploy reaching one cell affects 2.5% of tenants. Sensitivity: doubling to 80 cells halves blast radius to 1.25% but, because per-cell fixed overhead is about \$3,000 of the \$9,000, total cost rises to roughly \$600,000 rather than staying flat — the marginal price of blast-radius reduction is steep and rising. Conversely, halving to 20 cells saves perhaps \$120,000/month but doubles exposure per incident and makes canary-by-cell coarser, since the smallest deploy step becomes 5% of tenants. The right $C$ is where the expected incident cost avoided, incident rate times blast radius times cost per affected tenant, equals the marginal fragmentation cost.
+
+Edge cases beyond shared dependencies and router risk: a single mega-tenant larger than a cell, forcing special-case placement that quietly breaks uniform operations; cell assignment imbalance as tenants grow at different rates, so nominal 1/C blast radius hides one cell holding 8% of revenue; deploy pipelines that roll cells sequentially over hours, leaving version skew that complicates debugging and data formats; and global rate limits or third-party quotas consumed per cell until the provider sees $C$ separate integrations. Migration is the sleeper: without automated tenant movement, rebalancing and residency changes become manual projects, and cells fossilise around their initial assignment.
+
+Decision rules: if a single incident affecting more than a few percent of users is unacceptable, then adopt cells and size $C$ from that cap because pooled fleets cannot bound blast radius by construction. If per-cell fixed overhead exceeds roughly a third of cell cost, then stop splitting and use shuffle sharding or bulkheads instead, because fragmentation is eating the benefit. If one tenant exceeds about 10% of a cell, then give it a dedicated cell or shard it internally, because uniform cells assume roughly uniform tenants. If global features are core to the product, then build asynchronous aggregation from cells rather than synchronous fan-out, because fan-out re-couples the failure domains you paid to separate. If deploys cannot halt automatically on per-cell metrics, then fix that before adding cells, because canary-by-cell without automated gates is just slower big-bang.
+
+### Sources
+- [AWS Well-Architected — What Is a Cell-Based Architecture?](https://docs.aws.amazon.com/wellarchitected/latest/reducing-scope-of-impact-with-cell-based-architecture/what-is-a-cell-based-architecture.html)
+- [Amazon Builders' Library — Workload Isolation Using Shuffle Sharding](https://aws.amazon.com/builders-library/workload-isolation-using-shuffle-sharding/)
+
 ## Cheat sheet
 
 - blast_radius = 1 / number_of_cells; size cells to cap it (e.g. ≤2%).

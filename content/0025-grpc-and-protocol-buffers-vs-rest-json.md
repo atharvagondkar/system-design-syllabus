@@ -95,6 +95,42 @@ A: Low QPS, human-facing APIs, cacheable GETs — debuggability and ecosystem wi
 
 Contract governance is where gRPC programmes succeed or fail organisationally. A central schema repository with compatibility checks in CI, style rules (naming, pagination fields, error detail types), and deprecation policy prevents forty teams from evolving forty dialects. Standard error model matters: canonical status codes plus structured error details let clients distinguish retryable unavailability from validation failure without parsing messages. Interceptors provide the cross-cutting layer — authentication, logging, tracing, rate limiting — analogous to HTTP middleware, and should be standardised rather than reinvented per service. Versioning strategy is additive evolution within a package version, with breaking changes requiring a new package version and parallel deployment. For REST estates the equivalents are OpenAPI linting, contract tests and API review boards; the tooling differs, the governance need does not. Mentioning this layer in an interview reframes the protocol choice as an organisational decision, which is how senior engineers actually evaluate it.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Where the bytes and cycles actually go
+
+Protobuf's compactness comes from two choices: field names never travel (each field is a tag varint encoding field number and wire type), and integers use variable-length encoding, so small values cost one byte instead of four or eight. A message with $f$ fields costs roughly the sum over fields of tag bytes plus value bytes, whereas JSON pays for quoted field names, punctuation, and decimal text for numbers on every message. For a record like an order line with a dozen numeric fields, the ratio commonly lands between two and five times in protobuf's favour, and parsing avoids text-to-number conversion entirely, which is where much of the CPU saving lives. The honest capacity model compares total cost per second at call rate $q$:
+
+$$
+\text{bandwidth} = q \times \text{payload}, \qquad \text{cores} \approx q \times t_{\text{serialise+parse}}
+$$
+
+At low $q$ both terms are noise beside network round trips; at $q$ in the hundreds of thousands they size fleets. Schema evolution is the other formal mechanism: because fields are identified by number, adding a field is safe (old readers skip unknown numbers), deleting one requires reserving its number forever, and changing a field's type or reusing a number corrupts interpretation silently. JSON APIs have no equivalent enforcement, so the same discipline must be imposed by review, contract tests, and versioning policy.
+
+gRPC layers RPC semantics on HTTP/2: multiplexed streams, per-call deadlines that propagate as remaining budget across hops, cancellation, and metadata. Deadline propagation deserves emphasis because it changes failure behaviour: if the caller's budget is $D$ and elapsed time is $e$, downstream receives $D - e$, so work stops when nobody is waiting for it instead of piling up behind an already-failed request.
+
+### Second worked example (hypothetical): sensitivity to call rate and payload
+
+Hypothetical: two internal services exchange inventory checks. JSON payload averages 600 bytes with 15 microseconds of combined serialise/parse CPU per call; protobuf averages 180 bytes with 4 microseconds. At $q = 5{,}000$ calls per second, bandwidth is 3 MB/s versus 0.9 MB/s and CPU is 0.075 versus 0.02 cores — irrelevant either way, so choose on contract and tooling grounds. At $q = 400{,}000$ calls per second, bandwidth becomes 240 MB/s versus 72 MB/s (roughly 1.9 versus 0.6 Gbit/s) and CPU becomes 6 versus 1.6 cores per side; across a fleet of such pairs this is real money and real headroom. Sensitivity to payload shape matters too: messages dominated by one large string or byte blob compress the ratio toward one, because both formats carry the blob nearly verbatim, while messages with many small numeric fields maximise protobuf's edge. Compression narrows the bandwidth gap further for JSON but adds CPU on both sides, partially cancelling the saving it was meant to create.
+
+### Edge cases and failure analysis
+
+The classic gRPC production failure is load imbalance: HTTP/2 multiplexes many calls over one long-lived connection, so layer-4 balancing pins a client's entire call volume to one backend, and deploys or autoscaling events leave the fleet skewed until connections recycle. Layer-7 balancing or client-side balancing with service discovery is required, plus maximum connection age. Giant messages are the second trap: protobuf is not a blob store, default message-size limits exist for a reason, and streaming or object-storage references beat embedding megabytes in an RPC. Unknown fields cut both ways — they enable safe evolution but can silently drop data when an old intermediary re-serialises a message it only partly understands. On the REST side, the symmetric failures are silent breaking changes (a renamed field, a number becoming a string), cache poisoning through wrong cache headers, and chatty resource graphs that force clients into waterfall requests. Browser constraints remain absolute: native gRPC needs HTTP/2 framing control browsers do not expose, so public web traffic needs REST, GraphQL, or a gRPC-Web proxy with reduced streaming.
+
+### Decision rules
+
+- Default to gRPC between services you control when call rates are high, contracts are shared across teams, or streaming and deadline propagation matter.
+- Keep REST/JSON at public and browser edges where cacheability, debuggability with curl, and universal clients outweigh payload cost.
+- Below roughly a few thousand calls per second per pair, decide on governance and tooling, not serialisation benchmarks.
+- Enforce protobuf hygiene in CI: reserved numbers for deleted fields, no type changes, compatibility checks on every schema change.
+- Balance gRPC at layer 7 or client-side, cap connection age, and always set deadlines; an RPC without a deadline is a cascading-failure invitation.
+- Stream or reference large payloads; never embed blobs in unary RPC messages.
+
+### Sources
+
+- [gRPC documentation: Introduction to gRPC](https://grpc.io/docs/what-is-grpc/introduction/)
+- [Protocol Buffers documentation: Encoding](https://protobuf.dev/programming-guides/encoding/)
+
 ## Cheat sheet
 
 - Protobuf: field numbers on wire, compact binary, strict evolution rules.

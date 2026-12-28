@@ -102,6 +102,40 @@ A: Low update frequency, cacheable identical payloads, or hostile proxy environm
 
 Scaling connection tiers has second-order effects worth stating. Load balancers and NAT gateways hold per-connection state too, so their connection tables and port allocations size the fleet alongside gateway memory; a NAT gateway exhausting ports presents as mysterious connection failures. TLS termination at gateways concentrates handshake CPU during reconnect storms, which is why session resumption and admission rate limiting matter more there than steady-state throughput. Message fan-out inside the tier needs care: broadcasting to a room of 100,000 members from one publisher is a fan-out problem identical to social feeds, solved by sharding rooms across gateways and using pub/sub trees rather than direct sends. Ordering guarantees should be scoped per conversation, not global, and delivery semantics stated honestly — at-most-once with client resync, or at-least-once with deduplication IDs. Finally, mobile clients on metered, lossy networks need payload discipline: compact frames, batched presence updates, and tolerance for long background disconnections with efficient catch-up sync on return.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Connections are the scarce resource
+
+Request-response systems scale with requests per second; push systems scale with concurrent connections, and the arithmetic is different. If $U$ users are connected and each connection costs $m$ bytes across socket buffers, TLS state, and application bookkeeping, gateway memory is $U \times m$ before any message flows. Heartbeats add a steady tax: with ping interval $h$ seconds, the fleet absorbs $U/h$ pings per second forever, and each ping also wakes mobile radios, which is why heartbeat intervals are a battery decision as much as a networking one. Message load is separate again: if each user receives $r$ messages per second of average size $s$, egress bandwidth is
+
+$$
+B = U \times r \times s, \qquad \text{deliveries/s} = U \times r
+$$
+
+and fan-out multiplies inside the tier: a room with $k$ members turns one published message into $k$ deliveries, so a single large room can exceed the message load of the rest of the system combined. Long polling converts the connection problem back into a request problem: with hold time $H$ and $U$ clients, idle churn alone is $U/H$ requests per second, each carrying full HTTP headers and authentication. SSE keeps one HTTP response open per client and inherits HTTP semantics — proxies, HTTP/2 multiplexing, automatic reconnection with Last-Event-ID — but is text-only and one-way. WebSockets remove per-message HTTP overhead and allow binary frames both ways, but provide no acknowledgement, ordering, or resume; those become application protocol.
+
+### Second worked example (hypothetical): sensitivity across transports
+
+Hypothetical: 2 million concurrent clients watch a live-scores feed updated every 5 seconds, payload 300 bytes. As SSE or WebSocket push, deliveries are $2{,}000{,}000 / 5 = 400{,}000$ messages per second and egress is $400{,}000 \times 300 \approx 120$ MB/s, about 1 Gbit/s — significant but routine for an edge fleet, and identical payloads mean much of it can be fanned out near clients. As naive polling every 5 seconds, the same load arrives as 400,000 HTTP requests per second, each with headers and auth checks, most returning unchanged data; adding CDN caching with a 2-second TTL collapses origin load but not edge request rate. As long polling with a 25-second hold, idle churn is $2{,}000{,}000/25 = 80{,}000$ requests per second even between updates. Sensitivity: halving the update interval doubles push bandwidth but leaves connection count unchanged, while doubling users doubles everything. The transport choice is therefore decided by which quantity grows — connections, update rate, or payload — and by whether payloads are identical (cacheable broadcast) or per-user (uncacheable unicast).
+
+### Edge cases and failure analysis
+
+The defining failure is the reconnect storm: a gateway holding 60,000 connections dies or deploys, and if clients retry within the same second the fleet faces 60,000 simultaneous TLS handshakes plus presence writes, easily cascading. Jittered exponential backoff, connection draining, and admission rate limits are structural requirements, not polish. Slow consumers are the second: a client on a stalled network lets its per-connection send queue grow, so queues must be capped with an explicit policy — drop intermediate updates for feeds, disconnect for chat — because unbounded buffering converts one bad client into gateway memory exhaustion. Presence data goes stale when gateways die without deregistering, so user-to-gateway mappings need leases with TTLs and delivery must tolerate a dead mapping by falling back to store-and-forward. NAT and proxy idle timeouts silently kill quiet connections, which heartbeats exist to prevent, but overly aggressive heartbeats drain batteries and inflate the $U/h$ tax. Ordering across reconnects needs per-conversation sequence numbers and a replay window; without them, clients either miss messages or render duplicates.
+
+### Decision rules
+
+- One-way server-to-client updates: choose SSE unless you need binary payloads or already run WebSockets for the same client.
+- Bidirectional, high-frequency interaction (chat, collaboration, games): choose WebSockets and budget for building resume, acknowledgement, and ordering yourself.
+- Identical payload for many viewers: prefer cacheable polling or edge fan-out over per-user connections; do not hold 2 million sockets to send everyone the same bytes.
+- Size gateways by connections times per-connection memory plus heartbeat rate, with headroom to absorb one node's full reconnect load.
+- Cap every per-connection queue and define the slow-consumer policy before launch; unbounded queues are a memory outage waiting for a bad network.
+- Require jittered backoff, draining, and admission limits in the client contract; test by killing a loaded gateway.
+
+### Sources
+
+- [RFC 6455: The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455)
+- [WHATWG HTML Standard: Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
+
 ## Cheat sheet
 
 - SSE: one-way stream, auto-reconnect, Last-Event-ID; WS: full-duplex, app-built resume.

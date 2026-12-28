@@ -79,6 +79,27 @@ Visibility and ack choices should be reviewed whenever processing time distribut
 
 Queue configuration should be version-controlled and reviewed like code, because visibility timeouts, redrive policies and DLQ wiring are correctness parameters. Console-clicked queue settings drift silently and surprise teams during incidents.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Visibility timeout sizing is a tail-probability calculation. Let processing time $X$ have distribution $F$; a delivery duplicates work whenever $X$ exceeds the visibility timeout $V$ and the original consumer later succeeds, so the false-redelivery rate is approximately $P(X > V) = 1 - F(V)$, independent of queue depth. Expected deliveries per message follow a geometric series over failure modes: if each attempt independently fails transiently with probability $p$, expected attempts are $1/(1-p)$, and the probability a message reaches a DLQ with maxReceiveCount $k$ is $p^k$ for transient failures but $1$ for poison. That asymmetry is how $k$ should be chosen — large enough that $p^k$ is negligible for realistic $p$, small enough that poison messages stop consuming capacity quickly. Heartbeat extension changes the trade: with extension every $h$ seconds, crash-recovery latency is bounded by roughly $V$ while false redelivery requires the heartbeat mechanism itself to stall, so $V$ can shrink toward a few multiples of $h$ regardless of the processing-time tail:
+
+$$
+P_{\text{duplicate}} \approx 1 - F(V), \qquad
+E[\text{attempts}] = \frac{1}{1-p}, \qquad
+P_{\text{DLQ} \mid \text{transient}} = p^{\,k}
+$$
+
+Second worked example (hypothetical): a payment-webhook consumer processes 2 million messages/day, processing time p50 2 s, p99 20 s, p99.9 60 s. Setting $V = 30$ s puts roughly 0.4% of deliveries past the timeout — about 8,000 duplicate processings/day, each risking a double ledger post if idempotency is imperfect. Setting $V = 300$ s makes duplicates negligible but a crashed consumer's message waits up to five minutes, breaching a 60-second processing SLO for the unlucky few. Heartbeats every 10 s with $V = 30$ s get both: false redelivery needs a 30-second heartbeat stall, and crash recovery stays near 30 s. For the DLQ, if transient downstream failure probability per attempt is $p = 0.05$ during an incident, $k = 3$ sends $0.05^3 = 0.0125\%$ of healthy messages to the DLQ — 250 messages/day of false quarantine — while $k = 5$ reduces that to under one per day but lets a poison message burn five attempts; with backoff between attempts, five is usually the right side of the trade. Sensitivity: if $p$ rises to 0.3 in a partial outage, even $k = 5$ quarantines $0.24\%$ of traffic, which argues for pausing consumption or extending backoff during known dependency outages rather than raising $k$ indefinitely.
+
+Edge cases: the ack itself can be lost after successful processing, so duplicates occur even with perfect timeouts — idempotency keys are not optional. In FIFO queues, one poison message blocks its entire message group, so DLQ policy is also an ordering-unblocking policy. Visibility extension has a hard ceiling (12 hours from first receive in SQS), so jobs longer than that need checkpointing into a new message, not longer leases. Redriving a DLQ without fixing the root cause, or without rate limiting, replays the incident; and a DLQ whose retention is shorter than the main queue can silently delete quarantined messages before anyone looks.
+
+Decision rules: set $V$ at or above p99.9 processing time plus margin when heartbeats are unavailable; with heartbeats, set $V \approx 3h$ and heartbeat at $V/3$. Choose $k$ from measured transient failure rate so that $p^k$ times daily volume is below your false-quarantine budget, typically $k = 3$–$5$ with exponential backoff and jitter between attempts. Alarm on any DLQ depth above zero for payment-like flows, and on oldest-message age rather than depth for SLOs. If duplicate rate exceeds about 0.1% of deliveries, the timeout or heartbeat is mis-sized — treat it as a configuration bug, not background noise.
+
+### Sources
+
+- [Amazon SQS visibility timeout](https://docs.amazonaws.cn/en_us/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html)
+- [RabbitMQ documentation](https://www.rabbitmq.com/docs)
+
 ## Cheat sheet
 
 - Visibility timeout = processing lease; size above p99 or extend by heartbeat.

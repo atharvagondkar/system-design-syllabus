@@ -70,6 +70,24 @@ Secret sprawl audits should hunt beyond repositories: CI variables, container im
 
 **Q4. Who should hold production secrets?** Workloads via platform identity, not humans; break-glass access is approved, logged, and time-boxed.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Exposure windows and lease load.** Model secret leakage as a Poisson process with rate $\lambda$ per secret per year — through logs, laptops, repos, chat. A static secret rotated every $T$ years has expected exposure, given a leak at a uniform time in the cycle, of $T/2$, and the probability it leaks at all before rotation is $1 - e^{-\lambda T}$. Shortening $T$ therefore buys linear exposure reduction but, past a point, operational churn dominates; dynamic credentials change the shape entirely by making $T$ minutes-to-hours and scoping each credential to one consumer, so expected blast radius becomes $\text{TTL} \times \text{one consumer's privileges}$ instead of $\text{years} \times \text{everyone sharing it}$:
+
+$$P(\text{leak before rotation}) = 1 - e^{-\lambda T}, \qquad E[\text{exposure}] \approx \frac{T}{2}$$
+
+The cost side is lease traffic: $N$ workload instances renewing every $\tau$ seconds generate $N/\tau$ requests/second against the secrets manager, plus database user creation churn for dynamic credentials. With $N = 20{,}000$ instances and $\tau = 3{,}600$ s, that is about 5.6 renewals/second — trivial — but if an outage synchronises renewal timers, the same fleet can thundering-herd at restart, so jittered renewal at a random fraction of TTL is standard. Overlap rotation has its own window arithmetic: dual validity must exceed the slowest consumer's deploy or cache-refresh lag, or rotation itself causes the outage that teaches teams to stop rotating.
+
+**Second example (hypothetical).** A hypothetical e-commerce platform runs 350 services across 3 environments. Initially each environment shares one database password: 3 secrets, each with full privileges, unrotated for 2 years. Moving to per-service dynamic credentials with 1-hour TTL creates $350 \times 3 = 1{,}050$ distinct credential streams; at an average of 6 instances per service, renewals are about $6{,}300/3{,}600 \approx 1.75$ per second. A leaked credential now exposes one service's least-privilege database role for at most an hour, versus everything indefinitely. Sensitivity check: doubling TTL to 2 hours halves renewal traffic — saving under one request/second — while doubling maximum exposure; clearly a bad trade at this scale. Halving TTL to 30 minutes doubles renewals to 3.5/second and halves exposure, still cheap. The sensitivity flips only when instance counts reach hundreds of thousands or the target system penalises user creation, at which point longer TTLs with jitter earn their keep.
+
+**Edge cases beyond the usual list.** Secrets leak through crash dumps, core files, heap snapshots, and error-reporting payloads that capture environment variables. CI caches and build artefacts bake in credentials fetched during the build. Terraform and other infrastructure state files store generated passwords in plaintext unless explicitly protected. Connection pools keep using revoked credentials until connections recycle, so revocation must drain pools, not just delete the secret. Sealed emergency credentials for secrets-manager outage are themselves secrets needing dual control and post-use rotation. Deleting a secret from the manager does not revoke copies already distributed; only target-side invalidation does, which is why dynamic credentials tied to real database users beat stored strings. Audit logs of secret reads become a map of your infrastructure and need protection too.
+
+**Decision rules.** If a credential can be issued dynamically per consumer, then do that, because expiry-as-revocation removes the rotation-coordination problem. If a secret must be static, then scope it to one service and environment and rotate with overlap longer than the slowest consumer's refresh lag, because shared secrets make rotation a multi-team outage. If a secret appears in git history, chat, or a ticket, then rotate first and investigate second, because deletion does not un-publish. If the secrets manager is on the startup path, then cache with jittered renewal and run it HA, because its outage must not become a fleet-wide restart failure.
+
+### Sources
+- [HashiCorp Vault: static and dynamic secrets](https://docs.hashicorp.com/vault/tutorials/get-started/understand-static-dynamic-secrets)
+- [AWS Secrets Manager: rotating secrets](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html)
+
 ## Cheat sheet
 
 - Secrets issued to workload identity, audited, short-lived; never in git.

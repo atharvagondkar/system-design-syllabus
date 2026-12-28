@@ -102,6 +102,25 @@ A: One long-lived connection, server-initiated messages, heartbeat and reconnect
 **Q: Which hop would you instrument first?**
 A: End-to-end tracing with per-hop timing; optimise the dominant segment, usually not the database.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The lifecycle's cost structure follows from round trips and bytes. A cold connection pays DNS (often cached), one round trip for TCP, one for TLS 1.3, then the request itself; time to first byte is therefore approximately $T_{\text{TTFB}} \approx k \cdot \text{RTT} + T_{\text{server}}$ with $k$ between 2 and 4 depending on caching and resumption, before any application logic runs. Transfer adds $\frac{\text{bytes}}{\text{bandwidth}}$, but bandwidth is not constant at small sizes: TCP slow start limits the first round trips to an initial congestion window of roughly 10 segments (about 14.6 KB), so a 200 KB response on a 60 ms RTT path needs several window doublings — 14.6, 29, 58, 117 KB cumulative — taking around four round trips even on a fast link. This derivation explains two practical rules at once: why keeping responses under roughly 14 KB makes them single-round-trip fast, and why connection reuse, which preserves the grown congestion window, beats per-request connections by more than handshake time alone.
+
+$$T_{\text{response}} \approx k \cdot \text{RTT} + T_{\text{server}} + \max\left(\frac{\text{bytes}}{B}, \ \text{RTT} \times \left\lceil \log_2 \frac{\text{bytes}}{\text{IW}} \right\rceil \right)$$
+
+Server-side, Little's law ties concurrency to latency: $L = \lambda W$, so a service handling 10,000 QPS at 50 ms mean latency holds 500 requests in flight, sizing thread pools, connection pools, and memory. If a downstream dependency slows from 10 ms to 200 ms, in-flight requests toward it multiply twentyfold at constant throughput, which is the mechanism behind pool exhaustion during slow-dependency incidents — the lifecycle view predicts the cascade before it happens. Deadline propagation bounds the damage: each hop's timeout must be strictly less than its caller's remaining budget, and retries must fit inside that budget, otherwise work continues for clients who have already left.
+
+**Second worked example (hypothetical).** Take a hypothetical API client in Mumbai calling a service in Singapore, RTT 55 ms, fetching a 120 KB JSON payload over a fresh connection each time. Cold cost: DNS cached, TCP 55 ms, TLS 55 ms, request and server processing 40 ms, transfer: slow start needs about three to four round trips (165–220 ms) despite ample bandwidth, giving roughly 315–370 ms total. Three interventions compared: connection pooling removes 110 ms of handshake and preserves the congestion window, cutting transfer to near one round trip, for a total near 150 ms. Compressing the payload to 30 KB on the cold path saves perhaps two round trips of slow start, about 110 ms. Moving termination to an edge point of presence 10 ms away cuts every RTT term by 45 ms, saving roughly 180–270 ms across handshakes and slow start — the largest win, because RTT multiplies through the whole lifecycle. Sensitivity: on a same-region path with 2 ms RTT, all three interventions are noise and server processing dominates; the lifecycle decomposition tells you which regime you are in before you optimise.
+
+Edge cases cluster at the boundaries. Clients behind carrier-grade NAT share IP addresses, so per-IP rate limiting punishes strangers together. Mobile clients vanish mid-request — tunnels, backgrounding, OS kills — so servers must tolerate abandoned work and clients must retry idempotently, since a timeout cannot distinguish "not executed" from "executed, response lost". Clock skew breaks token expiry checks at the margins. Long-lived connections invert the model: WebSockets and gRPC streams amortise setup completely but add heartbeat, reconnect-storm, and load-balancer draining concerns, and a fleet restart can synchronise thousands of reconnects into a self-inflicted denial of service unless jittered. HTTP/2 multiplexing removes head-of-line blocking at the HTTP layer while TCP still imposes it at the byte-stream layer, which is precisely the gap QUIC's independent streams address.
+
+Decision rules: decompose latency into RTT terms, server terms, and transfer terms before optimising anything, and attack the largest. Reuse connections everywhere; treat a fresh handshake per request as a bug outside one-shot clients. Nest timeouts strictly and budget retries inside the caller's deadline. Keep payloads small enough to respect slow start, or accept and state the round-trip cost. Propagate request IDs and deadlines across every hop so the lifecycle is observable end to end, not per-component.
+
+### Sources
+
+- RFC 9110, HTTP Semantics: https://www.rfc-editor.org/rfc/rfc9110.html
+- RFC 8446, The Transport Layer Security (TLS) Protocol Version 1.3: https://www.rfc-editor.org/rfc/rfc8446.html
+
 ## Cheat sheet
 
 - Lifecycle: DNS → TCP (1 RTT) → TLS 1.3 (1 RTT) → request → data → response → render.

@@ -85,6 +85,41 @@ Per dependency protects callers; per-host ejection (Envoy outlier detection) pre
 
 Allow only a few probe calls, ideally one at a time per instance, with jittered cooldowns so many callers do not probe simultaneously.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Mechanism and capacity derivation
+
+A breaker is a statistical detector, and its tuning is a detection-latency versus false-trip trade. Suppose the breaker evaluates the last $W$ calls (or a time window containing about $W$ calls at the current rate) and trips when the failure fraction exceeds threshold $\theta$, with a minimum volume $W_{\min}$. If a dependency fails completely, detection takes roughly the time to accumulate enough failing calls to cross $\theta$ — at call rate $\lambda$, on the order of $\theta W / \lambda$ seconds if the window was previously healthy — during which the caller still pays full timeout cost per call. The capacity protected once open follows Little's law: threads (or connections, or in-flight slots) that would be held for the timeout duration $T_{\text{out}}$ are instead held for the fail-fast duration $T_{\text{ff}}$, freeing approximately
+
+$$
+\lambda \times (T_{\text{out}} - T_{\text{ff}})
+$$
+
+concurrent slots — the difference between a caller that collapses and one that merely degrades. False trips are governed by binomial noise: if the healthy failure rate is $p_0$, the observed fraction over $W$ calls has standard deviation about $\sqrt{p_0(1-p_0)/W}$, so $\theta$ must sit several standard deviations above $p_0$ or normal variance opens the breaker. Small windows detect fast but trip spuriously; large windows are stable but slow, and at low call rates a count-based window may take minutes to fill, which is why time-based windows with minimum volume are preferred for low-traffic dependencies. Slow-call detection adds a second statistic — fraction of calls exceeding a duration threshold — because a dependency that always succeeds in 4 s is as destructive to caller capacity as one that fails, via the same Little's-law term with $T_{\text{out}}$ replaced by its actual latency.
+
+Half-open probing is a sampling problem: admitting $k$ probe calls and closing on success risks closing into a partially recovered dependency (say one of five instances healthy, so probes succeed with probability $1/5$ each and $k$ probes may still pass by luck or by load-balancer preference). Host-level ejection and success-rate-based outlier detection handle partial failure better than a single global breaker state.
+
+### Second worked example (hypothetical sensitivity analysis)
+
+Hypothetical: a dependency is called at $\lambda = 3$ requests/s from one instance, with a breaker window of 20 calls, minimum volume 20, threshold 50%. After a total failure begins, accumulating 20 calls takes about 6.7 s, and roughly half the window must turn over before the fraction crosses 50% — detection in the 4–7 s range, during which each call waits out a 2 s timeout. The same settings at $\lambda = 2{,}000$/s detect in well under a second. Sensitivity to threshold: with a healthy baseline failure rate $p_0 = 5\%$ and $W = 20$, the standard deviation of the observed fraction is about $\sqrt{0.05 \times 0.95 / 20} \approx 4.9\%$, so a 50% threshold is over nine standard deviations away — false trips are essentially impossible, but a dependency degraded to 30% failures (still terrible) never trips it. Lowering $\theta$ to 25% catches that degradation while remaining about four standard deviations above baseline. The lesson is that $\theta$ should be set from measured baseline plus a multiple of window noise, not copied from a library default, and low-rate dependencies need either smaller windows, time-based windows, or aggregation across caller instances to detect in reasonable time.
+
+### Edge cases and failure analysis
+
+Per-instance breakers multiply probes: with $N$ caller instances each half-opening independently, a recovering dependency receives $N \times k$ probes at once, which can knock it over again — jittered cooldowns and small $k$ are the mitigation. Breakers that count only exceptions miss latency-based degradation; breakers whose slow-call threshold exceeds the call timeout never see slow calls at all because timeouts fire first — thresholds must be ordered coherently. Finally, an open breaker suppresses the very traffic that would signal recovery, so probe traffic must be representative — same endpoint mix and payload sizes — or it will certify a dependency that still fails real requests.
+
+### Decision rules and thresholds
+
+- Set $\theta$ from measured baseline failure rate plus at least 3–4 window standard deviations; revisit after traffic or baseline changes.
+- Choose window type by rate: count-based for high-rate dependencies, time-based with minimum volume for low-rate ones, targeting detection within a few seconds.
+- Order timeouts coherently: slow-call threshold below call timeout, call timeout inside caller deadline.
+- Jitter cooldowns, keep half-open probes few, and back off cooldown on repeated reopening.
+- Alert on breaker open duration and fallback rate; a breaker open for an hour is an incident, not a steady state.
+
+### Sources
+
+- [Resilience4j: CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)
+- [Martin Fowler: CircuitBreaker](https://martinfowler.com/bliki/CircuitBreaker.html)
+
 ## Cheat sheet
 
 - Closed → open on failure/slow rate over window with minimum volume; half-open probes recovery.

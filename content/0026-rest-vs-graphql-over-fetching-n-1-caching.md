@@ -97,6 +97,42 @@ A: Huge single response blocks rendering; consider defer/stream directives or sp
 
 Federation is GraphQL's scaling answer for large organisations: multiple services each own a subgraph of the schema, and a gateway composes them into one graph, planning queries across services. This mirrors microservice ownership but introduces distributed query planning, entity resolution across subgraphs, and partial-failure semantics — one subgraph down should degrade fields, not the whole response. The operational burden is real and should be weighed against a simpler monolithic GraphQL server in front of internal APIs. Security review also changes shape: introspection should be disabled or restricted in production, query depth and complexity limits enforced at the gateway, and persisted queries preferred for first-party clients. For REST, the analogous scaling pattern is an API gateway aggregating services with per-route policies. Either way, the interview-worthy point is that API style and service topology interact: the query language does not remove distributed-systems costs, it relocates them into resolvers, batching and gateway planning.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Cost is a tree, not a request
+
+The formal difference between the styles is where query cost is bounded. A REST endpoint has a server-chosen cost: one request maps to a known set of queries, so rate limiting by request count is meaningful. A GraphQL query is a tree whose cost multiplies across list fields. If each field $i$ has unit cost $c_i$ and list fields multiply their subtree by expected length $n_i$, total cost is approximately
+
+$$
+\text{cost} \approx \sum_{\text{paths}} \prod_{\text{list fields on path}} n_i \times c_{\text{leaf}}
+$$
+
+so nesting three lists of length 50 yields up to $50^3 = 125{,}000$ leaf resolutions from one request. Complexity scoring, depth limits, and list-size caps exist to bound that product before execution. The N+1 problem is the same multiplication at the data layer: resolving a list of $n$ parents each fetching a child naively issues $1 + n$ queries, and with per-query latency $d$ executed serially the added latency approaches $n d$, while DataLoader batching collapses each level to one query per type, turning depth-$k$ nesting into roughly $k$ batched queries.
+
+Over-fetching has a similarly concrete model. If a resource serialises to $S$ bytes but a client needs fraction $f$ of it, wasted egress per request is $(1-f)S$, and at request rate $q$ the waste is $q(1-f)S$ bytes per second, paid in bandwidth and mobile data plans. Under-fetching costs round trips instead: a screen needing $r$ resources pays up to $r$ sequential round trips if dependencies chain, or one round trip plus $r$ requests if parallel. GraphQL trades both for server-side resolution cost and the loss of URL-keyed HTTP caching, since one POST endpoint with arbitrary bodies has no cache key a CDN can use until persisted queries restore one.
+
+### Second worked example (hypothetical): sensitivity to list size and clients
+
+Hypothetical: a feed query returns 30 posts, each with author and 10 comments with their authors. Naive resolvers issue $1 + 30$ author queries plus $30$ comment queries plus up to $300$ comment-author queries — about 361 queries for one screen. At a hypothetical 2 ms per query with modest parallelism of 10, that is roughly 70 ms of database time and 361 round trips of load; DataLoader batching reduces it to about 4 queries (posts, post authors, comments, comment authors) and under 10 ms. Sensitivity to list size is the danger: raising posts from 30 to 100 more than triples naive query count to roughly 1,200 while batched count stays near 4, so unbatched cost scales with data and batched cost scales with schema depth. On the client side, if five platforms each need a different shape of the same screen, REST needs five aggregate endpoints or accepts over-fetching; GraphQL absorbs the variance in one schema but pushes authorisation to every field. The crossover is organisational: few stable clients favour REST plus a backend-for-frontend, many churning clients favour GraphQL.
+
+### Edge cases and failure analysis
+
+Field-level authorisation is the highest-severity GraphQL trap: an endpoint-level check passes, then a nested field traverses into another tenant's object, leaking data through a query that looked legitimate. Every resolver touching owned data must check the viewer, and tests must query across ownership boundaries. Persisted queries mitigate arbitrary-query abuse but create a deployment coupling: clients shipping a new query hash before the server registers it fail hard, so registration must lead client release. Error semantics differ too — GraphQL returns partial data with an errors array, so clients must handle a response that is simultaneously success and failure, and monitoring that only counts HTTP status will miss resolver failures entirely. Large single responses can also delay rendering, since one query waits for its slowest field where parallel REST calls let critical content paint first. REST's symmetric debt is versioned endpoints with subtly different shapes, plus round-trip latency for chatty mobile clients.
+
+### Decision rules
+
+- Choose GraphQL when many clients evolve independently and screens aggregate several resources; choose REST for public, cacheable, partner-facing, or file-transfer APIs.
+- Treat DataLoader batching, complexity limits, depth caps, and list-size maxima as launch requirements, not optimisations to add after the first incident.
+- Rate-limit GraphQL by computed query cost, not request count; a single nested query can outweigh thousands of simple ones.
+- Enforce authorisation per field and per object, with cross-tenant query tests in CI.
+- Use persisted queries for first-party production traffic to restore CDN caching and shrink the attack surface; disable or restrict introspection publicly.
+- If a backend-for-frontend already shapes every response and client count is small, do not add GraphQL for fashion; the marginal gain is flexibility you may not need.
+
+### Sources
+
+- [GraphQL Specification, October 2021 edition](https://spec.graphql.org/October2021/)
+- [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)
+
 ## Cheat sheet
 
 - GraphQL: client-shaped fields, one round trip; REST: server-shaped, cacheable.

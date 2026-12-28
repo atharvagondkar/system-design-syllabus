@@ -86,6 +86,25 @@ New content gets a new URL/key, so no purge propagation is needed and old copies
 
 Worst case = max over layers of (invalidation lag or TTL). State it as a budget, measure stale-read rate, and revalidate synchronously where correctness demands it.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Invalidation completeness can be modelled as a coverage problem. Suppose a value lives in $L$ places, counting derived entries, and each place is invalidated correctly with probability $p_i$ per write, independently. The probability that at least one stale copy survives a write is $1 - \prod_i p_i$, which grows quickly: five layers at $99\%$ each still leave about $4.9\%$ of writes with a surviving stale copy somewhere. TTL backstops convert that survival into bounded staleness rather than permanence, so expected stale exposure per write is roughly survival probability times residual TTL times read rate of the surviving copy. Tag-based purging changes the unit of work: purging a tag with fan-out $F$ evicts $F$ entries, and repopulation load afterwards is bounded by read rate into those entries, so purge rate limits must satisfy $\text{purge rate} \times F \le$ origin repopulation capacity. Versioned keys sidestep coverage by making stale copies unreachable, shifting the problem to pointer propagation, whose lag is usually smaller and easier to measure than purge completeness. CDC-based invalidation raises every $p_i$ toward $1$ by deriving events from the database commit itself, at the cost of stream lag $\ell$, so freshness becomes $\ell$ plus per-layer apply time.
+
+$$
+P(\text{stale copy survives}) = 1 - \prod_{i=1}^{L} p_i, \qquad \text{purge load} \approx \text{purge rate} \times F
+$$
+
+Hypothetical sensitivity example, unlike the marketplace price case above: a university portal caches student records in Redis, a CDN-served profile page, app-local fragments, a search index, and a reporting aggregate, so $L = 5$. Application-level delete-on-write covers Redis reliably, $p = 0.999$, but CDN purge succeeds $98\%$ within a minute, local fragments rely on $10$ s TTL, search indexing lags, and the aggregate rebuilds hourly. A grade correction therefore has a surviving stale copy with probability of at least a few percent, dominated by the weakest layers, and the aggregate guarantees up to an hour of stale reporting regardless. Sensitivity: adding CDC events that invalidate Redis, CDN tags, and local pub/sub raises those $p_i$ to about $0.999$ with lag under $2$ s, but the hourly aggregate still caps reporting freshness; the honest promise becomes seconds for student-facing views and one hour for reports, stated separately. If enrolment week multiplies writes by $20$, purge fan-out for popular course tags, $F$ up to $40{,}000$ cached pages, forces purge rate limiting to a few tags per second or origin repopulation becomes the outage.
+
+Edge cases: invalidation messages can arrive out of order, so a delayed delete for version $v$ must not evict a freshly repopulated version $v+1$; version-stamped deletes or compare-and-delete semantics prevent this. Dual-write inconsistency, updating database and publishing invalidation non-atomically, loses events on crash between the two; the transactional outbox exists precisely to close that gap. Bulk invalidation after a schema or pricing change can evict a large fraction of the cache at once, converting a correctness operation into a self-inflicted cold start; staged purges with SWR are mandatory. Derived data with many-to-many dependencies, such as recommendation lists, may have tag fan-out so large that invalidation is impractical, pushing design toward short TTLs or versioned generations instead. Privacy deletions are the hard edge: erasure requests must reach every layer including backups and indexes, where TTL backstops are not an acceptable answer.
+
+Decision rules: enumerate every place a value lives, including derived entries, before choosing a strategy, and assign each a mechanism and a measured lag. Pair every explicit invalidation with a TTL backstop sized to the staleness budget. Rate-limit purges so purge rate times fan-out stays below $50\%$ of origin repopulation capacity, and enable stale-while-revalidate during bulk purges. Adopt CDC or outbox events when writers exceed a handful of services or when bypassing write paths exist. Use versioned keys for assets, documents, and configuration where pointer updates are cheap. Measure stale-read rate and invalidation lag as product metrics with alerts, and revalidate synchronously at any point where a stale value would cause a wrong transaction.
+
+### Sources
+
+- [Debezium documentation](https://debezium.io/documentation/)
+- [Redis documentation](https://redis.io/docs/latest/)
+
 ## Cheat sheet
 
 - Layer strategies: TTL backstop + delete-on-write + tags/versioning + CDC events.

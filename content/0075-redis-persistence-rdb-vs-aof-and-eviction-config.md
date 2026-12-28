@@ -88,6 +88,23 @@ No: replication gives availability, persistence gives restart durability and bac
 
 Restore drills from RDB/AOF into a scratch instance, timed, on a schedule. Untested persistence is a hypothesis.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Persistence choices are governed by two independent quantities: the recovery point objective, how much acknowledged work may vanish, and the copy-on-write memory transient during fork. For RDB, expected loss on a crash is uniform over the snapshot interval $T$, so mean loss is $T/2$ and worst case $T$; halving the interval halves expected loss but doubles fork frequency. For AOF with `everysec`, loss is bounded by about one second of writes plus whatever the operating system buffered, while `always` bounds loss near zero but caps throughput at the disk's fsync rate — often only hundreds to a few thousand writes per second on cloud volumes without provisioned IOPS. The fork transient is the subtler derivation: after fork, each page the parent modifies is copied, so extra memory grows as write rate times snapshot duration times page granularity. A dataset of size $M$ snapshotted over $D$ seconds while writes dirty distinct pages at rate $w$ bytes/s needs up to $\min(M, wD)$ of additional RAM, which is why headroom must scale with write intensity, not just dataset size.
+
+$$\text{extra RAM}_{fork} \approx \min(M,\ w \cdot D), \qquad E[\text{RDB loss}] = \frac{T}{2}, \qquad \text{throughput}_{AOF\ always} \le \text{fsync rate}$$
+
+Hypothetical second example: a rate-limit and quota store holds 12 GB, takes 25,000 writes/s, and dirtying is spread across counters so roughly 40 MB of distinct pages change per second. An RDB snapshot taking 90 s to write could therefore demand up to $40 \times 90 = 3.6$ GB of copy-on-write headroom; setting `maxmemory` to 14 GB on a 16 GB host leaves only 2 GB and risks the OOM killer choosing the parent mid-snapshot. Sensitivity: if writes concentrate on a small hot set, dirty-page rate falls to perhaps 5 MB/s and the transient is only 450 MB, so the same configuration is safe — measuring dirty-page behaviour matters more than rules of thumb. On durability, losing one second means losing about 25,000 counter increments, which for rate limiting is harmless but for prepaid quota is a billing leak; that distinction, not the technology, decides between `everysec` and `always` or moving quotas to a database.
+
+Edge cases arise where persistence and eviction interact. A `volatile-*` policy with few TTL-bearing keys behaves as `noeviction` while dashboards claim eviction is enabled. Eviction under `allkeys-lfu` during an AOF rewrite can discard keys the rewrite is about to serialise, which is legal for a cache but surprising for a store. Fork latency itself grows with page-table size, so very large instances see a latency spike at snapshot start even before copy-on-write costs; taking snapshots from a replica moves that spike off the primary but the replica must have equal headroom. AOF files on a full or slow disk stall writes when the fsync thread falls behind, converting a durability feature into an availability failure. Restoring is also a load event: a freshly restarted instance with a cold operating-system cache serves slowly while pages fault in, and clients stampeding it can look like a second outage.
+
+Decision rules: classify the deployment first — if silent eviction of any key is data loss, use `noeviction`, alert at 70–75% of `maxmemory`, and treat memory as a capacity-planning input. Set `maxmemory` no higher than RAM minus measured fork transient minus fragmentation allowance, commonly leaving 25–50% headroom on write-heavy primaries. Choose `everysec` when one second of loss is product-acceptable, `always` only after benchmarking fsync throughput against peak write rate with margin, and RDB-only or none for pure caches with origin protection. Snapshot from replicas where possible. Finally, schedule restore drills that time full recovery, including client reconnection, at least quarterly; a backup that has never been restored should be assumed not to exist.
+
+### Sources
+
+- [Redis documentation](https://redis.io/docs/latest/)
+- [Amazon ElastiCache](https://aws.amazon.com/elasticache/)
+
 ## Cheat sheet
 
 - RDB = snapshots (loss = interval); AOF = write log (loss = fsync policy).

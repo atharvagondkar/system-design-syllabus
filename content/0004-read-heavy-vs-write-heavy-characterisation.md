@@ -105,6 +105,35 @@ A: Short TTLs, write-through invalidation, or versioned reads; accept lower hit 
 **Q: What metric warns the characterisation was wrong?**
 A: Cache hit ratio far below model, replica lag under write load, or ingest queue depth growing at peak.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Write amplification versus read amplification, derived
+
+Characterisation becomes a derivation once you price amplification. Let a logical write trigger $W$ physical writes (replicas, indexes, fan-out copies, compaction rewrites) and a logical read touch $R$ physical records. Total physical load per second is $\lambda_w W + \lambda_r R$, and the design question is which term dominates after your chosen materialisation. Fan-out-on-write sets $W \approx F$ for audience size $F$ while driving $R$ toward $1$; fan-out-on-read keeps $W \approx 1$ and pushes $R$ toward the number of followed accounts merged per timeline view. Push is cheaper in total operations when
+
+$$
+\lambda_{\text{post}} \times F \;<\; \lambda_{\text{read}} \times S,
+$$
+
+where $S$ is the merge width saved per read. With $580$ posts/s, $F = 200$, and $231{,}000$ reads/s, the left side is $116{,}000$ inserts/s against a right side in the millions, so push wins comfortably — until a single author with $F = 5 \times 10^7$ posts, when one logical write becomes fifty million physical writes and the inequality flips for that author alone. That is the mathematical origin of hybrid fan-out: the threshold is per-author, not per-system. Caching obeys a similar balance: a cache of hit ratio $h$ reduces database reads to $\lambda_r (1-h)$, so moving $h$ from $0.90$ to $0.99$ cuts database load tenfold, which is why working-set size relative to cache memory matters more than raw read QPS.
+
+### Second worked example and sensitivity (hypothetical)
+
+Hypothetical stock-quote service: 20,000 symbols, prices update 10 times/s per symbol during market hours, and 2M clients each watch a 20-symbol watchlist refreshing every 2 seconds. Writes are $20{,}000 \times 10 = 200{,}000$ updates/s; naive reads are $2\text{M} \times 20 / 2 = 20\text{M}$ symbol-reads/s, a $100{:}1$ read ratio that screams caching. But the working set is tiny — 20,000 symbols at 100 bytes is 2 MB — so the entire state fits in memory on every API server, and the correct design is broadcast: push each update once to all servers over a pub/sub channel ($200{,}000$ small messages/s per server, batchable by symbol), then serve reads locally with zero database involvement. Sensitivity flips the answer twice. If symbols grow to 5M illiquid instruments updating once a minute, writes fall to about $83{,}000$/s spread over a 500 MB state, and per-request cache lookup beats broadcast. If clients instead need historical bars, reads become range scans over time series and a columnar store enters. Ratio alone never decides; ratio times working-set size and freshness bound decides.
+
+### Edge cases and failure analysis
+
+Read-heavy systems die by stampede: a hot key expires, thousands of requests miss simultaneously, and the database receives a synchronised burst precisely on its most contended row; request coalescing, stale-while-revalidate, and jittered TTLs are the standard defences. Write-heavy systems die by compaction debt and partition skew: ingest looks healthy until background merges fall behind, read amplification climbs, and latency collapses non-linearly. Both die by mis-measured ratio when retries inflate one side — a struggling write path generates retry writes that masquerade as organic demand, a feedback loop that load shedding must break. Beware also the diurnal inversion: a news site is write-heavy for the ten minutes after a story breaks (publishing, comments, cache invalidation) and read-heavy for the following hours, so provisioning purely for the steady ratio leaves the publish path fragile exactly when it matters most.
+
+### Decision rules and thresholds
+
+Compute operation, byte, and cost ratios separately, then multiply by skew: if the top $1\%$ of keys carry over half the traffic, solve hot-key handling before fleet sizing. Choose fan-out-on-write when $\lambda_{\text{post}} F$ stays well under read savings and cap it per author, switching to pull above an audience threshold you state numerically. Invest in cache when the hot working set fits in affordable RAM and freshness tolerance exceeds a few seconds; otherwise spend on replicas or precomputation. For write dominance, require append-friendly storage, batching, and backpressure, and treat any synchronous secondary index on the ingest path as a throughput ceiling to justify explicitly.
+
+### Sources
+
+- DeCandia et al., Dynamo: Amazon's Highly Available Key-value Store, SOSP 2007: https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf
+- RocksDB project, RocksDB Overview (log-structured merge-tree design): https://github.com/facebook/rocksdb/wiki/RocksDB-Overview
+
 ## Cheat sheet
 
 - Compute op, byte and cost ratios separately; skew beats averages.

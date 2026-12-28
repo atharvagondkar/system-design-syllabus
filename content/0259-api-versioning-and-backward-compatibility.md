@@ -59,6 +59,24 @@ Hypothetical: a payments API serves 4,000 integrators; v1 is 3 years old, v2 lau
 
 **Q: Protobuf/gRPC compatibility rules?** A: Never reuse field numbers, reserve removed fields, add optional fields freely, do not change field types/wire formats. Schema registry enforces in CI.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Compatibility as a set-inclusion problem.** An API version defines the set of requests it accepts and the set of responses clients can handle. A change is backward compatible for existing clients if every previously valid request still succeeds with equivalent semantics, and every response remains within what tolerant clients accept. Formally, if $R_{\text{old}}$ is the set of requests old clients send and $A_{\text{new}}$ the set the new server accepts, compatibility requires $R_{\text{old}}\subseteq A_{\text{new}}$; tightening validation shrinks $A_{\text{new}}$ and can violate inclusion even though the schema diff looks small. The cost of supporting $v$ versions grows combinatorially when versions interact with client platforms and feature flags: test matrix size is roughly $v \times p \times f$, which is why version count must be governed, not just version mechanics. Deprecation economics follow client migration rates: if remaining old-version volume decays exponentially, $V(t)=V_0 e^{-kt}$, the time to reach a removal threshold $\epsilon$ is $\ln(V_0/\epsilon)/k$, and brownouts exist to raise $k$ by surfacing hidden dependencies before removal.
+
+$$R_{\text{old}}\subseteq A_{\text{new}} \qquad T_{\text{sunset}}=\frac{\ln(V_0/\epsilon)}{k}$$
+
+Semantic versioning labels do not enforce any of this; only contract tests, schema-diff tooling in CI, and production telemetry per client version verify inclusion empirically.
+
+**Second example (hypothetical).** A logistics API's v2 still carries 8 million calls per day after v3 launches, decaying at 12% per month as integrators migrate, so $k\approx0.128$ per month. Reaching a removal threshold of 8,000 calls per day, a factor of 1,000 reduction, takes $\ln(1000)/0.128\approx54$ months without intervention, far beyond the planned 18-month sunset. Sensitivity check: if migration rate doubles to about 24% per month through outreach and brownouts, time to threshold roughly halves to about 27 months; if the threshold is relaxed tenfold to 80,000 calls per day with those clients moved to a paid legacy tier, time falls to about 36 months at the original rate. The arithmetic shows sunsets are negotiated with telemetry and incentives, not announced into existence.
+
+**Edge cases beyond the usual list.** Adding an enum value is additive in schema but breaking for clients with exhaustive switch statements that throw on unknown values. Changing default pagination size alters client behaviour without any field changing. Error message text that clients regex-match becomes a de facto contract. Timezone or rounding changes in serialised values pass schema checks while corrupting reconciliation. A new required header added for security breaks old clients as surely as a renamed field. Version negotiation via content type can be stripped by intermediaries, silently downgrading clients. SDK code generation from a changed schema can rename methods, breaking source compatibility even when the wire format is stable.
+
+**Decision rules.** If a change shrinks the accepted request set or alters semantics, then version it because inclusion, not diff size, defines breaking. If clients are mobile or external and cannot upgrade in lockstep, then budget years of overlap because decay rates, not launch dates, set removal time. If telemetry cannot attribute traffic to client versions, then build that first because deprecation without measurement is guesswork. If a field must change meaning, then add a new field and deprecate the old because reused names hide breaking changes from tooling. If internal services deploy together, then prefer additive evolution with contract tests over formal versions because version overhead buys independence you do not need. If old-version volume plateaus, then use brownouts and direct outreach because passive decay will not reach the threshold.
+
+### Sources
+- [RFC 8594: The Sunset HTTP Header Field](https://www.rfc-editor.org/rfc/rfc8594.html)
+- [Protocol Buffers: Proto3 Language Guide](https://protobuf.dev/programming-guides/proto3/)
+
 ## Cheat sheet
 - Additive = compatible; remove/rename/retype/tighten/semantic change = breaking, needs version.
 - Tolerant readers: clients ignore unknown fields and enum values; contract tests enforce.

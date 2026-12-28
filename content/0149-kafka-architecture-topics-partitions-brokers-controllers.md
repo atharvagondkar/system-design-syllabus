@@ -82,6 +82,27 @@ Producer and consumer client configuration is part of architecture, not tuning t
 
 Metadata scale is the quiet constraint in large clusters: hundreds of thousands of partitions stress controller failover, client metadata refresh and rebalance times. Partition count per broker should be budgeted explicitly, and topic creation governed, rather than discovered as a limit during an incident.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Partition count is bounded from below by throughput and parallelism and from above by metadata and recovery costs, and both bounds are computable. If a single partition sustains $t_p$ records/sec for producers and $t_c$ for a consumer, the topic needs $P \geq \lambda / \min(t_p, t_c)$ partitions, and also $P$ at least the maximum consumer parallelism any group will need, since consumers beyond $P$ sit idle. The upper bound comes from the cluster: total partitions across topics divided by brokers gives partitions per broker, each costing file handles, memory for indexes, and leader-election work on failure — electing new leaders for $q$ partitions on a dead broker takes time proportional to $q$, during which those partitions are unavailable. Storage follows retention arithmetic with compression ratio $\gamma$ and replication $r$: $\text{bytes} = \lambda s T r / \gamma$. Key skew breaks the averages: if keys follow a Zipf-like distribution, the hottest partition may carry several times the mean load, so effective capacity is set by the hottest partition, not the average. KRaft controller quorum of $n$ nodes tolerates $\lfloor (n-1)/2 \rfloor$ failures, and metadata operations require a majority, which is why controller counts are odd:
+
+$$
+P \;\geq\; \frac{\lambda}{\min(t_p, t_c)}, \qquad
+\text{storage} = \frac{\lambda \, s \, T \, r}{\gamma}, \qquad
+\text{controller failures tolerated} = \left\lfloor \frac{n-1}{2} \right\rfloor
+$$
+
+Second worked example (hypothetical): a clickstream topic ingests 1.2 million records/sec at 400 bytes, 480 MB/sec. If one partition sustains roughly 10 MB/sec of produce throughput on the chosen hardware, throughput alone demands at least 48 partitions; a consumer group that will scale to 96 instances for a reprocessing job argues for 96. With 7-day retention, replication 3 and compression $\gamma = 4$, storage is $480 \text{ MB/s} \times 604{,}800 \text{ s} \times 3 / 4 \approx 218$ TB — the retention decision, not the ingest rate, dominates cost, and halving retention to 3.5 days saves about 109 TB. Sensitivity to skew: if the top key (a single viral campaign ID) carries 8% of traffic, its partition sees about 38 MB/sec against a 10 MB/sec budget and lags or throttles while the cluster average looks healthy; salting the key or splitting that tenant onto its own topic is the fix, not more partitions, because one key always maps to one partition. On a 12-broker cluster, 96 partitions at replication 3 mean 24 replicas per broker for this topic; if the cluster hosts 200 such topics, partitions per broker approach 5,000 and broker-failure leader elections become the availability bottleneck.
+
+Edge cases: increasing partition count later breaks key-to-partition mapping for existing keys, so per-key ordering across the change is lost unless producers and consumers coordinate a cutover. Combined controller-broker mode is fine for small clusters but couples metadata quorum health to broker load; a busy broker that is also a controller can stall elections. Rack awareness must be configured before topics are created or replicas may land in one zone. Log compaction and retention interact: a compacted topic with aggressive segment settings can still grow unboundedly if keys are high-cardinality and never repeat. Consumer group rebalances during deploys can pause consumption longer than session timeouts if partition assignment is large, creating lag spikes that look like broker problems.
+
+Decision rules: size partitions from measured per-partition throughput with at least $2\times$ headroom for growth, because raising $P$ later is disruptive, but budget total partitions per broker — keep it in the low thousands at most, and govern topic creation. Run brokers at 50–70% steady-state utilisation so one broker loss redistributes load without saturating survivors. Use 3 or 5 dedicated controllers for production clusters, replication factor 3 across racks or zones, and alert on under-replicated partitions and ISR shrink rate rather than only on broker liveness. Set retention from replay requirements and price it with the storage formula before launch; if the number shocks, the answer is tiered storage or shorter retention, not hope. Monitor hottest-partition load separately from cluster averages; skew, not aggregate throughput, is the usual first wall.
+
+### Sources
+
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [The Raft consensus algorithm](https://raft.github.io/)
+
 ## Cheat sheet
 
 - Topic → partitions → replicated append-only logs, one leader per partition.

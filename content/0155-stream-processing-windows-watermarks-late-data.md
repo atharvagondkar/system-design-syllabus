@@ -59,6 +59,27 @@ Watermark generation can also be periodic (emitted every few hundred millisecond
 **Q3: Why did all windows stop firing after adding a new source?** The combined watermark is the minimum across inputs; a new idle or backfilling source pins it. Use idleness detection and per-source watermarks.
 **Q4: Tumbling vs hopping for "orders in the last hour, updated every minute"?** Hopping window 1h/1m, or a tumbling 1m aggregate plus a rolling sum; the latter is cheaper in state.
 
+## Deep dive — derivations, edge cases and decision rules
+
+A watermark is a probabilistic completeness claim, and it can be derived from the delay distribution. Let each event's delay $D = t_{\text{arrival}} - t_{\text{event}}$ have cumulative distribution $F$. With bounded out-of-orderness $B$, the watermark trails the maximum observed event time by $B$, so an event is late roughly when its delay exceeds $B$ plus the slack between its timestamp and its window's end. The fraction of events arriving late is therefore approximately $1 - F(B)$ for events near a window boundary — choosing $B$ is choosing a point on the delay CDF, and the cost of that choice is result latency: no window can fire until processing time reaches window end plus $B$. Completeness and latency are the same knob read from opposite sides.
+
+$$
+P(\text{late}) \approx 1 - F(B), \qquad \text{emission latency} \ge B, \qquad \text{state} \approx \text{keys} \times \frac{W + B + L}{S} \times \text{bytes per window}
+$$
+
+State size follows from how many windows per key must be retained simultaneously: a hopping window of length $W$ and slide $S$ keeps $W/S$ windows per key, and allowed lateness $L$ plus out-of-orderness $B$ extend retention of each window's state beyond its end. Session windows have a different derivation: state per key is proportional to the number of concurrent sessions, and merging means a single bridging event can combine two large session states, so worst-case per-event work is not constant. The combined watermark across parallel inputs is the minimum of per-input watermarks, which makes the *slowest* input — not the average — the latency determinant; with $n$ inputs, the probability that at least one is lagging grows with $n$, so large parallelism needs idleness handling as a correctness feature, not a tuning nicety.
+
+**Second worked example (hypothetical).** A hypothetical ride-hailing surge feature counts ride requests per city zone in 1-minute tumbling windows, updated for a pricing model that tolerates 30 seconds of staleness. Measured delay: p50 2 s, p95 12 s, p99 45 s, p999 6 minutes (phones in tunnels). Setting $B = 12$ s (p95) fires windows about 12 s after window end but leaves roughly 5% of events late; with allowed lateness $L = 60$ s those late events emit corrections the pricing model can absorb. Setting $B = 45$ s (p99) cuts late events to ~1% but pushes every result 33 s later, violating the staleness budget — the correct answer is the smaller $B$ plus a correction path, not the "more correct" watermark. Sensitivity on state: 40,000 zones × 1 window × 64 bytes ≈ 2.6 MB, trivial; but switching to a hopping window of 10 minutes sliding every 10 seconds multiplies windows per key by 60, and retaining state through $B + L = 72$ s adds roughly 7 more window slots, taking state to about 170 MB per replica before RocksDB overhead — the window-shape decision dominates the state budget, not the key count.
+
+Edge cases mostly involve watermarks being dragged by bad clocks or stalled inputs. One producer with a clock 10 minutes fast emits future timestamps that yank the watermark forward, making every honest event "late"; defences include clamping event times to arrival time plus a skew bound, or using per-source watermarks with sanity limits. The opposite failure — a partition that goes quiet at night — pins the minimum watermark and stops all firing until idleness detection excludes it, and when it resumes with old buffered events, they arrive massively late. Late firings create a downstream contract problem: sinks must distinguish first emission from correction, typically via upsert keys of (window, key) plus a version or accumulation mode, otherwise dashboards double-count. Finally, watermarks do not survive job restarts automatically in all systems; a restored job may reset its watermark and re-fire windows, so idempotent sinks matter here too.
+
+Decision rules: pick $B$ from measured delay percentiles against an explicit latency budget — $B$ at p95–p99 of delay, never a round number guessed in a design doc — and re-measure quarterly as clients change. Set allowed lateness $L$ to cover the delay tail you intend to correct (e.g. to p999) only if downstream accepts updates; otherwise route late events to a side output with a named owner. Budget state with the formula above before choosing hopping windows, and prefer tumbling-plus-rolling-sum when $W/S > 20$. Configure idleness timeouts (e.g. 30–60 s) on every multi-input operator, clamp future timestamps to a few seconds of skew, and alert on watermark lag (processing time minus watermark) as a first-class SLI.
+
+### Sources
+
+- [Apache Flink documentation](https://nightlies.apache.org/flink/flink-docs-stable/)
+- [Apache Beam programming guide](https://beam.apache.org/documentation/programming-guide/)
+
 ## Cheat sheet
 - Watermark = max event time seen − bounded out-of-orderness.
 - Window fires when watermark ≥ window end; state purged at end + allowed lateness.

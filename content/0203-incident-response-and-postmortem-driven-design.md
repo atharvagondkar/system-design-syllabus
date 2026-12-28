@@ -70,6 +70,29 @@ Severity classification deserves pre-agreement with worked examples, because deb
 
 **Q4. Which metrics show the system improving?** Repeat-incident rate, action-item closure time, MTTD/MTTM trends, and error-budget consumption by cause.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Incident metrics decompose total user harm into phases, and each phase has a different lever. Harm is roughly the integral of impact over time: affected request rate times error fraction integrated from start to resolution. Detection delay $MTTD$ is bought down with burn-rate alerts and synthetics; mitigation delay is bought down with rollback automation, feature flags, and pre-authorised actions; full resolution, including data repair and backfill, may lag far behind mitigation and should be tracked separately so a fast mitigation is not mistaken for complete recovery. Severity can be derived rather than debated: score equals fraction of users affected times journey criticality times expected duration, mapped to thresholds agreed in advance. Postmortem action quality has its own hierarchy — eliminating the failure class beats detecting it faster, which beats a runbook, which beats a reminder — because each level relies less on human vigilance. Repeat-incident rate is the honest outcome metric: if the same contributing factor recurs, the loop is not closing regardless of how polished documents look.
+
+$$
+harm \approx \int \lambda(t)\, e(t)\, dt, \qquad
+MTTR = MTTD + MTTM + repair, \qquad
+severity \propto users \times criticality \times duration
+$$
+
+Queueing of attention also matters: with one commander and $k$ parallel investigation threads, coordination cost grows with thread count, so adding responders past a point slows mitigation. Communication cadence is a control problem too — updates at fixed intervals with next-update promises reduce inbound questions that otherwise consume responder attention. Error-budget accounting closes the loop financially: incidents that burn large budget fractions should trigger reliability investment proportional to the burn, making prioritisation arithmetic rather than advocacy.
+
+**Second hypothetical example.** Hypothetical: a login service handling 1,200 requests/s suffers a bad deploy causing 30% failures. Detection takes 6 minutes, mitigation by rollback a further 9 minutes, so user-facing harm is about $1200 \times 0.3 \times 900 \approx 324{,}000$ failed logins. Sensitivity: halving detection to 3 minutes through a faster burn alert saves about $1200 \times 0.3 \times 180 = 64{,}800$ failures; halving mitigation instead, via automated rollback, saves the same arithmetic amount but also helps every future incident whose detection is already fast. If failure fraction were 100% rather than 30%, harm more than triples to about 1.08 million, and severity classification should jump accordingly even though duration is unchanged. If the same incident occurred at 04:00 with traffic at 150/s, harm falls eightfold, which is why event-based severity beats clock-based intuition.
+
+Additional edge cases: incidents caused by a vendor, where mitigation is limited to fallbacks and communication, and the postmortem must still produce internal actions; security incidents, where evidence preservation conflicts with fast rollback; slow-burn data corruption discovered weeks later, where the timeline starts before detection by design; and incidents during incidents, when a second failure steals the commander. Blamelessness has limits too: repeated disregard of agreed safeguards is a management issue, and treating it as pure system design erodes standards. Action items can also create risk — an automated rollback triggered by a faulty metric becomes its own outage source, so guardrails need their own testing and kill switches.
+
+Decision rules: if mitigation is known and reversible, then execute it before diagnosis, because harm integrates over every minute of debate. If severity thresholds are met, then declare and assign roles immediately, because coordination overhead is cheaper than duplicated work. If a postmortem action is a reminder or training, then push for a systemic fix instead, because vigilance decays. If the same factor appears in two postmortems, then escalate to roadmap-level investment, because the loop has demonstrably not closed. If an incident burns a large budget share, then freeze risky launches until actions land, because the budget policy must bite to mean anything.
+
+### Sources
+
+- [Google SRE Book: managing incidents](https://sre.google/sre-book/managing-incidents/)
+- [Google SRE Book: postmortem culture](https://sre.google/sre-book/postmortem-culture/)
+
 ## Cheat sheet
 
 - Roles: incident commander, comms lead, responders; one timeline, one channel.

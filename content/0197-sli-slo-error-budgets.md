@@ -67,6 +67,29 @@ Hypothetical: an API serves 100 million requests per 30 days with a 99.9% availa
 
 **Q4. SLI vs SLO vs SLA?** SLI is the measurement, SLO the internal target, SLA the contractual promise with penalties — set SLO stricter than SLA for margin.
 
+## Deep dive — derivations, edge cases and decision rules
+
+An error budget is a rate allowance, and burn-rate alerting is really a statement about time to exhaustion. If the SLO permits error fraction $b = 1 - SLO$ over window $W$, and the current error fraction is $e$, burn rate is $e/b$ and the budget lasts $W \cdot b/e$ at that pace, assuming traffic is uniform. Traffic is rarely uniform, which is why event-based budgets behave differently from time-based ones: an outage at 03:00 with one-tenth the traffic spends one-tenth the event budget of the same outage at noon, even though both last an hour. Composite SLOs multiply: a journey depending serially on components with availabilities $a_i$ cannot exceed $\prod a_i$ unless fallbacks break the chain, so an SLO must be allocated across dependencies like a budget, not wished into existence. Latency SLOs need the same care: requiring 95% of requests under 300 ms permits the slowest 5% to be arbitrarily bad, so pairing a p95 threshold with a p99 threshold bounds both the body and the tail.
+
+$$
+burn = \frac{e}{1-SLO}, \qquad
+T_{exhaust} = \frac{budget\ remaining}{e \cdot \lambda}, \qquad
+A_{journey} \le \prod_i a_i
+$$
+
+Statistical noise sets a floor on useful alerting windows. With $N$ events in a window and true error rate $e$, observed errors fluctuate with standard deviation about $\sqrt{N e (1-e)}$, so a low-traffic service cannot distinguish 0.1% from 0.2% errors over an hour; multi-window alerts and minimum-traffic guards exist to keep Poisson noise from paging humans. Rolling windows also create a cliff: a large incident ages out of a 30-day window all at once, restoring budget suddenly rather than gradually, which policy should anticipate.
+
+**Second hypothetical example.** Hypothetical: a checkout service handles 40 million requests per 30 days with a 99.95% SLO, giving a budget of 20,000 failed requests. A payment-provider degradation causes 0.4% errors at a peak rate of 900 requests/s. Burn rate is $0.004/0.0005 = 8$, and failures accumulate at 3.6/s, exhausting the whole budget in about 5,556 seconds, roughly 93 minutes. Sensitivity: if the SLO were tightened to 99.99%, budget falls to 4,000 and the same incident exhausts it in about 19 minutes, while burn rate jumps to 40 — the incident did not change, only the promise did. If traffic halved overnight to 450/s at the same error fraction, exhaustion takes about 186 minutes, showing why event-based budgets forgive off-peak failures that time-based downtime accounting would punish equally.
+
+Further edge cases: synthetic health checks counted as good events, diluting real user failures; retries inflating the denominator so a struggling service looks healthier the more it retries; partial failures where requests succeed but return stale or wrong data, invisible to availability SLIs; a single large customer dominating traffic so the aggregate SLI hides everyone else's outage; and planned load tests deliberately spending budget. Freshness SLOs for pipelines have a similar trap: measuring lag at the consumer hides data that never arrived. SLOs for rare but critical journeys, such as password reset, may have too few events for ratios and need synthetic probes plus per-event review instead.
+
+Decision rules: if a dependency's SLO is looser than your target, then add redundancy, caching, or degradation before promising the tighter number, because multiplication caps you. If traffic is strongly diurnal, then prefer event-based budgets, because user impact scales with requests, not clock time. If burn rate exceeds about 10 sustained over an hour, then page, because exhaustion is measured in hours; if burn is near 1, then ticket, because the fix is engineering, not heroics. If event volume is low, then lengthen windows or use synthetic SLIs, because ratio noise will otherwise dominate. If budget is healthy but a launch is irreversible, then still canary it, because budget measures past permission, not future safety.
+
+### Sources
+
+- [Google SRE Book: service level objectives](https://sre.google/sre-book/service-level-objectives/)
+- [Google SRE Workbook: alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)
+
 ## Cheat sheet
 
 - SLI = good events / total events, measured at the user edge.

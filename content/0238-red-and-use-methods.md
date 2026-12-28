@@ -62,6 +62,24 @@ Hypothetical: an API's p99 rises from 250 ms to 900 ms during a sale; rate is 3x
 
 **Q: Client-side or server-side RED for dependencies?** A: Both. Server-side shows the dependency's health; client-side shows what your service actually experiences including network and pool waits — discrepancies between them are diagnostic gold.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Queueing variability is the missing term.** The simple response-time formula $R = S/(1-\rho)$ assumes Poisson arrivals and exponential service (M/M/1). Real services have bursty arrivals and heavy-tailed service times, and Kingman's approximation for a G/G/1 queue shows why saturation bites earlier than utilisation suggests:
+
+$$W_q \approx \frac{\rho}{1-\rho} \cdot \frac{c_a^2 + c_s^2}{2} \cdot S$$
+
+where $c_a$ and $c_s$ are the coefficients of variation of inter-arrival and service times. If service times are highly variable ($c_s = 3$, common when a fast cache path mixes with a slow database path), the variability factor is $(1 + 9)/2 = 5$, so queueing wait is five times the M/M/1 prediction at the same utilisation — a resource at $\rho = 0.6$ behaves like the textbook queue at $\rho \approx 0.88$. Little's law, $L = \lambda W$, connects the RED and USE views: concurrency $L$ implied by rate $\lambda$ and duration $W$ must fit inside thread-pool and connection-pool sizes, so RED numbers alone predict USE saturation before it is measured. Error ratio completes the picture via burn rate: an error ratio $e$ against SLO budget $e_{\text{SLO}}$ consumes budget at rate $e / e_{\text{SLO}}$, and alerting on burn rate over two windows (fast and slow) separates incidents from noise better than any fixed error threshold.
+
+**Hypothetical second example.** Take a hypothetical image-resizing API at 1,200 requests per second, mean service time 40 ms, running on 64 workers. Utilisation is $\rho = \lambda S / c = 1200 \times 0.04 / 64 = 0.75$, which looks comfortable. But if 2% of images are huge and take 2 seconds, $c_s$ rises sharply; suppose the variability factor is 4. Kingman then predicts mean queue wait near $3 \times 4 \times 40\text{ ms} = 480$ ms at the bottleneck worker pool, matching a p99 complaint despite 75% utilisation. Sensitivity check: doubling workers to 128 halves $\rho$ to 0.375 and cuts the $\rho/(1-\rho)$ term from 3 to 0.6, a 5x wait reduction, whereas halving mean service time by caching also halves $\rho$ but additionally halves $S$ in the formula, giving roughly a 10x wait reduction — optimising the slow tail beats adding capacity. Conversely, if arrival burstiness doubles ($c_a$ from 1 to 2), wait rises by about 50% with no change in average rate, invisible to utilisation dashboards.
+
+**Edge cases beyond the usual list.** Retries inflate measured rate and mask errors: client-side RED shows success while server-side rate triples, so the two views must be compared, not chosen between. Autoscaling hides utilisation by adding capacity, converting a saturation problem into a cost problem that USE panels normalised per-instance will not show. CPU throttling in containers produces saturation (throttled time) at modest utilisation, and steal time on shared hosts does the same. Rate limiting returns fast 429s that improve duration percentiles while users are being rejected, so duration must be read alongside error ratio by status class. Finally, a downstream quota — an API key limit, a connection cap at a managed database — is a resource with saturation but no visible utilisation on your hosts.
+
+**Decision rules.** If utilisation is moderate but saturation is nonzero, then measure service-time variability before adding capacity, because Kingman's factor may explain the queue. If RED duration degrades while every USE panel is calm, then suspect a downstream quota or lock, because the contended resource is not on your host list. If client and server rate diverge, then treat retries as the incident, because amplification converts partial failure into overload. If error burn rate exceeds threshold on both fast and slow windows, then page, because single-window alerts either flap or arrive late. If duration improves while 429 or 503 ratio climbs, then distrust the percentile, because fast rejections flatter latency. If concurrency from Little's law approaches pool size, then raise an alert on predicted saturation, because the queue is arithmetic, not speculation.
+
+### Sources
+- [Brendan Gregg, The USE Method](https://www.brendangregg.com/usemethod.html)
+- [Google SRE Book, Monitoring Distributed Systems (golden signals)](https://sre.google/sre-book/monitoring-distributed-systems/)
+
 ## Cheat sheet
 - RED per service/dependency: Rate, Errors (ratio), Duration (p50/p95/p99 histogram, split by outcome).
 - USE per resource: Utilisation, Saturation (queue/wait), Errors — saturation is the leading indicator.

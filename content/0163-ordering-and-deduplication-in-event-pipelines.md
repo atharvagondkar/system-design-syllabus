@@ -61,6 +61,34 @@ Hypothetical: a wallet service emits `DebitApplied` events keyed by account_id, 
 **Q3: Per-key order but one key is hot. Trade-off?** Parallelism is capped by that key's rate; either accept it, or relax to sequence-number resequencing with salting and buffering.
 **Q4: Is exactly-once delivery possible?** Not across independent systems in the general case; you compose at-least-once delivery with idempotent processing and call the effect exactly-once.
 
+## Deep dive — derivations, edge cases and decision rules
+
+### Why ordering and dedupe are one problem
+
+Ordering and deduplication look separate but share a mechanism: a per-key sequence number converts both into comparisons against a single integer, the next expected sequence $e$. An arrival with sequence $s = e$ applies and increments $e$; $s < e$ is a duplicate or hopelessly late; $s > e$ reveals a gap of $s - e$ missing events. The state cost is $O(1)$ per key rather than $O(\text{rate} \times \text{window})$ for an event-ID store, which is why sequencing is so attractive where producers can be trusted to assign it. The catch is that $e$ must be updated atomically with applying the event; if the apply succeeds and the $e$ update is lost, redelivery re-applies, and if $e$ advances without the apply, the event is lost forever. That atomicity requirement pushes the design toward a transactional sink or a single database transaction covering state change plus sequence advance.
+
+$$\text{state}_{\text{ID store}} = \alpha n b, \qquad \text{state}_{\text{sequence}} = O(1) \text{ per key}$$
+
+
+Where sequence numbers are unavailable, dedupe state sizing is a multiplication problem with sharp edges. Storing $n$ event IDs of $b$ bytes each with index overhead factor $\alpha$ costs $\alpha n b$; a Bloom filter alternative costs about $1.44 \log_2(1/p)$ bits per element for false-positive rate $p$, so $p = 10^{-6}$ needs roughly 29 bits per ID — attractive, until you price a false positive as a silently dropped financial event.
+
+### Second worked example (hypothetical)
+
+Hypothetical: a ride-hailing pipeline emits trip-state events — requested, accepted, arrived, started, completed — keyed by trip_id, at 8,000 events/sec peak, and downstream billing must apply each transition once and in order. Each trip averages five events over 25 minutes, so live keys number about $8{,}000 \times 1{,}500 / 5 = 2.4$ million trips in flight. Per-key sequence state at 64 bytes per trip is roughly 154 MB, easily held in a partitioned store. Contrast an event-ID dedupe store with a 48-hour window: $8{,}000 \times 172{,}800 \approx 1.38$ billion IDs; at 100 bytes per entry with overhead that is about 138 GB and a write load equal to the full event rate. Sensitivity: shortening the window to 2 hours cuts state to about 5.8 GB but fails the Monday-morning replay scenario if consumers were down over a weekend — the window must exceed worst redelivery delay, not average delay. The design that survives review uses per-trip sequence numbers with atomic apply in the billing database, plus a 2-hour event-ID store as belt-and-braces for producer resends that mint new sequence numbers. Gap policy: buffer an out-of-order transition for up to 30 seconds, then park the trip to a repair queue rather than applying completed before started, because billing on a partial lifecycle creates refunds that cost more than delay.
+
+### Edge cases and failure analysis
+
+Sequence numbers break when a producer restarts and resets its counter, when two producer instances share a key without coordination, or when a key is reused after deletion and old buffered events meet a new incarnation — include an epoch or incarnation ID in the key. Reordering also hides inside the consumer: fetching in order but processing on a thread pool completes out of order, and committing offsets for completed work while an earlier message is still in flight loses it on crash. Dead-letter reprocessing is a self-inflicted duplicate source: replaying a DLQ days later re-enters events whose dedupe entries expired, so DLQ replay needs its own idempotency check at the sink.
+
+### Decision rules
+
+Demand per-key order only where a state machine actually requires it; total order caps throughput at one partition and should need written justification. Size dedupe retention to worst credible redelivery — consumer outage plus replay plus DLQ delay — and tier state to disk rather than shrinking the window. Buffer gaps with a bounded time and count, then escalate; never buffer unboundedly. Make the sink idempotent whenever the sink supports it, because it is the only layer that survives every upstream failure. Treat any exactly-once claim as a request to see the atomicity boundary: where exactly do offset commit and state change become atomic?
+
+### Sources
+
+- [Apache Kafka documentation](https://kafka.apache.org/documentation/)
+- [PostgreSQL INSERT documentation](https://www.postgresql.org/docs/current/sql-insert.html)
+
 ## Cheat sheet
 - Duplicates are certain under retries; absorb them, do not hope to prevent them.
 - Per-key order = same key → same partition → sequential consumption.

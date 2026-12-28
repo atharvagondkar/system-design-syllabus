@@ -67,6 +67,29 @@ Hypothetical: a driver-location service shards by H3 resolution-7 cells (~5 km²
 
 **Q4. Why not hash drivers randomly across shards?** Writes balance perfectly but every radius query must ask every shard; spatial locality is the entire point of the index.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Spatial shard load can be modelled cell by cell as writes plus reads: entities in the cell times their update rate, plus queries touching the cell times scan cost. The failure of equal-area partitioning is visible in the variance of that sum, not its mean. If entity density follows a steep gradient toward a centre, the hottest cell may hold hundreds of times the median load, and fleet capacity is set by that maximum. Splitting a cell into $s$ subcells divides write load roughly by $s$ if entities spread evenly inside it, but a radius query of radius $r$ over cells of width $w$ touches on the order of $(2r/w+1)^2$ cells, so fan-out grows quadratically as cells shrink. Tail latency then follows the slowest of many shard responses: with fan-out $f$ and per-shard p99 latency $L$, the probability at least one response exceeds $L$ is $1-0.99^f$, which is about 63% at $f=100$. This is why finer splitting eventually makes queries slower even as each shard gets less loaded.
+
+$$
+load_i = E_i u + Q_i s_i, \qquad
+fanout \approx \left(\frac{2r}{w}+1\right)^2, \qquad
+P(\text{any shard} > p99) = 1 - 0.99^{f}
+$$
+
+Read replicas change only the $Q_i s_i$ term; write-hot cells need finer splits or secondary partitioning by entity ID, which converts a locality problem into a scatter-gather problem. Caching radius results helps when many queries share a centre, such as a stadium or airport, but cache keys must quantise location, and quantisation reintroduces boundary errors that exact filtering must clean up.
+
+**Second hypothetical example.** Hypothetical: a ride-hailing cell of width 2 km downtown holds 6,000 drivers updating every 4 seconds, i.e. 1,500 writes/s, and serves 300 radius queries/s of radius 1.5 km. Splitting into four 1 km cells cuts writes to about 375/s each if drivers spread evenly, while fan-out rises from roughly $(3/2+1)^2 \approx 6$ cells to $(3/1+1)^2 = 16$ cells per query. Sensitivity: if update interval halves to 2 seconds, write load doubles to 3,000/s in the unsplit cell and splitting becomes urgent, whereas query cost is unchanged. If instead query radius doubles to 3 km, fan-out at 1 km cells becomes about 49 cells, and the p99 argument above says most queries will wait on a slow shard; at that point coarser cells plus in-shard spatial indexing, or precomputed neighbour aggregates, beat further splitting. The optimum cell width therefore tracks query radius and update rate jointly, not density alone.
+
+Additional edge cases: entities exactly on cell boundaries flipping ownership as GPS jitter crosses the line, causing write churn between shards unless ownership uses hysteresis or last-cell stickiness; queries near poles or the antimeridian, where cell adjacency is not a simple grid; time-of-day migration, where the hot cell at 09:00 is an office district and at 23:00 an entertainment district, so static splits waste capacity half the day; and special events creating a hot cell for ninety minutes, faster than rebalancing can safely move data. Cross-border regions add data-residency constraints that forbid the obvious neighbouring shard. Finally, deleting entities is easy to forget in replicas and caches, so a driver who logged off keeps appearing in one replica's results.
+
+Decision rules: if write load dominates a hot cell, then split finer or sub-partition by entity ID because replicas cannot absorb writes. If read load dominates and queries repeat, then replicate or cache because fan-out stays constant while capacity multiplies. If typical query radius is much larger than cell width, then coarsen cells or add a coarse aggregate index, because fan-out tail latency dominates. If density varies strongly by time of day, then use scheduled pre-splits for known peaks rather than reactive splitting during the spike, because migration adds load exactly when headroom is gone. If boundary churn is measurable, then add ownership hysteresis, because correctness of counts matters more than perfect locality.
+
+### Sources
+
+- [H3 geospatial indexing system](https://h3geo.org/)
+- [S2 geometry library](https://s2geometry.io/)
+
 ## Cheat sheet
 
 - Partition by density, not area: small cells downtown, huge cells rural.

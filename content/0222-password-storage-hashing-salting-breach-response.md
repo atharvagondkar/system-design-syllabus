@@ -68,6 +68,24 @@ Password policy should follow modern guidance: length over composition rules, sc
 
 **Q4. First moves after a credential breach?** Confirm scope, force resets, revoke sessions/tokens, notify users about reuse risk, preserve evidence, meet regulatory duties.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Cracking economics and login capacity.** Password hashing is a controlled collision between two budgets. The defender pays verification cost once per login; the attacker pays it per guess. If a password has effective entropy $H$ bits against the attacker's ordered guessing strategy and each guess costs $t$ seconds on one core, expected cracking time is about $2^{H-1} t$ divided by parallelism. Argon2id's memory hardness attacks the parallelism term: with $m = 64$ MiB per guess, a GPU with 24 GiB can run at most $\lfloor 24{,}576 / 64 \rfloor = 384$ concurrent guesses before memory bandwidth, not arithmetic, becomes the wall:
+
+$$E[T_{\text{crack}}] \approx \frac{2^{H-1} \cdot t}{P_{\text{parallel}}}, \qquad P_{\text{parallel}} \le \frac{\text{device memory}}{m}$$
+
+The defender's mirror calculation is capacity: at $\lambda$ logins/second each holding $m$ memory for $t$ seconds, concurrent verifications are $\lambda t$ and resident memory is $\lambda t m$. For $\lambda = 200$/second, $t = 0.3$ s, $m = 64$ MiB, that is 60 concurrent hashes using about 3.8 GiB — a deliberate, plannable cost, but one an attacker can weaponise by flooding the login endpoint, which is why rate limiting must precede the expensive hash where possible and why parameter choices are a denial-of-service decision as much as a cracking decision. Salts remove the attacker's amortisation across users: without unique salts, one guessed hash tests every account simultaneously, dividing effective cost by the user count.
+
+**Second example (hypothetical).** A hypothetical university portal holds 180,000 accounts, peaking at 40 logins/second during enrolment week. Argon2id at 300 ms and 64 MiB implies about 12 concurrent verifications and roughly 768 MiB resident — one modest auth service. Suppose the hash database leaks and attackers target passwords with about 35 bits of effective entropy: expected guesses to crack one is $2^{34} \approx 1.7 \times 10^{10}$; at an optimistic 2,000 guesses/second per rig under memory-hard parameters, that is roughly 99 days per password, versus under a second with unsalted SHA-256 at billions per second. Sensitivity check: doubling memory to 128 MiB halves attacker parallelism and doubles defender resident memory to about 1.5 GiB, still fine; halving verification time to 150 ms doubles attacker throughput and halves the 99 days to about 50, showing time and memory trade roughly linearly while the gap to fast hashing remains many orders of magnitude.
+
+**Edge cases beyond the usual list.** Unicode normalisation differences between enrolment and login (composed versus decomposed accents) can lock users out or, worse, be normalised inconsistently across platforms. Absurdly long passwords must be capped before hashing, or a multi-megabyte input becomes a CPU denial-of-service; bcrypt's 72-byte truncation silently equates distinct long passwords sharing a prefix. Timing side channels reveal account existence if unknown users skip the hash — verify against a dummy hash so both paths cost the same. Pepper rotation needs versioned peppers, or rotating the pepper invalidates every password at once. Breach response must also invalidate "remember me" cookies, API tokens, and OAuth grants, not just sessions, and must expect attackers to test cracked passwords against the reset flow itself.
+
+**Decision rules.** If you store passwords at all, then use Argon2id tuned to your hardware's login budget, because fast hashes surrender the offline game entirely. If login traffic can be flooded, then rate-limit and challenge before hashing, because memory-hard verification is an amplifier you built yourself. If a pepper is used, then keep it in a KMS/HSM with versioning, because a pepper beside the database adds nothing. If passkeys are feasible for your users, then offer them as the primary factor, because eliminating the shared secret removes the whole cracking model.
+
+### Sources
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+- [RFC 9106: Argon2 memory-hard password hashing](https://www.rfc-editor.org/rfc/rfc9106.html)
+
 ## Cheat sheet
 
 - Argon2id tuned ~250–500 ms, unique salt per password, params stored with hash.

@@ -67,6 +67,29 @@ Hypothetical: a payments API runs active-passive across two regions with a warm 
 
 **Q4. Stateless tier: which pattern?** Active-active almost always; without state there is no conflict problem, only load balancing and health checking.
 
+## Deep dive — derivations, edge cases and decision rules
+
+The capacity arithmetic of active-active is unforgiving and worth deriving rather than asserting. With $N$ regions sharing load evenly and a requirement to survive losing one, each region must run at utilisation at most $(N-1)/N$ of its safe capacity, so provisioned capacity is $N/(N-1)$ times the load: double for two regions, 1.5 times for three, 1.25 for four. That is why two-region active-active feels expensive and three-region designs appear once traffic justifies them. Availability gains also have diminishing returns: if a region fails independently with probability $p$ over some interval, all $N$ failing is $p^N$, but correlated failures — a bad global deploy, a shared control plane, a DNS fault — add a floor term $p_{corr}$ that no region count reduces. Expected downtime is therefore dominated by common-mode failures once $p^N$ falls below $p_{corr}$, and engineering effort should shift from more regions to decorrelation: staggered deploys, independent config paths, and cell-based isolation.
+
+$$
+u_{max} = \frac{N-1}{N}, \qquad
+capacity\ factor = \frac{N}{N-1}, \qquad
+P(\text{outage}) \approx p^N + p_{corr}
+$$
+
+Active-passive has its own equation: expected annual downtime contribution is failure rate times RTO, plus the probability the standby fails to promote times the much longer manual recovery. A standby with 90% promotion success converts one failure in ten into an extended outage, which can dominate the average. This is the quantitative case for drills: raising promotion success from 0.9 to 0.99 cuts that tail term tenfold, often cheaper than buying active-active.
+
+**Second hypothetical example.** Hypothetical: a media API peaks at 60,000 requests/s. Two-region active-active needs each region able to carry 60,000/s alone, so 120,000/s provisioned and 50% peak utilisation each. Three regions each carry 20,000/s normally and must absorb 30,000/s after losing one, so 90,000/s provisioned at 67% normal utilisation — 25% less capacity than the two-region design for the same survivability. Sensitivity: if peak traffic doubles to 120,000/s, both designs scale linearly, but the three-region saving doubles in absolute terms. If instead the requirement relaxes to surviving a region loss with graceful degradation shedding 30% of traffic, two regions need only 42,000/s each, and the cost argument for active-active weakens considerably. The choice hinges on whether full fidelity during failure is a requirement or a preference.
+
+Additional edge cases: data-residency rules pinning users to regions, so surviving capacity exists but cannot legally serve the displaced users; write conflicts that are rare per entity but certain in aggregate at scale; clock skew breaking last-writer-wins ordering; a region that is up but degraded, attracting traffic it serves badly because health checks only test liveness; and failback, the forgotten half of failover, where returning traffic to a repaired region replays accumulated divergence. Cost accounting also hides egress fees for cross-region replication, which can exceed compute savings. Finally, active-active across regions with 80 ms round trips makes synchronous anything — locks, quorum writes, cache invalidation — visibly slower for every user, every day, to insure against rare failures.
+
+Decision rules: if RTO of minutes and single-writer consistency are acceptable, then choose active-passive with drilled promotion, because it is cheaper and simpler. If failure must be a non-event and writes partition cleanly by user or region, then choose active-active, because conflict risk is contained by design. If two-region headroom cost dominates, then evaluate three regions, because the capacity factor falls from 2 to 1.5. If correlated failure probability exceeds $p^N$, then invest in deploy staggering and isolation before more regions, because extra regions do not reduce the floor. If the standby has not promoted in production recently, then treat its availability contribution as unproven, because untested redundancy is a hypothesis.
+
+### Sources
+
+- [AWS Well-Architected reliability pillar](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html)
+- [Microsoft Azure resiliency overview](https://learn.microsoft.com/en-us/azure/architecture/framework/resiliency/overview)
+
 ## Cheat sheet
 
 - Active-passive: one writer, failover = detect + promote + shift; RPO = replication lag.

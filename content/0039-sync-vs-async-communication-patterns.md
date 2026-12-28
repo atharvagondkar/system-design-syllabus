@@ -87,6 +87,27 @@ For the producer, yes: it can accept work while consumers are down. For the end-
 
 Contract tests on message schemas, consumer idempotency tests with duplicate delivery, and end-to-end checks on status transitions and DLQ behaviour, plus load tests that measure drain time after an outage, not just steady-state throughput.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Synchronous and asynchronous communication differ in how latency, availability and failure compose. A synchronous chain of depth $d$ has latency at least the sum of serial calls and availability at most the product of the callees, $A_{\text{chain}}=\prod_{i=1}^{d}A_i$, while parallel fan-out takes the maximum latency, so tail behaviour is governed by order statistics: with fan-out $n$ and per-call p99 latency, the probability at least one call exceeds p99 is $1-0.99^{n}$, already 63% at $n=100$. Thread or connection occupancy follows Little's law, $L=\lambda W$, so slow synchronous callees inflate caller concurrency until pools exhaust — the mechanism behind cascading failure, mitigated by deadlines, bulkheads and circuit breakers. Asynchronous handoff replaces that coupling with queueing: for arrival rate $\lambda$ and aggregate service rate $\mu=c\mu_1$ across $c$ consumers, stability requires $\rho=\lambda/\mu<1$, mean waiting time in an $M/M/1$ approximation is
+
+$$W_q=\frac{\rho}{\mu-\lambda}, \qquad L_q=\lambda W_q$$
+
+so delay diverges as utilisation approaches one, and backlog age, not queue length alone, is the user-visible signal. Ordering and delivery guarantees weaken correspondingly: at-least-once delivery plus consumer idempotency is the practical contract, ordering is per key or partition, and exactly-once end-to-end is achievable only by coupling consumption with transactional state changes.
+
+**Second worked example (hypothetical).** An order API synchronously calls inventory, pricing, fraud and shipping-quote services, each 99.95% available with 40 ms p50 and 300 ms p99. Serial availability is $0.9995^{4}\approx99.8\%$ and p99 latency compounds toward the sum of slow calls. Moving shipping-quote and fraud enrichment to an asynchronous workflow after accepting the order leaves two synchronous calls (99.9% composite) and returns a pending status; a queue absorbing 3,000 orders/s with consumers processing 50/s each needs $c>60$ consumers for stability, and at $c=75$, $\rho=0.8$, backlog drains after a 10-minute downstream outage at $\mu-\lambda=750$/s, clearing a 1.8M-message backlog in 40 minutes. Sensitivity: at $c=62$, $\rho\approx0.97$, drain rate falls to 100/s and the same backlog needs five hours — near-saturation queueing punishes small under-provisioning disproportionately.
+
+Edge cases: synchronous retries without idempotency duplicate side effects and amplify load during outages (retry storms multiply $\lambda$ precisely when $\mu$ falls); asynchronous systems hide failure as growing lag, poison messages that block a partition, and out-of-order events that resurrect deleted state; request-reply over queues reintroduces coupling with worse latency; dual writes to a database and a queue without an outbox lose events on crash between the two. Deadlines must propagate synchronously, while correlation IDs must propagate asynchronously, or tracing and debugging collapse.
+
+Decision rules: keep synchronous graphs shallow (two to three hard dependencies), deadline-bounded, and reserved for answers the caller truly needs now; push notifications, analytics, media processing and fan-out to queues with idempotent consumers, per-key ordering where required, dead-letter handling and backlog-age alerts; provision consumers for $\rho\le0.7$ at peak so backlogs drain; use the transactional outbox for database-plus-event atomicity; and expose asynchronous status explicitly rather than pretending the operation completed.
+
+Hybrid patterns deserve explicit naming in designs: accept-and-poll, webhook callback, and streaming responses each place the coupling differently and suit different latency tolerances. Backpressure must be designed end to end, from consumer lag signals through producer throttling, or queues merely move overload into storage. Schema evolution for messages mirrors API versioning, with additive changes and tolerant readers, because messages already queued outlive the deploy that produced them. Load testing should include downstream outage scenarios, verifying that synchronous paths shed load and asynchronous backlogs drain within stated objectives.
+
+### Sources
+
+- Apache Kafka documentation: https://kafka.apache.org/documentation/
+- Amazon SQS developer guide: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html
+
 ## Cheat sheet
 
 - Sync = coupled in time; availability multiplies, latency adds (serial) or maxes (parallel).

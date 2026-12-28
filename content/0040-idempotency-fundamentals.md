@@ -88,6 +88,27 @@ A partitioned relational table with TTL/drop of old partitions, or a KV store wi
 
 Safe and naturally idempotent methods do not, provided implementations honour the semantics — a DELETE that errors on second call is fine, one that deletes the next item is not. Keys are for POST-style creation and incremental operations.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Idempotency exists because a timeout leaves the client in an undecidable state: the request may never have arrived, may have executed with the response lost, or may still be executing. Retrying is necessary for reliability yet unsafe for non-idempotent effects, so the server must remember outcomes keyed by a client-generated key. Formally, for operation $f$ and key $k$, the store maintains a mapping $k\mapsto(\text{request hash},\text{status},\text{response})$ with transitions absent $\rightarrow$ in-progress $\rightarrow$ completed, guarded by an atomic insert so concurrent duplicates cannot both execute: exactly one wins the insert, others observe in-progress and either wait, return a conflict, or poll. Storage cost scales as
+
+$$S = \lambda_{\text{keyed}} \times T_{\text{retention}} \times s_{\text{record}}, \qquad P_{\text{collision}}\approx\frac{n^{2}}{2\cdot2^{b}}$$
+
+for $n$ keys of $b$ bits; with 128-bit random keys collision risk is negligible, whereas sequential or timestamp-derived keys collide across clients and must be scoped per account. Retention must exceed the maximum retry horizon — client retry policy plus queue redelivery plus human replay — because an expired key silently converts a late retry into a fresh execution. The request hash matters equally: reusing a key with a different payload must be rejected, not replayed, or a buggy client receives a success response for an operation never performed.
+
+**Second worked example (hypothetical).** A payments API processes 2,000 charges/s, each keyed, with records of 400 B retained 72 hours. Key-store size is $2{,}000\times259{,}200\times400\text{ B}\approx207$ GB before replication — large enough to demand TTL expiry, compact records storing response references rather than full bodies, and partitioning by key hash. Sensitivity: cutting retention to 24 hours shrinks storage to about 69 GB but breaks a client that retries after a weekend outage; storing only status and charge ID (120 B) at 72 hours needs about 62 GB and reconstructs the response from the charge record, the better trade. If duplicate rate during an incident reaches 30%, the store absorbs 2,600 lookups/s while executions stay at 2,000/s, so lookup capacity, not execution capacity, must be provisioned for retry storms.
+
+Edge cases: the first attempt crashes after charging but before recording completion, leaving in-progress forever unless the charge and key record commit in one transaction or a reconciliation job resolves stale in-progress entries against the downstream system; two duplicates arriving simultaneously race unless insertion is atomic; keys generated per retry attempt instead of per logical operation defeat the mechanism entirely; idempotency at the API layer does not protect downstream calls unless the key, or a derived one, propagates to each side effect; and naturally idempotent operations (PUT to a fixed resource, setting a value) still need version checks to avoid lost updates masquerading as safe retries. HTTP semantics help only partly: PUT and DELETE are defined idempotent, POST is not, which is precisely where keys are required.
+
+Decision rules: require client-generated UUID keys on every non-idempotent POST with side effects, scope keys per account, store request hash plus outcome atomically with the effect where possible, define in-progress behaviour explicitly, retain keys beyond the longest credible retry window, propagate derived keys downstream, and test duplicate, concurrent and crash-mid-operation cases. Measure duplicate rate as a signal of client or network distress.
+
+Client guidance completes the contract: document that keys must be generated once per logical operation and reused across retries, how long they are retained, and what error a payload mismatch returns. Server metrics should track key reuse rate, in-progress conflicts and stale in-progress age, since each signals a distinct failure class. For queue consumers, derive the idempotency key from the message identity rather than generating a fresh one per delivery, and store processed markers transactionally with the consumer's own state change wherever the datastore allows.
+
+### Sources
+
+- Stripe idempotent requests documentation: https://docs.stripe.com/api/idempotent_requests
+- HTTP semantics, RFC 9110: https://www.rfc-editor.org/rfc/rfc9110
+
 ## Cheat sheet
 
 - Retry ambiguity (lost request vs lost response) is why idempotency exists.

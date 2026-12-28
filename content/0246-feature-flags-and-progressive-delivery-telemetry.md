@@ -67,6 +67,24 @@ Hypothetical: a new pricing engine ships behind a flag. Rollout: internal users 
 
 **Q: Data compatibility during flag rollback?** A: New code must write data old code can read (expand-contract), or rollback breaks. Test both flag states against production-shaped data before rollout.
 
+## Deep dive — derivations, edge cases and decision rules
+
+**Exposure, detection, and the arithmetic of a rollout step.** A progressive rollout trades blast radius against detection speed, and both sides are quantifiable. If a flag is enabled for a fraction $q$ of $N$ daily users and the new path has a defect affecting a fraction $d$ of exposed sessions, expected affected users per day are $N q d$ — exposure grows linearly in $q$. Detection runs the other way: to distinguish an error-ratio increase from $p_0$ to $p_1$ in the exposed cohort, the required exposed sample is roughly $n \approx 16\, p_0(1-p_0)/(p_1-p_0)^2$ for conventional error rates, so the time to detect at cohort traffic $qN$ per day is
+
+$$t_{\text{detect}} \approx \frac{16\, p_0(1-p_0)}{(p_1-p_0)^2 \, q N}$$
+
+Doubling $q$ halves detection time but doubles exposure during that time; expected harm before detection, $N q d \cdot t_{\text{detect}}$, is roughly invariant in $q$ for defects detectable from the same metric. That invariance is the deep argument for small initial steps anyway: it holds only if monitoring actually fires and someone or something acts, and small steps bound the worst case when detection fails entirely. Bucketing quality also matters: hash-based assignment of $N$ users into basis points has binomial fluctuation $\sqrt{N q (1-q)}$, negligible at scale but visible for small tenant counts, where a 1% rollout of 200 tenants is two tenants, plus or minus one — a 50% relative swing in who is exposed.
+
+**Second example (hypothetical).** A consumer app with 2 million daily users rolls out a new search ranking behind a flag. Baseline search error ratio is 0.3%. At $q = 0.5\%$, the cohort is 10,000 users/day; detecting a doubling of errors to 0.6% needs roughly $16 \times 0.003 / 0.003^2 \approx 5{,}300$ exposed sessions, under a day of cohort traffic. Sensitivity: start at $q = 0.05\%$ instead and detection stretches toward a week, during which a subtle defect sits unmeasured — small is not automatically safe. Jump straight to $q = 10\%$ and detection takes about an hour, but if the defect corrupts saved searches for 2% of exposed users, expected harm before the halt is on the order of thousands of users rather than dozens. If the randomisation unit switches from users to 5,000 enterprise tenants, a 1% step is 50 tenants and one whale tenant can dominate every metric; tenant rollouts need stratification by size, not just hashing.
+
+**Edge cases beyond the usual list.** Flag interactions create untested combinations: two flags each safe alone can compose into a broken path, and pairwise testing grows quadratically. Propagation skew means different servers briefly hold different flag states, so a single user journey can straddle variants mid-checkout. Mobile clients may cache flag state for days, so flipping a kill switch does not reach the installed base that needs it. Missing evaluation attributes (no tenant ID on a background job) silently fall through to defaults, often the wrong variant. Irreversible data writes by the new path — a migrated schema, a sent email — make flag-off a partial rollback at best. Prerequisite flags chain failures: if flag A gates flag B, an A misconfiguration disables B's kill switch too.
+
+**Decision rules.** If the defect you fear is detectable from error or latency telemetry, then size the first step from the detection formula, because exposure and detection time trade off predictably. If the feared defect is silent data corruption, then start far smaller and add reconciliation checks, because telemetry-based detection will not fire. If tenant sizes vary by orders of magnitude, then stratify or hand-pick early cohorts, because hash percentages misrepresent exposure. If a flag has been at 100% for more than a few weeks, then remove it and the old path, because the rollback option it preserves is worth less than the combinatorial state it adds.
+
+### Sources
+- [Martin Fowler: Feature Toggles](https://martinfowler.com/articles/feature-toggles.html)
+- [Argo Rollouts documentation](https://argoproj.github.io/argo-rollouts/)
+
 ## Cheat sheet
 - Decouple deploy from release; sticky bucketing `hash(flag+user) mod 10000 < rollout_bp`.
 - Local cached evaluation, safe defaults, flag service outage ≠ outage.

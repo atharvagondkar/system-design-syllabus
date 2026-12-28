@@ -78,6 +78,27 @@ Operationally, hint metrics — hints stored, hint delivery lag, hints dropped a
 
 Testing sloppy-quorum behaviour requires failure drills: kill designated replicas under load, verify writes continue, measure read staleness during the window, and confirm hint drain and repair restore strict guarantees afterwards. Without drills, the first real double failure is also the first test of hint capacity and drain rate.
 
+## Deep dive — derivations, edge cases and decision rules
+
+Sloppy quorum availability can be derived rather than asserted. Let each node be independently reachable with probability $p$. A strict write with $N = 3$, $W = 2$ succeeds when at least two of the three designated replicas are up: $P_{\text{strict}} = 3p^2(1-p) + p^3$. A sloppy write that may use any two of a preference list of, say, five nodes succeeds with probability $\sum_{k=2}^{5} \binom{5}{k} p^k (1-p)^{5-k}$, which is much closer to one. The freshness cost is equally computable. If a write landed on one designated replica plus one stand-in, and a later read contacts $R = 2$ of the three designated replicas, the probability the read set includes the designated copy is $2/3$; one read in three misses the newest value until handoff or repair lands. Generalising, the stale-read probability is the hypergeometric chance that the read set avoids every designated replica that received the write:
+
+$$
+P_{\text{stale}} \;=\; \frac{\binom{N - a}{R}}{\binom{N}{R}}, \qquad a = \text{designated replicas holding the write}
+$$
+
+With $a = 1$, $N = 3$, $R = 2$ this gives $1/3$; with $a = 2$ it gives $0$, which is why sloppy quorum only breaks freshness when fewer than $R + W - N$ designated replicas actually received the write. Hint volume is the third quantity: hints accumulate at rate $\lambda_h$ for the outage duration $T$, so stored hint bytes are $\lambda_h T s$ for mutation size $s$, and drain time after recovery is that volume divided by the hint replay throttle.
+
+Second worked example (hypothetical): node availability $p = 0.98$ per node during a bad deploy week, $N = 3$, $W = 2$, $R = 2$. Strict write availability is $3(0.98)^2(0.02) + (0.98)^3 \approx 0.9988$, i.e. about 1.2 failed writes per thousand. Extending the preference list to five nodes pushes sloppy availability to roughly $0.999999$, five nines of write acceptance. Now sensitivity: at $p = 0.90$ (a zone event), strict availability falls to $0.972$ while sloppy over five nodes stays near $0.9995$ — the gap widens exactly when failures correlate, which is also when the independence assumption behind both numbers is least trustworthy. Meanwhile, if the cluster takes 20,000 writes/sec, 30% of them generating hints of 1.5 KB during a two-hour outage, hint storage reaches $20{,}000 \times 0.3 \times 1{,}500 \times 7{,}200 \approx 65$ GB spread across coordinators; at a 1 MB/sec per-node replay throttle that is many hours of drain, so the freshness window is set by throttle, not by recovery time.
+
+Edge cases: a hint for a tombstone delivered after the tombstone was purged elsewhere resurrects data, so hint replay must respect grace periods. Consistency level ANY in Cassandra-style systems acknowledges a write stored only as a hint, meaning acknowledged data may be unreadable until replay — availability of writes with zero read visibility. During a partition, both sides accept sloppy writes to the same key, and last-write-wins timestamps, not handoff order, decide the survivor; hint replay preserves original timestamps precisely so it cannot overwrite newer mutations. A coordinator that dies holding the only hint copy converts an acknowledged write into loss, and hints flushed to disk only periodically widen that window.
+
+Decision rules: size the hint window to cover realistic repair-and-restart time (the common 3-hour default) but cap hint disk at a fixed budget, e.g. stop hinting when hint files exceed 10–15% of free disk, because a full disk kills the coordinator for all ranges. Alert when hint accumulation rate implies drain time above your freshness SLO, computed as pending hint bytes divided by replay throttle. Forbid ANY-style hint-only acknowledgement for data where an acknowledged-but-unreadable write is unacceptable (payments, inventory decrements); reserve sloppy quorum for workloads that tolerate the derived stale-read probability, and quantify that probability for your $N$, $R$, $W$ before enabling it. If outages regularly exceed the hint window, the fix is repair capacity, not a longer window.
+
+### Sources
+
+- [Apache Cassandra hints documentation](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/hints.html)
+- [Dynamo: Amazon's Highly Available Key-value Store (SOSP 2007)](https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf)
+
 ## Cheat sheet
 
 - Hinted handoff: stand-in stores write plus hint, delivers on replica recovery.
