@@ -9,7 +9,7 @@ LinkedIn creators worth following for interview preparation and study, researche
 
 > Honesty notes: profile links are given only where the exact profile URL appeared in a source; otherwise only the verified post link is shown and no profile URL was guessed from a post slug. `reported` means the author claims a question was asked — that claim is the author's, not independently verified. `curated` is the author's own list/framework; `practice` is a mock or worked example. Company attributions are author claims. Dates are search-index labels from 2026-12-28 unless a publish date was shown. Questions are paraphrased, not copied; nothing here is leaked material, and no creator is affiliated with this site.
 
-**40 creators** in this directory.
+**47 creators** in this directory.
 
 ## Seed authors first
 
@@ -100,3 +100,19 @@ LinkedIn creators worth following for interview preparation and study, researche
 - **Shivashankar** — Frontend system design. autocomplete: debounce 200–300ms, race conditions (AbortController/request IDs, never let stale overwrite), client cache, minimal state, keyboard/ARIA combobox, error/observability; related: infinite feed (cursor pagination, IntersectionObserver, scroll restoration, dedupe), real-time chat UI
   [Representative post](https://www.linkedin.com/posts/shivashankar08_frontendsystemdesign-systemdesign-frontenddeveloper-activity-7487484478743814145-cB_f) · study · 154 days ago · Frontend System Design series Parts 2–4
 
+## LLM evaluation creators — Dec 2026 eval sweep (7)
+
+- **Nidhi Tripathi** — Three-layer GenAI evaluation — deterministic gates, semantic similarity and human-validated LLM-as-judge; RAG-triangle metric-to-fix mapping.
+  [Representative post](https://www.linkedin.com/posts/nidhitripathi-aiops_genai-isnt-constrained-by-modelsits-constrained-activity-7483436967523938306-d_PD) · study · practice-style
+- **Lokendra Rajput** — Production RAG evaluation blueprint — context recall/precision, faithfulness, claim decomposition, G-Eval, ARES/PPI confidence bounds, latency economics and drift.
+  [Representative post](https://www.linkedin.com/posts/lokendra-rajput-519a371b3_the-rag-evaluation-blueprint-moving-beyond-activity-7503777628831723521-wUig) · study · practice-style
+- **Shreyansh Sharma** — Tiered CI eval pipeline for agentic systems — schema/retrieval checks, mocked-tool gates, trajectory eval with variance thresholds, security scanning, human approval.
+  [Representative post](https://www.linkedin.com/posts/sharma-shreyansh_aitesting-agenticai-llmevaluation-activity-7455116523515564032-003D) · study · practice-style
+- **Kehinde Ogunlowo** — Eval gates that block merges — baseline + threshold + non-zero exit, paired McNemar testing, suite digests, mutation meta-gates, flaky-vs-regression separation.
+  [Representative post](https://www.linkedin.com/posts/kehinde-ogunlowo_llmops-aievaluation-llmevals-activity-7514634100801015808-TP1-) · study · practice-style
+- **Shubham Darokar** — Trustworthy LLM judge design — pairwise judging, explicit rubrics, multi-family judge jury, disagreement routing, cost-tiered escalation and verdict caching.
+  [Representative post](https://www.linkedin.com/posts/shubhamdarokar_generativeai-llm-agenticai-activity-7479386814219481089-p5FS) · study · practice-style
+- **Nicolas Piperno** — Human approval queues degrade into rubber-stamping — pointwise judgement weakness, comparison-based review design, deterministic checks.
+  [Representative post](https://www.linkedin.com/pulse/human-approval-gate-ai-oversight-nicolas-piperno-nbjic) · study · practice-style
+- **Vikram Khatri** — Proving agents are safe in regulated settings — hierarchical scoring, risk-calibrated judge thresholds, red-teaming, chaos/fault injection, drift detection.
+  [Representative post](https://www.linkedin.com/pulse/proving-evals-chaos-red-teaming-regulated-ai-agents-vikram-khatri-3lgqc) · study · practice-style
